@@ -1,0 +1,448 @@
+{
+  "schema_version": "1.0",
+  "php_version": "8.5.12",
+  "fixed_oracle_sha256": "0ac893499799256db6d3a54b0da73692e02311493922e6e4f86a062674a77d66",
+  "profiles_observed": 37,
+  "loaded_extension_dlls": 35,
+  "expected_extension_dlls": 36,
+  "unloaded_windows_dlls_missing_third_party_client": [
+    "php_pdo_firebird"
+  ],
+  "base_counts": {
+    "class": 207,
+    "class_constant": 598,
+    "constant": 905,
+    "enum": 6,
+    "function": 925,
+    "ini": 228,
+    "interface": 27,
+    "method": 3660,
+    "property": 1016
+  },
+  "union_counts": {
+    "class": 331,
+    "class_constant": 2262,
+    "constant": 2919,
+    "enum": 10,
+    "function": 2196,
+    "ini": 326,
+    "interface": 29,
+    "method": 4614,
+    "property": 1246,
+    "trait": 1
+  },
+  "union_api_exposures": 13934,
+  "leaves_manifest_sha256": "05d7bc1acec8e2bb12d05b63f9fa6d3e2d2549bd3bd39516835b13d256d0d952",
+  "per_extension_api_counts": {
+    "bcmath": {
+      "class": 1,
+      "function": 14,
+      "ini": 1,
+      "method": 17,
+      "property": 2
+    },
+    "bz2": {
+      "function": 10
+    },
+    "calendar": {
+      "constant": 21,
+      "function": 18
+    },
+    "com_dotnet": {
+      "class": 6,
+      "constant": 54,
+      "function": 32,
+      "ini": 7,
+      "method": 11,
+      "property": 4
+    },
+    "core": {
+      "class": 30,
+      "class_constant": 9,
+      "constant": 101,
+      "function": 62,
+      "ini": 98,
+      "interface": 10,
+      "method": 705,
+      "property": 68
+    },
+    "ctype": {
+      "function": 11
+    },
+    "curl": {
+      "class": 6,
+      "constant": 689,
+      "function": 35,
+      "ini": 1,
+      "method": 7,
+      "property": 7
+    },
+    "date": {
+      "class": 14,
+      "class_constant": 58,
+      "constant": 17,
+      "function": 48,
+      "ini": 5,
+      "interface": 1,
+      "method": 88,
+      "property": 43
+    },
+    "dba": {
+      "class": 1,
+      "constant": 2,
+      "function": 15,
+      "ini": 1
+    },
+    "dl_test": {
+      "class": 4,
+      "constant": 1,
+      "function": 3,
+      "ini": 2,
+      "method": 3,
+      "property": 2
+    },
+    "dom": {
+      "class": 46,
+      "class_constant": 190,
+      "constant": 61,
+      "enum": 1,
+      "function": 2,
+      "interface": 4,
+      "method": 1106,
+      "property": 726
+    },
+    "enchant": {
+      "class": 2,
+      "constant": 3,
+      "function": 25
+    },
+    "exif": {
+      "constant": 1,
+      "function": 4,
+      "ini": 6
+    },
+    "ffi": {
+      "class": 5,
+      "class_constant": 38,
+      "ini": 2,
+      "method": 33,
+      "property": 8
+    },
+    "fileinfo": {
+      "class": 1,
+      "constant": 11,
+      "function": 6,
+      "method": 4
+    },
+    "filter": {
+      "class": 2,
+      "constant": 56,
+      "function": 7,
+      "ini": 2,
+      "property": 8
+    },
+    "ftp": {
+      "class": 1,
+      "constant": 11,
+      "function": 36
+    },
+    "gd": {
+      "class": 2,
+      "constant": 89,
+      "function": 108,
+      "ini": 1
+    },
+    "gettext": {
+      "function": 10
+    },
+    "gmp": {
+      "class": 1,
+      "constant": 10,
+      "function": 51,
+      "method": 3
+    },
+    "hash": {
+      "class": 1,
+      "constant": 40,
+      "function": 20,
+      "method": 4
+    },
+    "iconv": {
+      "constant": 4,
+      "function": 10,
+      "ini": 3
+    },
+    "intl": {
+      "class": 22,
+      "class_constant": 1022,
+      "constant": 170,
+      "function": 187,
+      "ini": 3,
+      "method": 405,
+      "property": 5
+    },
+    "json": {
+      "class": 1,
+      "constant": 29,
+      "function": 5,
+      "interface": 1,
+      "method": 1,
+      "property": 4
+    },
+    "ldap": {
+      "class": 3,
+      "constant": 96,
+      "function": 55,
+      "ini": 1
+    },
+    "libxml": {
+      "class": 1,
+      "constant": 28,
+      "function": 8,
+      "property": 6
+    },
+    "mbstring": {
+      "constant": 9,
+      "function": 65,
+      "ini": 11
+    },
+    "mysqli": {
+      "class": 6,
+      "constant": 110,
+      "function": 106,
+      "ini": 11,
+      "method": 83,
+      "property": 45
+    },
+    "mysqlnd": {
+      "ini": 10
+    },
+    "odbc": {
+      "class": 2,
+      "constant": 57,
+      "function": 48,
+      "ini": 7
+    },
+    "opcache": {
+      "function": 8,
+      "ini": 53
+    },
+    "openssl": {
+      "class": 3,
+      "constant": 70,
+      "function": 64,
+      "ini": 3
+    },
+    "pcre": {
+      "constant": 19,
+      "function": 11,
+      "ini": 3
+    },
+    "pdo": {
+      "class": 4,
+      "class_constant": 108,
+      "function": 1,
+      "method": 100,
+      "property": 7
+    },
+    "pdo_mysql": {
+      "class": 1,
+      "class_constant": 106,
+      "method": 1
+    },
+    "pdo_odbc": {
+      "class": 1,
+      "class_constant": 84,
+      "constant": 1
+    },
+    "pdo_pgsql": {
+      "class": 1,
+      "class_constant": 86,
+      "method": 11
+    },
+    "pdo_sqlite": {
+      "class": 1,
+      "class_constant": 100,
+      "method": 6
+    },
+    "pgsql": {
+      "class": 3,
+      "constant": 75,
+      "function": 120,
+      "ini": 6
+    },
+    "phar": {
+      "class": 4,
+      "class_constant": 40,
+      "ini": 3,
+      "method": 127,
+      "property": 4
+    },
+    "random": {
+      "class": 8,
+      "class_constant": 4,
+      "constant": 2,
+      "enum": 1,
+      "function": 9,
+      "interface": 2,
+      "method": 34,
+      "property": 14
+    },
+    "readline": {
+      "constant": 1,
+      "function": 8,
+      "ini": 2
+    },
+    "reflection": {
+      "class": 24,
+      "class_constant": 50,
+      "enum": 1,
+      "interface": 1,
+      "method": 505,
+      "property": 26
+    },
+    "session": {
+      "class": 1,
+      "constant": 3,
+      "function": 23,
+      "ini": 31,
+      "interface": 3,
+      "method": 16
+    },
+    "shmop": {
+      "class": 1,
+      "function": 6
+    },
+    "simplexml": {
+      "class": 2,
+      "function": 3,
+      "method": 44
+    },
+    "snmp": {
+      "class": 2,
+      "class_constant": 12,
+      "constant": 21,
+      "function": 24,
+      "method": 9,
+      "property": 12
+    },
+    "soap": {
+      "class": 8,
+      "constant": 81,
+      "function": 2,
+      "ini": 5,
+      "method": 29,
+      "property": 62
+    },
+    "sockets": {
+      "class": 2,
+      "constant": 159,
+      "function": 39
+    },
+    "sodium": {
+      "class": 1,
+      "constant": 102,
+      "function": 110,
+      "property": 4
+    },
+    "spl": {
+      "class": 50,
+      "class_constant": 112,
+      "function": 15,
+      "interface": 5,
+      "method": 916,
+      "property": 54
+    },
+    "sqlite3": {
+      "class": 4,
+      "class_constant": 40,
+      "constant": 12,
+      "ini": 2,
+      "method": 45,
+      "property": 4
+    },
+    "standard": {
+      "class": 5,
+      "class_constant": 8,
+      "constant": 314,
+      "enum": 1,
+      "function": 546,
+      "ini": 14,
+      "method": 7,
+      "property": 14
+    },
+    "sysvshm": {
+      "class": 1,
+      "function": 7
+    },
+    "tidy": {
+      "class": 2,
+      "constant": 161,
+      "function": 24,
+      "ini": 2,
+      "method": 31,
+      "property": 11
+    },
+    "tokenizer": {
+      "class": 1,
+      "constant": 154,
+      "function": 2,
+      "method": 6,
+      "property": 4
+    },
+    "uri": {
+      "class": 7,
+      "class_constant": 31,
+      "enum": 2,
+      "method": 63,
+      "property": 22
+    },
+    "xml": {
+      "class": 1,
+      "constant": 28,
+      "function": 22
+    },
+    "xmlreader": {
+      "class": 1,
+      "class_constant": 22,
+      "method": 28,
+      "property": 14
+    },
+    "xmlwriter": {
+      "class": 1,
+      "function": 42,
+      "method": 45
+    },
+    "xsl": {
+      "class": 1,
+      "constant": 14,
+      "method": 13,
+      "property": 4
+    },
+    "zend_test": {
+      "class": 29,
+      "class_constant": 32,
+      "constant": 5,
+      "enum": 4,
+      "function": 69,
+      "ini": 27,
+      "interface": 2,
+      "method": 56,
+      "property": 56,
+      "trait": 1
+    },
+    "zip": {
+      "class": 1,
+      "class_constant": 110,
+      "function": 10,
+      "method": 52,
+      "property": 6
+    },
+    "zlib": {
+      "class": 2,
+      "constant": 27,
+      "function": 30,
+      "ini": 3
+    }
+  }
+}
