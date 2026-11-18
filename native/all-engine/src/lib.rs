@@ -6,6 +6,7 @@
 //! 3. C ABI exports (`#[no_mangle] pub extern "C"`) for zero-spawn in-process calls from ALL/PHP hosts.
 
 pub mod php_vm;
+pub mod vm;
 
 use std::collections::HashMap;
 use std::ffi::CStr;
@@ -681,4 +682,97 @@ pub unsafe extern "C" fn all_php_vm_take_overflow(
         ptr::copy_nonoverlapping(bytes.as_ptr(), out_buf, len);
     }
     len as c_int
+}
+
+/// Extended C-ABI execution entry separating raw `stdout` and `stderr` byte channels
+/// and accepting newline-separated `key=val` INI overrides.
+/// Returns `0` when executed by the bytecode VM, `-1` on fallback, `-2` on invalid args.
+#[no_mangle]
+pub unsafe extern "C" fn all_php_vm_exec_ex(
+    code_ptr: *const c_uchar,
+    code_len: c_int,
+    path_ptr: *const c_uchar,
+    path_len: c_int,
+    ini_ptr: *const c_uchar,
+    ini_len: c_int,
+    out_exit_code: *mut c_int,
+    out_stdout_id: *mut u64,
+    out_stdout_len: *mut c_int,
+    out_stderr_id: *mut u64,
+    out_stderr_len: *mut c_int,
+) -> c_int {
+    if code_len < 0 || path_len < 0 || ini_len < 0 {
+        return -2;
+    }
+    let code_bytes = if code_len == 0 {
+        &[][..]
+    } else {
+        if code_ptr.is_null() {
+            return -2;
+        }
+        slice::from_raw_parts(code_ptr, code_len as usize)
+    };
+    let path_str = if path_len == 0 {
+        "-"
+    } else {
+        if path_ptr.is_null() {
+            return -2;
+        }
+        match std::str::from_utf8(slice::from_raw_parts(path_ptr, path_len as usize)) {
+            Ok(s) if !s.is_empty() => s,
+            _ => "-",
+        }
+    };
+    let mut ini = HashMap::new();
+    if ini_len > 0 && !ini_ptr.is_null() {
+        if let Ok(ini_text) = std::str::from_utf8(slice::from_raw_parts(ini_ptr, ini_len as usize)) {
+            for line in ini_text.lines() {
+                if let Some((k, v)) = line.split_once('=') {
+                    ini.insert(k.trim().to_string(), v.trim().to_string());
+                }
+            }
+        }
+    }
+    let argv = vec![path_str.to_string()];
+    match vm::try_run_bytecode_vm(code_bytes, path_str, &ini, &argv) {
+        vm::exec::ExecOutcome::Fallback(_) => -1,
+        vm::exec::ExecOutcome::Finished {
+            stdout,
+            stderr,
+            exit_code,
+            ..
+        } => {
+            if !out_exit_code.is_null() {
+                *out_exit_code = exit_code;
+            }
+            if !out_stdout_len.is_null() {
+                *out_stdout_len = stdout.len() as c_int;
+            }
+            if !out_stderr_len.is_null() {
+                *out_stderr_len = stderr.len() as c_int;
+            }
+            if let Ok(mut guard) = vm_overflow_map().lock() {
+                if guard.len() > 128 {
+                    guard.clear();
+                }
+                if !stdout.is_empty() && !out_stdout_id.is_null() {
+                    let sid = VM_OVERFLOW_SEQ.fetch_add(1, Ordering::Relaxed);
+                    guard.insert(sid, stdout);
+                    *out_stdout_id = sid;
+                } else if !out_stdout_id.is_null() {
+                    *out_stdout_id = 0;
+                }
+                if !stderr.is_empty() && !out_stderr_id.is_null() {
+                    let eid = VM_OVERFLOW_SEQ.fetch_add(1, Ordering::Relaxed);
+                    guard.insert(eid, stderr);
+                    *out_stderr_id = eid;
+                } else if !out_stderr_id.is_null() {
+                    *out_stderr_id = 0;
+                }
+                0
+            } else {
+                -2
+            }
+        }
+    }
 }

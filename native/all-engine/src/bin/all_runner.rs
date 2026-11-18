@@ -1088,7 +1088,6 @@ function Invoke-PhptSnippet([string]$code, [string]$sourcePath, $iniMap, [string
         ErrorByteStream = $mem
         InitialIni = $iniMap
         ScriptArguments = $scriptArgs
-        MaxSteps = 25000
     }
     if ($stdinText.Length -gt 0) {
         $ctx['StdinText'] = $stdinText

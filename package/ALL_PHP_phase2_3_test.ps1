@@ -1662,6 +1662,71 @@ function invalid_attr_target7() {}
     [Console]::Out.Write("$vm7Ok|$rt7Ok|$attrErrOk")
 } 'VM7_OK|RT7_OK|ATTR_ERR_OK'
 
+# 31. Phase 8-2: Bytecode VM unbounded loops (no 100k MaxSteps), deep heap frames, memory_limit + ob_start, set_time_limit, and GC builtins
+Assert-Case 'phase8_2_bytecode_vm_no_maxsteps_memory_and_time_limits' {
+    $outBytes = $null
+    $errBytes = $null
+    $ec = 0
+    $vmLoopCode = @'
+<?php
+function recSum(int $n): int {
+    if ($n <= 0) { return 0; }
+    return $n + recSum($n - 1);
+}
+$total = 0;
+for ($i = 1; $i <= 300000; $i++) {
+    $total += $i;
+}
+echo $total . ':' . recSum(300) . ':' . PHP_BUILD_DATE;
+'@
+    $vmOk = [AllPhp.NativeEngine.RustBridge]::TryExecutePhpBytecodeEx(
+        $vmLoopCode, 'phase8_2_vm.php', '', $phpAdapterDir,
+        [ref]$outBytes, [ref]$errBytes, [ref]$ec)
+    $vmText = if ($vmOk) { [System.Text.Encoding]::UTF8.GetString($outBytes) } else { 'FALLBACK' }
+    $vmCheck = if ($vmOk -and $ec -eq 0 -and $vmText -ceq '45000150000:45150:Oct 26 2026 09:50:37') { 'VM82_OK' } else { "VM82_BAD($vmOk,$ec,$vmText)" }
+
+    $psCheck = & $phpAdapter.Run -PhpDiagnostics @'
+<?php
+set_time_limit(30);
+$u1 = memory_get_usage() > 0 ? 'M1' : 'M0';
+$p1 = memory_get_peak_usage(true) >= 2097152 ? 'P1' : 'P0';
+gc_enable();
+$ge = gc_enabled() ? 'GE1' : 'GE0';
+$c = gc_collect_cycles();
+$st = gc_status();
+echo implode(':', [$u1, $p1, $ge, is_int($c) ? 'GC_INT' : 'GC_BAD', isset($st['runs']) ? 'ST_OK' : 'ST_BAD', ini_get('max_execution_time')]);
+'@
+    $psCheckOk = if ($psCheck.Trim() -ceq 'M1:P1:GE1:GC_INT:ST_OK:30') { 'PS82_OK' } else { "PS82_BAD($psCheck)" }
+
+    $memSrc = @'
+<?php
+echo "BEFORE\n";
+ini_set('memory_limit', '2M');
+ob_start();
+$k = 0;
+while ($k++ < 5000) {
+    echo str_repeat('may not be displayed ', 42);
+}
+ob_end_clean();
+'@
+    $outMs = [System.IO.MemoryStream]::new()
+    $errMs = [System.IO.MemoryStream]::new()
+    $ctx = @{
+        SourceMode = 'file'
+        SourcePath = 'mem_test.php'
+        OutputByteStream = $outMs
+        ErrorByteStream = $errMs
+        InitialIni = @{}
+        ScriptArguments = @('mem_test.php')
+    }
+    & $phpAdapter.Run -Code $memSrc -PhpDiagnostics -CliContext $ctx
+    $mOut = [System.Text.Encoding]::UTF8.GetString($outMs.ToArray())
+    $mErr = [System.Text.Encoding]::UTF8.GetString($errMs.ToArray())
+    $memOk = if ($ctx['ExitCode'] -eq 255 -and $mOut -ceq "BEFORE`n" -and $mErr -like '*Allowed memory size of 2097152 bytes exhausted*' -and $mOut -notlike '*may not be displayed*') { 'MEM82_OK' } else { "MEM82_BAD($($ctx['ExitCode']),$mOut,$mErr)" }
+
+    [Console]::Out.Write("$vmCheck|$psCheckOk|$memOk")
+} 'VM82_OK|PS82_OK|MEM82_OK'
+
 } finally {
     if (Test-Path $tempDir) { Remove-Item -Recurse -Force $tempDir }
 }

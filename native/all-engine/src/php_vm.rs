@@ -3934,8 +3934,23 @@ pub fn execute_php_script(
     source_path: &str,
     ini: &HashMap<String, String>,
     args: &[String],
-    _stdin_bytes: &[u8],
+    stdin_bytes: &[u8],
 ) -> PhpVmOutcome {
+    if stdin_bytes.is_empty() {
+        match crate::vm::try_run_bytecode_vm(source.as_bytes(), source_path, ini, args) {
+            crate::vm::exec::ExecOutcome::Finished {
+                combined_output,
+                exit_code,
+                ..
+            } => {
+                return PhpVmOutcome::Executed {
+                    output: combined_output,
+                    exit_code,
+                };
+            }
+            crate::vm::exec::ExecOutcome::Fallback(_) => {}
+        }
+    }
     let short_open = ini
         .get("short_open_tag")
         .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes"))

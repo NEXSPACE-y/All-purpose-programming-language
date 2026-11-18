@@ -708,6 +708,15 @@ namespace AllPhp.NativeEngine
         [DllImport("all_engine.dll", CallingConvention = CallingConvention.Cdecl)]
         private static extern int all_php_vm_take_overflow(ulong overflowId, byte[] outBuf, int outCap);
 
+        [DllImport("all_engine.dll", CallingConvention = CallingConvention.Cdecl)]
+        private static extern int all_php_vm_exec_ex(
+            byte[] codeBytes, int codeLen,
+            byte[] pathUtf8, int pathLen,
+            byte[] iniUtf8, int iniLen,
+            out int outExitCode,
+            out ulong outStdoutId, out int outStdoutLen,
+            out ulong outStderrId, out int outStderrLen);
+
         private static bool _loaded = false;
         private static readonly object _lock = new object();
 
@@ -871,6 +880,40 @@ namespace AllPhp.NativeEngine
             exitCode = ec;
             return Encoding.UTF8.GetString(buf, 0, written);
         }
+
+        public static bool TryExecutePhpBytecodeEx(
+            string code, string path, string iniText, string hintDir,
+            out byte[] stdoutBytes, out byte[] stderrBytes, out int exitCode)
+        {
+            stdoutBytes = null;
+            stderrBytes = null;
+            exitCode = 0;
+            if (!EnsureLoaded(hintDir) || code == null) return false;
+            byte[] codeBytes = Encoding.UTF8.GetBytes(code);
+            byte[] pathBytes = Encoding.UTF8.GetBytes(string.IsNullOrEmpty(path) ? "-" : path);
+            byte[] iniBytes = string.IsNullOrEmpty(iniText) ? new byte[0] : Encoding.UTF8.GetBytes(iniText);
+            int ec = 0;
+            ulong outId = 0, errId = 0;
+            int outLen = 0, errLen = 0;
+            int status = all_php_vm_exec_ex(
+                codeBytes, codeBytes.Length,
+                pathBytes, pathBytes.Length,
+                iniBytes, iniBytes.Length,
+                out ec, out outId, out outLen, out errId, out errLen);
+            if (status != 0) return false;
+            exitCode = ec;
+            stdoutBytes = new byte[outLen];
+            if (outLen > 0 && outId != 0)
+            {
+                if (all_php_vm_take_overflow(outId, stdoutBytes, outLen) != outLen) return false;
+            }
+            stderrBytes = new byte[errLen];
+            if (errLen > 0 && errId != 0)
+            {
+                if (all_php_vm_take_overflow(errId, stderrBytes, errLen) != errLen) return false;
+            }
+            return true;
+        }
     }
 }
 
@@ -988,6 +1031,7 @@ namespace AllPhp.NativeEngine
             $ob = $state.OutputBuffers[$idx]
             $state.OutputBuffers.RemoveAt($idx)
             $raw = $ob.Builder.ToPhpBytes()
+            Free-PhpMemoryAllocation $raw.Length
             $flags = if ($isFlush) { [long](4 -bor 8) } else { [long](2 -bor 8) }
             $out = Invoke-PhpObHandler $ob $raw $flags
             if ($isFlush) { Write-PhpBytes $out }
@@ -1187,11 +1231,63 @@ namespace AllPhp.NativeEngine
                 $state.InReclaim = $false
             }
         }
+        function Parse-PhpQuantity([string]$raw) {
+            if ($null -eq $raw) { return [long]0 }
+            $t = $raw.Trim()
+            if ($t.Length -eq 0) { return [long]0 }
+            if ($t -ceq '-1') { return [long]-1 }
+            $m = [regex]::Match($t, '^([+-]?\d+)\s*([kKmMgGtT])?')
+            if (-not $m.Success) { return [long]0 }
+            [decimal]$num = 0
+            if (-not [decimal]::TryParse($m.Groups[1].Value, [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$num)) {
+                return [long]::MaxValue
+            }
+            $unit = $m.Groups[2].Value.ToLowerInvariant()
+            $mult = switch ($unit) {
+                'k' { [decimal]1024 }
+                'm' { [decimal]1048576 }
+                'g' { [decimal]1073741824 }
+                't' { [decimal]1099511627776 }
+                default { [decimal]1 }
+            }
+            $prod = $num * $mult
+            if ($prod -lt -1) { return [long]-1 }
+            if ($prod -gt [decimal][long]::MaxValue) { return [long]::MaxValue }
+            return [long]$prod
+        }
+        function Add-PhpMemoryAllocation([long]$bytes) {
+            if ($bytes -le 0 -or $null -eq $state -or -not $state.ContainsKey('MemoryBytes')) { return }
+            $aligned = ($bytes + 15) -band (-bnot [long]15)
+            $next = $state.MemoryBytes + $aligned
+            $lim = [long]$state.MemoryLimitBytes
+            if ($lim -ge 0 -and $next -gt $lim) {
+                Throw-PhpRuntimeFatalError ('Allowed memory size of ' + $lim + ' bytes exhausted (tried to allocate ' + ([Math]::Max($aligned, $bytes)) + ' bytes)')
+            }
+            $state.MemoryBytes = $next
+            if ($next -gt $state.PeakMemoryBytes) { $state.PeakMemoryBytes = $next }
+        }
+        function Free-PhpMemoryAllocation([long]$bytes) {
+            if ($bytes -le 0 -or $null -eq $state -or -not $state.ContainsKey('MemoryBytes')) { return }
+            $aligned = ($bytes + 15) -band (-bnot [long]15)
+            $after = $state.MemoryBytes - $aligned
+            $state.MemoryBytes = if ($after -lt 393216) { [long]393216 } else { $after }
+        }
+        function Check-PhpExecutionTimeout {
+            if ($null -eq $state -or -not $state.ContainsKey('MaxExecSeconds')) { return }
+            $maxSec = [long]$state.MaxExecSeconds
+            if ($maxSec -gt 0 -and $null -ne $state.ExecStopwatch -and $state.ExecStopwatch.Elapsed.TotalSeconds -ge $maxSec) {
+                $plural = if ($maxSec -eq 1) { '' } else { 's' }
+                Throw-PhpRuntimeFatalError ('Maximum execution time of ' + $maxSec + ' second' + $plural + ' exceeded')
+            }
+        }
         function Throw-PhpRuntimeFatalError([string]$message, [string]$legacyText = '') {
             if (-not $isCli) {
                 Throw-PhpError 'Error' $message $(if ($legacyText.Length -gt 0) { $legacyText } else { 'ALL PHP: ' + $message })
             }
-            [Console]::Error.Write('Fatal error: ' + $message + ' in ' + $state.ScriptName + ' on line ' + $state.Line + "`n")
+            if ($null -ne $state -and $state.ContainsKey('OutputBuffers')) {
+                $state.OutputBuffers.Clear()
+            }
+            Write-PhpBytesDirect ([AllPhp.ByteValues.PhpBytes]::FromUtf8('Fatal error: ' + $message + ' in ' + $state.ScriptName + ' on line ' + $state.Line + "`n")) $true
             $CliContext['ExitCode'] = [long]255
             $CliContext['Terminated'] = $true
             $CliContext['TerminationReason'] = 'fatal_error'
@@ -1317,6 +1413,7 @@ namespace AllPhp.NativeEngine
             if ($null -ne $state -and $state.ContainsKey('GeneratorReplayMute') -and $state.GeneratorReplayMute -gt 0) { return }
             $bytes=To-PhpBytes $value
             if (-not $ErrorStream -and $null -ne $state -and $state.ContainsKey('OutputBuffers') -and $state.OutputBuffers.Count -gt 0) {
+                Add-PhpMemoryAllocation $bytes.Length
                 $obIdx = $state.OutputBuffers.Count - 1
                 $topOb = $state.OutputBuffers[$obIdx]
                 $topOb.Builder.Append($bytes)
@@ -2256,7 +2353,15 @@ namespace AllPhp.NativeEngine
                 CurrentMethodName = ''
                 OutputBuffers = [System.Collections.Generic.List[object]]::new()
                 AnonymousClassSeq = 0
-                MaxSteps = if ($isCli -and ($CliContext.Keys -contains 'MaxSteps') -and [long]$CliContext['MaxSteps'] -gt 0) { [long]$CliContext['MaxSteps'] } else { [long]100000 }
+                MaxSteps = if ($isCli -and ($CliContext.Keys -contains 'MaxSteps') -and [long]$CliContext['MaxSteps'] -gt 0) { [long]$CliContext['MaxSteps'] } else { [long]::MaxValue }
+                MemoryBytes = [long]393216
+                PeakMemoryBytes = [long]393216
+                MemoryLimitBytes = [long]134217728
+                ExecStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+                MaxExecSeconds = [long]0
+                GcEnabled = $true
+                GcCollected = [long]0
+                GcRuns = [long]0
                 TokenLines = [System.Collections.Generic.List[int]]::new()
                 Line = 0
                 ScriptName = 'Command line code'
@@ -2277,7 +2382,7 @@ namespace AllPhp.NativeEngine
                 InErrorHandler = $false
                 ExceptionHandler = $null
                 ExceptionHandlerStack = [System.Collections.Generic.List[object]]::new()
-                Ini = @{ 'zend.assertions' = '1'; 'assert.exception' = '1' }
+                Ini = @{ 'zend.assertions' = '1'; 'assert.exception' = '1'; 'memory_limit' = '128M'; 'max_execution_time' = '0' }
                 Timezone = 'UTC'
                 Locale = 'C'
                 LocaleNumeric = 'C'
@@ -2543,8 +2648,8 @@ namespace AllPhp.NativeEngine
 
         # Names backed by the builtin dispatcher below. Unlike declarations collected while
         # parsing, these functions exist before execution, even if a call raises an exception.
-        if (($isCli -and $null -eq $script:ALLPhpBuiltinNamesCliV9) -or
-            (-not $isCli -and $null -eq $script:ALLPhpBuiltinNamesNonCliV9)) {
+        if (($isCli -and $null -eq $script:ALLPhpBuiltinNamesCliV10) -or
+            (-not $isCli -and $null -eq $script:ALLPhpBuiltinNamesNonCliV10)) {
             $builtNames = [System.Collections.Generic.HashSet[string]]::new([AllPhp.ValidTextSymbols.Comparers]::Ascii)
             foreach ($builtinName in @(
                 'get_included_files','get_required_files','get_include_path','set_include_path',
@@ -2577,6 +2682,7 @@ namespace AllPhp.NativeEngine
                 'ob_start','ob_get_contents','ob_end_clean','ob_get_clean','ob_clean','ob_flush','ob_end_flush','ob_get_flush','ob_get_length','ob_get_level',
                 'get_declared_classes','get_declared_interfaces','get_declared_traits','get_defined_functions','get_defined_constants','get_defined_vars',
                 'zend_version','php_sapi_name','debug_backtrace','debug_print_backtrace','set_time_limit','register_shutdown_function',
+                'memory_get_usage','memory_get_peak_usage','gc_collect_cycles','gc_enable','gc_disable','gc_enabled','gc_status',
                 'date_default_timezone_set','date_default_timezone_get','setlocale','localeconv',
                 'fopen','fclose','file_get_contents','file_put_contents','php_strip_whitespace','unlink','getenv',
                 'highlight_string','show_source','highlight_file',
@@ -2590,12 +2696,12 @@ namespace AllPhp.NativeEngine
             if ($isCli) {
                 [void]$builtNames.Add('exit')
                 [void]$builtNames.Add('die')
-                $script:ALLPhpBuiltinNamesCliV9 = $builtNames
+                $script:ALLPhpBuiltinNamesCliV10 = $builtNames
             } else {
-                $script:ALLPhpBuiltinNamesNonCliV9 = $builtNames
+                $script:ALLPhpBuiltinNamesNonCliV10 = $builtNames
             }
         }
-        $phpBuiltinNames = if ($isCli) { $script:ALLPhpBuiltinNamesCliV9 } else { $script:ALLPhpBuiltinNamesNonCliV9 }
+        $phpBuiltinNames = if ($isCli) { $script:ALLPhpBuiltinNamesCliV10 } else { $script:ALLPhpBuiltinNamesNonCliV10 }
 
         # Tokenize before parsing. Unknown characters produce an error, never disappear.
         $pattern = '(?:[ \t\r\n]+|//[^\r\n]*|\#\[|\#(?!\[)[^\r\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''|\$\$[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff]*|\$[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff]*|\$(?=\{)|0[xX][0-9a-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|(?:[0-9][0-9_]*(?:\.[0-9_]*)?|\.[0-9][0-9_]*)(?:[eE][+-]?[0-9][0-9_]*)?|\\?[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff]*(?:\\[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff]*)*\\?|<=>|::|\.\.\.|<<=|>>=|<<|>>|===|!==|==|!=|<=|>=|&&|\|\||=>|->|\*\*=|\*\*|\?\?=|\?\?|\?->|\+\+|--|\*=|/=|%=|&=|\|=|\^=|\+=|-=|\.=|[+\-*/%.=<>!?:;{},()\[\]&|^~@])'
@@ -5998,6 +6104,15 @@ namespace AllPhp.NativeEngine
             }
             if ($state.Ini.ContainsKey('error_reporting')) {
                 $state.ErrorReporting = [long]$state.Ini['error_reporting']
+            }
+            if ($state.Ini.ContainsKey('memory_limit')) {
+                $state.MemoryLimitBytes = Parse-PhpQuantity ([string]$state.Ini['memory_limit'])
+            }
+            if ($state.Ini.ContainsKey('max_execution_time')) {
+                [long]$initMaxExec = 0
+                if ([long]::TryParse(([string]$state.Ini['max_execution_time']).Trim(), [ref]$initMaxExec)) {
+                    $state.MaxExecSeconds = $initMaxExec
+                }
             }
         }
         $state | Add-Member -NotePropertyName InitialZendAssertions -NotePropertyValue $(if ($state.Ini.ContainsKey('zend.assertions')) { [string]$state.Ini['zend.assertions'] } else { '1' }) -Force
@@ -11830,7 +11945,12 @@ class DateTimeImmutable implements DateTimeInterface {
         }
         function Invoke-PhpCallable($definition, $callArgs, $object, [string]$owner = '', $closure = $null, [bool]$referenceContext = $false, $callPolicy=$null, [string]$nonRefNotice = 'Only variables should be assigned by reference', [bool]$deferNonRefNotice = $false) {
             if ($definition.Abstract) { throw 'ALL PHP: Cannot invoke an abstract method' }
-            if ($state.CallDepth -ge 64) { throw 'ALL PHP: Call depth limit reached (64)' }
+            if ($state.CallDepth -ge 2048) {
+                if ($isCli -or $PhpDiagnostics) {
+                    Throw-PhpError 'Error' 'Maximum call stack size of 8388608 bytes (zend.max_allowed_stack_size - zend.reserved_stack_size) reached. Infinite recursion?'
+                }
+                throw 'ALL PHP: Call depth limit reached (2048)'
+            }
             if($null-eq$callPolicy){$callPolicy=Get-PhpDirectCallPolicy}
             $definitionUnit=Get-PhpDefinitionUnit $definition
             $oldSourceUnit=$state.ActiveSourceUnit
@@ -13171,6 +13291,18 @@ class DateTimeImmutable implements DateTimeInterface {
                     }
                     $state.Ini[$iniName] = $newVal
                     if ($iniName -ceq 'error_reporting') { $state.ErrorReporting = To-PhpInt (To-Number $callArgs[1]) }
+                    elseif ($iniName -ceq 'memory_limit') {
+                        $parsedLim = Parse-PhpQuantity $newVal
+                        if ($parsedLim -ge 0 -and $state.MemoryBytes -gt $parsedLim) {
+                            Throw-PhpRuntimeFatalError ('Allowed memory size of ' + $parsedLim + ' bytes exhausted (tried to allocate ' + ([Math]::Max([long]4096, $state.MemoryBytes - $parsedLim)) + ' bytes)')
+                        }
+                        $state.MemoryLimitBytes = $parsedLim
+                    }
+                    elseif ($iniName -ceq 'max_execution_time') {
+                        $sec = To-PhpInt (To-Number $callArgs[1])
+                        $state.MaxExecSeconds = $sec
+                        if ($null -ne $state.ExecStopwatch) { $state.ExecStopwatch.Restart() }
+                    }
                     return $previous
                 }
                 'ini_get' {
@@ -13231,6 +13363,12 @@ class DateTimeImmutable implements DateTimeInterface {
                     $bytes=ConvertTo-PhpBuiltinBytes $callArgs[0] 'str_repeat' 1 'string'
                     $times=ConvertTo-PhpBuiltinInteger $callArgs[1] 'str_repeat' 2 'times'
                     if($times-lt0){Throw-PhpError 'ValueError' 'str_repeat(): Argument #2 ($times) must be greater than or equal to 0'}
+                    if ($bytes.Length -gt 0 -and $times -gt 0) {
+                        $repLen = [long]$bytes.Length * [long]$times
+                        if ($state.MemoryLimitBytes -ge 0 -and ($state.MemoryBytes + $repLen) -gt $state.MemoryLimitBytes) {
+                            Throw-PhpRuntimeFatalError ('Allowed memory size of ' + $state.MemoryLimitBytes + ' bytes exhausted (tried to allocate ' + $repLen + ' bytes)')
+                        }
+                    }
                     return $bytes.Repeat($times)
                 }
                 'function_exists' {
@@ -15358,6 +15496,7 @@ class DateTimeImmutable implements DateTimeInterface {
                     }
                     $ob = $state.OutputBuffers[$state.OutputBuffers.Count - 1]
                     $raw = $ob.Builder.ToPhpBytes()
+                    Free-PhpMemoryAllocation $raw.Length
                     $ob.Builder = [AllPhp.ByteValues.PhpByteBuilder]::new()
                     if ($null -ne $ob.Callback) { [void](Invoke-PhpObHandler $ob $raw ([long]2)) }
                     return $true
@@ -15514,8 +15653,61 @@ class DateTimeImmutable implements DateTimeInterface {
                 }
                 'set_time_limit' {
                     if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('set_time_limit() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
-                    [void](ConvertTo-PhpBuiltinInteger $callArgs[0] 'set_time_limit' 1 'seconds')
+                    $sec = ConvertTo-PhpBuiltinInteger $callArgs[0] 'set_time_limit' 1 'seconds'
+                    $state.MaxExecSeconds = $sec
+                    $state.Ini['max_execution_time'] = $sec.ToString([Globalization.CultureInfo]::InvariantCulture)
+                    if ($null -ne $state.ExecStopwatch) { $state.ExecStopwatch.Restart() }
                     return $true
+                }
+                'memory_get_usage' {
+                    if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('memory_get_usage() expects at most 1 argument, ' + $callArgs.Count + ' given') }
+                    $real = if ($callArgs.Count -eq 1) { ConvertTo-PhpBuiltinBoolean $callArgs[0] 'memory_get_usage' 1 'real_usage' } else { $false }
+                    if ($real) {
+                        $chunk = [long]2097152
+                        return ([long]([Math]::Max(1, [long][Math]::Ceiling([double]$state.MemoryBytes / $chunk))) * $chunk)
+                    }
+                    return [long]$state.MemoryBytes
+                }
+                'memory_get_peak_usage' {
+                    if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('memory_get_peak_usage() expects at most 1 argument, ' + $callArgs.Count + ' given') }
+                    $real = if ($callArgs.Count -eq 1) { ConvertTo-PhpBuiltinBoolean $callArgs[0] 'memory_get_peak_usage' 1 'real_usage' } else { $false }
+                    if ($real) {
+                        $chunk = [long]2097152
+                        return ([long]([Math]::Max(1, [long][Math]::Ceiling([double]$state.PeakMemoryBytes / $chunk))) * $chunk)
+                    }
+                    return [long]$state.PeakMemoryBytes
+                }
+                'gc_collect_cycles' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('gc_collect_cycles() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    $beforeCnt = $state.TrackedObjects.Count
+                    Reclaim-PhpUnreachableObjects
+                    $collected = [Math]::Max(0, $beforeCnt - $state.TrackedObjects.Count)
+                    $state.GcCollected += $collected
+                    $state.GcRuns++
+                    return [long]$collected
+                }
+                'gc_enable' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('gc_enable() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    $state.GcEnabled = $true
+                    return $null
+                }
+                'gc_disable' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('gc_disable() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    $state.GcEnabled = $false
+                    return $null
+                }
+                'gc_enabled' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('gc_enabled() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    return [bool]$state.GcEnabled
+                }
+                'gc_status' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('gc_status() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    $st = New-PhpArray
+                    Set-PhpArrayItem $st 'runs' ([long]$state.GcRuns) $false
+                    Set-PhpArrayItem $st 'collected' ([long]$state.GcCollected) $false
+                    Set-PhpArrayItem $st 'threshold' ([long]10001) $false
+                    Set-PhpArrayItem $st 'roots' ([long]$state.TrackedObjects.Count) $false
+                    return $st
                 }
                 'register_shutdown_function' {
                     if ($callArgs.Count -lt 1) {
@@ -17328,8 +17520,11 @@ class DateTimeImmutable implements DateTimeInterface {
         }
         function Invoke-PhpStatement($node) {
             $state.Steps++
-            if ($state.Steps -gt $state.MaxSteps) {
-                throw 'ALL PHP: Statement limit reached (100000)'
+            if ($state.MaxSteps -lt [long]::MaxValue -and $state.Steps -gt $state.MaxSteps) {
+                throw "ALL PHP: Statement limit reached ($($state.MaxSteps))"
+            }
+            if (($state.Steps -band 1023) -eq 0) {
+                Check-PhpExecutionTimeout
             }
             if ($null -ne $node.Line) { $state.Line = $node.Line }
             switch ($node.Kind) {
