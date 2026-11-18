@@ -1540,6 +1540,128 @@ echo $s . ':' . fa6() . fb6();
     [Console]::Out.Write("$nativeOk|$fbOk|$octOk|$teOk|$arrEqOut|$modOk|$stOk")
 } 'NATIVE_OK|FALLBACK_OK|OCTAL_OK|SITE_OK|10101000|MOD_OK|STATIC_OK'
 
+# 30. Task 7.1-7.6: Dynamic object/array LValue writes, live object foreach, Closure/DateTime/array_multisort, static asymmetric visibility, object handle reuse, Attribute self-reflection & Rust VM spaceship/builtins
+Assert-Case 'phase2_task7_destruct_callbacks_foreach_and_zend_parity' {
+    $adapterDir7 = Split-Path -Parent $phpAdapterPath
+    $hintDir7 = if (Test-Path -LiteralPath (Join-Path $adapterDir7 'all_engine.dll')) { $adapterDir7 } else { $root }
+    $vmCode7 = @'
+<?php
+$w = [10, 20, 30];
+$cmp = (5 <=> 9) . ',' . (9 <=> 5) . ',' . ('b' <=> 'b');
+echo strrev('abc') . ':' . ucfirst('php') . ':' . array_first($w) . ':' . (array_is_list($w) ? 'L' : 'N') . ':' . $cmp;
+'@
+    $ecVm7 = -1
+    $vmOut7 = [AllPhp.NativeEngine.RustBridge]::TryExecutePhpNative($vmCode7, 'vm7.php', $hintDir7, [ref]$ecVm7)
+    $vm7Ok = if ($null -ne $vmOut7 -and $ecVm7 -eq 0 -and $vmOut7.Trim() -ceq 'cba:Php:10:L:-1,1,0') { 'VM7_OK' } else { "VM7_BAD($ecVm7,$vmOut7)" }
+
+    $invokeCli7 = {
+        param([string]$src, [string]$srcPath)
+        $mem = [System.IO.MemoryStream]::new()
+        $swOut = [System.IO.StringWriter]::new()
+        $swErr = [System.IO.StringWriter]::new()
+        $oldOut = [Console]::Out
+        $oldErr = [Console]::Error
+        $ctx = @{
+            SourceMode = 'file'
+            SourcePath = $srcPath
+            OutputByteStream = $mem
+            ErrorByteStream = $mem
+        }
+        try {
+            [Console]::SetOut($swOut)
+            [Console]::SetError($swErr)
+            [void](& $phpAdapter.Run -Code $src -PhpDiagnostics -CliContext $ctx)
+        } catch {
+        } finally {
+            [Console]::SetOut($oldOut)
+            [Console]::SetError($oldErr)
+        }
+        $outText = [System.Text.Encoding]::UTF8.GetString($mem.ToArray()) + $swOut.ToString() + $swErr.ToString()
+        $mem.Dispose()
+        $swOut.Dispose()
+        $swErr.Dispose()
+        return [pscustomobject]@{ Output = $outText; ExitCode = [long]$ctx['ExitCode'] }
+    }
+
+    $runtimeSrc7 = @'
+<?php
+$std = new stdClass();
+$std->arr[0][1] = 'ok';
+
+$live = new stdClass();
+$live->a = 1;
+$live->b = 2;
+$seen = [];
+foreach ($live as $k => $v) {
+    $seen[] = $k . '=' . $v;
+    if ($k === 'a') {
+        $live->c = 3;
+        unset($live->b);
+    }
+}
+
+class Box7 {
+    private int $secret = 7;
+    public private(set) static int $st = 10;
+    public static function bump(): void { self::$st += 5; }
+}
+$box = new Box7();
+$getter = function (int $add) { return $this->secret + $add; };
+$valCall = $getter->call($box, 3);
+Box7::bump();
+$asymErr = '';
+try { Box7::$st = 99; } catch (Error $e) { $asymErr = $e->getMessage(); }
+
+$nums = [3, 1, 2];
+$labels = ['c', 'a', 'b'];
+array_multisort($nums, SORT_ASC, $labels);
+
+class Left7 {}
+class Right7 {}
+$uncomp = ((new Left7()) <=> (new Right7())) . ':' . (((new Left7()) < (new Right7())) ? '1' : '0');
+
+$ids = [];
+for ($i = 0; $i < 3; $i++) {
+    ob_start();
+    var_dump(new class {});
+    $dump = ob_get_clean();
+    if (preg_match('/#(\d+)/', $dump, $m)) { $ids[] = $m[1]; }
+}
+
+$refAttr = new ReflectionClass(Attribute::class);
+$selfAttrs = $refAttr->getAttributes();
+$attrInst = $selfAttrs[0]->newInstance();
+
+[$n1, $n2] = null;
+$destNull = ($n1 === null && $n2 === null) ? 'DN' : 'DB';
+
+echo implode('|', [
+    $std->arr[0][1],
+    implode(',', $seen),
+    $valCall . ':' . Box7::$st,
+    str_contains($asymErr, 'Cannot modify private(set) property Box7::$st') ? 'ASYM_OK' : $asymErr,
+    implode('', $labels),
+    $uncomp,
+    (count($ids) === 3 && $ids[0] === $ids[1] && $ids[1] === $ids[2]) ? 'REUSE_OK' : implode(',', $ids),
+    $attrInst->flags . ':' . php_sapi_name(),
+    $destNull
+]);
+'@
+    $rt7 = & $invokeCli7 $runtimeSrc7 'task7_rt.php'
+    $rt7Expected = 'ok|a=1,c=3|10:15|ASYM_OK|abc|1:0|REUSE_OK|1:cli|DN'
+    $rt7Ok = if ($rt7.ExitCode -eq 0 -and $rt7.Output.Trim() -ceq $rt7Expected) { 'RT7_OK' } else { "RT7_BAD($($rt7.ExitCode):$($rt7.Output))" }
+
+    $badAttrSrc = @'
+<?php
+#[Attribute]
+function invalid_attr_target7() {}
+'@
+    $badAttrRes = & $invokeCli7 $badAttrSrc 'bad_attr7.php'
+    $attrErrOk = if ($badAttrRes.ExitCode -eq 255 -and $badAttrRes.Output -like '*Attribute "Attribute" cannot target function (allowed targets: class)*') { 'ATTR_ERR_OK' } else { "ATTR_ERR_BAD($($badAttrRes.Output))" }
+
+    [Console]::Out.Write("$vm7Ok|$rt7Ok|$attrErrOk")
+} 'VM7_OK|RT7_OK|ATTR_ERR_OK'
+
 } finally {
     if (Test-Path $tempDir) { Remove-Item -Recurse -Force $tempDir }
 }

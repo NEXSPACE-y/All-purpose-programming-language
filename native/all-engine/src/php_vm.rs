@@ -335,7 +335,7 @@ enum LexOutcome {
     Unsupported(String),
 }
 
-fn tokenize(src: &str) -> LexOutcome {
+fn tokenize(src: &str, short_open_tag: bool) -> LexOutcome {
     let bytes = src.as_bytes();
     let len = bytes.len();
     let mut pos = 0usize;
@@ -367,6 +367,11 @@ fn tokenize(src: &str) -> LexOutcome {
                 continue;
             }
             if bytes[pos..].starts_with(b"<?") {
+                if short_open_tag && !bytes[pos..].starts_with(b"<?xml") {
+                    in_php = true;
+                    pos += 2;
+                    continue;
+                }
                 return LexOutcome::Unsupported("short open tag".into());
             }
             let start = pos;
@@ -721,15 +726,14 @@ fn tokenize(src: &str) -> LexOutcome {
             || bytes[pos..].starts_with(b"->")
             || bytes[pos..].starts_with(b"::")
             || bytes[pos..].starts_with(b"...")
-            || bytes[pos..].starts_with(b"<=>")
             || bytes[pos..].starts_with(b"??=")
         {
-            return LexOutcome::Unsupported("oop/spread/spaceship operator".into());
+            return LexOutcome::Unsupported("oop/spread operator".into());
         }
 
         // 3-char operators
         let rem = &bytes[pos..];
-        let three = ["===", "!==", "<<=", ">>=", "**="];
+        let three = ["===", "!==", "<=>", "<<=", ">>=", "**="];
         if let Some(op) = three.iter().find(|o| rem.starts_with(o.as_bytes())) {
             tokens.push(Token { kind: TokKind::Op((*op).to_string()), line });
             pos += 3;
@@ -1567,7 +1571,7 @@ impl<'a> Parser<'a> {
     fn parse_rel(&mut self) -> Result<Expr, String> {
         let left = self.parse_shift()?;
         if let TokKind::Op(op) = &self.peek().kind {
-            if matches!(op.as_str(), "<" | "<=" | ">" | ">=") {
+            if matches!(op.as_str(), "<" | "<=" | ">" | ">=" | "<=>") {
                 let op_str = op.clone();
                 let l = self.next().line;
                 let right = self.parse_shift()?;
@@ -2799,6 +2803,9 @@ impl<'a> Vm<'a> {
                     }
                     (_, l, r) => (l, r),
                 };
+                if matches!(l, PhpVal::Float(_)) || matches!(r, PhpVal::Float(_)) {
+                    return Err(RuntimeSignal::Unsupported("float bitwise diagnostic check".into()));
+                }
                 let a = l.to_int()?;
                 let b = r.to_int()?;
                 match op {
@@ -2814,6 +2821,41 @@ impl<'a> Vm<'a> {
                         Ok(PhpVal::Int(if b >= 64 { if a < 0 { -1 } else { 0 } } else { a >> (b as u32) }))
                     }
                     _ => unreachable!(),
+                }
+            }
+            "<=>" => {
+                match (&l, &r) {
+                    (PhpVal::Int(a), PhpVal::Int(b)) => Ok(PhpVal::Int(match a.cmp(b) {
+                        std::cmp::Ordering::Less => -1,
+                        std::cmp::Ordering::Equal => 0,
+                        std::cmp::Ordering::Greater => 1,
+                    })),
+                    (PhpVal::Bool(a), PhpVal::Bool(b)) => Ok(PhpVal::Int(match a.cmp(b) {
+                        std::cmp::Ordering::Less => -1,
+                        std::cmp::Ordering::Equal => 0,
+                        std::cmp::Ordering::Greater => 1,
+                    })),
+                    (PhpVal::Int(_), PhpVal::Float(_))
+                    | (PhpVal::Float(_), PhpVal::Int(_))
+                    | (PhpVal::Float(_), PhpVal::Float(_)) => {
+                        let af = l.to_number()?.as_f64();
+                        let bf = r.to_number()?.as_f64();
+                        if af.is_nan() || bf.is_nan() {
+                            return Err(RuntimeSignal::Unsupported("nan spaceship fallback".into()));
+                        }
+                        Ok(PhpVal::Int(if af < bf { -1 } else if af > bf { 1 } else { 0 }))
+                    }
+                    (PhpVal::Str(sa), PhpVal::Str(sb)) => {
+                        if parse_numeric_bytes(sa).is_some() && parse_numeric_bytes(sb).is_some() {
+                            return Err(RuntimeSignal::Unsupported("numeric string spaceship".into()));
+                        }
+                        Ok(PhpVal::Int(match sa.cmp(sb) {
+                            std::cmp::Ordering::Less => -1,
+                            std::cmp::Ordering::Equal => 0,
+                            std::cmp::Ordering::Greater => 1,
+                        }))
+                    }
+                    _ => Err(RuntimeSignal::Unsupported("mixed spaceship fallback".into())),
                 }
             }
             "<" | "<=" | ">" | ">=" => {
@@ -2958,6 +3000,89 @@ impl<'a> Vm<'a> {
             "strtolower" => {
                 let [s] = expect_1(args, "strtolower")?;
                 Ok(PhpVal::Str(s.to_bytes()?.into_iter().map(|b| b.to_ascii_lowercase()).collect()))
+            }
+            "strrev" => {
+                let [s] = expect_1(args, "strrev")?;
+                let mut b = s.to_bytes()?;
+                b.reverse();
+                Ok(PhpVal::Str(b))
+            }
+            "ucfirst" => {
+                let [s] = expect_1(args, "ucfirst")?;
+                let mut b = s.to_bytes()?;
+                if let Some(first) = b.first_mut() {
+                    *first = first.to_ascii_uppercase();
+                }
+                Ok(PhpVal::Str(b))
+            }
+            "lcfirst" => {
+                let [s] = expect_1(args, "lcfirst")?;
+                let mut b = s.to_bytes()?;
+                if let Some(first) = b.first_mut() {
+                    *first = first.to_ascii_lowercase();
+                }
+                Ok(PhpVal::Str(b))
+            }
+            "str_rot13" => {
+                let [s] = expect_1(args, "str_rot13")?;
+                let b = s
+                    .to_bytes()?
+                    .into_iter()
+                    .map(|c| match c {
+                        b'a'..=b'z' => b'a' + (c - b'a' + 13) % 26,
+                        b'A'..=b'Z' => b'A' + (c - b'A' + 13) % 26,
+                        _ => c,
+                    })
+                    .collect();
+                Ok(PhpVal::Str(b))
+            }
+            "array_first" => {
+                let [a] = expect_1(args, "array_first")?;
+                let PhpVal::Array(arr) = a else {
+                    return Err(RuntimeSignal::Unsupported("array_first non-array".into()));
+                };
+                Ok(arr.entries.first().map(|(_, v)| v.clone()).unwrap_or(PhpVal::Null))
+            }
+            "array_last" => {
+                let [a] = expect_1(args, "array_last")?;
+                let PhpVal::Array(arr) = a else {
+                    return Err(RuntimeSignal::Unsupported("array_last non-array".into()));
+                };
+                Ok(arr.entries.last().map(|(_, v)| v.clone()).unwrap_or(PhpVal::Null))
+            }
+            "array_key_first" => {
+                let [a] = expect_1(args, "array_key_first")?;
+                let PhpVal::Array(arr) = a else {
+                    return Err(RuntimeSignal::Unsupported("array_key_first non-array".into()));
+                };
+                Ok(match arr.entries.first() {
+                    Some((ArrayKey::Int(i), _)) => PhpVal::Int(*i),
+                    Some((ArrayKey::Str(s), _)) => PhpVal::Str(s.clone()),
+                    None => PhpVal::Null,
+                })
+            }
+            "array_key_last" => {
+                let [a] = expect_1(args, "array_key_last")?;
+                let PhpVal::Array(arr) = a else {
+                    return Err(RuntimeSignal::Unsupported("array_key_last non-array".into()));
+                };
+                Ok(match arr.entries.last() {
+                    Some((ArrayKey::Int(i), _)) => PhpVal::Int(*i),
+                    Some((ArrayKey::Str(s), _)) => PhpVal::Str(s.clone()),
+                    None => PhpVal::Null,
+                })
+            }
+            "array_is_list" => {
+                let [a] = expect_1(args, "array_is_list")?;
+                let PhpVal::Array(arr) = a else {
+                    return Err(RuntimeSignal::Unsupported("array_is_list non-array".into()));
+                };
+                let ok = arr
+                    .entries
+                    .iter()
+                    .enumerate()
+                    .all(|(idx, (k, _))| matches!(k, ArrayKey::Int(i) if *i == idx as i64));
+                Ok(PhpVal::Bool(ok))
             }
             "trim" | "ltrim" | "rtrim" => {
                 if args.len() != 1 {
@@ -3584,6 +3709,7 @@ fn is_fast_vm_builtin(low: &str) -> bool {
         low,
         "var_dump" | "print_r" | "var_export" | "strlen" | "substr" | "strpos"
             | "str_contains" | "str_starts_with" | "str_ends_with" | "strtoupper" | "strtolower"
+            | "strrev" | "ucfirst" | "lcfirst" | "str_rot13"
             | "trim" | "ltrim" | "rtrim" | "str_repeat" | "str_replace" | "explode" | "implode"
             | "sprintf" | "printf" | "count" | "sizeof" | "is_null" | "is_bool" | "is_int"
             | "is_long" | "is_integer" | "is_float" | "is_double" | "is_numeric" | "is_string"
@@ -3593,6 +3719,7 @@ fn is_fast_vm_builtin(low: &str) -> bool {
             | "ord" | "chr" | "bin2hex" | "hex2bin" | "base64_encode" | "base64_decode"
             | "array_keys" | "array_values" | "array_sum" | "array_product" | "array_merge"
             | "array_reverse" | "array_slice" | "in_array" | "array_key_exists" | "range"
+            | "array_first" | "array_last" | "array_key_first" | "array_key_last" | "array_is_list"
             | "define" | "defined" | "constant" | "function_exists" | "extension_loaded"
             | "php_sapi_name" | "php_uname" | "getenv" | "ini_get" | "error_reporting" | "zend_version"
     )
@@ -3809,7 +3936,11 @@ pub fn execute_php_script(
     args: &[String],
     _stdin_bytes: &[u8],
 ) -> PhpVmOutcome {
-    let tokens = match tokenize(source) {
+    let short_open = ini
+        .get("short_open_tag")
+        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes"))
+        .unwrap_or(false);
+    let tokens = match tokenize(source, short_open) {
         LexOutcome::Tokens(t) => t,
         LexOutcome::CompileError { message, line } => {
             let msg = format!("\nParse error: {} in {} on line {}\n", message, source_path, line);

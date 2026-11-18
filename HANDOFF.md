@@ -101,11 +101,11 @@
   - PHP からの ALL ユーザー定義関数（`fn` / `関数` / `namespace::fn`）・ALL 組み込み関数（`kv_put`, `kv_get`, `kv_delete`, `kv_keys`, `sql_query`, `sql_exec`, `sql_migrate`, `sql_transaction`）・`all_eval(...)` / `all_call(...)` 呼び出し、`SharedVars` との変数双方向同期
   - `ALL_sqlite_driver.cs` のパス探索に `$allAdapterDir` フォールバックを追加し、ステージング実行時でも SQLite が動作するよう修正。
 
-### 2.5 Phase 4 〜 Phase 6：主要変更・構成ファイル一覧
+### 2.5 Phase 4 〜 Phase 7：主要変更・構成ファイル一覧
 - **統合ディレクトリ / Git 作業ツリー (`D:\ALL`)**:
-  - `package\ALL_PHP_v3_12_adapter.ps1`（統合＋Phase 2/3＋Task 5.1〜5.11＋Phase 6 PHP アダプタ、`RustBridge::TryExecutePhpNative`・セッションキャッシュ＆`MaxSteps`対応済み）
+  - `package\ALL_PHP_v3_12_adapter.ps1`（統合＋Phase 2/3＋Task 5.1〜5.11＋Phase 6＋Phase 7 PHP アダプタ、`RustBridge::TryExecutePhpNative`・オブジェクトID LIFO再利用・静的非対称可視性・属性ターゲット検証・セッションキャッシュ＆`MaxSteps`対応済み）
   - `package\ALL_v1_0_adapter.ps1`（Phase 3 ポリグロット対応 ALL アダプタ）
-  - `package\ALL_PHP_phase2_3_test.ps1`（29件の Phase 2 & Phase 3 検証テストスイート）
+  - `package\ALL_PHP_phase2_3_test.ps1`（30件の Phase 2 & Phase 3 検証テストスイート）
   - `package\ALL_integrated_install.ps1`（`languages/php.ps1`, `all_engine.dll`, `languages/all_engine.dll`, `all_runner.exe` の配置、一時 `.bak.<guid>` 自動掃除、および全統合検証を実施）
   - `package\all_engine.dll` / `package\all_runner.exe`
   - `package\SHA256SUMS.txt`（全パッケージファイルの SHA-256 マニフェスト）
@@ -151,7 +151,7 @@
 | **合計** | **ALL 統合ランタイム全体** | **527 / 527 passed; 0 failed** |
 
 ### 3.3 Phase 2 & Phase 3 新規機能・双方向互換テスト（`package\ALL_PHP_phase2_3_test.ps1`）
-`ALL_PHP_phase2_3_test.ps1`（および統合インストール時 `-Installed` 検証）にて **29 / 29 passed; 0 failed** を確認済み（Task 5.1 で #19/#20、Task 5.2 で #21、Task 5.3 で #22、Task 5.4 で #23、Task 5.5〜5.10 で #24〜#28、Phase 6 で #29 を追加。代表テスト例）：
+`ALL_PHP_phase2_3_test.ps1`（および統合インストール時 `-Installed` 検証）にて **30 / 30 passed; 0 failed** を確認済み（Task 5.1 で #19/#20、Task 5.2 で #21、Task 5.3 で #22、Task 5.4 で #23、Task 5.5〜5.10 で #24〜#28、Phase 6 で #29、Phase 7 で #30 を追加。代表テスト例）：
 1. `phase2_generator_basic_and_return`（`yield $k => $v` ＆ `getReturn()` ＆ 出力副作用順序）
 2. `phase2_generator_yield_from_and_send`（`yield from` 配列/Generator ＆ `$g->send()`）
 3. `phase2_attributes_and_reflection`（クラス・プロパティ・昇格プロパティ・メソッド・引数・関数の `#[...]` ＆ `Reflection*`）
@@ -177,17 +177,18 @@
 23. `phase2_task5_4_ref_numeric_spl_and_reflection_constant`（非参照関数の参照代入・参照渡し・非変数参照返却時の Notice 互換、先頭数値文字列演算警告・スカラー添字アクセス互換、`ReflectionConstant`、`ArrayIterator`、`ArrayObject`、無名クラス `class@anonymous` 命名）
 24. テスト #24〜#28：Task 5.5〜5.10（演算子型エラー・単項/`++`/`--`・双方向ポリグロット接続/Hooks/バイナリ往復・評価順序/コロン構文・`ErrorException`/`ReflectionObject`/`Closure::bindTo` 等、詳細は Section 5.2 参照）
 25. #29 `phase2_task6_rust_native_vm_and_lang_parity`（`RustBridge::TryExecutePhpNative` 高速実行＆OOP フォールバック、`invalid_octal`、`TypeError` 定義サイト表示/`$e->getMessage()` 分離、`array == bool/null`、`Php-Mod` 非表現可能 float 警告、スコープ内 `static` 重複宣言エラー）
+26. #30 `phase2_task7_destruct_callbacks_foreach_and_zend_parity`（`stdClass` 多次元動的添字書込、ライブオブジェクト `foreach`、`Closure::call`、PHP 8.5 静的プロパティ非対称可視性、`array_multisort` 連動ソート、`preg_match` キャプチャ書込、`ZEND_UNCOMPARABLE`、オブジェクトID LIFO再利用、`#[Attribute]` 自己リフレクション＆ターゲット検査、`php_sapi_name`、`null` 分割代入、Rust VM `<=>`・文字列/配列純粋ビルトイン）
 
-### 3.4 PHP 既存回帰テストスイート ＆ PHPT ベンチマーク（Phase 6 最終検証済み）
+### 3.4 PHP 既存回帰テストスイート ＆ PHPT ベンチマーク（Phase 7 最終検証済み）
 - **`package\ALL_PHP_v3_12_test.ps1 -Installed`**: **716 / 716 passed; 0 failed**
 - **`package\ALL_PHP_v3_20_test.ps1`（`ALL_integrated_install.ps1` 内 PHP baseline 連鎖）**: **965 / 965 passed; 0 failed**
-- **`package\ALL_PHP_phase2_3_test.ps1`（Phase 2 & Phase 3 検証）**: **29 / 29 passed; 0 failed**（+ 多言語 Phase 2/3 ポリグロット 19件）
+- **`package\ALL_PHP_phase2_3_test.ps1`（Phase 2 & Phase 3 検証）**: **30 / 30 passed; 0 failed**（+ 多言語 Phase 2/3 ポリグロット 19件）
 - **公式 PHPT `tests\lang`（`D:\ALL\docs\phpt_lang_report.json`）**:
   - 総数 294件（実行対象 282件 / `SKIPIF` 12件）
-  - **PASS**: **246件（実行対象比 87.23%、Task 5.11 の 238件 / 84.40% から +8件 / +2.83pt 向上）** / **FAIL**: 17件 / **UNSUPPORTED**: 19件（**575.7889秒**、693.6540秒から **117.8651秒短縮**）
+  - **PASS**: **267件（実行対象比 94.68%、Phase 6 の 246件 / 87.23% から +21件 / +7.45pt 向上）** / **FAIL**: 9件（17件から半減以下） / **UNSUPPORTED**: 6件（19件から約3分の1へ削減）（**787.0846秒**）
 - **公式 PHPT `Zend` サンプル（`--limit 300`, `D:\ALL\docs\phpt_zend_report.json`）**:
   - 総数 300件（実行対象 298件 / `SKIPIF` 2件）
-  - **PASS**: **172件（実行対象比 57.72%、ゼロリグレッション維持）** / **FAIL**: 103件 / **UNSUPPORTED**: 23件（**507.5196秒**、847.9071秒から **340.3875秒短縮**）
+  - **PASS**: **190件（実行対象比 63.76%、Phase 6 の 172件 / 57.72% から +18件 / +6.04pt 向上）** / **FAIL**: 93件（103件から -10件削減） / **UNSUPPORTED**: 15件（23件から -8件削減）（**696.9737秒**）
 
 ---
 
@@ -276,8 +277,16 @@
     - スコープ別 `static` 重複宣言のコンパイル時検出 (`Read-Statement` で宣言行記録 + `Complete-PhpSourceUnit` 内の `Assert-PhpStaticScopeUnique` で同一スコープ内重複を `Fatal error: Duplicate declaration of static variable $...` 化、ループ内や別関数スコープは合法維持)。
     - 配列と `bool` / `null` の緩い比較 (`Php-Equal`)、および `Php-Mod` (`%`) の非表現可能 float (`NAN`, `INF`, `>= 2^63`, `< -2^63`) に対する `Warning: The float ... is not representable as an int, cast occurred` 出力を実装。
   - **検証結果**: プリフライト（構文103・SHA-256 221・C#）、`ALL_integrated_install.ps1`（ALL 523件 + debug-source 4件 + PHP baseline 965件 + 多言語 19件）、Phase 2/3 **29/29**（#29 `phase2_task6_rust_native_vm_and_lang_parity` 追加）、`ALL_PHP_v3_12_test.ps1 -Installed` **716/716** 全件 PASS。公式 PHPT `tests\lang` は **246/282 (87.23%、575.7889秒)**（+8 PASS / 約117.9秒短縮）、`Zend --limit 300` は **172/298 (57.72%、507.5196秒)**（ゼロリグレッション維持 / 約340.4秒短縮）。
-- **今後の拡張候補**:
-  - `tests\lang`（17件 fail / 19件 unsupported）および `Zend`（上位残因：参照引数の型追跡、プリティプリント付き `assert()`、静的配列キーの定数評価、`Closure` ビルトインメソッド群、`DateTime` 等未実装標準クラス・関数の順次拡充、ならびに Rust VM の対応構文・OOP 拡張による高速化拡大）。
+- **Phase 7（完了：`tests\lang` 94.68% 達成・`Zend` 主要クラスタパリティ強化・Rust VM 拡張）**:
+  - **Task 7.1**: Phase 6 成果物をローカルコミット `b36c98a` として確定。
+  - **Task 7.2（動的オブジェクト/多次元添字書込パリティ）**: `Set-LValue` における `stdClass` (`OrderedDictionary`) プロパティ存在判定および宣言プロパティの多次元添字自動配列初期化制限の解除（対象8件 PHPT 8/8 PASS）。
+  - **Task 7.3（オブジェクト `foreach`・匿名クラス表示名・`Closure`/`DateTime`/`array_multisort`・ビット演算・文字列補間）**: `Format-PhpClassDisplayName` による `\0file:line$hex` 除去、オブジェクト `var_dump` の `&` 参照記号表示、通常オブジェクト `foreach` のライブ反復、ホイストされたクラス静的プロパティの実行時遅延初期化、`Closure` (`Closure::bind`, `Closure::fromCallable`, `$closure->call`)、`DateTimeInterface`/`DateTimeZone`/`DateTime`/`DateTimeImmutable`、`SORT_*` 定数と `array_multisort`（複数配列連動ソート対応）、`preg_match` / `preg_match_all` 第3引数 `$matches` 参照書込、ビット演算子 float→int 警告、非波括弧 `"$arr['foo']"` / `"$arr[]"` の `ParseError` 検出（対象7件 PHPT 7/7 PASS）。
+  - **Task 7.4（`tests\lang` UNSUPPORTED/FAIL 解消）**: 関数外 `yield` のコンパイルエラー、`short_open_tag` INI 対応、式の途中での代入優先順位（`Read-PhpAssignmentTail`）と `or`/`xor`/`and` 低優先度演算子・`foo() = 1` 書込文脈エラー、動的 `global $$k` / トップレベル `global`、`static::` 式文ガード、任意 LValue ターゲット `foreach` / キー参照エラー / `Iterator` 参照反復エラー、不完全 `eval(...)` の `ParseError` 送出、非変数の参照渡し `Error`、異型/配列/異クラス比較（`ZEND_UNCOMPARABLE`）、非配列の分割代入パリティ（対象11件 PHPT 11/11 PASS）。
+  - **Task 7.5（`Zend` 主要クラスタ対応）**: 到達不能オブジェクトの回収と LIFO オブジェクトID再利用（`Reclaim-PhpUnreachableObjects` / `FreeObjectIds`）、PHP 8.5 静的プロパティ非対称可視性・`private(set)` オブジェクト参照取得時のコピー返却・オーバーライド検査・仮想フック非対称可視性禁止、`Cannot use [] for reading` CLI Fatal 化、定数式スプレッド検査、ジェネレータ/イテレータ展開時の数値文字列キー再採番、`#[Attribute]` 自己リフレクションと非クラスターゲット CompileError、`php_sapi_name()` 実装（対象15件 PHPT 15/15 PASS）。
+  - **Task 7.6（Rust VM 拡張・Test #30・全検証完遂）**: `php_vm.rs` に `short_open_tag` INI 対応、`<=>` 演算子、ビット演算 float 診断フォールバック、文字列/配列純粋ビルトイン（`strrev`, `ucfirst`, `lcfirst`, `str_rot13`, `array_first`, `array_last`, `array_key_first`, `array_key_last`, `array_is_list`）を追加。プリフライト（構文103・SHA-256 221・C# 2）、`ALL_integrated_install.ps1`（ALL 527/527・PHP 965/965・多言語 19/19・Phase 2/3 **30/30**）、`ALL_PHP_v3_12_test.ps1 -Installed` **716/716** 全件 PASS。公式 PHPT `tests\lang` **267/282 (94.68%)**、`Zend --limit 300` **190/298 (63.76%)** を達成。
+- **今後の拡張候補（未完了・残課題）**:
+  - `tests\lang` 残り **9件 fail / 6件 unsupported**（未初期化変数の参照渡しによる配列/オブジェクト暗黙初期化 `passByReference_003/006/010`、複雑な評価順序 `execution_order.phpt`、HTMLエラー出力モード `bug35176`、`memory_limit` 超過検査 `bug45392`、極大/極小 float 桁丸め `bug24640` 等）。
+  - `Zend --limit 300` 残り **93件 fail / 15件 unsupported**（上位クラスタ：AST プリティプリンタ付き `assert()` 診断文字列、参照アンパックの配列分離・`Traversable` 警告、`Attribute` フラグ値検証・重複検証・`strict_types` 呼出元伝播、内部関数 `ReflectionFunction` 対応等）。
   - **運用ノート**: PHPT 大規模スイート (`Zend` 全体 5,395件等) は全実行すると4コアで約40〜60分要するため、定期確認は `--limit 300` 等を使用し、必ず他ベンチマークとは直列で実行すること。
 
 ### 5.3 ビルド・検証コマンド集（`D:\ALL` 統一版）
