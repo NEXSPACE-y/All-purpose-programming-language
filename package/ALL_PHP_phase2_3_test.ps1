@@ -1382,6 +1382,164 @@ echo implode('|', [
 '@
 } 'BaseA@anonymous,IA1@anonymous|EE_OK|ITER_OK|TRACE_OK|8192:DEP,256:boom|HL_OK|LOC_OK|AttrHolder,s1;10|AttrHolder,s1|AttrTraitUser,trait_used|Undefined constant self::TF|RO_OK|ClosureScopeOrig,orig_cv->ClosureScopeAlt,alt_cv|OK|Class "MissingAttrConstClass" not found'
 
+# 29. Rust Native PHP VM (all_engine.dll) execution & fallback + tests\lang parity fixes
+Assert-Case 'phase2_task6_rust_native_vm_and_lang_parity' {
+    # Ensure RustBridge type and all_engine.dll are loaded
+    [void](& $phpAdapter.Run '<?php md5("abc");')
+    $adapterDir = Split-Path -Parent $phpAdapterPath
+    $hintDir = if (Test-Path -LiteralPath (Join-Path $adapterDir 'all_engine.dll')) { $adapterDir } else { $root }
+
+    $fastCode = @'
+<?php
+$sum = 0;
+for ($i = 1; $i <= 10; $i++) { $sum += $i; }
+function mul6($a, $b) { return $a * $b; }
+echo "vm:" . $sum . ":" . mul6(6, 7);
+'@
+    $ecFast = -1
+    $nativeOut = [AllPhp.NativeEngine.RustBridge]::TryExecutePhpNative($fastCode, 'native_fast.php', $hintDir, [ref]$ecFast)
+    $nativeOk = if ($null -ne $nativeOut -and $ecFast -eq 0 -and $nativeOut.Trim() -ceq 'vm:55:42') { 'NATIVE_OK' } else { "NATIVE_BAD($ecFast,$nativeOut)" }
+
+    $fallbackCode = @'
+<?php
+class FallbackDummy6 { public function ping() { return 1; } }
+echo (new FallbackDummy6())->ping();
+'@
+    $ecFb = -1
+    $fbOut = [AllPhp.NativeEngine.RustBridge]::TryExecutePhpNative($fallbackCode, 'native_fb.php', $hintDir, [ref]$ecFb)
+    $fbOk = if ($null -eq $fbOut) { 'FALLBACK_OK' } else { "FALLBACK_BAD($fbOut)" }
+
+    $invokeCliDiag = {
+        param([string]$src, [string]$srcPath)
+        $mem = [System.IO.MemoryStream]::new()
+        $swOut = [System.IO.StringWriter]::new()
+        $swErr = [System.IO.StringWriter]::new()
+        $oldOut = [Console]::Out
+        $oldErr = [Console]::Error
+        $ctx = @{
+            SourceMode = 'file'
+            SourcePath = $srcPath
+            OutputByteStream = $mem
+            ErrorByteStream = $mem
+        }
+        try {
+            [Console]::SetOut($swOut)
+            [Console]::SetError($swErr)
+            [void](& $phpAdapter.Run -Code $src -PhpDiagnostics -CliContext $ctx)
+        } catch {
+        } finally {
+            [Console]::SetOut($oldOut)
+            [Console]::SetError($oldErr)
+        }
+        $outText = [System.Text.Encoding]::UTF8.GetString($mem.ToArray()) + $swOut.ToString() + $swErr.ToString()
+        $mem.Dispose()
+        $swOut.Dispose()
+        $swErr.Dispose()
+        return [pscustomobject]@{ Output = $outText; ExitCode = [long]$ctx['ExitCode'] }
+    }
+
+    $invokeAdapterOut = {
+        param([string]$src)
+        $subSw = [System.IO.StringWriter]::new()
+        $prevOut = [Console]::Out
+        try {
+            [Console]::SetOut($subSw)
+            $r = & $phpAdapter.Run $src
+        } finally {
+            [Console]::SetOut($prevOut)
+            $subSw.Dispose()
+        }
+        $s = $subSw.ToString()
+        if ($s.Length -eq 0 -and $null -ne $r) { $s = ($r -join '') }
+        return $s
+    }
+
+    $octSrc = @'
+<?php
+
+$x = 08;
+'@
+    $octRes = & $invokeCliDiag $octSrc 'octal.php'
+    $octFloat = & $invokeAdapterOut '<?php echo (08.5 === 8.5) ? "F_OK" : "F_BAD";'
+    $octOk = if ($octRes.ExitCode -eq 255 -and $octRes.Output -like '*Parse error: Invalid numeric literal in octal.php on line 3*' -and $octFloat -ceq 'F_OK') { 'OCTAL_OK' } else { "OCTAL_BAD($($octRes.Output)|$octFloat)" }
+
+    $teSrc = @'
+<?php
+function typed_target6(int $n) {
+    return $n;
+}
+typed_target6("abc");
+'@
+    $teRes = & $invokeCliDiag $teSrc 't_site.php'
+    $teCatchSrc = @'
+<?php
+function typed_catch6(int $n) {
+    return $n;
+}
+try {
+    typed_catch6("abc");
+} catch (TypeError $e) {
+    echo $e->getMessage() . '|' . $e->getLine();
+}
+'@
+    $teCatchRes = & $invokeCliDiag $teCatchSrc 't_catch.php'
+    $teOk = if ($teRes.ExitCode -eq 255 -and
+        $teRes.Output -like '*called in t_site.php on line 5 and defined in t_site.php:2*' -and
+        $teRes.Output -like '*thrown in t_site.php on line 2*' -and
+        $teCatchRes.ExitCode -eq 0 -and
+        $teCatchRes.Output.Trim() -ceq 'typed_catch6(): Argument #1 ($n) must be of type int, string given, called in t_catch.php on line 6|2') { 'SITE_OK' } else { "SITE_BAD($($teRes.Output)|$($teCatchRes.Output))" }
+
+    $arrEqOut = & $invokeAdapterOut @'
+<?php
+$r = [];
+$r[] = ([] == false) ? '1' : '0';
+$r[] = ([] == true) ? '1' : '0';
+$r[] = ([1] == true) ? '1' : '0';
+$r[] = ([1] == false) ? '1' : '0';
+$r[] = ([] == null) ? '1' : '0';
+$r[] = ([1] == null) ? '1' : '0';
+$r[] = ([] === false) ? '1' : '0';
+$r[] = ([] === null) ? '1' : '0';
+echo implode('', $r);
+'@
+
+    $modSrc = @'
+<?php
+$a = INF;
+var_dump($a % 3);
+var_dump(1e25 % 7);
+'@
+    $modRes = & $invokeCliDiag $modSrc 'mod_warn.php'
+    $modOk = if ($modRes.Output -like '*Warning: The float INF is not representable as an int, cast occurred in mod_warn.php on line 3*' -and
+        $modRes.Output -like '*Warning: The float * is not representable as an int, cast occurred in mod_warn.php on line 4*' -and
+        $modRes.Output -like '*int(0)*') { 'MOD_OK' } else { "MOD_BAD($($modRes.Output))" }
+
+    $stDupSrc = @'
+<?php
+static $a = 1;
+static $a = 2;
+'@
+    $stDup2Src = @'
+<?php
+static $b = 1, $b = 2;
+'@
+    $stDupRes = & $invokeCliDiag $stDupSrc 'st_dup.php'
+    $stSameStmtRes = & $invokeCliDiag $stDup2Src 'st_dup2.php'
+    $stLoopOk = & $invokeAdapterOut @'
+<?php
+for ($i = 0; $i < 3; $i++) { static $s = 10; $s++; }
+function fa6() { static $a = 1; return $a; }
+function fb6() { static $a = 2; return $a; }
+echo $s . ':' . fa6() . fb6();
+'@
+    $stOk = if ($stDupRes.ExitCode -eq 255 -and
+        $stDupRes.Output -like '*Fatal error: Duplicate declaration of static variable $a in st_dup.php on line 3*' -and
+        $stSameStmtRes.Output -like '*Fatal error: Duplicate declaration of static variable $b in st_dup2.php on line 2*' -and
+        $stLoopOk -ceq '13:12') { 'STATIC_OK' } else { "STATIC_BAD($($stDupRes.Output)|$($stSameStmtRes.Output)|$stLoopOk)" }
+
+    [Console]::Out.Write("$nativeOk|$fbOk|$octOk|$teOk|$arrEqOut|$modOk|$stOk")
+} 'NATIVE_OK|FALLBACK_OK|OCTAL_OK|SITE_OK|10101000|MOD_OK|STATIC_OK'
+
 } finally {
     if (Test-Path $tempDir) { Remove-Item -Recurse -Force $tempDir }
 }

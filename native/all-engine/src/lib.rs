@@ -5,11 +5,14 @@
 //! 2. [B] High-speed Native Standard Library & Zend 8.5.12 C ABI structures (`#[repr(C)]`)
 //! 3. C ABI exports (`#[no_mangle] pub extern "C"`) for zero-spawn in-process calls from ALL/PHP hosts.
 
+pub mod php_vm;
+
 use std::collections::HashMap;
 use std::ffi::CStr;
 use std::os::raw::{c_char, c_int, c_longlong, c_uchar};
 use std::ptr;
 use std::slice;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 // ============================================================================
@@ -437,7 +440,7 @@ pub fn compute_levenshtein(s1: &[u8], s2: &[u8]) -> i64 {
     prev[n] as i64
 }
 
-fn to_hex_lower(bytes: &[u8]) -> Vec<u8> {
+pub(crate) fn to_hex_lower(bytes: &[u8]) -> Vec<u8> {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut out = Vec::with_capacity(bytes.len() * 2);
     for &b in bytes {
@@ -556,4 +559,126 @@ pub unsafe extern "C" fn all_stdlib_levenshtein(
         slice::from_raw_parts(s2_ptr, s2_len as usize)
     };
     compute_levenshtein(s1, s2) as c_longlong
+}
+
+static VM_OVERFLOW: OnceLock<Mutex<HashMap<u64, Vec<u8>>>> = OnceLock::new();
+static VM_OVERFLOW_SEQ: AtomicU64 = AtomicU64::new(1);
+
+fn vm_overflow_map() -> &'static Mutex<HashMap<u64, Vec<u8>>> {
+    VM_OVERFLOW.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn all_php_vm_exec(
+    code_ptr: *const c_uchar,
+    code_len: c_int,
+    path_ptr: *const c_uchar,
+    path_len: c_int,
+    out_buf: *mut c_uchar,
+    out_cap: c_int,
+    out_exit_code: *mut c_int,
+    out_overflow_id: *mut u64,
+    out_overflow_len: *mut c_int,
+) -> c_int {
+    if !out_exit_code.is_null() {
+        *out_exit_code = 0;
+    }
+    if !out_overflow_id.is_null() {
+        *out_overflow_id = 0;
+    }
+    if !out_overflow_len.is_null() {
+        *out_overflow_len = 0;
+    }
+    if code_len < 0 || path_len < 0 || out_cap < 0 {
+        return -2;
+    }
+    if code_len > 0 && code_ptr.is_null() {
+        return -2;
+    }
+    if path_len > 0 && path_ptr.is_null() {
+        return -2;
+    }
+    let code_bytes = if code_len == 0 {
+        &[][..]
+    } else {
+        slice::from_raw_parts(code_ptr, code_len as usize)
+    };
+    let path_bytes = if path_len == 0 {
+        &[][..]
+    } else {
+        slice::from_raw_parts(path_ptr, path_len as usize)
+    };
+    let code_str = match std::str::from_utf8(code_bytes) {
+        Ok(s) => s,
+        Err(_) => return -2,
+    };
+    let path_str = match std::str::from_utf8(path_bytes) {
+        Ok(s) if !s.is_empty() => s,
+        Ok(_) => "-",
+        Err(_) => return -2,
+    };
+
+    let ini = HashMap::new();
+    let args = vec![path_str.to_string()];
+    match php_vm::execute_php_script(code_str, path_str, &ini, &args, &[]) {
+        php_vm::PhpVmOutcome::Unsupported(_) => -1,
+        php_vm::PhpVmOutcome::Executed { output, exit_code } => {
+            if !out_exit_code.is_null() {
+                *out_exit_code = exit_code;
+            }
+            let len = output.len();
+            if len <= out_cap as usize && (!out_buf.is_null() || len == 0) {
+                if len > 0 {
+                    ptr::copy_nonoverlapping(output.as_ptr(), out_buf, len);
+                }
+                len as c_int
+            } else {
+                if len > c_int::MAX as usize {
+                    return -2;
+                }
+                let id = VM_OVERFLOW_SEQ.fetch_add(1, Ordering::Relaxed);
+                if let Ok(mut guard) = vm_overflow_map().lock() {
+                    if guard.len() > 64 {
+                        guard.clear();
+                    }
+                    guard.insert(id, output);
+                } else {
+                    return -2;
+                }
+                if !out_overflow_id.is_null() {
+                    *out_overflow_id = id;
+                }
+                if !out_overflow_len.is_null() {
+                    *out_overflow_len = len as c_int;
+                }
+                -3
+            }
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn all_php_vm_take_overflow(
+    overflow_id: u64,
+    out_buf: *mut c_uchar,
+    out_cap: c_int,
+) -> c_int {
+    if overflow_id == 0 || out_cap < 0 {
+        return -2;
+    }
+    let data = match vm_overflow_map().lock() {
+        Ok(mut guard) => guard.remove(&overflow_id),
+        Err(_) => return -2,
+    };
+    let Some(bytes) = data else {
+        return -2;
+    };
+    let len = bytes.len();
+    if len > out_cap as usize || (len > 0 && out_buf.is_null()) {
+        return -2;
+    }
+    if len > 0 {
+        ptr::copy_nonoverlapping(bytes.as_ptr(), out_buf, len);
+    }
+    len as c_int
 }

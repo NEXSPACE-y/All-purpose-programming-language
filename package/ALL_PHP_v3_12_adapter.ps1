@@ -696,6 +696,18 @@ namespace AllPhp.NativeEngine
         [DllImport("all_engine.dll", CallingConvention = CallingConvention.Cdecl)]
         private static extern void all_polyglot_clear();
 
+        [DllImport("all_engine.dll", CallingConvention = CallingConvention.Cdecl)]
+        private static extern int all_php_vm_exec(
+            byte[] codeUtf8, int codeLen,
+            byte[] pathUtf8, int pathLen,
+            byte[] outBuf, int outCap,
+            out int outExitCode,
+            out ulong outOverflowId,
+            out int outOverflowLen);
+
+        [DllImport("all_engine.dll", CallingConvention = CallingConvention.Cdecl)]
+        private static extern int all_php_vm_take_overflow(ulong overflowId, byte[] outBuf, int outCap);
+
         private static bool _loaded = false;
         private static readonly object _lock = new object();
 
@@ -832,6 +844,32 @@ namespace AllPhp.NativeEngine
             byte[] nBytes = Encoding.UTF8.GetBytes(name + "\0");
             byte[] jBytes = Encoding.UTF8.GetBytes(json + "\0");
             all_polyglot_set_json(nBytes, jBytes);
+        }
+
+        public static string TryExecutePhpNative(string code, string path, string hintDir, out int exitCode)
+        {
+            exitCode = 0;
+            if (!EnsureLoaded(hintDir) || code == null) return null;
+            byte[] codeBytes = Encoding.UTF8.GetBytes(code);
+            string effPath = string.IsNullOrEmpty(path) ? "-" : path;
+            byte[] pathBytes = Encoding.UTF8.GetBytes(effPath);
+            const int cap = 1048576;
+            byte[] buf = new byte[cap];
+            int ec = 0;
+            ulong overflowId = 0;
+            int overflowLen = 0;
+            int written = all_php_vm_exec(codeBytes, codeBytes.Length, pathBytes, pathBytes.Length, buf, cap, out ec, out overflowId, out overflowLen);
+            if (written == -3 && overflowId != 0 && overflowLen > 0)
+            {
+                byte[] bigBuf = new byte[overflowLen];
+                int taken = all_php_vm_take_overflow(overflowId, bigBuf, overflowLen);
+                if (taken < 0) return null;
+                exitCode = ec;
+                return Encoding.UTF8.GetString(bigBuf, 0, taken);
+            }
+            if (written < 0) return null;
+            exitCode = ec;
+            return Encoding.UTF8.GetString(buf, 0, written);
         }
     }
 }
@@ -1661,6 +1699,64 @@ namespace AllPhp.NativeEngine
                 Throw-PhpStrictCompileError $message ([long]$returned.Line)
             }
         }
+        function Assert-PhpStaticScopeUnique($root, [Collections.Generic.HashSet[string]]$seen = $null) {
+            if ($null -eq $seen) { $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal) }
+            $pending = [Collections.Generic.Stack[object]]::new()
+            $visited = [Collections.Generic.Dictionary[int,object]]::new()
+            if ($null -ne $root) { $pending.Push($root) }
+            while ($pending.Count -gt 0) {
+                $item = $pending.Pop()
+                if ($null -eq $item -or $item -is [string] -or $item -is [ValueType] -or $item -is [AllPhp.ByteValues.PhpBytes]) { continue }
+                if ($item -is [System.Collections.IList]) {
+                    for ($i = $item.Count - 1; $i -ge 0; $i--) { $pending.Push($item[$i]) }
+                    continue
+                }
+                if ($item -isnot [pscustomobject]) { continue }
+                $identity = [Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($item)
+                $already = $false
+                if ($visited.ContainsKey($identity)) {
+                    foreach ($prev in $visited[$identity]) {
+                        if ([object]::ReferenceEquals($prev, $item)) { $already = $true; break }
+                    }
+                } else {
+                    $visited.Add($identity, [Collections.Generic.List[object]]::new())
+                }
+                if ($already) { continue }
+                [void]$visited[$identity].Add($item)
+                if ($item.PSObject.Properties['Kind'] -and $item.Kind -ceq 'staticdecl') {
+                    foreach ($decl in $item.Decls) {
+                        if (-not $seen.Add([string]$decl.Name)) {
+                            $declLine = if ($decl.PSObject.Properties['Line'] -and $null -ne $decl.Line) { [long]$decl.Line } elseif ($item.PSObject.Properties['Line'] -and $null -ne $item.Line) { [long]$item.Line } else { [long]1 }
+                            Throw-PhpStrictCompileError ('Duplicate declaration of static variable $' + $decl.Name) $declLine
+                        }
+                    }
+                    continue
+                }
+                if ($item.PSObject.Properties['Params']) {
+                    if ($item.PSObject.Properties['Body'] -and $null -ne $item.Body) {
+                        Assert-PhpStaticScopeUnique $item.Body ([Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal))
+                    }
+                    if ($item.PSObject.Properties['Expr'] -and $null -ne $item.Expr) {
+                        Assert-PhpStaticScopeUnique $item.Expr ([Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal))
+                    }
+                    Assert-PhpStaticScopeUnique $item.Params $seen
+                    continue
+                }
+                $props = @($item.PSObject.Properties)
+                for ($i = $props.Count - 1; $i -ge 0; $i--) {
+                    $pName = $props[$i].Name
+                    if ($pName -ceq 'StrictSourceUnit') { continue }
+                    if ($pName -ceq 'GetHook' -or $pName -ceq 'SetHook') {
+                        $hookVal = $props[$i].Value
+                        if ($null -ne $hookVal) {
+                            Assert-PhpStaticScopeUnique $hookVal ([Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal))
+                        }
+                        continue
+                    }
+                    $pending.Push($props[$i].Value)
+                }
+            }
+        }
         function Complete-PhpSourceUnit($roots) {
             $nodes=Get-PhpSyntaxNodes $roots;$events=[Collections.Generic.List[object]]::new()
             $returnTypeOrder=[Collections.Generic.Dictionary[long,long]]::new()
@@ -1716,6 +1812,7 @@ namespace AllPhp.NativeEngine
                     'return' {Test-PhpOrderedDeclaredReturn $event.Owner $event.Value;break}
                 }
             }
+            Assert-PhpStaticScopeUnique $roots
             $unit=New-PhpSourceUnit ([bool]$state.CompiledStrictTypes) $state.ScriptName
             foreach($node in $nodes){if(-not$node.PSObject.Properties['StrictSourceUnit']){$node|Add-Member -NotePropertyName StrictSourceUnit -NotePropertyValue $unit}}
             $state.ActiveSourceUnit=$unit
@@ -1882,6 +1979,23 @@ namespace AllPhp.NativeEngine
                 $parameterLabel=if([string]::IsNullOrEmpty([string]$context.Parameter)){''}else{' ($'+$context.Parameter+')'}
                 $message=$context.Display+'(): Argument #'+$context.Number+$parameterLabel+' must be of type '+$typeName+', '+$actual+' given'
                 if($null-ne$context.Policy-and$context.Policy.Kind-cne'InternalCallback'){$message+=', called in '+$context.Policy.CallerPath+' on line '+$context.Policy.CallerLine}
+                if($isCli -and ($context.Role -ceq 'argument' -or $context.Role -ceq 'parameter') -and
+                   $null -ne $context.Definition -and
+                   $context.Definition.PSObject.Properties['DefinitionLine'] -and
+                   $null -ne $context.Definition.DefinitionLine) {
+                    $defUnit = Get-PhpDefinitionUnit $context.Definition
+                    $defPath = if ($null -ne $defUnit -and -not [object]::ReferenceEquals($defUnit, $state.InternalSourceUnit) -and -not [string]::IsNullOrEmpty([string]$defUnit.SourcePath)) { [string]$defUnit.SourcePath } else { [string]$state.ScriptName }
+                    $defLine = [long]$context.Definition.DefinitionLine
+                    Ensure-PhpPrelude
+                    $errObj = Invoke-PhpExpr ([pscustomobject]@{
+                        Kind='new'; Name='TypeError'
+                        Args=@([pscustomobject]@{ Kind='literal'; Value=$message })
+                    })
+                    $errObj.Props['file'] = To-PhpBytes $defPath
+                    $errObj.Props['line'] = [long]$defLine
+                    $errObj | Add-Member -NotePropertyName DefinedSite -NotePropertyValue $true -Force
+                    Throw-PhpObject $errObj $legacy
+                }
             }
             Throw-PhpError 'TypeError' $message $legacy
         }
@@ -2459,6 +2573,9 @@ namespace AllPhp.NativeEngine
                     -not $token.StartsWith('//') -and
                     ($token -ceq '#[' -or -not $token.StartsWith('#')) -and
                     -not $token.StartsWith('/*')) {
+                    if ($token -cmatch '^0[0-9_]*[89][0-9_]*$') {
+                        Throw-PhpLiteralParseError 'Invalid numeric literal' $line
+                    }
                     [void]$tokens.Add($token)
                     [void]$lines.Add($line)
                 }
@@ -4399,6 +4516,7 @@ namespace AllPhp.NativeEngine
                 [void](Next-Token)
                 $decls = [System.Collections.Generic.List[object]]::new()
                 while ($true) {
+                    $declLine = [long]$state.TokenLines[$state.Pos]
                     $name = Next-Token
                     if ($name -cnotmatch '^\$[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff]*$') {
                         throw 'ALL PHP: Expected variable in static local declaration'
@@ -4408,7 +4526,7 @@ namespace AllPhp.NativeEngine
                         [void](Next-Token)
                         $init = Read-Expr 1
                     }
-                    [void]$decls.Add([pscustomobject]@{ Name=$name.Substring(1); Init=$init })
+                    [void]$decls.Add([pscustomobject]@{ Name=$name.Substring(1); Init=$init; Line=$declLine })
                     if ((Peek-Token) -cne ',') { break }
                     [void](Next-Token)
                 }
@@ -7642,8 +7760,16 @@ class ArrayObject implements IteratorAggregate, ArrayAccess, Countable {
                 $builder.AppendUtf8("`n`nNext ")
             }
             $builder.AppendUtf8($object.Class+': ')
-            $builder.Append((To-PhpBytes $object.Props['message']))
-            $builder.AppendUtf8(' in ');$builder.Append((To-PhpBytes $object.Props['file']))
+            $msgBytes = To-PhpBytes $object.Props['message']
+            $builder.Append($msgBytes)
+            $locSep = ' in '
+            if ($object.PSObject.Properties['DefinedSite'] -and [bool]$object.DefinedSite) {
+                $msgText = $null
+                if ($msgBytes.TryDecodeUtf8([ref]$msgText) -and $msgText.Contains(', called in ')) {
+                    $locSep = ' and defined in '
+                }
+            }
+            $builder.AppendUtf8($locSep);$builder.Append((To-PhpBytes $object.Props['file']))
             $builder.AppendUtf8(':');$builder.Append((To-PhpBytes $object.Props['line']))
             $builder.AppendUtf8("`nStack trace:`n")
             $builder.Append((To-PhpBytes $object.Props['__trace']))
@@ -9030,10 +9156,23 @@ class ArrayObject implements IteratorAggregate, ArrayAccess, Countable {
             }
             return ([double]$a / [double]$b)
         }
+        function ConvertTo-PhpModOperandInt($val) {
+            $num = To-Number $val
+            if ($num -is [double]) {
+                if ([double]::IsNaN($num) -or [double]::IsInfinity($num) -or
+                    $num -ge 9223372036854775808.0 -or $num -lt -9223372036854775808.0) {
+                    if ($isCli -or $PhpDiagnostics) {
+                        Write-PhpDiagnostic 2 ('The float ' + (Format-PhpFloat $num 0) + ' is not representable as an int, cast occurred')
+                    }
+                }
+                return (To-PhpInt $num)
+            }
+            return [long]$num
+        }
         function Php-Mod($a, $b) {
-            $divisor = To-PhpInt $b
+            $dividend = ConvertTo-PhpModOperandInt $a
+            $divisor = ConvertTo-PhpModOperandInt $b
             if ($divisor -eq 0) { Throw-PhpError 'DivisionByZeroError' 'Modulo by zero' 'ALL PHP: Division by zero' }
-            $dividend = To-PhpInt $a
             if ($divisor -eq -1) { return [long]0 }
             $rem = [long]0
             [void][Math]::DivRem([long]$dividend, [long]$divisor, [ref]$rem)
@@ -9449,8 +9588,16 @@ class ArrayObject implements IteratorAggregate, ArrayAccess, Countable {
             if (Is-PhpRefCell $a) { $a=$a.Value }
             if (Is-PhpRefCell $b) { $b=$b.Value }
             if ((Is-PhpArray $a) -or (Is-PhpArray $b)) {
-                if (-not (Is-PhpArray $a) -or -not (Is-PhpArray $b)) { return $false }
-                return (Compare-PhpArrays $a $b $strict $depth)
+                if ((Is-PhpArray $a) -and (Is-PhpArray $b)) {
+                    return (Compare-PhpArrays $a $b $strict $depth)
+                }
+                if (-not $strict) {
+                    $other = if (Is-PhpArray $a) { $b } else { $a }
+                    if ($other -is [bool] -or $null -eq $other) {
+                        return ((Is-Truthy $a) -eq (Is-Truthy $b))
+                    }
+                }
+                return $false
             }
             if ((Is-PhpObject $a) -or (Is-PhpObject $b)) {
                 if (-not (Is-PhpObject $a) -or -not (Is-PhpObject $b)) { return $false }

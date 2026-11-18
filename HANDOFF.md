@@ -29,8 +29,8 @@
      - `AllPhp.NativeEngine.RustBridge`（`kernel32.dll` `LoadLibraryW` + P/Invoke による `all_engine.dll` 呼び出しブリッジ）
      - `AllPhp.ValidTextSymbols.Comparers`（UTF-8 検証済みシンボルの ASCII 比較器）
   3. **Rust ネイティブエンジン ＆ 並列ランナー層（`D:\ALL\native\all-engine`）**:
-     - `all_engine.dll`（Zend Engine 8.5.12 `#[repr(C)]` C-ABI 構造体、言語非依存 `PolyglotStore`、RFC 1321 MD5 / FIPS 180-1 SHA-1 / FIPS 180-4 SHA-256 / IEEE 802.3 CRC32 / Levenshtein ネイティブ実装）
-     - `all_runner.exe`（公式 PHPT 22,280件向けマルチスレッドスキャン＆ `run-phpt` テストランナー）
+     - `all_engine.dll`（Zend Engine 8.5.12 `#[repr(C)]` C-ABI 構造体、言語非依存 `PolyglotStore`、純 Rust PHP 8.5 高速パス VM `php_vm` / `all_php_vm_exec` / `all_php_vm_take_overflow`、RFC 1321 MD5 / FIPS 180-1 SHA-1 / FIPS 180-4 SHA-256 / IEEE 802.3 CRC32 / Levenshtein ネイティブ実装）
+     - `all_runner.exe`（公式 PHPT 22,280件向けマルチスレッドスキャン＆ `run-phpt` Two-Tier 並列テストランナー）
 
 ### 1.3 主要ディレクトリ・リポジトリパス一覧
 - **統合ベースディレクトリ（ランタイム＋Gitリポジトリ）**: `D:\ALL`（`C:\Users\rinpa\ALL` は `D:\ALL` へのジャンクション）
@@ -101,15 +101,15 @@
   - PHP からの ALL ユーザー定義関数（`fn` / `関数` / `namespace::fn`）・ALL 組み込み関数（`kv_put`, `kv_get`, `kv_delete`, `kv_keys`, `sql_query`, `sql_exec`, `sql_migrate`, `sql_transaction`）・`all_eval(...)` / `all_call(...)` 呼び出し、`SharedVars` との変数双方向同期
   - `ALL_sqlite_driver.cs` のパス探索に `$allAdapterDir` フォールバックを追加し、ステージング実行時でも SQLite が動作するよう修正。
 
-### 2.5 Phase 4 〜 Task 5.1：主要変更・構成ファイル一覧
+### 2.5 Phase 4 〜 Phase 6：主要変更・構成ファイル一覧
 - **統合ディレクトリ / Git 作業ツリー (`D:\ALL`)**:
-  - `package\ALL_PHP_v3_12_adapter.ps1`（統合＋Phase 2/3＋Task 5.1〜5.4 PHP アダプタ、セッションキャッシュ＆`MaxSteps`対応済み）
+  - `package\ALL_PHP_v3_12_adapter.ps1`（統合＋Phase 2/3＋Task 5.1〜5.11＋Phase 6 PHP アダプタ、`RustBridge::TryExecutePhpNative`・セッションキャッシュ＆`MaxSteps`対応済み）
   - `package\ALL_v1_0_adapter.ps1`（Phase 3 ポリグロット対応 ALL アダプタ）
-  - `package\ALL_PHP_phase2_3_test.ps1`（23件の Phase 2 & Phase 3 検証テストスイート）
+  - `package\ALL_PHP_phase2_3_test.ps1`（29件の Phase 2 & Phase 3 検証テストスイート）
   - `package\ALL_integrated_install.ps1`（`languages/php.ps1`, `all_engine.dll`, `languages/all_engine.dll`, `all_runner.exe` の配置、一時 `.bak.<guid>` 自動掃除、および全統合検証を実施）
   - `package\all_engine.dll` / `package\all_runner.exe`
   - `package\SHA256SUMS.txt`（全パッケージファイルの SHA-256 マニフェスト）
-  - `native\all-engine\Cargo.toml`, `src\lib.rs`, `src\bin\all_runner.rs`
+  - `native\all-engine\Cargo.toml`, `src\lib.rs`, `src\php_vm.rs`, `src\bin\all_runner.rs`
 - **配備済み本番ランタイム (`D:\ALL` / ジャンクション `C:\Users\rinpa\ALL`)**:
   - `D:\ALL\languages\php.ps1`（`ALL_PHP_v3_12_adapter.ps1` より配置）
   - `D:\ALL\languages\all.ps1`（`ALL_v1_0_adapter.ps1` より配置）
@@ -150,8 +150,8 @@
 | `package\ALL_parallel_web_test.ps1` | 並列 Web ゲートウェイプール | **5 / 5 passed** |
 | **合計** | **ALL 統合ランタイム全体** | **527 / 527 passed; 0 failed** |
 
-### 3.3 Phase 2 & Phase 3 新規機能・双方向互換テスト（`package\ALL_PHP_phase2_3_test.ps1 -Installed`）
-インストール済み `D:\ALL\languages\php.ps1` および `all.ps1` に対して **23 / 23 passed; 0 failed** を確認済み（Task 5.1 で #19/#20、Task 5.2 で #21、Task 5.3 で #22、Task 5.4 で #23 を追加）：
+### 3.3 Phase 2 & Phase 3 新規機能・双方向互換テスト（`package\ALL_PHP_phase2_3_test.ps1`）
+`ALL_PHP_phase2_3_test.ps1`（および統合インストール時 `-Installed` 検証）にて **29 / 29 passed; 0 failed** を確認済み（Task 5.1 で #19/#20、Task 5.2 で #21、Task 5.3 で #22、Task 5.4 で #23、Task 5.5〜5.10 で #24〜#28、Phase 6 で #29 を追加。代表テスト例）：
 1. `phase2_generator_basic_and_return`（`yield $k => $v` ＆ `getReturn()` ＆ 出力副作用順序）
 2. `phase2_generator_yield_from_and_send`（`yield from` 配列/Generator ＆ `$g->send()`）
 3. `phase2_attributes_and_reflection`（クラス・プロパティ・昇格プロパティ・メソッド・引数・関数の `#[...]` ＆ `Reflection*`）
@@ -175,17 +175,19 @@
 21. `phase2_task5_2_language_and_stdlib_extensions`（マジック定数/`Trait`, `var`/カンマ区切り/親シャドウ `private` プロパティ, 無名クラス/動的 `new`/動的メンバ, `list()`/`foreach` 分割代入/スキップ/参照代入, トップレベル `static`, `{$expr}`/`${var}` 文字列補間, `current`/`next`/`prev`/`reset`/`end`/`array_walk_recursive`, `ob_start`/`ob_get_contents`/`ob_clean`/`ob_get_clean`/`PHP_OUTPUT_HANDLER_*`, `constant('C::K')`/`defined`/`get_declared_classes`/`get_defined_vars`/`debug_backtrace`/`zend_version`）
 22. `phase2_task5_3_asymmetric_vis_unpack_assert_and_builtins`（非対称可視性 `public(set)`/`protected(set)`/`private(set)`・コンストラクタ昇格・間接変更/参照制限・プロパティフック `#[...]`/`final`, `...$expr` 引数展開と `Traversable`/`Generator` 展開, 多次元 `ArrayAccess` の `isset`/`empty`/`??` 短絡, `__debugInfo()`/`__toString()` Error, `assert()`/`zend.assertions`, `strstr`/`strchr`/`stristr`/`rand`/`mt_rand`/`random_int`/`array_merge_recursive`/`class_alias`/`class_implements`/`class_parents`/`register_shutdown_function`）
 23. `phase2_task5_4_ref_numeric_spl_and_reflection_constant`（非参照関数の参照代入・参照渡し・非変数参照返却時の Notice 互換、先頭数値文字列演算警告・スカラー添字アクセス互換、`ReflectionConstant`、`ArrayIterator`、`ArrayObject`、無名クラス `class@anonymous` 命名）
+24. テスト #24〜#28：Task 5.5〜5.10（演算子型エラー・単項/`++`/`--`・双方向ポリグロット接続/Hooks/バイナリ往復・評価順序/コロン構文・`ErrorException`/`ReflectionObject`/`Closure::bindTo` 等、詳細は Section 5.2 参照）
+25. #29 `phase2_task6_rust_native_vm_and_lang_parity`（`RustBridge::TryExecutePhpNative` 高速実行＆OOP フォールバック、`invalid_octal`、`TypeError` 定義サイト表示/`$e->getMessage()` 分離、`array == bool/null`、`Php-Mod` 非表現可能 float 警告、スコープ内 `static` 重複宣言エラー）
 
-### 3.4 PHP 既存回帰テストスイート ＆ PHPT ベンチマーク（Task 5.11 最終検証済み）
+### 3.4 PHP 既存回帰テストスイート ＆ PHPT ベンチマーク（Phase 6 最終検証済み）
 - **`package\ALL_PHP_v3_12_test.ps1 -Installed`**: **716 / 716 passed; 0 failed**
 - **`package\ALL_PHP_v3_20_test.ps1`（`ALL_integrated_install.ps1` 内 PHP baseline 連鎖）**: **965 / 965 passed; 0 failed**
-- **`package\ALL_PHP_phase2_3_test.ps1`（Phase 2 & Phase 3 検証）**: **28 / 28 passed; 0 failed**（+ 多言語 Phase 2/3 ポリグロット 19件）
+- **`package\ALL_PHP_phase2_3_test.ps1`（Phase 2 & Phase 3 検証）**: **29 / 29 passed; 0 failed**（+ 多言語 Phase 2/3 ポリグロット 19件）
 - **公式 PHPT `tests\lang`（`D:\ALL\docs\phpt_lang_report.json`）**:
   - 総数 294件（実行対象 282件 / `SKIPIF` 12件）
-  - **PASS**: **238件（実行対象比 84.40%、Task 5.6 の 208件 / 73.50% から +30件 / +10.90pt 向上）** / **FAIL**: 24件 / **UNSUPPORTED**: 20件（693.6540秒）
+  - **PASS**: **246件（実行対象比 87.23%、Task 5.11 の 238件 / 84.40% から +8件 / +2.83pt 向上）** / **FAIL**: 17件 / **UNSUPPORTED**: 19件（**575.7889秒**、693.6540秒から **117.8651秒短縮**）
 - **公式 PHPT `Zend` サンプル（`--limit 300`, `D:\ALL\docs\phpt_zend_report.json`）**:
   - 総数 300件（実行対象 298件 / `SKIPIF` 2件）
-  - **PASS**: **172件（実行対象比 57.72%、Task 5.6 の 139件 / 46.64% から +33件 / +11.08pt 向上）** / **FAIL**: 103件 / **UNSUPPORTED**: 23件（847.9071秒）
+  - **PASS**: **172件（実行対象比 57.72%、ゼロリグレッション維持）** / **FAIL**: 103件 / **UNSUPPORTED**: 23件（**507.5196秒**、847.9071秒から **340.3875秒短縮**）
 
 ---
 
@@ -265,8 +267,17 @@
   - `ALL_PHP_v3_12_adapter.ps1` (`V7`) へ `file_get_contents`, `file_put_contents`, `php_strip_whitespace`, `unlink`, `getenv` を追加。
   - `all_runner.rs` へ `--STDIN--` パイプ、`--CLEAN--` 後処理、純 Rust 標準ライブラリ製 Thompson NFA `--EXPECTREGEX--` マッチャ、`phpt`/`run-phpt` サブコマンド受付を追加し Release ビルド・配備・全検証（構文103 / SHA-256 221 / C# / ALL 527件 / PHP v3.20 965件 / 多言語 19件 / Phase 2/3 28件 / v3.12 716件）を完遂。
   - 公式 PHPT ベンチマーク：`tests\lang` **238/282 (84.40%)**（Task 5.6 比 +30件）、`Zend --limit 300` **172/298 (57.72%)**（Task 5.6 比 +33件）。
+- **Phase 6（完了：Rust ネイティブ PHP VM 統合・Two-Tier PHPT 実行基盤・`tests\lang` パリティ強化）**:
+  - **純 Rust PHP 8.5 高速パス VM (`native\all-engine\src\php_vm.rs`, `src\lib.rs`)**: 外部クレート・外部 `php.exe` 非依存のレキサ／パーサ／AST VM (`execute_php_script`, `PhpVmOutcome`) を実装し、`all_engine.dll` から C-ABI（`all_php_vm_exec`, `all_php_vm_take_overflow`）を公開、`RustBridge.TryExecutePhpNative` へ統合（未対応機能は安全に `null` 返却して PowerShell アダプタへフォールバック）。
+  - **Two-Tier 並列 PHPT ランナー統合 (`native\all-engine\src\bin\all_runner.rs`)**: `run-phpt` の第1段階で並列インプロセス Rust VM 実行（`try_execute_phpt_native`）を行い、`--SKIPIF--` 確定または `match_phpt_output` 合格ケースを即確定、未対応・不一致ケースのみ従来 PowerShell バケットへ回すゼロリグレッション構成を実装。あわせて `normalize_diag_newlines` のインライン診断前改行正規化（`"PHP "` やクォート保護付き）を強化。
+  - **`tests\lang` / `Zend` パリティ修正 (`package\ALL_PHP_v3_12_adapter.ps1`)**:
+    - 無効な8進数リテラル (`08`, `09` 等の整数、`08.5`/`08e2` float 除外) の `Parse error: Invalid numeric literal` 検出。
+    - パラメータ `TypeError` の定義サイト情報 (`Throw-PhpDeclaredTypeError` で `$errObj` に `file`/`line` 上書き + `DefinedSite` フラグ、`$e->getMessage()` は `called in ... on line ...` を維持し `Get-PhpThrowableString` 側でのみ `and defined in <file>:<line>` を出力)。
+    - スコープ別 `static` 重複宣言のコンパイル時検出 (`Read-Statement` で宣言行記録 + `Complete-PhpSourceUnit` 内の `Assert-PhpStaticScopeUnique` で同一スコープ内重複を `Fatal error: Duplicate declaration of static variable $...` 化、ループ内や別関数スコープは合法維持)。
+    - 配列と `bool` / `null` の緩い比較 (`Php-Equal`)、および `Php-Mod` (`%`) の非表現可能 float (`NAN`, `INF`, `>= 2^63`, `< -2^63`) に対する `Warning: The float ... is not representable as an int, cast occurred` 出力を実装。
+  - **検証結果**: プリフライト（構文103・SHA-256 221・C#）、`ALL_integrated_install.ps1`（ALL 523件 + debug-source 4件 + PHP baseline 965件 + 多言語 19件）、Phase 2/3 **29/29**（#29 `phase2_task6_rust_native_vm_and_lang_parity` 追加）、`ALL_PHP_v3_12_test.ps1 -Installed` **716/716** 全件 PASS。公式 PHPT `tests\lang` は **246/282 (87.23%、575.7889秒)**（+8 PASS / 約117.9秒短縮）、`Zend --limit 300` は **172/298 (57.72%、507.5196秒)**（ゼロリグレッション維持 / 約340.4秒短縮）。
 - **今後の拡張候補**:
-  - `tests\lang`（24件 fail / 20件 unsupported）および `Zend`（上位残因：参照引数の型追跡、プリティプリント付き `assert()`、静的配列キーの定数評価、`Closure` ビルトインメソッド群、`DateTime` 等未実装標準クラス・関数の順次拡充）。
+  - `tests\lang`（17件 fail / 19件 unsupported）および `Zend`（上位残因：参照引数の型追跡、プリティプリント付き `assert()`、静的配列キーの定数評価、`Closure` ビルトインメソッド群、`DateTime` 等未実装標準クラス・関数の順次拡充、ならびに Rust VM の対応構文・OOP 拡張による高速化拡大）。
   - **運用ノート**: PHPT 大規模スイート (`Zend` 全体 5,395件等) は全実行すると4コアで約40〜60分要するため、定期確認は `--limit 300` 等を使用し、必ず他ベンチマークとは直列で実行すること。
 
 ### 5.3 ビルド・検証コマンド集（`D:\ALL` 統一版）

@@ -283,6 +283,38 @@ fn valid_float_ends(chars: &[char], start: usize) -> Vec<usize> {
 }
 
 fn normalize_diag_newlines(s: &str) -> String {
+    let diag_tokens = [
+        "Warning: ",
+        "Notice: ",
+        "Deprecated: ",
+        "Fatal error: ",
+        "Parse error: ",
+    ];
+    let mut out = s.replace("\r\n", "\n");
+    for tok in diag_tokens {
+        let mut rebuilt = String::with_capacity(out.len() + 8);
+        let mut cursor = 0usize;
+        while let Some(rel) = out[cursor..].find(tok) {
+            let pos = cursor + rel;
+            rebuilt.push_str(&out[cursor..pos]);
+            if pos > 0 {
+                let before = &out[..pos];
+                let prev_byte = before.as_bytes()[before.len() - 1];
+                if prev_byte != b'\n'
+                    && prev_byte != b'"'
+                    && prev_byte != b'\''
+                    && !before.ends_with("PHP ")
+                {
+                    rebuilt.push('\n');
+                }
+            }
+            rebuilt.push_str(tok);
+            cursor = pos + tok.len();
+        }
+        rebuilt.push_str(&out[cursor..]);
+        out = rebuilt;
+    }
+
     let prefixes = [
         "\nWarning: ",
         "\nNotice: ",
@@ -290,7 +322,6 @@ fn normalize_diag_newlines(s: &str) -> String {
         "\nFatal error: ",
         "\nParse error: ",
     ];
-    let mut out = s.replace("\r\n", "\n");
     for prefix in prefixes {
         let doubled = format!("\n{}", prefix);
         while out.contains(&doubled) {
@@ -1430,6 +1461,273 @@ fn truncate_str(s: &str, max_len: usize) -> String {
     format!("{}...(truncated)", cut)
 }
 
+fn parse_phpt_error_reporting_rust(expr: &str) -> String {
+    let trimmed = expr.trim();
+    if let Ok(v) = trimmed.parse::<i64>() {
+        return v.to_string();
+    }
+    let map_const = |tok: &str| -> Option<i64> {
+        match tok {
+            "E_ERROR" => Some(1),
+            "E_WARNING" => Some(2),
+            "E_PARSE" => Some(4),
+            "E_NOTICE" => Some(8),
+            "E_CORE_ERROR" => Some(16),
+            "E_CORE_WARNING" => Some(32),
+            "E_COMPILE_ERROR" => Some(64),
+            "E_COMPILE_WARNING" => Some(128),
+            "E_USER_ERROR" => Some(256),
+            "E_USER_WARNING" => Some(512),
+            "E_USER_NOTICE" => Some(1024),
+            "E_STRICT" => Some(2048),
+            "E_RECOVERABLE_ERROR" => Some(4096),
+            "E_DEPRECATED" => Some(8192),
+            "E_USER_DEPRECATED" => Some(16384),
+            "E_ALL" => Some(30719),
+            _ => None,
+        }
+    };
+
+    let mut tokens: Vec<String> = Vec::new();
+    let chars: Vec<char> = trimmed.chars().collect();
+    let mut i = 0usize;
+    while i < chars.len() {
+        let c = chars[i];
+        if matches!(c, '~' | '&' | '|' | '^' | '(' | ')') {
+            tokens.push(c.to_string());
+            i += 1;
+        } else if c.is_ascii_alphanumeric() || c == '_' {
+            let start = i;
+            while i < chars.len() && (chars[i].is_ascii_alphanumeric() || chars[i] == '_') {
+                i += 1;
+            }
+            tokens.push(chars[start..i].iter().collect());
+        } else {
+            i += 1;
+        }
+    }
+
+    let mut acc: i64 = 0;
+    let mut op = '|';
+    let mut neg = false;
+    for tok in tokens {
+        if tok == "~" {
+            neg = !neg;
+            continue;
+        }
+        if tok == "&" || tok == "|" || tok == "^" {
+            op = tok.chars().next().unwrap();
+            continue;
+        }
+        if tok == "(" || tok == ")" {
+            continue;
+        }
+        let mut num = if let Some(c) = map_const(&tok) {
+            c
+        } else if let Ok(v) = tok.parse::<i64>() {
+            v
+        } else {
+            return "30719".to_string();
+        };
+        if neg {
+            num = !num;
+            neg = false;
+        }
+        match op {
+            '|' => acc |= num,
+            '&' => acc &= num,
+            '^' => acc ^= num,
+            _ => {}
+        }
+    }
+    acc.to_string()
+}
+
+fn parse_phpt_ini_rust(ini_text: &str) -> HashMap<String, String> {
+    let mut tbl = HashMap::new();
+    if ini_text.trim().is_empty() {
+        return tbl;
+    }
+    for raw_line in ini_text.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with(';') || line.starts_with('#') {
+            continue;
+        }
+        let Some(eq) = line.find('=') else {
+            continue;
+        };
+        if eq == 0 {
+            continue;
+        }
+        let k = line[..eq].trim();
+        let mut v = line[eq + 1..].trim().to_string();
+        if ((v.starts_with('"') && v.ends_with('"')) || (v.starts_with('\'') && v.ends_with('\'')))
+            && v.len() >= 2
+        {
+            v = v[1..v.len() - 1].to_string();
+        }
+        if k == "error_reporting" {
+            v = parse_phpt_error_reporting_rust(&v);
+        } else if v.eq_ignore_ascii_case("On") || v.eq_ignore_ascii_case("True") {
+            v = "1".to_string();
+        } else if v.eq_ignore_ascii_case("Off") || v.eq_ignore_ascii_case("False") {
+            v = "0".to_string();
+        }
+        tbl.insert(k.to_string(), v);
+    }
+    tbl
+}
+
+fn parse_phpt_args_rust(args_text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let trimmed = args_text.trim();
+    if trimmed.is_empty() {
+        return out;
+    }
+    let chars: Vec<char> = args_text.chars().collect();
+    let mut i = 0usize;
+    while i < chars.len() {
+        while i < chars.len() && chars[i].is_whitespace() {
+            i += 1;
+        }
+        if i >= chars.len() {
+            break;
+        }
+        if chars[i] == '"' || chars[i] == '\'' {
+            let quote = chars[i];
+            i += 1;
+            let start = i;
+            while i < chars.len() && chars[i] != quote {
+                i += 1;
+            }
+            out.push(chars[start..i].iter().collect());
+            if i < chars.len() {
+                i += 1;
+            }
+        } else {
+            let start = i;
+            while i < chars.len() && !chars[i].is_whitespace() {
+                i += 1;
+            }
+            out.push(chars[start..i].iter().collect());
+        }
+    }
+    out
+}
+
+fn try_execute_phpt_native(idx: usize, case: &PhptCase) -> Option<WorkerCaseResult> {
+    if let Some(ref sec) = case.unsupported_section {
+        return Some(WorkerCaseResult {
+            index: idx,
+            status: "skipif".to_string(),
+            output: String::new(),
+            error: format!("Unsupported PHPT section: --{}--", sec),
+        });
+    }
+    if case.stdin.as_ref().is_some_and(|s| !s.is_empty()) {
+        return None;
+    }
+    if case.clean.as_ref().is_some_and(|s| !s.is_empty()) {
+        return None;
+    }
+
+    let stem = case
+        .path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("test");
+    let source_path = case
+        .path
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join(format!("{}.php", stem));
+    let source_path_str = source_path.to_string_lossy().into_owned();
+
+    let ini = case
+        .ini
+        .as_deref()
+        .map(parse_phpt_ini_rust)
+        .unwrap_or_default();
+    let extra_args = case
+        .args
+        .as_deref()
+        .map(parse_phpt_args_rust)
+        .unwrap_or_default();
+    let mut script_args = Vec::with_capacity(1 + extra_args.len());
+    script_args.push(source_path_str.clone());
+    script_args.extend(extra_args);
+
+    if let Some(ref skipif_code) = case.skipif {
+        if !skipif_code.is_empty() {
+            let skip_res = std::panic::catch_unwind(|| {
+                all_engine::php_vm::execute_php_script(
+                    skipif_code,
+                    &source_path_str,
+                    &ini,
+                    &script_args,
+                    &[],
+                )
+            })
+            .ok()?;
+            match skip_res {
+                all_engine::php_vm::PhpVmOutcome::Executed { output, .. } => {
+                    let s = String::from_utf8_lossy(&output);
+                    let trimmed = s.trim();
+                    if trimmed.to_ascii_lowercase().starts_with("skip") {
+                        return Some(WorkerCaseResult {
+                            index: idx,
+                            status: "skipif".to_string(),
+                            output: String::new(),
+                            error: trimmed.to_string(),
+                        });
+                    }
+                    if !trimmed.is_empty() {
+                        return None;
+                    }
+                }
+                all_engine::php_vm::PhpVmOutcome::Unsupported(_) => return None,
+            }
+        }
+    }
+
+    if case.expect.is_none() && case.expectf.is_none() && case.expect_regex.is_none() {
+        return Some(WorkerCaseResult {
+            index: idx,
+            status: "executed".to_string(),
+            output: String::new(),
+            error: String::new(),
+        });
+    }
+
+    let main_res = std::panic::catch_unwind(|| {
+        all_engine::php_vm::execute_php_script(
+            &case.code,
+            &source_path_str,
+            &ini,
+            &script_args,
+            &[],
+        )
+    })
+    .ok()?;
+
+    match main_res {
+        all_engine::php_vm::PhpVmOutcome::Executed { output, .. } => {
+            let out_str = String::from_utf8_lossy(&output).into_owned();
+            if match_phpt_output(&out_str, case) {
+                Some(WorkerCaseResult {
+                    index: idx,
+                    status: "executed".to_string(),
+                    output: out_str,
+                    error: String::new(),
+                })
+            } else {
+                None
+            }
+        }
+        all_engine::php_vm::PhpVmOutcome::Unsupported(_) => None,
+    }
+}
+
 fn cmd_run_phpt(args: &[String]) {
     if args.is_empty() {
         eprintln!("Usage: all_runner run-phpt <phpt-dir> [--filter <substr>] [--limit <N>] [--adapter <php.ps1>] [--oracle <php.exe>] [--report <out.json>] [--workers <N>]");
@@ -1509,12 +1807,53 @@ fn cmd_run_phpt(args: &[String]) {
 
     let total_cases = cases.len();
     let actual_workers = workers.min(total_cases.max(1));
-    let mut buckets: Vec<Vec<(usize, PhptCase)>> = vec![Vec::new(); actual_workers];
+
+    // Tier 1: Fast parallel in-process Rust PHP VM pass (zero-regression: fallback on Unsupported or expectation mismatch)
+    let native_results = Arc::new(Mutex::new(Vec::<WorkerCaseResult>::with_capacity(total_cases)));
+    let fallback_cases = Arc::new(Mutex::new(Vec::<(usize, PhptCase)>::new()));
+    let mut native_buckets: Vec<Vec<(usize, PhptCase)>> = vec![Vec::new(); actual_workers];
     for (idx, c) in cases.iter().enumerate() {
-        buckets[idx % actual_workers].push((idx, c.clone()));
+        native_buckets[idx % actual_workers].push((idx, c.clone()));
+    }
+    let mut native_handles = Vec::new();
+    for bucket in native_buckets {
+        if bucket.is_empty() {
+            continue;
+        }
+        let nres_arc = Arc::clone(&native_results);
+        let fb_arc = Arc::clone(&fallback_cases);
+        native_handles.push(thread::spawn(move || {
+            let mut local_ok = Vec::new();
+            let mut local_fb = Vec::new();
+            for (idx, case) in bucket {
+                if let Some(res) = try_execute_phpt_native(idx, &case) {
+                    local_ok.push(res);
+                } else {
+                    local_fb.push((idx, case));
+                }
+            }
+            if !local_ok.is_empty() {
+                nres_arc.lock().unwrap().extend(local_ok);
+            }
+            if !local_fb.is_empty() {
+                fb_arc.lock().unwrap().extend(local_fb);
+            }
+        }));
+    }
+    for h in native_handles {
+        let _ = h.join();
     }
 
-    let all_results = Arc::new(Mutex::new(Vec::<WorkerCaseResult>::with_capacity(total_cases)));
+    let mut pending_fallback = fallback_cases.lock().unwrap().drain(..).collect::<Vec<_>>();
+    pending_fallback.sort_by_key(|(idx, _)| *idx);
+
+    let all_results = Arc::new(Mutex::new(
+        native_results.lock().unwrap().drain(..).collect::<Vec<_>>(),
+    ));
+    let mut buckets: Vec<Vec<(usize, PhptCase)>> = vec![Vec::new(); actual_workers];
+    for (slot, pair) in pending_fallback.into_iter().enumerate() {
+        buckets[slot % actual_workers].push(pair);
+    }
     let adapter_arc = Arc::new(adapter_path.clone());
     let mut handles = Vec::new();
 

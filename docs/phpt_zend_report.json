@@ -10,7 +10,7 @@
   "skipif": 2,
   "unsupported": 23,
   "pass_rate_runnable_pct": 57.72,
-  "elapsed_sec": 847.9071,
+  "elapsed_sec": 507.5196,
   "top_unsupported_reasons": [
     {"count": 2, "reason": "ALL PHP: Undefined method 'getHook'"},
     {"count": 2, "reason": "ALL PHP: Unknown character at offset <N>"},
