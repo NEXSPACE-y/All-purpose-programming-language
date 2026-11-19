@@ -717,6 +717,18 @@ namespace AllPhp.NativeEngine
             out ulong outStdoutId, out int outStdoutLen,
             out ulong outStderrId, out int outStderrLen);
 
+        [DllImport("all_engine.dll", CallingConvention = CallingConvention.Cdecl)]
+        private static extern int all_uri_parse_rfc3986(
+            byte[] uriBytes, int uriLen,
+            byte[] baseBytes, int baseLen,
+            out ulong outId, out int outLen);
+
+        [DllImport("all_engine.dll", CallingConvention = CallingConvention.Cdecl)]
+        private static extern int all_uri_parse_whatwg(
+            byte[] uriBytes, int uriLen,
+            byte[] baseBytes, int baseLen,
+            out ulong outId, out int outLen);
+
         private static bool _loaded = false;
         private static readonly object _lock = new object();
 
@@ -913,6 +925,21 @@ namespace AllPhp.NativeEngine
                 if (all_php_vm_take_overflow(errId, stderrBytes, errLen) != errLen) return false;
             }
             return true;
+        }
+
+        public static string ParseUriNative(bool whatwg, byte[] uriBytes, byte[] baseBytes, string hintDir)
+        {
+            if (!EnsureLoaded(hintDir) || uriBytes == null) return null;
+            int bLen = baseBytes == null ? -1 : baseBytes.Length;
+            ulong outId = 0;
+            int outLen = 0;
+            int rc = whatwg
+                ? all_uri_parse_whatwg(uriBytes, uriBytes.Length, baseBytes, bLen, out outId, out outLen)
+                : all_uri_parse_rfc3986(uriBytes, uriBytes.Length, baseBytes, bLen, out outId, out outLen);
+            if (rc != 0 || outId == 0 || outLen <= 0) return null;
+            byte[] buf = new byte[outLen];
+            if (all_php_vm_take_overflow(outId, buf, outLen) != outLen) return null;
+            return Encoding.UTF8.GetString(buf, 0, outLen);
         }
     }
 }
@@ -1295,12 +1322,201 @@ namespace AllPhp.NativeEngine
             $signal.Data['AllPhpCliExit'] = $cliExitToken
             throw $signal
         }
-        function Invoke-PhpAssert($condVal, [bool]$hasDesc, $descVal) {
+        function Get-PhpAstExportPriority($node) {
+            if ($null -eq $node -or -not $node.PSObject.Properties['Kind']) { return 100 }
+            switch ($node.Kind) {
+                'assign_expr' { return 4 }
+                'assign_ref'  { return 4 }
+                'ternary'     { return 4 }
+                'binary'      {
+                    $p = Operator-Priority ([string]$node.Op)
+                    if ($p -gt 0) { return $p }
+                    if ($node.Op -ceq '**') { return 20 }
+                    return 100
+                }
+                'unary'       { if ($node.Op -ceq '!') { return 18 }; return 19 }
+                'cast'        { return 19 }
+                'silence'     { return 19 }
+                default       { return 100 }
+            }
+        }
+        function Format-PhpAstSingleQuoted([string]$s) {
+            return "'" + $s.Replace('\', '\\').Replace("'", "\'") + "'"
+        }
+        function Format-PhpAstArgList($argsList) {
+            $parts = [System.Collections.Generic.List[string]]::new()
+            foreach ($a in @($argsList)) {
+                if ($null -eq $a) { continue }
+                if ($a.PSObject.Properties['Kind'] -and $a.Kind -ceq 'named_argument') {
+                    [void]$parts.Add(([string]$a.Name + ': ' + (Format-PhpAstExpression $a.Expr)))
+                } elseif ($a.PSObject.Properties['Kind'] -and $a.Kind -ceq 'spread_argument') {
+                    [void]$parts.Add(('...' + (Format-PhpAstExpression $a.Expr)))
+                } else {
+                    [void]$parts.Add((Format-PhpAstExpression $a))
+                }
+            }
+            return [string]::Join(', ', $parts.ToArray())
+        }
+        function Format-PhpAstExpression($node) {
+            if ($null -eq $node) { return 'null' }
+            if (-not $node.PSObject.Properties['Kind']) { return '' }
+            switch ($node.Kind) {
+                'literal' {
+                    $v = $node.Value
+                    if ($null -eq $v) { return 'null' }
+                    if ($v -is [bool]) { if ($v) { return 'true' }; return 'false' }
+                    if ($v -is [long] -or $v -is [double]) { return (To-PhpText $v) }
+                    if (Is-PhpStringValue $v) { return (Format-PhpAstSingleQuoted (Get-PhpHostText $v)) }
+                    return (To-PhpText $v)
+                }
+                'double_string' {
+                    $raw = [string]$node.Raw
+                    if ($raw.Length -ge 2 -and $raw.StartsWith('"') -and $raw.EndsWith('"') -and $raw.IndexOf('$') -lt 0 -and $raw.IndexOf('\') -lt 0) {
+                        return (Format-PhpAstSingleQuoted $raw.Substring(1, $raw.Length - 2))
+                    }
+                    return $raw
+                }
+                'variable' { return ('$' + [string]$node.Name) }
+                'dynamic_variable' { return ('${' + (Format-PhpAstExpression $node.NameExpr) + '}') }
+                'class_name' { return [string]$node.Name }
+                'clone' { return ('\clone(' + (Format-PhpAstExpression $node.Arg) + ')') }
+                'call' {
+                    $fnDisp = if ([string]$node.Name -ceq 'clone') { '\clone' } else { [string]$node.Name }
+                    return ($fnDisp + '(' + (Format-PhpAstArgList $node.Args) + ')')
+                }
+                'first_class_function' {
+                    $fnDisp = if ([string]$node.Name -ceq 'clone') { '\clone' } else { [string]$node.Name }
+                    return ($fnDisp + '(...)')
+                }
+                'method' {
+                    $sep = if ([bool]$node.NullSafe) { '?->' } else { '->' }
+                    $mName = if ($node.PSObject.Properties['Name'] -and $null -ne $node.Name) { [string]$node.Name } else { '{' + (Format-PhpAstExpression $node.NameExpr) + '}' }
+                    return ((Format-PhpAstExpression $node.Base) + $sep + $mName + '(' + (Format-PhpAstArgList $node.Args) + ')')
+                }
+                'first_class_method' {
+                    $sep = if ([bool]$node.NullSafe) { '?->' } else { '->' }
+                    return ((Format-PhpAstExpression $node.Base) + $sep + [string]$node.Name + '(...)')
+                }
+                'static_method' {
+                    $mName = if ($node.PSObject.Properties['Name'] -and $null -ne $node.Name) { [string]$node.Name } else { '{' + (Format-PhpAstExpression $node.NameExpr) + '}' }
+                    return ((Format-PhpAstExpression $node.Base) + '::' + $mName + '(' + (Format-PhpAstArgList $node.Args) + ')')
+                }
+                'first_class_static' {
+                    return ((Format-PhpAstExpression $node.Base) + '::' + [string]$node.Name + '(...)')
+                }
+                'invoke' {
+                    $cTxt = Format-PhpAstExpression $node.Callee
+                    if ($node.Callee.Kind -in @('closure','binary','ternary','assign_expr')) { $cTxt = '(' + $cTxt + ')' }
+                    return ($cTxt + '(' + (Format-PhpAstArgList $node.Args) + ')')
+                }
+                'first_class_invoke' {
+                    $cTxt = Format-PhpAstExpression $node.Callee
+                    if ($node.Callee.Kind -in @('closure','binary','ternary','assign_expr')) { $cTxt = '(' + $cTxt + ')' }
+                    return ($cTxt + '(...)')
+                }
+                'property' {
+                    $sep = if ([bool]$node.NullSafe) { '?->' } else { '->' }
+                    $pName = if ($node.PSObject.Properties['Name'] -and $null -ne $node.Name) { [string]$node.Name } else { '{' + (Format-PhpAstExpression $node.NameExpr) + '}' }
+                    return ((Format-PhpAstExpression $node.Base) + $sep + $pName)
+                }
+                'static_property' {
+                    return ((Format-PhpAstExpression $node.Base) + '::$' + [string]$node.Name)
+                }
+                'class_const' {
+                    return ((Format-PhpAstExpression $node.Base) + '::' + [string]$node.Name)
+                }
+                'index' {
+                    $kTxt = if ($null -eq $node.Key) { '' } else { Format-PhpAstExpression $node.Key }
+                    return ((Format-PhpAstExpression $node.Base) + '[' + $kTxt + ']')
+                }
+                'array' {
+                    $items = [System.Collections.Generic.List[string]]::new()
+                    foreach ($e in @($node.Entries)) {
+                        if ($e.PSObject.Properties['Skipped'] -and [bool]$e.Skipped) { [void]$items.Add(''); continue }
+                        if ($e.PSObject.Properties['Spread'] -and [bool]$e.Spread) {
+                            [void]$items.Add(('...' + (Format-PhpAstExpression $e.Value)))
+                            continue
+                        }
+                        $refPfx = if ($e.PSObject.Properties['ByReference'] -and [bool]$e.ByReference) { '&' } else { '' }
+                        $valTxt = $refPfx + (Format-PhpAstExpression $e.Value)
+                        if ($null -ne $e.Key) {
+                            [void]$items.Add(((Format-PhpAstExpression $e.Key) + ' => ' + $valTxt))
+                        } else {
+                            [void]$items.Add($valTxt)
+                        }
+                    }
+                    return ('[' + [string]::Join(', ', $items.ToArray()) + ']')
+                }
+                'closure' {
+                    $pParts = [System.Collections.Generic.List[string]]::new()
+                    foreach ($p in @($node.Params)) {
+                        $ps = ''
+                        if (-not [string]::IsNullOrEmpty([string]$p.TypeName)) { $ps += [string]$p.TypeName + ' ' }
+                        if ([bool]$p.ByRef) { $ps += '&' }
+                        if ([bool]$p.Variadic) { $ps += '...' }
+                        $ps += '$' + [string]$p.Name
+                        if ($null -ne $p.Default) { $ps += ' = ' + (Format-PhpAstExpression $p.Default) }
+                        [void]$pParts.Add($ps)
+                    }
+                    $stPfx = if ($node.PSObject.Properties['Static'] -and [bool]$node.Static) { 'static ' } else { '' }
+                    if ([bool]$node.Arrow) {
+                        return ($stPfx + 'fn(' + [string]::Join(', ', $pParts.ToArray()) + ') => ' + (Format-PhpAstExpression $node.Expr))
+                    }
+                    return ($stPfx + 'function (' + [string]::Join(', ', $pParts.ToArray()) + ') { ... }')
+                }
+                'unary' {
+                    $argTxt = Format-PhpAstExpression $node.Arg
+                    if ((Get-PhpAstExportPriority $node.Arg) -lt (Get-PhpAstExportPriority $node)) { $argTxt = '(' + $argTxt + ')' }
+                    return ([string]$node.Op + $argTxt)
+                }
+                'cast' {
+                    $argTxt = Format-PhpAstExpression $node.Arg
+                    if ((Get-PhpAstExportPriority $node.Arg) -lt 19) { $argTxt = '(' + $argTxt + ')' }
+                    return ('(' + [string]$node.Type + ') ' + $argTxt)
+                }
+                'silence' {
+                    return ('@' + (Format-PhpAstExpression $node.Arg))
+                }
+                'assign_expr' {
+                    return ((Format-PhpAstExpression $node.Target) + ' ' + [string]$node.Op + ' ' + (Format-PhpAstExpression $node.Value))
+                }
+                'assign_ref' {
+                    return ((Format-PhpAstExpression $node.Target) + ' =& ' + (Format-PhpAstExpression $node.Source))
+                }
+                'ternary' {
+                    $tTxt = Format-PhpAstExpression $node.Test
+                    if ($null -eq $node.Yes) { return ($tTxt + ' ?: ' + (Format-PhpAstExpression $node.No)) }
+                    return ($tTxt + ' ? ' + (Format-PhpAstExpression $node.Yes) + ' : ' + (Format-PhpAstExpression $node.No))
+                }
+                'binary' {
+                    $myPrio = Get-PhpAstExportPriority $node
+                    $lPrio = Get-PhpAstExportPriority $node.Left
+                    $rPrio = Get-PhpAstExportPriority $node.Right
+                    $lTxt = Format-PhpAstExpression $node.Left
+                    $rTxt = Format-PhpAstExpression $node.Right
+                    $rightAssoc = ([string]$node.Op -in @('??','**'))
+                    $nonAssoc = ($myPrio -in @(11, 12))
+                    if ($lPrio -lt $myPrio -or ($lPrio -eq $myPrio -and ($rightAssoc -or $nonAssoc))) {
+                        $lTxt = '(' + $lTxt + ')'
+                    }
+                    if ($rPrio -lt $myPrio -or ($rPrio -eq $myPrio -and (-not $rightAssoc -or $nonAssoc)) -or ([string]$node.Op -ceq '|>' -and $node.Right.Kind -ceq 'closure' -and [bool]$node.Right.Arrow)) {
+                        $rTxt = '(' + $rTxt + ')'
+                    }
+                    return ($lTxt + ' ' + [string]$node.Op + ' ' + $rTxt)
+                }
+                'new' {
+                    $cName = if (-not [string]::IsNullOrEmpty([string]$node.Name)) { [string]$node.Name } else { Format-PhpAstExpression $node.ClassExpr }
+                    return ('new ' + $cName + '(' + (Format-PhpAstArgList $node.Args) + ')')
+                }
+                default { return 'false' }
+            }
+        }
+        function Invoke-PhpAssert($condVal, [bool]$hasDesc, $descVal, $defaultDescBytes = $null) {
             if (Is-Truthy $condVal) { return $true }
             if ($hasDesc -and $null -ne $descVal -and (Is-PhpObject $descVal) -and $state.PreludeLoaded -and (Test-PhpInstanceOf $descVal.Class 'Throwable')) {
                 Throw-PhpObject $descVal
             }
-            $msgBytes = if ($hasDesc -and $null -ne $descVal) { To-PhpBytes $descVal } else { To-PhpBytes 'assert(false)' }
+            $msgBytes = if ($hasDesc -and $null -ne $descVal) { To-PhpBytes $descVal } elseif ($null -ne $defaultDescBytes) { $defaultDescBytes } else { [AllPhp.ByteValues.PhpBytes]::Empty }
             if ($state.Ini.ContainsKey('assert.exception') -and [string]$state.Ini['assert.exception'] -ceq '0') {
                 Write-PhpDiagnostic 2 ('assert(): ' + (To-PhpText $msgBytes) + ' failed')
                 return $false
@@ -2264,6 +2480,14 @@ namespace AllPhp.NativeEngine
             if(Is-PhpStringValue $value){$parsed=ConvertFrom-PhpNumericString $value $false;if($null-ne$parsed){return $parsed}}
             Throw-PhpBuiltinStrictTypeError $value $function $number $parameter 'int|float'
         }
+        function ConvertTo-PhpBuiltinBoolean($value,[string]$function,[int]$number,[string]$parameter) {
+            if(Is-PhpRefCell $value){$value=$value.Value}
+            if($value-is[bool]){return $value}
+            if((Get-PhpBuiltinCallPolicy).ArgumentStrict){Throw-PhpBuiltinStrictTypeError $value $function $number $parameter 'bool'}
+            if($null-eq$value){Write-PhpDiagnostic 8192 ($function+'(): Passing null to parameter #'+$number+' ($'+$parameter+') of type bool is deprecated');return $false}
+            if((Is-PhpNum $value)-or(Is-PhpStringValue $value)){return [bool](Is-Truthy $value)}
+            Throw-PhpBuiltinStrictTypeError $value $function $number $parameter 'bool'
+        }
         function Throw-PhpDeclaredTypeError($value,[string]$typeName,[string]$location,$context=$null) {
             if($null-ne$context -and $context.Role-ceq'return' -and $null-ne$context.Definition -and $context.Definition.PSObject.Properties['TypedDisplayName'] -and ([string]$context.Definition.TypedDisplayName).EndsWith('::get')) {
                 $location='property '+([string]$context.Definition.Name)
@@ -2277,13 +2501,14 @@ namespace AllPhp.NativeEngine
             else {
                 $parameterLabel=if([string]::IsNullOrEmpty([string]$context.Parameter)){''}else{' ($'+$context.Parameter+')'}
                 $message=$context.Display+'(): Argument #'+$context.Number+$parameterLabel+' must be of type '+$typeName+', '+$actual+' given'
-                if($null-ne$context.Policy-and$context.Policy.Kind-cne'InternalCallback'){$message+=', called in '+$context.Policy.CallerPath+' on line '+$context.Policy.CallerLine}
-                if($isCli -and ($context.Role -ceq 'argument' -or $context.Role -ceq 'parameter') -and
+                $defUnit = if ($null -ne $context.Definition) { Get-PhpDefinitionUnit $context.Definition } else { $null }
+                $isInternalDef = ($null -ne $defUnit -and [object]::ReferenceEquals($defUnit, $state.InternalSourceUnit))
+                if(-not $isInternalDef -and $null-ne$context.Policy-and$context.Policy.Kind-cne'InternalCallback'){$message+=', called in '+$context.Policy.CallerPath+' on line '+$context.Policy.CallerLine}
+                if($isCli -and -not $isInternalDef -and ($context.Role -ceq 'argument' -or $context.Role -ceq 'parameter') -and
                    $null -ne $context.Definition -and
                    $context.Definition.PSObject.Properties['DefinitionLine'] -and
                    $null -ne $context.Definition.DefinitionLine) {
-                    $defUnit = Get-PhpDefinitionUnit $context.Definition
-                    $defPath = if ($null -ne $defUnit -and -not [object]::ReferenceEquals($defUnit, $state.InternalSourceUnit) -and -not [string]::IsNullOrEmpty([string]$defUnit.SourcePath)) { [string]$defUnit.SourcePath } else { [string]$state.ScriptName }
+                    $defPath = if ($null -ne $defUnit -and -not [string]::IsNullOrEmpty([string]$defUnit.SourcePath)) { [string]$defUnit.SourcePath } else { [string]$state.ScriptName }
                     $defLine = [long]$context.Definition.DefinitionLine
                     Ensure-PhpPrelude
                     $errObj = Invoke-PhpExpr ([pscustomobject]@{
@@ -2362,6 +2587,8 @@ namespace AllPhp.NativeEngine
                 GcEnabled = $true
                 GcCollected = [long]0
                 GcRuns = [long]0
+                ActiveClosureStack = [System.Collections.Generic.List[object]]::new()
+                LastCallNoDiscard = $null
                 TokenLines = [System.Collections.Generic.List[int]]::new()
                 Line = 0
                 ScriptName = 'Command line code'
@@ -2553,7 +2780,7 @@ namespace AllPhp.NativeEngine
 
 
         # Predefined constants. PHP_EOL is CRLF because the compatibility target is PHP on Windows.
-        if ($null -eq $script:ALLPhpConstantsCacheV5) {
+        if ($null -eq $script:ALLPhpConstantsCacheV6) {
             $cachedConstants = [System.Collections.Generic.Dictionary[string,object]]::new(
                 [AllPhp.ValidTextSymbols.Comparers]::Constant)
             $cachedConstants['PHP_EOL'] = "`r`n"
@@ -2585,6 +2812,7 @@ namespace AllPhp.NativeEngine
             $cachedConstants['E_ALL'] = [long]30719
             # The compatibility target (see docs/COMPAT_TARGET.md).
             $cachedConstants['PHP_VERSION'] = '8.5.12'
+            $cachedConstants['PHP_BUILD_DATE'] = 'Oct 26 2026 09:50:37'
             $cachedConstants['PHP_MAJOR_VERSION'] = [long]8
             $cachedConstants['PHP_MINOR_VERSION'] = [long]5
             $cachedConstants['PHP_RELEASE_VERSION'] = [long]12
@@ -2642,14 +2870,14 @@ namespace AllPhp.NativeEngine
             $cachedConstants['JSON_UNESCAPED_SLASHES'] = [long]64
             $cachedConstants['JSON_PRETTY_PRINT'] = [long]128
             $cachedConstants['JSON_UNESCAPED_UNICODE'] = [long]256
-            $script:ALLPhpConstantsCacheV5 = $cachedConstants
+            $script:ALLPhpConstantsCacheV6 = $cachedConstants
         }
-        $phpConstants = $script:ALLPhpConstantsCacheV5
+        $phpConstants = $script:ALLPhpConstantsCacheV6
 
         # Names backed by the builtin dispatcher below. Unlike declarations collected while
         # parsing, these functions exist before execution, even if a call raises an exception.
-        if (($isCli -and $null -eq $script:ALLPhpBuiltinNamesCliV10) -or
-            (-not $isCli -and $null -eq $script:ALLPhpBuiltinNamesNonCliV10)) {
+        if (($isCli -and $null -eq $script:ALLPhpBuiltinNamesCliV11) -or
+            (-not $isCli -and $null -eq $script:ALLPhpBuiltinNamesNonCliV11)) {
             $builtNames = [System.Collections.Generic.HashSet[string]]::new([AllPhp.ValidTextSymbols.Comparers]::Ascii)
             foreach ($builtinName in @(
                 'get_included_files','get_required_files','get_include_path','set_include_path',
@@ -2659,9 +2887,10 @@ namespace AllPhp.NativeEngine
                 'array_reverse','array_merge','array_merge_recursive','array_slice','array_keys','array_values',
                 'array_key_first','array_key_last','array_first','array_last','in_array',
                 'str_contains','str_starts_with','str_ends_with','strpos','strstr','strchr','stristr','substr','str_replace',
-                'explode','implode','print_r','define','defined','constant','assert',
-                'error_reporting','ini_set','ini_get','set_error_handler','restore_error_handler',
-                'set_exception_handler','restore_exception_handler','trigger_error','user_error',
+                'explode','implode','print_r','define','defined','constant','assert','clone',
+                'error_reporting','ini_set','ini_get','set_error_handler','restore_error_handler','get_error_handler',
+                'set_exception_handler','restore_exception_handler','get_exception_handler','php_ini_loaded_file','php_ini_scanned_files',
+                'extension_loaded','get_loaded_extensions','trigger_error','user_error',
                 'str_repeat','function_exists','call_user_func','call_user_func_array','get_class',
                 'var_dump','gettype','is_int','is_integer','is_long','is_float','is_double',
                 'is_null','is_numeric','intval','floatval','doubleval','boolval','intdiv','fdiv',
@@ -2696,17 +2925,17 @@ namespace AllPhp.NativeEngine
             if ($isCli) {
                 [void]$builtNames.Add('exit')
                 [void]$builtNames.Add('die')
-                $script:ALLPhpBuiltinNamesCliV10 = $builtNames
+                $script:ALLPhpBuiltinNamesCliV11 = $builtNames
             } else {
-                $script:ALLPhpBuiltinNamesNonCliV10 = $builtNames
+                $script:ALLPhpBuiltinNamesNonCliV11 = $builtNames
             }
         }
-        $phpBuiltinNames = if ($isCli) { $script:ALLPhpBuiltinNamesCliV10 } else { $script:ALLPhpBuiltinNamesNonCliV10 }
+        $phpBuiltinNames = if ($isCli) { $script:ALLPhpBuiltinNamesCliV11 } else { $script:ALLPhpBuiltinNamesNonCliV11 }
 
         # Tokenize before parsing. Unknown characters produce an error, never disappear.
-        $pattern = '(?:[ \t\r\n]+|//[^\r\n]*|\#\[|\#(?!\[)[^\r\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''|\$\$[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff]*|\$[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff]*|\$(?=\{)|0[xX][0-9a-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|(?:[0-9][0-9_]*(?:\.[0-9_]*)?|\.[0-9][0-9_]*)(?:[eE][+-]?[0-9][0-9_]*)?|\\?[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff]*(?:\\[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff]*)*\\?|<=>|::|\.\.\.|<<=|>>=|<<|>>|===|!==|==|!=|<=|>=|&&|\|\||=>|->|\*\*=|\*\*|\?\?=|\?\?|\?->|\+\+|--|\*=|/=|%=|&=|\|=|\^=|\+=|-=|\.=|[+\-*/%.=<>!?:;{},()\[\]&|^~@])'
-        if ($null -eq $script:ALLPhpTokenRxV3) { $script:ALLPhpTokenRxV3 = [regex]::new($pattern) }
-        $rx = $script:ALLPhpTokenRxV3
+        $pattern = '(?:[ \t\r\n]+|//[^\r\n]*|\#\[|\#(?!\[)[^\r\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''|\$\$[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff]*|\$[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff]*|\$(?=\{)|0[xX][0-9a-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|(?:[0-9][0-9_]*(?:\.[0-9_]*)?|\.[0-9][0-9_]*)(?:[eE][+-]?[0-9][0-9_]*)?|\\?[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff]*(?:\\[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff]*)*\\?|<=>|\|>|::|\.\.\.|<<=|>>=|<<|>>|===|!==|==|!=|<=|>=|&&|\|\||=>|->|\*\*=|\*\*|\?\?=|\?\?|\?->|\+\+|--|\*=|/=|%=|&=|\|=|\^=|\+=|-=|\.=|[+\-*/%.=<>!?:;{},()\[\]&|^~@])'
+        if ($null -eq $script:ALLPhpTokenRxV4) { $script:ALLPhpTokenRxV4 = [regex]::new($pattern) }
+        $rx = $script:ALLPhpTokenRxV4
         $phpLiteralUtf8 = [Text.UTF8Encoding]::new($false,$true)
         function Throw-PhpLiteralParseError([string]$message,[long]$line) {
             $state.SourceCompileDiagnostic=[pscustomobject]@{Type='ParseError';Reason='string_literal';Message=$message;SourcePath=$state.ScriptName;Line=$line}
@@ -2833,11 +3062,11 @@ namespace AllPhp.NativeEngine
                 $openRx = [regex]::new($openPattern, [Text.RegularExpressions.RegexOptions]::IgnoreCase)
                 # A close tag ends a line comment, but not a quoted string or
                 # block comment. Those stay whole tokens under the existing rx.
-                if ($null -eq $script:ALLPhpFileTokenRxV3) {
+                if ($null -eq $script:ALLPhpFileTokenRxV4) {
                     $filePattern = $pattern.Replace('//[^\r\n]*','//(?:(?!\?>)[^\r\n])*').Replace('\#(?!\[)[^\r\n]*','\#(?:(?!\?>)(?!\[)[^\r\n])*')
-                    $script:ALLPhpFileTokenRxV3 = [regex]::new($filePattern)
+                    $script:ALLPhpFileTokenRxV4 = [regex]::new($filePattern)
                 }
-                $tokenRx = $script:ALLPhpFileTokenRxV3
+                $tokenRx = $script:ALLPhpFileTokenRxV4
             }
             $initialOffset = 0
             if ($FileMode -and -not $StartsInPhp -and $text.StartsWith('#!')) {
@@ -3544,10 +3773,37 @@ namespace AllPhp.NativeEngine
         function Assert-PhpBuiltinAttributeTargets($attrs, [string]$targetKind) {
             if ($null -eq $attrs -or $attrs.Count -eq 0 -or $state.ParsingInternalPrelude) { return }
             foreach ($attr in $attrs) {
-                if (Test-PhpNameEqual ([string]$attr.Name) 'Attribute') {
+                $cleanAttr = ([string]$attr.Name).TrimStart([char]92)
+                $aLine = if ($attr.PSObject.Properties['Line'] -and $null -ne $attr.Line) { [long]$attr.Line } else { [long]$state.TokenLines[$state.Pos] }
+                if (Test-PhpNameEqual $cleanAttr 'Attribute') {
                     if ($targetKind -cne 'class') {
-                        $aLine = if ($attr.PSObject.Properties['Line'] -and $null -ne $attr.Line) { [long]$attr.Line } else { [long]$state.TokenLines[$state.Pos] }
                         Throw-PhpStrictCompileError ('Attribute "Attribute" cannot target ' + $targetKind + ' (allowed targets: class)') $aLine
+                    }
+                } elseif (Test-PhpNameEqual $cleanAttr 'NoDiscard') {
+                    if ($targetKind -ceq 'property_hook') {
+                        Throw-PhpStrictCompileError '#[\NoDiscard] is not supported for property hooks' $aLine
+                    }
+                    if ($targetKind -notin @('function','method')) {
+                        Throw-PhpStrictCompileError ('Attribute "NoDiscard" cannot target ' + $targetKind + ' (allowed targets: function, method)') $aLine
+                    }
+                }
+            }
+        }
+        function Assert-PhpNoDiscardCallable($callableNode, $attrs, [string]$ownerClass) {
+            if ($null -eq $attrs -or $attrs.Count -eq 0 -or $state.ParsingInternalPrelude) { return }
+            foreach ($attr in $attrs) {
+                $cleanAttr = ([string]$attr.Name).TrimStart([char]92)
+                if (Test-PhpNameEqual $cleanAttr 'NoDiscard') {
+                    $aLine = if ($callableNode.PSObject.Properties['DefinitionLine'] -and $null -ne $callableNode.DefinitionLine) { [long]$callableNode.DefinitionLine } elseif ($attr.PSObject.Properties['Line'] -and $null -ne $attr.Line) { [long]$attr.Line } else { [long]$state.TokenLines[$state.Pos] }
+                    if ($ownerClass.Length -gt 0 -and (Test-PhpNameIn ([string]$callableNode.Name) @('__construct','__clone'))) {
+                        Throw-PhpStrictCompileError ('Method ' + $ownerClass + '::' + $callableNode.Name + ' cannot be #[\NoDiscard]') $aLine
+                    }
+                    $retType = if ($callableNode.PSObject.Properties['ReturnType'] -and $null -ne $callableNode.ReturnType) { ([string]$callableNode.ReturnType).Trim() } else { '' }
+                    if ($retType -ieq 'void') {
+                        Throw-PhpStrictCompileError 'A void function does not return a value, but #[\NoDiscard] requires a return value' $aLine
+                    }
+                    if ($retType -ieq 'never') {
+                        Throw-PhpStrictCompileError 'A never returning function does not return a value, but #[\NoDiscard] requires a return value' $aLine
                     }
                 }
             }
@@ -3890,6 +4146,7 @@ namespace AllPhp.NativeEngine
                     $method.Final=$isFinalMethod
                     $method | Add-Member -NotePropertyName Attributes -NotePropertyValue $memberAttrs -Force
                     Assert-PhpBuiltinAttributeTargets $memberAttrs 'method'
+                    Assert-PhpNoDiscardCallable $method $memberAttrs $name
                     if ($isTrait) {
                         $method | Add-Member -NotePropertyName TraitOwner -NotePropertyValue $name -Force
                     }
@@ -4001,7 +4258,10 @@ namespace AllPhp.NativeEngine
                             if ((Peek-Token) -ceq '(EOF)') {
                                 throw 'ALL PHP: Missing property hook closing brace'
                             }
-                            while ((Peek-Token) -ceq '#[') { [void](Read-PhpAttributes) }
+                            while ((Peek-Token) -ceq '#[') {
+                                $hkAttrs = Read-PhpAttributes
+                                Assert-PhpBuiltinAttributeTargets $hkAttrs 'property_hook'
+                            }
                             while ((Peek-Token) -eq 'final') { [void](Next-Token) }
                             $phpStrictHookLine=[long]$state.TokenLines[$state.Pos]
                             $hookName=Next-Token
@@ -4144,6 +4404,9 @@ namespace AllPhp.NativeEngine
                 [void](Next-Token)
                 $expr = Read-Expr 1
                 Expect-Token ')'
+                if ($null -ne $expr) {
+                    $expr | Add-Member -NotePropertyName Parenthesized -NotePropertyValue $true -Force
+                }
                 return $expr
             }
             if ($token -ceq '[') {
@@ -4314,12 +4577,15 @@ namespace AllPhp.NativeEngine
                     $body=Read-Statement
                 }
                 Assert-PhpBuiltinAttributeTargets $primaryAttrs 'function'
-                return [pscustomobject]@{
+                $closureAst = [pscustomobject]@{
                     Kind='closure'; Params=@($params); Body=$body; Expr=$expr
                     Captures=$captures.ToArray(); Arrow=$arrow
-                    ReturnByRef=$returnByRef; ReturnType=$returnType; DefinitionLine=$phpStrictDefinitionLine; CompilerPosition=$compilerDefinitionPosition; CompilerEndPosition=([long]$state.Pos-1); ReturnTypePosition=$compilerReturnTypePosition
+                    ReturnByRef=$returnByRef; ReturnType=$returnType; DefinitionLine=$phpStrictDefinitionLine; SourcePath=[string]$state.ScriptName
+                    CompilerPosition=$compilerDefinitionPosition; CompilerEndPosition=([long]$state.Pos-1); ReturnTypePosition=$compilerReturnTypePosition
                     Name='(closure)'; Attributes=$primaryAttrs; Static=$closureStatic; IsGenerator=(Test-PhpContainsYield $body)
                 }
+                Assert-PhpNoDiscardCallable $closureAst $primaryAttrs ''
+                return $closureAst
             }
             if ((Test-PhpNameEqual $token 'throw')) {
                 [void](Next-Token)
@@ -4434,7 +4700,17 @@ namespace AllPhp.NativeEngine
                 'null'  { [void](Next-Token); return [pscustomobject]@{ Kind='literal'; Value=$null } }
             }
             if ($token -cmatch '^[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff\\]*$') {
+                $callKeywordLine = [long]$state.TokenLines[$state.Pos]
                 [void](Next-Token)
+                if ((Test-PhpNameEqual $token 'clone') -and (Peek-Token) -ceq '(') {
+                    if (Take-PhpFirstClassCallableArgs) {
+                        return [pscustomobject]@{
+                            Kind='first_class_function'; Name='clone'; Fallback=$null; ResolvedName='clone'
+                        }
+                    }
+                    $cloneCallArgs = Read-Arguments
+                    return [pscustomobject]@{ Kind='call'; Name='clone'; Args=@($cloneCallArgs); Fallback=$null; ResolvedName='clone'; Line=$callKeywordLine }
+                }
                 if ((Test-PhpNameEqual $token 'stdClass')) {
                     return [pscustomobject]@{ Kind='class_name'; Name=$token }
                 }
@@ -4598,7 +4874,7 @@ namespace AllPhp.NativeEngine
         }
         function Read-Unary {
             $token = Peek-Token
-            if ((Test-PhpNameEqual $token 'clone')) {
+            if ((Test-PhpNameEqual $token 'clone') -and ($state.Pos + 1 -ge $state.Tokens.Count -or $state.Tokens[$state.Pos + 1] -cne '(')) {
                 [void](Next-Token)
                 return [pscustomobject]@{ Kind='clone'; Arg=(Read-Unary) }
             }
@@ -4618,16 +4894,20 @@ namespace AllPhp.NativeEngine
                 # In PHP, ! binds less tightly than instanceof, but more tightly
                 # than multiplication/comparison. Use the instanceof priority.
                 [void](Next-Token)
-                $arg = Read-Expr 17
+                $arg = Read-Expr 18
                 return [pscustomobject]@{ Kind='unary'; Op=$token; Arg=$arg }
             }
             if ($token -ceq '(' -and ($state.Pos + 2) -lt $state.Tokens.Count -and
                 $state.Tokens[$state.Pos + 2] -ceq ')' -and
-                $state.Tokens[$state.Pos + 1] -in @('int','integer','float','double','string','bool','boolean')) {
+                (ConvertTo-PhpAsciiLower $state.Tokens[$state.Pos + 1]) -in @('int','integer','float','double','string','bool','boolean','void')) {
                 [void](Next-Token)
                 $castType = (ConvertTo-PhpAsciiLower (Next-Token))
                 [void](Next-Token)
                 return [pscustomobject]@{ Kind='cast'; Type=$castType; Arg=(Read-Unary) }
+            }
+            if (Test-PhpNameEqual $token 'print') {
+                [void](Next-Token)
+                return [pscustomobject]@{ Kind='print_expr'; Arg=(Read-Expr 4) }
             }
             if ($token -in @('+', '-', '~')) {
                 [void](Next-Token)
@@ -4636,10 +4916,25 @@ namespace AllPhp.NativeEngine
             }
             return (Read-Power)
         }
+        function Assert-PhpWritableDestructuringNode($targetNode, [long]$errLine) {
+            if ($null -eq $targetNode) { return }
+            if ($targetNode.Kind -eq 'array') {
+                foreach ($item in @($targetNode.Entries)) {
+                    if ($item.PSObject.Properties['Skipped'] -and [bool]$item.Skipped) { continue }
+                    Assert-PhpWritableDestructuringNode $item.Value $errLine
+                }
+                return
+            }
+            if ($targetNode.Kind -in @('call','method','static_method','invoke','clone') -or
+                ($targetNode.Kind -eq 'binary' -and $targetNode.Op -ceq '|>')) {
+                Throw-PhpStrictCompileError "Can't use function return value in write context" $errLine 'ALL PHP: Invalid destructuring target'
+            }
+        }
         function Read-PhpAssignmentTail($left) {
             if ($left.Kind -eq 'variable' -and $left.Name -ceq 'this') {
                 Throw-PhpStrictCompileError 'Cannot re-assign $this' ([long]$state.TokenLines[$state.Pos]) 'ALL PHP: Cannot re-assign $this'
             }
+            $assignOpLine = [long]$state.TokenLines[$state.Pos]
             $assignmentOp = Next-Token
             if ($assignmentOp -ceq '=' -and (Peek-Token) -ceq '&') {
                 if ($left.Kind -notin @('variable','dynamic_variable','index','property','static_property')) {
@@ -4659,8 +4954,11 @@ namespace AllPhp.NativeEngine
                     Kind='assign_ref'; Target=$left; Source=$refTarget; Line=$assignRefLine
                 }
             }
-            if ($left.Kind -eq 'array' -and $assignmentOp -cne '=') {
-                throw 'ALL PHP: Destructuring supports only plain assignment'
+            if ($left.Kind -eq 'array') {
+                if ($assignmentOp -cne '=') {
+                    throw 'ALL PHP: Destructuring supports only plain assignment'
+                }
+                Assert-PhpWritableDestructuringNode $left $assignOpLine
             }
             $right = Read-Expr 4
             return [pscustomobject]@{
@@ -4701,16 +4999,17 @@ namespace AllPhp.NativeEngine
                 '<=' { return 12 }
                 '>' { return 12 }
                 '>=' { return 12 }
-                '.' { return 13 }
-                '+' { return 15 }
-                '-' { return 15 }
-                '*' { return 16 }
-                '/' { return 16 }
-                '%' { return 16 }
-                '<<' { return 14 }
-                '>>' { return 14 }
+                '|>' { return 13 }
+                '.' { return 14 }
+                '+' { return 16 }
+                '-' { return 16 }
+                '*' { return 17 }
+                '/' { return 17 }
+                '%' { return 17 }
+                '<<' { return 15 }
+                '>>' { return 15 }
                 '<=>' { return 11 }
-                'instanceof' { return 17 }
+                'instanceof' { return 18 }
                 default { return 0 }
             }
         }
@@ -4720,15 +5019,21 @@ namespace AllPhp.NativeEngine
                 $op = Peek-Token
                 $priority = Operator-Priority $op
                 if ($priority -lt $minPriority) { break }
+                $opLine = [long]$state.TokenLines[$state.Pos]
                 [void](Next-Token)
-                $normOp = if ($priority -le 3 -or $priority -eq 17) { ConvertTo-PhpAsciiLower $op } else { $op }
+                $normOp = if ($priority -le 3 -or $priority -eq 18) { ConvertTo-PhpAsciiLower $op } else { $op }
                 if ($normOp -ceq '??') {
                     $right = Read-Expr $priority
                 } else {
                     $right = Read-Expr ($priority + 1)
                 }
+                if ($normOp -ceq '|>' -and $null -ne $right -and $right.Kind -ceq 'closure' -and [bool]$right.Arrow -and
+                    -not ($right.PSObject.Properties['Parenthesized'] -and [bool]$right.Parenthesized)) {
+                    $arrowErrLine = if ($right.PSObject.Properties['DefinitionLine'] -and $null -ne $right.DefinitionLine) { [long]$right.DefinitionLine } else { $opLine }
+                    Throw-PhpStrictCompileError 'Arrow functions on the right hand side of |> must be parenthesized' $arrowErrLine 'ALL PHP: Arrow functions on the right hand side of |> must be parenthesized'
+                }
                 $left = [pscustomobject]@{
-                    Kind='binary'; Op=$normOp; Left=$left; Right=$right
+                    Kind='binary'; Op=$normOp; Left=$left; Right=$right; Line=$opLine
                 }
             }
             # PHP 8+ ternary is non-associative. Keep chained forms unsupported
@@ -4746,7 +5051,7 @@ namespace AllPhp.NativeEngine
             if ($minPriority -le 4 -and
                 (Peek-Token) -in @('=','+=','-=','.=','??=','*=','/=','%=','**=','&=','|=','^=','<<=','>>=')) {
                 if ($left.Kind -notin @('variable','dynamic_variable','index','property','static_property','array')) {
-                    if ($isCli -and $left.Kind -in @('call','method','static_method','invoke')) {
+                    if ($isCli -and ($left.Kind -in @('call','method','static_method','invoke','clone') -or ($left.Kind -eq 'binary' -and $left.Op -ceq '|>'))) {
                         Throw-PhpStrictCompileError "Can't use function return value in write context" ([long]$state.TokenLines[$state.Pos]) 'ALL PHP: Invalid assignment expression target'
                     }
                     throw 'ALL PHP: Invalid assignment expression target'
@@ -4760,28 +5065,14 @@ namespace AllPhp.NativeEngine
         function Read-ForMutations([string]$endToken) {
             $nodes = [System.Collections.Generic.List[object]]::new()
             while ((Peek-Token) -cne $endToken) {
-                $target = Read-Postfix
-                if ($target.Kind -eq 'update') {
-                    [void]$nodes.Add([pscustomobject]@{ Kind='exprstmt'; Expr=$target })
-                    if ((Peek-Token) -cne ',') { break }
-                    [void](Next-Token)
-                    continue
-                }
-                if ($target.Kind -notin @('variable','dynamic_variable','index','property','static_property')) {
-                    throw 'ALL PHP: Invalid for-loop mutation target'
-                }
-                $op = Next-Token
-                if ($op -in @('++','--')) {
-                    $op = if ($op -ceq '++') { '+=' } else { '-=' }
-                    $value = [pscustomobject]@{ Kind='literal'; Value=[long]1 }
-                } elseif ($op -in @('=','+=','-=','.=','??=','*=','/=','%=','**=','&=','|=','^=','<<=','>>=')) {
-                    $value = Read-Expr 1
+                $exprNode = Read-Expr 1
+                if ($exprNode.Kind -eq 'assign_expr') {
+                    [void]$nodes.Add([pscustomobject]@{
+                        Kind='assign'; Target=$exprNode.Target; Op=$exprNode.Op; Value=$exprNode.Value
+                    })
                 } else {
-                    throw "ALL PHP: Unsupported for-loop mutation '$op'"
+                    [void]$nodes.Add([pscustomobject]@{ Kind='exprstmt'; Expr=$exprNode })
                 }
-                [void]$nodes.Add([pscustomobject]@{
-                    Kind='assign'; Target=$target; Op=$op; Value=$value
-                })
                 if ((Peek-Token) -cne ',') { break }
                 [void](Next-Token)
             }
@@ -4876,6 +5167,7 @@ namespace AllPhp.NativeEngine
                 $fnNode = Read-Function
                 $fnNode | Add-Member -NotePropertyName Attributes -NotePropertyValue $stmtAttributes -Force
                 Assert-PhpBuiltinAttributeTargets $stmtAttributes 'function'
+                Assert-PhpNoDiscardCallable $fnNode $stmtAttributes ''
                 return $fnNode
             }
             if ((Test-PhpNameEqual $token 'global')) {
@@ -4967,6 +5259,7 @@ namespace AllPhp.NativeEngine
                         $method.Static=$methodStatic
                         $method | Add-Member -NotePropertyName Attributes -NotePropertyValue $memberAttrs -Force
                     Assert-PhpBuiltinAttributeTargets $memberAttrs 'method'
+                    Assert-PhpNoDiscardCallable $method $memberAttrs $name
                         [void]$methods.Add($method)
                     } elseif ((Peek-Token) -eq 'const') {
                         if ($methodStatic) { throw 'ALL PHP: Interface constants cannot be static' }
@@ -6456,6 +6749,157 @@ final class Closure {
     public function bindTo(?object $newThis, object|string|null $newScope = 'static'): ?Closure { return null; }
     public function call(object $newThis, mixed ...$args): mixed { return null; }
     public static function fromCallable(callable $callback): Closure { return $callback; }
+    public static function getCurrent(): Closure { return __all_internal_dispatch('Closure::getCurrent'); }
+}
+#[Attribute(1)]
+final class AllowDynamicProperties {
+    public function __construct() {}
+}
+#[Attribute(29)]
+final class Deprecated {
+    public public(set) readonly ?string $message;
+    public public(set) readonly ?string $since;
+    public function __construct(?string $message = null, ?string $since = null) {
+        $this->message = $message;
+        $this->since = $since;
+    }
+}
+#[Attribute(12)]
+final class NoDiscard {
+    public public(set) readonly ?string $message;
+    public function __construct(?string $message = null) {
+        $this->message = $message;
+    }
+}
+interface Random\Engine {
+    public function generate(): string;
+}
+final class Random\Engine\Secure implements Random\Engine {
+    public function generate(): string { return "\x00\x00\x00\x00\x00\x00\x00\x00"; }
+}
+final class Random\Engine\Xoshiro256StarStar implements Random\Engine {
+    public function __construct(int|string|null $seed = null) {}
+    public function generate(): string { return "\x01\x02\x03\x04\x05\x06\x07\x08"; }
+}
+enum Random\IntervalBoundary {
+    case ClosedOpen;
+    case ClosedClosed;
+    case OpenClosed;
+    case OpenOpen;
+}
+enum Uri\UriComparisonMode {
+    case IncludeFragment;
+    case ExcludeFragment;
+}
+class Uri\UriError extends Error {}
+class Uri\UriException extends Exception {}
+class Uri\InvalidUriException extends Uri\UriException {}
+enum Uri\WhatWg\UrlValidationErrorType {
+    case DomainInvalidCodePoint;
+    case DomainToAscii;
+    case DomainToUnicode;
+    case FileInvalidWindowsDriveLetter;
+    case FileInvalidWindowsDriveLetterHost;
+    case HostInvalidCodePoint;
+    case HostMissing;
+    case InvalidCredentials;
+    case InvalidReverseSoldius;
+    case InvalidUrlUnit;
+    case Ipv4EmptyPart;
+    case Ipv4InIpv6InvalidCodePoint;
+    case Ipv4InIpv6OutOfRangePart;
+    case Ipv4InIpv6TooFewParts;
+    case Ipv4InIpv6TooManyPieces;
+    case Ipv4NonDecimalPart;
+    case Ipv4NonNumericPart;
+    case Ipv4OutOfRangePart;
+    case Ipv4TooManyParts;
+    case Ipv6InvalidCodePoint;
+    case Ipv6InvalidCompression;
+    case Ipv6MultipleCompression;
+    case Ipv6TooFewPieces;
+    case Ipv6TooManyPieces;
+    case Ipv6Unclosed;
+    case MissingSchemeNonRelativeUrl;
+    case PortInvalid;
+    case PortOutOfRange;
+    case SpecialSchemeMissingFollowingSolidus;
+}
+readonly class Uri\WhatWg\UrlValidationError {
+    public string $context;
+    public Uri\WhatWg\UrlValidationErrorType $type;
+    public bool $failure;
+    public function __construct(string $context, Uri\WhatWg\UrlValidationErrorType $type, bool $failure) {
+        $this->context = $context;
+        $this->type = $type;
+        $this->failure = $failure;
+    }
+}
+class Uri\WhatWg\InvalidUrlException extends Uri\InvalidUriException {
+    public readonly array $errors;
+    public function __construct(string $message = '', array $errors = [], int $code = 0, ?Throwable $previous = null) {
+        parent::__construct($message, $code, $previous);
+        $this->errors = $errors;
+    }
+}
+final readonly class Uri\Rfc3986\Uri {
+    public static function parse(string $uri, ?Uri\Rfc3986\Uri $baseUrl = null): ?static { return __all_internal_dispatch('Uri\Rfc3986\Uri::parse', $uri, $baseUrl); }
+    public function __construct(string $uri, ?Uri\Rfc3986\Uri $baseUrl = null) { __all_internal_dispatch('Uri\Rfc3986\Uri::__construct', $this, $uri, $baseUrl); }
+    public function getScheme(): ?string { return __all_internal_dispatch('Uri\Rfc3986\Uri::get', $this, 'scheme'); }
+    public function getRawScheme(): ?string { return __all_internal_dispatch('Uri\Rfc3986\Uri::get', $this, 'raw_scheme'); }
+    public function getUserInfo(): ?string { return __all_internal_dispatch('Uri\Rfc3986\Uri::getUserInfo', $this, false); }
+    public function getRawUserInfo(): ?string { return __all_internal_dispatch('Uri\Rfc3986\Uri::getUserInfo', $this, true); }
+    public function getUsername(): ?string { return __all_internal_dispatch('Uri\Rfc3986\Uri::get', $this, 'username'); }
+    public function getRawUsername(): ?string { return __all_internal_dispatch('Uri\Rfc3986\Uri::get', $this, 'raw_username'); }
+    public function getPassword(): ?string { return __all_internal_dispatch('Uri\Rfc3986\Uri::get', $this, 'password'); }
+    public function getRawPassword(): ?string { return __all_internal_dispatch('Uri\Rfc3986\Uri::get', $this, 'raw_password'); }
+    public function getHost(): ?string { return __all_internal_dispatch('Uri\Rfc3986\Uri::get', $this, 'host'); }
+    public function getRawHost(): ?string { return __all_internal_dispatch('Uri\Rfc3986\Uri::get', $this, 'raw_host'); }
+    public function getPort(): ?int { return __all_internal_dispatch('Uri\Rfc3986\Uri::getPort', $this); }
+    public function getPath(): string { return __all_internal_dispatch('Uri\Rfc3986\Uri::get', $this, 'path'); }
+    public function getRawPath(): string { return __all_internal_dispatch('Uri\Rfc3986\Uri::get', $this, 'raw_path'); }
+    public function getQuery(): ?string { return __all_internal_dispatch('Uri\Rfc3986\Uri::get', $this, 'query'); }
+    public function getRawQuery(): ?string { return __all_internal_dispatch('Uri\Rfc3986\Uri::get', $this, 'raw_query'); }
+    public function getFragment(): ?string { return __all_internal_dispatch('Uri\Rfc3986\Uri::get', $this, 'fragment'); }
+    public function getRawFragment(): ?string { return __all_internal_dispatch('Uri\Rfc3986\Uri::get', $this, 'raw_fragment'); }
+    public function toString(): string { return __all_internal_dispatch('Uri\Rfc3986\Uri::get', $this, 'norm_str'); }
+    public function toRawString(): string { return __all_internal_dispatch('Uri\Rfc3986\Uri::get', $this, 'raw_str'); }
+    public function resolve(string $uri): static { return __all_internal_dispatch('Uri\Rfc3986\Uri::resolve', $this, $uri); }
+    public function equals(object $uri, Uri\UriComparisonMode $comparisonMode = Uri\UriComparisonMode::ExcludeFragment): bool { return __all_internal_dispatch('Uri\Rfc3986\Uri::equals', $this, $uri, $comparisonMode); }
+    public function withScheme(?string $scheme): static { return __all_internal_dispatch('Uri\Rfc3986\Uri::with', $this, 'scheme', $scheme); }
+    public function withUserInfo(?string $userinfo): static { return __all_internal_dispatch('Uri\Rfc3986\Uri::with', $this, 'userinfo', $userinfo); }
+    public function withHost(?string $host): static { return __all_internal_dispatch('Uri\Rfc3986\Uri::with', $this, 'host', $host); }
+    public function withPort(?int $port): static { return __all_internal_dispatch('Uri\Rfc3986\Uri::with', $this, 'port', $port); }
+    public function withPath(string $path): static { return __all_internal_dispatch('Uri\Rfc3986\Uri::with', $this, 'path', $path); }
+    public function withQuery(?string $query): static { return __all_internal_dispatch('Uri\Rfc3986\Uri::with', $this, 'query', $query); }
+    public function withFragment(?string $fragment): static { return __all_internal_dispatch('Uri\Rfc3986\Uri::with', $this, 'fragment', $fragment); }
+    public function __debugInfo(): array { return __all_internal_dispatch('Uri\Rfc3986\Uri::__debugInfo', $this); }
+}
+final readonly class Uri\WhatWg\Url {
+    public static function parse(string $uri, ?Uri\WhatWg\Url $baseUrl = null, &$errors = null): ?static { return __all_internal_dispatch('Uri\WhatWg\Url::parse', $uri, $baseUrl, $errors); }
+    public function __construct(string $uri, ?Uri\WhatWg\Url $baseUrl = null, &$softErrors = null) { __all_internal_dispatch('Uri\WhatWg\Url::__construct', $this, $uri, $baseUrl, $softErrors); }
+    public function getScheme(): string { return __all_internal_dispatch('Uri\WhatWg\Url::get', $this, 'scheme'); }
+    public function getUsername(): ?string { return __all_internal_dispatch('Uri\WhatWg\Url::getUserPass', $this, 'username'); }
+    public function getPassword(): ?string { return __all_internal_dispatch('Uri\WhatWg\Url::getUserPass', $this, 'password'); }
+    public function getAsciiHost(): ?string { return __all_internal_dispatch('Uri\WhatWg\Url::get', $this, 'ascii_host'); }
+    public function getUnicodeHost(): ?string { return __all_internal_dispatch('Uri\WhatWg\Url::get', $this, 'unicode_host'); }
+    public function getPort(): ?int { return __all_internal_dispatch('Uri\WhatWg\Url::getPort', $this); }
+    public function getPath(): string { return __all_internal_dispatch('Uri\WhatWg\Url::get', $this, 'path'); }
+    public function getQuery(): ?string { return __all_internal_dispatch('Uri\WhatWg\Url::get', $this, 'query'); }
+    public function getFragment(): ?string { return __all_internal_dispatch('Uri\WhatWg\Url::get', $this, 'fragment'); }
+    public function toAsciiString(): string { return __all_internal_dispatch('Uri\WhatWg\Url::get', $this, 'ascii_str'); }
+    public function toUnicodeString(): string { return __all_internal_dispatch('Uri\WhatWg\Url::get', $this, 'unicode_str'); }
+    public function resolve(string $uri, &$softErrors = null): static { return __all_internal_dispatch('Uri\WhatWg\Url::resolve', $this, $uri, $softErrors); }
+    public function equals(object $url, Uri\UriComparisonMode $comparisonMode = Uri\UriComparisonMode::ExcludeFragment): bool { return __all_internal_dispatch('Uri\WhatWg\Url::equals', $this, $url, $comparisonMode); }
+    public function withScheme(string $scheme): static { return __all_internal_dispatch('Uri\WhatWg\Url::with', $this, 'scheme', $scheme); }
+    public function withUsername(?string $username): static { return __all_internal_dispatch('Uri\WhatWg\Url::with', $this, 'username', $username); }
+    public function withPassword(?string $password): static { return __all_internal_dispatch('Uri\WhatWg\Url::with', $this, 'password', $password); }
+    public function withHost(?string $host): static { return __all_internal_dispatch('Uri\WhatWg\Url::with', $this, 'host', $host); }
+    public function withPort(?int $port): static { return __all_internal_dispatch('Uri\WhatWg\Url::with', $this, 'port', $port); }
+    public function withPath(string $path): static { return __all_internal_dispatch('Uri\WhatWg\Url::with', $this, 'path', $path); }
+    public function withQuery(?string $query): static { return __all_internal_dispatch('Uri\WhatWg\Url::with', $this, 'query', $query); }
+    public function withFragment(?string $fragment): static { return __all_internal_dispatch('Uri\WhatWg\Url::with', $this, 'fragment', $fragment); }
+    public function __debugInfo(): array { return __all_internal_dispatch('Uri\WhatWg\Url::__debugInfo', $this); }
 }
 interface DateTimeInterface {
     public function format(string $format): string;
@@ -6488,9 +6932,11 @@ class DateTimeImmutable implements DateTimeInterface {
     public function getTimestamp(): int { return __all_internal_dispatch('DateTime::getTimestamp', $this); }
     public function getTimezone(): DateTimeZone|false { return __all_internal_dispatch('DateTime::getTimezone', $this); }
     public function getOffset(): int { return __all_internal_dispatch('DateTime::getOffset', $this); }
+    #[NoDiscard("as DateTimeImmutable::setTimestamp() does not modify the object itself")]
+    public function setTimestamp(int $timestamp): DateTimeImmutable { return __all_internal_dispatch('DateTimeImmutable::setTimestamp', $this, $timestamp); }
 }
 '@
-        if ($null -eq $script:ALLPhpPreludeTriggersV7) {
+        if ($null -eq $script:ALLPhpPreludeTriggersV10) {
             $triggers = [System.Collections.Generic.HashSet[string]]::new(
                 [AllPhp.ValidTextSymbols.Comparers]::Ascii)
             foreach ($word in @('try','catch','throw','Throwable','Stringable','Exception','Error','ErrorException',
@@ -6498,36 +6944,41 @@ class DateTimeImmutable implements DateTimeInterface {
                 'DomainException','InvalidArgumentException','LengthException','OutOfRangeException',
                 'OutOfBoundsException','OverflowException','RangeException','UnderflowException',
                 'UnexpectedValueException','JsonException','TypeError','ArgumentCountError','ValueError',
-                'ArithmeticError','DivisionByZeroError','AssertionError','UnhandledMatchError','Traversable','Iterator','IteratorAggregate','Countable','ArrayAccess','Attribute','Generator','ReflectionException','ReflectionType','ReflectionNamedType','ReflectionAttribute','ReflectionParameter','ReflectionProperty','ReflectionFunction','ReflectionMethod','ReflectionClass','ReflectionObject','ReflectionConstant','ReflectionClassConstant','ArrayIterator','ArrayObject','Closure','DateTimeInterface','DateTimeZone','DateTime','DateTimeImmutable','yield')) {
+                'ArithmeticError','DivisionByZeroError','AssertionError','UnhandledMatchError','Traversable','Iterator','IteratorAggregate','Countable','ArrayAccess','Attribute','AllowDynamicProperties','Deprecated','NoDiscard','Random\Engine','Random\Engine\Secure','Random\Engine\Xoshiro256StarStar','Random\IntervalBoundary','Generator','ReflectionException','ReflectionType','ReflectionNamedType','ReflectionAttribute','ReflectionParameter','ReflectionProperty','ReflectionFunction','ReflectionMethod','ReflectionClass','ReflectionObject','ReflectionConstant','ReflectionClassConstant','ArrayIterator','ArrayObject','Closure','DateTimeInterface','DateTimeZone','DateTime','DateTimeImmutable','Uri\UriComparisonMode','Uri\UriError','Uri\UriException','Uri\InvalidUriException','Uri\Rfc3986\Uri','Uri\WhatWg\UrlValidationErrorType','Uri\WhatWg\UrlValidationError','Uri\WhatWg\InvalidUrlException','Uri\WhatWg\Url','yield')) {
                 [void]$triggers.Add($word)
             }
-            $script:ALLPhpPreludeTriggersV7 = $triggers
+            $script:ALLPhpPreludeTriggersV10 = $triggers
         }
-        $phpPreludeTriggers = $script:ALLPhpPreludeTriggersV7
+        $phpPreludeTriggers = $script:ALLPhpPreludeTriggersV10
         function Ensure-PhpPrelude {
             if ($state.PreludeLoaded) { return }
             $state.PreludeLoaded = $true
-            if ($null -ne $script:ALLPhpPreludeClassesCacheV7 -and $null -ne $script:ALLPhpPreludeInterfacesCacheV7) {
-                foreach ($kv in $script:ALLPhpPreludeInterfacesCacheV7.GetEnumerator()) {
+            if ($null -ne $script:ALLPhpPreludeClassesCacheV10 -and $null -ne $script:ALLPhpPreludeInterfacesCacheV10) {
+                foreach ($kv in $script:ALLPhpPreludeInterfacesCacheV10.GetEnumerator()) {
                     if (-not $state.Interfaces.ContainsKey($kv.Key)) {
                         $state.Interfaces[$kv.Key] = $kv.Value
                     }
                 }
-                foreach ($kv in $script:ALLPhpPreludeClassesCacheV7.GetEnumerator()) {
+                foreach ($kv in $script:ALLPhpPreludeClassesCacheV10.GetEnumerator()) {
                     if (-not $state.Classes.ContainsKey($kv.Key)) {
                         $cVal = $kv.Value
-                        $state.Classes[$kv.Key] = [pscustomobject]@{
-                            Name=$cVal.Name; Parent=$cVal.Parent; Methods=$cVal.Methods
-                            Properties=$cVal.Properties; Constants=$cVal.Constants
-                            StaticValues=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
-                            Interfaces=$cVal.Interfaces; Abstract=$cVal.Abstract; Final=$cVal.Final
-                            Readonly=$cVal.Readonly; Traits=$cVal.Traits; Attributes=$cVal.Attributes
+                        if ($cVal.PSObject.Properties['Enum'] -and [bool]$cVal.Enum) {
+                            $state.Classes[$kv.Key] = $cVal
+                        } else {
+                            $state.Classes[$kv.Key] = [pscustomobject]@{
+                                Name=$cVal.Name; Parent=$cVal.Parent; Methods=$cVal.Methods
+                                Properties=$cVal.Properties; Constants=$cVal.Constants
+                                StaticValues=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                                Interfaces=$cVal.Interfaces; Abstract=$cVal.Abstract; Final=$cVal.Final
+                                Readonly=$cVal.Readonly; Traits=$cVal.Traits; Attributes=$cVal.Attributes
+                                IsInternalPrelude=$true
+                            }
                         }
                     }
                 }
                 return
             }
-            if ($null -eq $script:ALLPhpPreludeAstPrivateThrowableSourceLoaderV7) {
+            if ($null -eq $script:ALLPhpPreludeAstPrivateThrowableSourceLoaderV10) {
                 $savedTokens = $state.Tokens
                 $savedLines = $state.TokenLines
                 $savedPos = $state.Pos
@@ -6544,7 +6995,7 @@ class DateTimeImmutable implements DateTimeInterface {
                     ConvertTo-PhpTokens $phpPreludeSource $state.Tokens $state.TokenLines
                     $nodes = [System.Collections.Generic.List[object]]::new()
                     while ((Peek-Token) -cne '(EOF)') { [void]$nodes.Add((Read-Statement)) }
-                    $script:ALLPhpPreludeAstPrivateThrowableSourceLoaderV7 = $nodes.ToArray()
+                    $script:ALLPhpPreludeAstPrivateThrowableSourceLoaderV10 = $nodes.ToArray()
                 } finally {
                     $state.Tokens = $savedTokens
                     $state.TokenLines = $savedLines
@@ -6559,32 +7010,41 @@ class DateTimeImmutable implements DateTimeInterface {
             foreach ($k in $state.Classes.Keys) { [void]$preClasses.Add($k) }
             $preIfaces = [System.Collections.Generic.HashSet[string]]::new([AllPhp.ValidTextSymbols.Comparers]::Ascii)
             foreach ($k in $state.Interfaces.Keys) { [void]$preIfaces.Add($k) }
-            foreach ($node in $script:ALLPhpPreludeAstPrivateThrowableSourceLoaderV7) { Invoke-PhpStatement $node }
+            foreach ($node in $script:ALLPhpPreludeAstPrivateThrowableSourceLoaderV10) { Invoke-PhpStatement $node }
             $state.Line = $savedLine
             $state.Steps = $savedSteps
             $clsCache = [System.Collections.Generic.Dictionary[string,object]]::new([AllPhp.ValidTextSymbols.Comparers]::Ascii)
             foreach ($k in $state.Classes.Keys) {
-                if (-not $preClasses.Contains($k)) { $clsCache[$k] = $state.Classes[$k] }
+                if (-not $preClasses.Contains($k)) {
+                    $state.Classes[$k] | Add-Member -NotePropertyName IsInternalPrelude -NotePropertyValue $true -Force
+                    $clsCache[$k] = $state.Classes[$k]
+                }
             }
             $ifaceCache = [System.Collections.Generic.Dictionary[string,object]]::new([AllPhp.ValidTextSymbols.Comparers]::Ascii)
             foreach ($k in $state.Interfaces.Keys) {
                 if (-not $preIfaces.Contains($k)) { $ifaceCache[$k] = $state.Interfaces[$k] }
             }
-            $script:ALLPhpPreludeClassesCacheV7 = $clsCache
-            $script:ALLPhpPreludeInterfacesCacheV7 = $ifaceCache
+            $script:ALLPhpPreludeClassesCacheV10 = $clsCache
+            $script:ALLPhpPreludeInterfacesCacheV10 = $ifaceCache
         }
         # ---- Phase 2 & 3: Generators, Attributes/Reflection, and Polyglot Runtime Bridge ----
         function New-PhpGeneratorObject($definition, $boundVars, $object, [string]$owner, $closure, $callPolicy, $passedArgs = @(), $paramNames = @()) {
             Ensure-PhpPrelude
             $initialVars = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+            $freshInnerGens = [System.Collections.Generic.List[object]]::new()
             foreach ($k in $boundVars.Keys) {
                 $v = $boundVars[$k]
                 if (Is-PhpRefCell $v) { $initialVars[$k] = $v }
                 else { $initialVars[$k] = Copy-PhpValue $v }
+                $uv = if (Is-PhpRefCell $v) { $v.Value } else { $v }
+                if ((Is-PhpObject $uv) -and $uv.Class -ieq 'Generator' -and $uv.PSObject.Properties['GeneratorState'] -and -not [bool]$uv.GeneratorState.Started) {
+                    [void]$freshInnerGens.Add($uv.GeneratorState)
+                }
             }
             $genState = [pscustomobject]@{
                 Definition = $definition
                 InitialVars = $initialVars
+                FreshInnerGens = $freshInnerGens
                 Object = $object
                 Owner = $owner
                 Closure = $closure
@@ -6670,7 +7130,20 @@ class DateTimeImmutable implements DateTimeInterface {
                 NextAutoKey = [long]0
             }
             $state.ActiveGenerator = $activeFrame
-            if ($gs.TargetStep -gt 0) { $state.GeneratorReplayMute = $oldMute + 1 }
+            if ($gs.TargetStep -gt 0) {
+                $state.GeneratorReplayMute = $oldMute + 1
+                if ($gs.PSObject.Properties['FreshInnerGens'] -and $null -ne $gs.FreshInnerGens) {
+                    foreach ($innerGs in $gs.FreshInnerGens) {
+                        $innerGs.Started = $false
+                        $innerGs.Finished = $false
+                        $innerGs.Running = $false
+                        $innerGs.TargetStep = [long]0
+                        $innerGs.CurrentKey = $null
+                        $innerGs.CurrentValue = $null
+                        $innerGs.Returned = $false
+                    }
+                }
+            }
             $varsCopy = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
             foreach ($k in $gs.InitialVars.Keys) {
                 $v = $gs.InitialVars[$k]
@@ -6881,6 +7354,215 @@ class DateTimeImmutable implements DateTimeInterface {
                 Set-PhpArrayItem $out $null $refAttr $true
             }
             return $out
+        }
+        function Build-PhpWhatWgErrorsArray($errEntries) {
+            $arr = New-PhpArray
+            if ($null -eq $errEntries) { return $arr }
+            $enumCls = $state.Classes['Uri\WhatWg\UrlValidationErrorType']
+            foreach ($ee in @($errEntries)) {
+                $caseObj = $null
+                $tName = [string]$ee.type
+                if ($null -ne $enumCls -and $enumCls.Constants.ContainsKey($tName)) {
+                    $caseObj = $enumCls.Constants[$tName].Value
+                } elseif ($null -ne $enumCls -and $enumCls.EnumCases.Count -gt 0) {
+                    $caseObj = $enumCls.EnumCases[0]
+                }
+                $errObj = Invoke-PhpExpr ([pscustomobject]@{
+                    Kind = 'new'; Name = 'Uri\WhatWg\UrlValidationError'
+                    Args = @(
+                        [pscustomobject]@{ Kind = 'literal'; Value = (To-PhpBytes ([string]$ee.context)) },
+                        [pscustomobject]@{ Kind = 'literal'; Value = $caseObj },
+                        [pscustomobject]@{ Kind = 'literal'; Value = [bool]$ee.failure }
+                    )
+                })
+                Set-PhpArrayItem $arr $null $errObj $true
+            }
+            return $arr
+        }
+        function Invoke-PhpNativeUriParse([bool]$whatWg, $uriVal, $baseObj) {
+            $uriBytes = (To-PhpBytes $uriVal).ToArray()
+            $baseBytes = $null
+            if (Is-PhpObject $baseObj) {
+                $baseStr = if ($whatWg) { [string]$baseObj.UriData.ascii_str } else { [string]$baseObj.UriData.raw_str }
+                $baseBytes = [Text.Encoding]::UTF8.GetBytes($baseStr)
+            }
+            $json = [AllPhp.NativeEngine.RustBridge]::ParseUriNative($whatWg, $uriBytes, $baseBytes, [string]$PSScriptRoot)
+            if ([string]::IsNullOrEmpty($json)) { return $null }
+            return ($json | ConvertFrom-Json)
+        }
+        function New-PhpUriObjectFromData([string]$clsName, $dataObj) {
+            $obj = [pscustomobject]@{
+                PhpType = 'object'; Id = (New-PhpObjectId); Class = $clsName
+                Props = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                PrivateProps = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                UnsetProps = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+                UriData = $dataObj
+            }
+            if (-not $state.ParsingInternalPrelude) { [void]$state.TrackedObjects.Add($obj) }
+            return $obj
+        }
+        function Encode-PhpWhatWgUserinfoComponent([string]$raw) {
+            if ([string]::IsNullOrEmpty($raw)) { return '' }
+            $bytes = [Text.Encoding]::UTF8.GetBytes($raw)
+            $sb = [Text.StringBuilder]::new($bytes.Length)
+            foreach ($b in $bytes) {
+                $mustEnc = ($b -le 0x1F -or $b -gt 0x7E -or $b -in @(0x20,0x22,0x23,0x2F,0x3A,0x3B,0x3C,0x3D,0x3E,0x3F,0x40,0x5B,0x5C,0x5D,0x5E,0x60,0x7B,0x7C,0x7D))
+                if ($mustEnc) {
+                    [void]$sb.Append('%').Append($b.ToString('X2'))
+                } else {
+                    [void]$sb.Append([char]$b)
+                }
+            }
+            return $sb.ToString()
+        }
+        function Rebuild-PhpRfc3986RawFromData($d, [string]$comp, $newVal) {
+            $compMalMsg = switch ($comp) {
+                'scheme'   { 'The specified scheme is malformed' }
+                'userinfo' { 'The specified userinfo is malformed' }
+                'host'     { 'The specified host is malformed' }
+                'port'     { 'The specified port is malformed' }
+                'path'     { 'The specified path is malformed' }
+                'query'    { 'The specified query is malformed' }
+                'fragment' { 'The specified fragment is malformed' }
+                default    { 'The specified URI is malformed' }
+            }
+            $scheme = if ($comp -ceq 'scheme') { if ($null -eq $newVal) { $null } else { Get-PhpHostText $newVal } } else { $d.raw_scheme }
+            $hostVal = if ($comp -ceq 'host') { if ($null -eq $newVal) { $null } else { Get-PhpHostText $newVal } } else { $d.raw_host }
+            $portVal = if ($comp -ceq 'port') { if ($null -eq $newVal) { $null } else { [long]$newVal } } else { $d.port }
+            if ($null -ne $portVal -and ([long]$portVal -lt 0 -or [long]$portVal -gt 65535)) {
+                Throw-PhpError 'Uri\InvalidUriException' 'Port must be between 0 and 65535'
+            }
+            $uInfo = $null
+            if ($comp -ceq 'userinfo') {
+                if ($null -ne $newVal) {
+                    $uInfo = Get-PhpHostText $newVal
+                    if ($uInfo.Contains('@') -or $uInfo.Contains('/') -or $uInfo.Contains('?') -or $uInfo.Contains('#')) {
+                        Throw-PhpError 'Uri\InvalidUriException' 'The specified userinfo is malformed'
+                    }
+                }
+            } elseif ($null -ne $d.raw_username) {
+                if ($comp -cne 'host' -or $null -ne $hostVal) {
+                    $uInfo = [string]$d.raw_username
+                    if ($null -ne $d.raw_password) { $uInfo += ':' + [string]$d.raw_password }
+                }
+            }
+            if ($comp -ceq 'host' -and $null -eq $hostVal) { $portVal = $null }
+            $pathVal = if ($comp -ceq 'path') { Get-PhpHostText $newVal } else { [string]$d.raw_path }
+            $queryVal = if ($comp -ceq 'query') { if ($null -eq $newVal) { $null } else { Get-PhpHostText $newVal } } else { $d.raw_query }
+            $fragVal = if ($comp -ceq 'fragment') { if ($null -eq $newVal) { $null } else { Get-PhpHostText $newVal } } else { $d.raw_fragment }
+            if ($null -eq $hostVal) {
+                if ($comp -ceq 'port' -and $null -ne $portVal) {
+                    Throw-PhpError 'Uri\InvalidUriException' 'Cannot set a port without having a host'
+                }
+                if ($comp -ceq 'userinfo' -and $null -ne $uInfo) {
+                    Throw-PhpError 'Uri\InvalidUriException' 'Cannot set a userinfo without having a host'
+                }
+            }
+            $sb = [Text.StringBuilder]::new()
+            if ($null -ne $scheme) {
+                if ($scheme -cnotmatch '^[A-Za-z][A-Za-z0-9+.-]*$') {
+                    Throw-PhpError 'Uri\InvalidUriException' 'The specified scheme is malformed'
+                }
+                [void]$sb.Append($scheme).Append(':')
+            }
+            if ($null -ne $hostVal) {
+                if ($hostVal.Contains('/') -or $hostVal.Contains('?') -or $hostVal.Contains('#') -or $hostVal.Contains('@')) {
+                    Throw-PhpError 'Uri\InvalidUriException' 'The specified host is malformed'
+                }
+                [void]$sb.Append('//')
+                if ($null -ne $uInfo) { [void]$sb.Append($uInfo).Append('@') }
+                [void]$sb.Append($hostVal)
+                if ($null -ne $portVal) { [void]$sb.Append(':').Append($portVal) }
+                if ($pathVal.Length -gt 0 -and -not $pathVal.StartsWith('/')) {
+                    Throw-PhpError 'Uri\InvalidUriException' $compMalMsg
+                }
+            } elseif ($pathVal.StartsWith('//')) {
+                Throw-PhpError 'Uri\InvalidUriException' $compMalMsg
+            }
+            if ($null -ne $queryVal -and $queryVal.Contains('#')) {
+                Throw-PhpError 'Uri\InvalidUriException' 'The specified query is malformed'
+            }
+            [void]$sb.Append($pathVal)
+            if ($null -ne $queryVal) { [void]$sb.Append('?').Append($queryVal) }
+            if ($null -ne $fragVal) { [void]$sb.Append('#').Append($fragVal) }
+            $reParsed = Invoke-PhpNativeUriParse $false (To-PhpBytes $sb.ToString()) $null
+            if ($null -eq $reParsed -or -not [bool]$reParsed.ok) {
+                Throw-PhpError 'Uri\InvalidUriException' $compMalMsg
+            }
+            return (New-PhpUriObjectFromData 'Uri\Rfc3986\Uri' $reParsed)
+        }
+        function Rebuild-PhpWhatWgFromData($d, [string]$comp, $newVal) {
+            if ($comp -ceq 'scheme') {
+                $rawSc = Get-PhpHostText $newVal
+                $cleanSc = if ($rawSc.EndsWith(':')) { $rawSc.Substring(0, $rawSc.Length - 1) } else { $rawSc }
+                if ($cleanSc -cnotmatch '^[A-Za-z][A-Za-z0-9+.-]*$') {
+                    $errArr = Build-PhpWhatWgErrorsArray @()
+                    $ex = Invoke-PhpExpr ([pscustomobject]@{ Kind='new'; Name='Uri\WhatWg\InvalidUrlException'; Args=@([pscustomobject]@{Kind='literal';Value=(To-PhpBytes 'The specified scheme is malformed')},[pscustomobject]@{Kind='literal';Value=$errArr}) })
+                    Throw-PhpObject $ex
+                }
+                $scheme = $cleanSc.ToLowerInvariant()
+            } else {
+                $scheme = [string]$d.scheme
+            }
+            $user = if ($comp -ceq 'username') { if ($null -eq $newVal) { '' } else { Encode-PhpWhatWgUserinfoComponent (Get-PhpHostText $newVal) } } else { [string]$d.username }
+            $pass = if ($comp -ceq 'password') { if ($null -eq $newVal) { '' } else { Encode-PhpWhatWgUserinfoComponent (Get-PhpHostText $newVal) } } else { [string]$d.password }
+            if ($scheme -ceq 'file' -or $null -eq $d.ascii_host -or [string]$d.ascii_host -ceq '') {
+                if ($comp -in @('username','password')) { $user = ''; $pass = '' }
+            }
+            $hostVal = if ($comp -ceq 'host') { if ($null -eq $newVal) { $null } else { Get-PhpHostText $newVal } } else { $d.ascii_host }
+            $portVal = if ($comp -ceq 'port') {
+                if ($scheme -ceq 'file' -or $null -eq $hostVal -or [string]$hostVal -ceq '') { $null }
+                elseif ($null -eq $newVal) { $null }
+                else { [long]$newVal }
+            } else { $d.port }
+            if ($null -ne $portVal -and ([long]$portVal -lt 0 -or [long]$portVal -gt 65535)) {
+                $errArr = Build-PhpWhatWgErrorsArray @([pscustomobject]@{ context=[string]$portVal; type='PortOutOfRange'; failure=$true })
+                $ex = Invoke-PhpExpr ([pscustomobject]@{ Kind='new'; Name='Uri\WhatWg\InvalidUrlException'; Args=@([pscustomobject]@{Kind='literal';Value=(To-PhpBytes 'The specified port is malformed (PortOutOfRange)')},[pscustomobject]@{Kind='literal';Value=$errArr}) })
+                Throw-PhpObject $ex
+            }
+            $pathVal = if ($comp -ceq 'path') { Get-PhpHostText $newVal } else { [string]$d.path }
+            $queryVal = if ($comp -ceq 'query') {
+                if ($null -eq $newVal) { $null }
+                else {
+                    $qs = Get-PhpHostText $newVal
+                    if ($qs.StartsWith('?')) { $qs.Substring(1) } else { $qs }
+                }
+            } else { $d.query }
+            $fragVal = if ($comp -ceq 'fragment') {
+                if ($null -eq $newVal) { $null }
+                else {
+                    $fs = Get-PhpHostText $newVal
+                    if ($fs.StartsWith('#')) { $fs.Substring(1) } else { $fs }
+                }
+            } else { $d.fragment }
+            $sb = [Text.StringBuilder]::new()
+            [void]$sb.Append($scheme).Append(':')
+            if ($null -ne $hostVal) {
+                [void]$sb.Append('//')
+                if ($user.Length -gt 0 -or $pass.Length -gt 0) {
+                    [void]$sb.Append($user)
+                    if ($pass.Length -gt 0) { [void]$sb.Append(':').Append($pass) }
+                    [void]$sb.Append('@')
+                }
+                [void]$sb.Append($hostVal)
+                if ($null -ne $portVal) { [void]$sb.Append(':').Append($portVal) }
+                if ($pathVal.Length -gt 0 -and -not $pathVal.StartsWith('/')) { [void]$sb.Append('/') }
+            }
+            [void]$sb.Append($pathVal)
+            if ($null -ne $queryVal) { [void]$sb.Append('?').Append($queryVal) }
+            if ($null -ne $fragVal) {
+                $encFrag = $fragVal.Replace(' ', '%20')
+                [void]$sb.Append('#').Append($encFrag)
+            }
+            $reParsed = Invoke-PhpNativeUriParse $true (To-PhpBytes $sb.ToString()) $null
+            if ($null -eq $reParsed -or -not [bool]$reParsed.ok) {
+                $et = if ($null -ne $reParsed -and $null -ne $reParsed.error_type) { [string]$reParsed.error_type } else { 'InvalidUrlUnit' }
+                $errArr = Build-PhpWhatWgErrorsArray $(if ($null -ne $reParsed) { $reParsed.errors } else { @() })
+                $wMsg = ('The specified ' + $comp + ' is malformed')
+                $ex = Invoke-PhpExpr ([pscustomobject]@{ Kind='new'; Name='Uri\WhatWg\InvalidUrlException'; Args=@([pscustomobject]@{Kind='literal';Value=(To-PhpBytes $wMsg)},[pscustomobject]@{Kind='literal';Value=$errArr}) })
+                Throw-PhpObject $ex
+            }
+            return (New-PhpUriObjectFromData 'Uri\WhatWg\Url' $reParsed)
         }
         function Invoke-PhpInternalDispatch($argExprs) {
             $evalArgs = [System.Collections.Generic.List[object]]::new()
@@ -7338,6 +8020,9 @@ class DateTimeImmutable implements DateTimeInterface {
                     if ($c -ieq 'stdClass') { return (New-PhpStdObject) }
                     $chain = Get-PhpClassChain $c
                     if ($state.Classes[$c].Abstract) { Throw-PhpError 'ReflectionException' "Class $c is an abstract class" }
+                    if ([bool]$state.Classes[$c].Final -and $state.Classes[$c].PSObject.Properties['IsInternalPrelude'] -and [bool]$state.Classes[$c].IsInternalPrelude) {
+                        Throw-PhpError 'ReflectionException' ("Class $c is an internal class marked as final that cannot be instantiated without invoking its constructor")
+                    }
                     $object = [pscustomobject]@{
                         PhpType='object'; Id=(New-PhpObjectId); Class=$c
                         Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
@@ -7867,6 +8552,202 @@ class DateTimeImmutable implements DateTimeInterface {
                     $dto = if ($self.PSObject.Properties['DtOffset']) { [DateTimeOffset]$self.DtOffset } else { [DateTimeOffset]::UtcNow }
                     return [long]$dto.Offset.TotalSeconds
                 }
+                'DateTimeImmutable::setTimestamp' {
+                    $ts = [long]$evalArgs[2]
+                    $origOffset = if ($self.PSObject.Properties['DtOffset']) { ([DateTimeOffset]$self.DtOffset).Offset } else { [TimeSpan]::Zero }
+                    $newDto = [DateTimeOffset]::FromUnixTimeSeconds($ts).ToOffset($origOffset)
+                    $tzStr = Get-PhpHostText $self.Props['timezone']
+                    $cloneDt = Invoke-PhpExpr ([pscustomobject]@{ Kind='new'; Name='DateTimeImmutable'; Args=@([pscustomobject]@{Kind='literal';Value=(To-PhpBytes 'now')}) })
+                    $cloneDt.Props['date'] = To-PhpBytes ($newDto.ToString('yyyy-MM-dd HH:mm:ss.ffffff', [Globalization.CultureInfo]::InvariantCulture))
+                    $cloneDt.Props['timezone'] = To-PhpBytes $tzStr
+                    $cloneDt | Add-Member -NotePropertyName DtOffset -NotePropertyValue $newDto -Force
+                    return $cloneDt
+                }
+                'Closure::getCurrent' {
+                    if ($state.ActiveClosureStack.Count -eq 0) {
+                        Throw-PhpError 'Error' 'Current function is not a closure'
+                    }
+                    return $state.ActiveClosureStack[$state.ActiveClosureStack.Count - 1]
+                }
+                'Uri\Rfc3986\Uri::parse' {
+                    $uriArg = $evalArgs[1]
+                    $baseArg = if ($evalArgs.Count -ge 3) { $evalArgs[2] } else { $null }
+                    $parsed = Invoke-PhpNativeUriParse $false $uriArg $baseArg
+                    if ($null -eq $parsed -or -not [bool]$parsed.ok) { return $null }
+                    return (New-PhpUriObjectFromData 'Uri\Rfc3986\Uri' $parsed)
+                }
+                'Uri\Rfc3986\Uri::__construct' {
+                    if ($self.PSObject.Properties['UriData']) {
+                        Throw-PhpError 'Error' 'Cannot modify readonly object of class Uri\Rfc3986\Uri'
+                    }
+                    $uriArg = $evalArgs[2]
+                    $baseArg = if ($evalArgs.Count -ge 4) { $evalArgs[3] } else { $null }
+                    $parsed = Invoke-PhpNativeUriParse $false $uriArg $baseArg
+                    if ($null -eq $parsed -or -not [bool]$parsed.ok) {
+                        Throw-PhpError 'Uri\InvalidUriException' 'The specified URI is malformed'
+                    }
+                    $self | Add-Member -NotePropertyName UriData -NotePropertyValue $parsed -Force
+                    return $null
+                }
+                'Uri\Rfc3986\Uri::get' {
+                    $field = Get-PhpHostText $evalArgs[2]
+                    $v = $self.UriData.$field
+                    if ($null -eq $v) { return $null }
+                    return (To-PhpBytes ([string]$v))
+                }
+                'Uri\Rfc3986\Uri::getPort' {
+                    $v = $self.UriData.port
+                    if ($null -eq $v) { return $null }
+                    return [long]$v
+                }
+                'Uri\Rfc3986\Uri::getUserInfo' {
+                    $isRaw = [bool]$evalArgs[2]
+                    $u = if ($isRaw) { $self.UriData.raw_username } else { $self.UriData.username }
+                    $p = if ($isRaw) { $self.UriData.raw_password } else { $self.UriData.password }
+                    if ($null -eq $u) { return $null }
+                    $res = [string]$u
+                    if ($null -ne $p) { $res += ':' + [string]$p }
+                    return (To-PhpBytes $res)
+                }
+                'Uri\Rfc3986\Uri::resolve' {
+                    $relUri = $evalArgs[2]
+                    $parsed = Invoke-PhpNativeUriParse $false $relUri $self
+                    if ($null -eq $parsed -or -not [bool]$parsed.ok) {
+                        Throw-PhpError 'Uri\InvalidUriException' 'The specified URI is malformed'
+                    }
+                    return (New-PhpUriObjectFromData 'Uri\Rfc3986\Uri' $parsed)
+                }
+                'Uri\Rfc3986\Uri::equals' {
+                    $other = $evalArgs[2]
+                    $mode = $evalArgs[3]
+                    if (-not (Is-PhpObject $other) -or $other.Class -cne 'Uri\Rfc3986\Uri') { return $false }
+                    $incFrag = ($null -ne $mode -and $mode.PSObject.Properties['EnumCase'] -and [string]$mode.EnumCase -ceq 'IncludeFragment')
+                    $s1 = [string]$self.UriData.norm_str
+                    $s2 = [string]$other.UriData.norm_str
+                    if (-not $incFrag) {
+                        $h1 = $s1.IndexOf('#'); if ($h1 -ge 0) { $s1 = $s1.Substring(0, $h1) }
+                        $h2 = $s2.IndexOf('#'); if ($h2 -ge 0) { $s2 = $s2.Substring(0, $h2) }
+                    }
+                    return ($s1 -ceq $s2)
+                }
+                'Uri\Rfc3986\Uri::with' {
+                    return (Rebuild-PhpRfc3986RawFromData $self.UriData (Get-PhpHostText $evalArgs[2]) $evalArgs[3])
+                }
+                'Uri\Rfc3986\Uri::__debugInfo' {
+                    $d = $self.UriData
+                    $arr = New-PhpArray
+                    Set-PhpArrayItem $arr 'scheme' $(if ($null -eq $d.raw_scheme) { $null } else { To-PhpBytes ([string]$d.raw_scheme) }) $false
+                    Set-PhpArrayItem $arr 'username' $(if ($null -eq $d.raw_username) { $null } else { To-PhpBytes ([string]$d.raw_username) }) $false
+                    Set-PhpArrayItem $arr 'password' $(if ($null -eq $d.raw_password) { $null } else { To-PhpBytes ([string]$d.raw_password) }) $false
+                    Set-PhpArrayItem $arr 'host' $(if ($null -eq $d.raw_host) { $null } else { To-PhpBytes ([string]$d.raw_host) }) $false
+                    Set-PhpArrayItem $arr 'port' $(if ($null -eq $d.port) { $null } else { [long]$d.port }) $false
+                    Set-PhpArrayItem $arr 'path' (To-PhpBytes ([string]$d.raw_path)) $false
+                    Set-PhpArrayItem $arr 'query' $(if ($null -eq $d.raw_query) { $null } else { To-PhpBytes ([string]$d.raw_query) }) $false
+                    Set-PhpArrayItem $arr 'fragment' $(if ($null -eq $d.raw_fragment) { $null } else { To-PhpBytes ([string]$d.raw_fragment) }) $false
+                    return $arr
+                }
+                'Uri\WhatWg\Url::parse' {
+                    $uriArg = $evalArgs[1]
+                    $baseArg = if ($evalArgs.Count -ge 3) { $evalArgs[2] } else { $null }
+                    $parsed = Invoke-PhpNativeUriParse $true $uriArg $baseArg
+                    $errArr = Build-PhpWhatWgErrorsArray $(if ($null -ne $parsed) { $parsed.errors } else { @() })
+                    if ($state.Vars.ContainsKey('errors') -and (Is-PhpRefCell $state.Vars['errors'])) {
+                        $state.Vars['errors'].Value = $errArr
+                    }
+                    if ($null -eq $parsed -or -not [bool]$parsed.ok) { return $null }
+                    return (New-PhpUriObjectFromData 'Uri\WhatWg\Url' $parsed)
+                }
+                'Uri\WhatWg\Url::__construct' {
+                    if ($self.PSObject.Properties['UriData']) {
+                        Throw-PhpError 'Error' 'Cannot modify readonly object of class Uri\WhatWg\Url'
+                    }
+                    $uriArg = $evalArgs[2]
+                    $baseArg = if ($evalArgs.Count -ge 4) { $evalArgs[3] } else { $null }
+                    $parsed = Invoke-PhpNativeUriParse $true $uriArg $baseArg
+                    $errArr = Build-PhpWhatWgErrorsArray $(if ($null -ne $parsed) { $parsed.errors } else { @() })
+                    if ($null -eq $parsed -or -not [bool]$parsed.ok) {
+                        $et = if ($null -ne $parsed -and $null -ne $parsed.error_type) { [string]$parsed.error_type } else { 'InvalidUrlUnit' }
+                        $ex = Invoke-PhpExpr ([pscustomobject]@{
+                            Kind = 'new'; Name = 'Uri\WhatWg\InvalidUrlException'
+                            Args = @(
+                                [pscustomobject]@{ Kind = 'literal'; Value = (To-PhpBytes ('The specified URI is malformed (' + $et + ')')) },
+                                [pscustomobject]@{ Kind = 'literal'; Value = $errArr }
+                            )
+                        })
+                        Throw-PhpObject $ex
+                    }
+                    if ($state.Vars.ContainsKey('softErrors') -and (Is-PhpRefCell $state.Vars['softErrors'])) {
+                        $state.Vars['softErrors'].Value = $errArr
+                    }
+                    $self | Add-Member -NotePropertyName UriData -NotePropertyValue $parsed -Force
+                    return $null
+                }
+                'Uri\WhatWg\Url::get' {
+                    $field = Get-PhpHostText $evalArgs[2]
+                    $v = $self.UriData.$field
+                    if ($null -eq $v) { return $null }
+                    return (To-PhpBytes ([string]$v))
+                }
+                'Uri\WhatWg\Url::getUserPass' {
+                    $field = Get-PhpHostText $evalArgs[2]
+                    $v = [string]$self.UriData.$field
+                    if ([string]::IsNullOrEmpty($v)) { return $null }
+                    return (To-PhpBytes $v)
+                }
+                'Uri\WhatWg\Url::getPort' {
+                    $v = $self.UriData.port
+                    if ($null -eq $v) { return $null }
+                    return [long]$v
+                }
+                'Uri\WhatWg\Url::resolve' {
+                    $relUri = $evalArgs[2]
+                    $parsed = Invoke-PhpNativeUriParse $true $relUri $self
+                    $errArr = Build-PhpWhatWgErrorsArray $(if ($null -ne $parsed) { $parsed.errors } else { @() })
+                    if ($null -eq $parsed -or -not [bool]$parsed.ok) {
+                        $et = if ($null -ne $parsed -and $null -ne $parsed.error_type) { [string]$parsed.error_type } else { 'InvalidUrlUnit' }
+                        $ex = Invoke-PhpExpr ([pscustomobject]@{
+                            Kind = 'new'; Name = 'Uri\WhatWg\InvalidUrlException'
+                            Args = @(
+                                [pscustomobject]@{ Kind = 'literal'; Value = (To-PhpBytes ('The specified URI is malformed (' + $et + ')')) },
+                                [pscustomobject]@{ Kind = 'literal'; Value = $errArr }
+                            )
+                        })
+                        Throw-PhpObject $ex
+                    }
+                    if ($state.Vars.ContainsKey('softErrors') -and (Is-PhpRefCell $state.Vars['softErrors'])) {
+                        $state.Vars['softErrors'].Value = $errArr
+                    }
+                    return (New-PhpUriObjectFromData 'Uri\WhatWg\Url' $parsed)
+                }
+                'Uri\WhatWg\Url::equals' {
+                    $other = $evalArgs[2]
+                    $mode = $evalArgs[3]
+                    if (-not (Is-PhpObject $other) -or $other.Class -cne 'Uri\WhatWg\Url') { return $false }
+                    $incFrag = ($null -ne $mode -and $mode.PSObject.Properties['EnumCase'] -and [string]$mode.EnumCase -ceq 'IncludeFragment')
+                    $s1 = [string]$self.UriData.ascii_str
+                    $s2 = [string]$other.UriData.ascii_str
+                    if (-not $incFrag) {
+                        $h1 = $s1.IndexOf('#'); if ($h1 -ge 0) { $s1 = $s1.Substring(0, $h1) }
+                        $h2 = $s2.IndexOf('#'); if ($h2 -ge 0) { $s2 = $s2.Substring(0, $h2) }
+                    }
+                    return ($s1 -ceq $s2)
+                }
+                'Uri\WhatWg\Url::with' {
+                    return (Rebuild-PhpWhatWgFromData $self.UriData (Get-PhpHostText $evalArgs[2]) $evalArgs[3])
+                }
+                'Uri\WhatWg\Url::__debugInfo' {
+                    $d = $self.UriData
+                    $arr = New-PhpArray
+                    Set-PhpArrayItem $arr 'scheme' (To-PhpBytes ([string]$d.scheme)) $false
+                    Set-PhpArrayItem $arr 'username' $(if ([string]::IsNullOrEmpty([string]$d.username)) { $null } else { To-PhpBytes ([string]$d.username) }) $false
+                    Set-PhpArrayItem $arr 'password' $(if ([string]::IsNullOrEmpty([string]$d.password)) { $null } else { To-PhpBytes ([string]$d.password) }) $false
+                    Set-PhpArrayItem $arr 'host' $(if ($null -eq $d.ascii_host) { $null } else { To-PhpBytes ([string]$d.ascii_host) }) $false
+                    Set-PhpArrayItem $arr 'port' $(if ($null -eq $d.port) { $null } else { [long]$d.port }) $false
+                    Set-PhpArrayItem $arr 'path' (To-PhpBytes ([string]$d.path)) $false
+                    Set-PhpArrayItem $arr 'query' $(if ($null -eq $d.query) { $null } else { To-PhpBytes ([string]$d.query) }) $false
+                    Set-PhpArrayItem $arr 'fragment' $(if ($null -eq $d.fragment) { $null } else { To-PhpBytes ([string]$d.fragment) }) $false
+                    return $arr
+                }
             }
             throw "ALL PHP: Unknown internal dispatch '$op'"
         }
@@ -8209,7 +9090,12 @@ class DateTimeImmutable implements DateTimeInterface {
             if ($value -is [double]) { return (Format-PhpFloat $value 0) }
             if (Is-PhpStringValue $value) { return (Format-PhpDiagnosticString $value (Get-PhpDiagnosticStringLimit)) }
             if (Is-PhpArray $value) { return 'Array' }
-            if (Is-PhpObject $value) { return ('Object(' + $value.Class + ')') }
+            if (Is-PhpObject $value) {
+                if ($value.PSObject.Properties['EnumCase'] -and -not [string]::IsNullOrEmpty([string]$value.EnumCase)) {
+                    return ($value.Class + '::' + $value.EnumCase)
+                }
+                return ('Object(' + $value.Class + ')')
+            }
             return 'Object'
         }
         function Format-PhpStackTrace {
@@ -8628,13 +9514,13 @@ class DateTimeImmutable implements DateTimeInterface {
                 for ($i = $chain.Count - 1; $i -ge 0; $i--) {
                     foreach ($prop in $chain[$i].Properties) {
                         if ($prop.Static) { continue }
-                        $shadowed = ($prop.Visibility -eq 'private' -and (Test-PhpPrivateShadowed $chain $i $prop.Name))
-                        $seenKey = if ($shadowed) { $prop.Owner + '::' + $prop.Name } else { [string]$prop.Name }
+                        $usePrivStore = ($prop.Visibility -eq 'private' -and ($i -gt 0 -or (Test-PhpPrivateShadowed $chain $i $prop.Name)))
+                        $seenKey = if ($usePrivStore) { $prop.Owner + '::' + $prop.Name } else { [string]$prop.Name }
                         if (-not $seen.Add($seenKey)) { continue }
-                        $declared = if ($shadowed) { $prop } else { Find-PhpProperty $object.Class $prop.Name $false }
+                        $declared = if ($usePrivStore) { $prop } else { Find-PhpProperty $object.Class $prop.Name $false }
                         if ($null -eq $declared) { $declared = $prop }
-                        $storage = if ($shadowed -and $object.PSObject.Properties['PrivateProps'] -and $null -ne $object.PrivateProps) { $object.PrivateProps } else { $object.Props }
-                        $sKey = if ($shadowed) { $prop.Owner + '::' + $prop.Name } else { [string]$prop.Name }
+                        $storage = if ($usePrivStore -and $object.PSObject.Properties['PrivateProps'] -and $null -ne $object.PrivateProps) { $object.PrivateProps } else { $object.Props }
+                        $sKey = if ($usePrivStore) { $prop.Owner + '::' + $prop.Name } else { [string]$prop.Name }
                         $present = if ($storage -is [System.Collections.Specialized.OrderedDictionary]) { $storage.Contains($sKey) } else { $storage.ContainsKey($sKey) }
                         if (-not $present -and [string]::IsNullOrEmpty([string]$declared.TypeName)) { continue }
                         $suffix = ''
@@ -9924,6 +10810,7 @@ class DateTimeImmutable implements DateTimeInterface {
                     if (Is-PhpArray $value) { if ($value.Items.Count -gt 0) { return [double]1 }; return [double]0 }
                     return [double]1
                 }
+                'void' { return $null }
                 'string' { return (To-PhpBytes $value) }
                 default { return [bool](Is-Truthy $value) }
             }
@@ -10786,7 +11673,13 @@ class DateTimeImmutable implements DateTimeInterface {
                     }
                 }
             }
-            return (Find-PhpProperty $className $propertyName $staticOnly)
+            $found = Find-PhpProperty $className $propertyName $staticOnly
+            if (-not $staticOnly -and $null -ne $found -and $found.Visibility -eq 'private' -and
+                -not (Test-PhpNameEqual $found.Owner $className) -and
+                ($null -eq $state.ClassContext -or -not (Test-PhpNameEqual $state.ClassContext $found.Owner))) {
+                return $null
+            }
+            return $found
         }
         function Test-PhpPrivateShadowed($chain, [int]$ownerIndex, [string]$propName) {
             for ($j = 0; $j -lt $ownerIndex; $j++) {
@@ -10802,18 +11695,8 @@ class DateTimeImmutable implements DateTimeInterface {
             if ($null -ne $declared -and $declared.Visibility -eq 'private' -and
                 $object.PSObject.Properties['PrivateProps'] -and $null -ne $object.PrivateProps) {
                 $privKey = $declared.Owner + '::' + $propName
-                if ($object.PrivateProps.ContainsKey($privKey)) {
+                if (-not (Test-PhpNameEqual $declared.Owner $object.Class) -or $object.PrivateProps.ContainsKey($privKey)) {
                     return [pscustomobject]@{ Store=$object.PrivateProps; Key=$privKey }
-                }
-                if (-not (Test-PhpNameEqual $declared.Owner $object.Class)) {
-                    foreach ($cls in (Get-PhpClassChain $object.Class)) {
-                        if (Test-PhpNameEqual $cls.Name $declared.Owner) { break }
-                        foreach ($cp in $cls.Properties) {
-                            if (-not $cp.Static -and (Test-PhpRawNameEqual $cp.Name $propName)) {
-                                return [pscustomobject]@{ Store=$object.PrivateProps; Key=$privKey }
-                            }
-                        }
-                    }
                 }
             }
             return [pscustomobject]@{ Store=$object.Props; Key=$propName }
@@ -10828,7 +11711,7 @@ class DateTimeImmutable implements DateTimeInterface {
             for ($i = $chain.Count - 1; $i -ge 0; $i--) {
                 foreach ($prop in $chain[$i].Properties) {
                     if ($prop.Static) { continue }
-                    $isShadowed = ($prop.Visibility -eq 'private' -and (Test-PhpPrivateShadowed $chain $i $prop.Name))
+                    $usePrivStore = ($prop.Visibility -eq 'private' -and ($i -gt 0 -or (Test-PhpPrivateShadowed $chain $i $prop.Name)))
                     if ($null -eq $prop.Default -and -not [string]::IsNullOrEmpty([string]$prop.TypeName)) {
                         continue
                     }
@@ -10837,7 +11720,7 @@ class DateTimeImmutable implements DateTimeInterface {
                     $converted = if ($strictTyped) {
                         Convert-PhpTypedValue $val ([string]$prop.TypeName) ('property ' + $prop.Name) $true (New-PhpPropertyTypedContext $prop)
                     } else { $val }
-                    if ($isShadowed -and $object.PSObject.Properties['PrivateProps'] -and $null -ne $object.PrivateProps) {
+                    if ($usePrivStore -and $object.PSObject.Properties['PrivateProps'] -and $null -ne $object.PrivateProps) {
                         $object.PrivateProps[$prop.Owner + '::' + $prop.Name] = Copy-PhpValue $converted
                     } else {
                         $object.Props[$prop.Name] = Copy-PhpValue $converted
@@ -11008,7 +11891,7 @@ class DateTimeImmutable implements DateTimeInterface {
                     }
                 }
                 $hookDefinition=[pscustomobject]@{
-                    Name=('__property_' + $mode + '_' + $declared.Name)
+                    Name=('$' + $declared.Name + '::' + $mode)
                     Abstract=$false; ReturnByRef=$false; ReturnType=$(if($mode-ceq'get'){[string]$declared.TypeName}else{''})
                     StrictSourceUnit=(Get-PhpDefinitionUnit $hook);DefinitionLine=$hook.DefinitionLine
                     TypedDisplayName=([string]$declared.Owner+'::$'+[string]$declared.Name+'::'+$mode)
@@ -11914,24 +12797,53 @@ class DateTimeImmutable implements DateTimeInterface {
                         throw "ALL PHP: get-only property '$propName'"
                     }
                     if ([bool]$declared.Readonly) {
-                        if ($present) {
-                            Throw-PhpError 'Error' ('Cannot modify readonly property ' + $declared.Owner + '::$' + $propName) "ALL PHP: Cannot modify readonly property '$propName'"
+                        $cloneRoSet = $null
+                        if ($base.PSObject.Properties['CloneReadonlyUnlocked']) {
+                            $cloneRoSet = $base.CloneReadonlyUnlocked
                         }
-                        $roCanInit = if ($isCli -or $PhpDiagnostics) {
-                            Test-PhpSetVisibilityAllowed $declared
+                        if ($null -ne $cloneRoSet -and $cloneRoSet.Contains($unsetTrackKey)) {
+                            [void]$cloneRoSet.Remove($unsetTrackKey)
                         } else {
-                            ($null -ne $state.ClassContext -and (Test-PhpNameEqual $state.ClassContext $declared.Owner))
-                        }
-                        if (-not $roCanInit) {
-                            if ($isCli -or $PhpDiagnostics) {
-                                Assert-PhpSetVisibility $declared 'modify'
+                            if ($present) {
+                                Throw-PhpError 'Error' ('Cannot modify readonly property ' + $declared.Owner + '::$' + $propName) "ALL PHP: Cannot modify readonly property '$propName'"
                             }
-                            throw "ALL PHP: Cannot initialize readonly property '$propName' outside its declaring class"
+                            $roCanInit = if ($isCli -or $PhpDiagnostics) {
+                                Test-PhpSetVisibilityAllowed $declared
+                            } else {
+                                ($null -ne $state.ClassContext -and (Test-PhpNameEqual $state.ClassContext $declared.Owner))
+                            }
+                            if (-not $roCanInit) {
+                                if ($isCli -or $PhpDiagnostics) {
+                                    Assert-PhpSetVisibility $declared 'modify'
+                                }
+                                throw "ALL PHP: Cannot initialize readonly property '$propName' outside its declaring class"
+                            }
                         }
                     }
                     $value=Convert-PhpTypedValue $value ([string]$declared.TypeName) ('property ' + $propName) ([bool](Get-PhpDirectCallPolicy).ArgumentStrict) (New-PhpPropertyTypedContext $declared)
-                } elseif ($base.Class -ne 'stdClass' -and $state.Classes[$base.Class].Readonly) {
-                    throw 'ALL PHP: Cannot create dynamic property on readonly class'
+                } elseif ($base.Class -ne 'stdClass') {
+                    if ($state.Classes[$base.Class].Readonly) {
+                        throw 'ALL PHP: Cannot create dynamic property on readonly class'
+                    }
+                    if ($state.Classes[$base.Class].PSObject.Properties['IsInternalPrelude'] -and [bool]$state.Classes[$base.Class].IsInternalPrelude -and $base.Class -notin @('ArrayObject')) {
+                        Throw-PhpError 'Error' ('Cannot create dynamic property ' + (Format-PhpClassDisplayName $base.Class) + '::$' + $propName) 'ALL PHP: Cannot create dynamic property on internal class'
+                    }
+                    if (-not $present -and $isCli -and -not (Test-PhpInstanceOf $base.Class 'stdClass')) {
+                        $allowsDyn = $false
+                        foreach ($chainCls in (Get-PhpClassChain $base.Class)) {
+                            if ($chainCls.PSObject.Properties['Attributes'] -and $null -ne $chainCls.Attributes) {
+                                foreach ($ca in @($chainCls.Attributes)) {
+                                    if (Test-PhpNameEqual ([string]$ca.Name).TrimStart([char]92) 'AllowDynamicProperties') {
+                                        $allowsDyn = $true; break
+                                    }
+                                }
+                            }
+                            if ($allowsDyn) { break }
+                        }
+                        if (-not $allowsDyn) {
+                            Write-PhpDiagnostic 8192 ('Creation of dynamic property ' + (Format-PhpClassDisplayName $base.Class) + '::$' + $propName + ' is deprecated')
+                        }
+                    }
                 }
                 if ($present -and (Is-PhpRefCell $storageInfo.Store[$storageInfo.Key])) {
                     $storageInfo.Store[$storageInfo.Key].Value = Copy-PhpValue $value
@@ -11943,7 +12855,93 @@ class DateTimeImmutable implements DateTimeInterface {
             }
             throw 'ALL PHP: Invalid assignment target'
         }
-        function Invoke-PhpCallable($definition, $callArgs, $object, [string]$owner = '', $closure = $null, [bool]$referenceContext = $false, $callPolicy=$null, [string]$nonRefNotice = 'Only variables should be assigned by reference', [bool]$deferNonRefNotice = $false) {
+        function Get-PhpClosureDisplayName($closureObj, $definition) {
+            if (-not $isCli) { return '{closure}' }
+            $src = if ($null -ne $definition -and $definition.PSObject.Properties['SourcePath'] -and -not [string]::IsNullOrEmpty([string]$definition.SourcePath)) {
+                [string]$definition.SourcePath
+            } else {
+                [string]$state.ScriptName
+            }
+            $ln = if ($null -ne $definition -and $definition.PSObject.Properties['DefinitionLine'] -and $null -ne $definition.DefinitionLine) {
+                [long]$definition.DefinitionLine
+            } else {
+                [long]$state.Line
+            }
+            return ('{closure:' + $src + ':' + $ln + '}')
+        }
+        function Invoke-PhpCallableAttributesCheck($definition, $definitionUnit, [string]$calledOwner, $closure, [bool]$discardResult, [string]$overrideNoDiscardLabel = '') {
+            if ($null -eq $definition -or -not $definition.PSObject.Properties['Attributes'] -or $null -eq $definition.Attributes -or $definition.Attributes.Count -eq 0) {
+                return
+            }
+            if ($state.ParsingInternalPrelude) { return }
+            $hasDeprecated = $false
+            $hasNoDiscard = $false
+            foreach ($attr in @($definition.Attributes)) {
+                $an = ([string]$attr.Name).TrimStart([char]92)
+                if (Test-PhpNameEqual $an 'Deprecated') { $hasDeprecated = $true }
+                elseif (Test-PhpNameEqual $an 'NoDiscard') { $hasNoDiscard = $true }
+            }
+            if (-not $hasDeprecated -and (-not $hasNoDiscard -or -not $discardResult)) { return }
+            Ensure-PhpPrelude
+            $callableLabel = if ($null -ne $closure) {
+                'function ' + (Get-PhpClosureDisplayName $closure $definition) + '()'
+            } elseif ($calledOwner.Length -gt 0) {
+                'method ' + (Format-PhpClassDisplayName $calledOwner) + '::' + [string]$definition.Name + '()'
+            } else {
+                'function ' + [string]$definition.Name + '()'
+            }
+            foreach ($attr in @($definition.Attributes)) {
+                $an = ([string]$attr.Name).TrimStart([char]92)
+                if (Test-PhpNameEqual $an 'Deprecated') {
+                    $savedUnit = $state.ActiveSourceUnit
+                    $savedPolicy = $state.BuiltinCallPolicy
+                    try {
+                        if ($null -ne $definitionUnit) { $state.ActiveSourceUnit = $definitionUnit; $state.BuiltinCallPolicy = $null }
+                        $depObj = Invoke-PhpExpr ([pscustomobject]@{ Kind='new'; Name='Deprecated'; Args=@($attr.Args) })
+                    } finally {
+                        $state.ActiveSourceUnit = $savedUnit
+                        $state.BuiltinCallPolicy = $savedPolicy
+                    }
+                    $depPrefix = if ($calledOwner.Length -gt 0) { 'Method ' + (Format-PhpClassDisplayName $calledOwner) + '::' + [string]$definition.Name + '()' } elseif ($null -ne $closure) { 'Function ' + (Get-PhpClosureDisplayName $closure $definition) + '()' } else { 'Function ' + [string]$definition.Name + '()' }
+                    $depMsg = $depPrefix + ' is deprecated'
+                    if ($depObj.Props.ContainsKey('since') -and $null -ne $depObj.Props['since']) {
+                        $depMsg += ' since ' + (Get-PhpHostText $depObj.Props['since'])
+                    }
+                    if ($depObj.Props.ContainsKey('message') -and $null -ne $depObj.Props['message']) {
+                        $depMsg += ', ' + (Get-PhpHostText $depObj.Props['message'])
+                    }
+                    $depCode = if ($null -ne $definitionUnit -and [object]::ReferenceEquals($definitionUnit, $state.InternalSourceUnit)) { [long]8192 } else { [long]16384 }
+                    Write-PhpDiagnostic $depCode $depMsg
+                }
+            }
+            if ($hasNoDiscard -and $discardResult) {
+                foreach ($attr in @($definition.Attributes)) {
+                    $an = ([string]$attr.Name).TrimStart([char]92)
+                    if (Test-PhpNameEqual $an 'NoDiscard') {
+                        $savedUnit = $state.ActiveSourceUnit
+                        $savedPolicy = $state.BuiltinCallPolicy
+                        try {
+                            if ($null -ne $definitionUnit) { $state.ActiveSourceUnit = $definitionUnit; $state.BuiltinCallPolicy = $null }
+                            $ndObj = Invoke-PhpExpr ([pscustomobject]@{ Kind='new'; Name='NoDiscard'; Args=@($attr.Args) })
+                        } finally {
+                            $state.ActiveSourceUnit = $savedUnit
+                            $state.BuiltinCallPolicy = $savedPolicy
+                        }
+                        $effLabel = if ($overrideNoDiscardLabel.Length -gt 0) { $overrideNoDiscardLabel } else { $callableLabel }
+                        $ndMsg = 'The return value of ' + $effLabel + ' should either be used or intentionally ignored by casting it as (void)'
+                        if ($ndObj.Props.ContainsKey('message') -and $null -ne $ndObj.Props['message']) {
+                            $mTxt = Get-PhpHostText $ndObj.Props['message']
+                            if ($mTxt.Length -gt 0) { $ndMsg += ', ' + $mTxt }
+                        }
+                        Write-PhpDiagnostic 512 $ndMsg
+                        break
+                    }
+                }
+            }
+        }
+        function Invoke-PhpCallable($definition, $callArgs, $object, [string]$owner = '', $closure = $null, [bool]$referenceContext = $false, $callPolicy=$null, [string]$nonRefNotice = 'Only variables should be assigned by reference', [bool]$deferNonRefNotice = $false, [string]$calledOwnerOverride = '', [string]$noDiscardLabelOverride = '') {
+            $discardThisCall = [bool]$state['DiscardPendingCall']
+            $state['DiscardPendingCall'] = $false
             if ($definition.Abstract) { throw 'ALL PHP: Cannot invoke an abstract method' }
             if ($state.CallDepth -ge 2048) {
                 if ($isCli -or $PhpDiagnostics) {
@@ -11953,6 +12951,8 @@ class DateTimeImmutable implements DateTimeInterface {
             }
             if($null-eq$callPolicy){$callPolicy=Get-PhpDirectCallPolicy}
             $definitionUnit=Get-PhpDefinitionUnit $definition
+            $effectiveCalledOwner = if ($calledOwnerOverride.Length -gt 0) { $calledOwnerOverride } else { $owner }
+            Invoke-PhpCallableAttributesCheck $definition $definitionUnit $effectiveCalledOwner $closure ($discardThisCall -and -not $referenceContext) $noDiscardLabelOverride
             $oldSourceUnit=$state.ActiveSourceUnit
             $oldBuiltinPolicy=$state.BuiltinCallPolicy
             $oldBuiltinFrameInCall=$state.ActiveBuiltinFrame
@@ -11987,10 +12987,11 @@ class DateTimeImmutable implements DateTimeInterface {
             $state.StaticBindings = [System.Collections.Generic.HashSet[string]]::new(
                 [System.StringComparer]::Ordinal)
             $state.ClassContext = if ($owner.Length -gt 0) { $owner } else { $null }
+            $closureDispName = if ($null -ne $closure) { Get-PhpClosureDisplayName $closure $definition } else { '{closure}' }
             if ($null -ne $closure) {
                 $state.TraitContext = if ($closure.PSObject.Properties['TraitContext']) { [string]$closure.TraitContext } else { '' }
-                $state.CurrentFunctionName = '{closure}'
-                $state.CurrentMethodName = '{closure}'
+                $state.CurrentFunctionName = $closureDispName
+                $state.CurrentMethodName = $closureDispName
             } elseif ($owner.Length -gt 0) {
                 $callTraitOwner = if ($definition.PSObject.Properties['TraitOwner'] -and -not [string]::IsNullOrEmpty([string]$definition.TraitOwner)) { [string]$definition.TraitOwner } else { '' }
                 $state.TraitContext = $callTraitOwner
@@ -12011,7 +13012,7 @@ class DateTimeImmutable implements DateTimeInterface {
                 if ($null -ne $object) { $frameName = $owner + '->' + $definition.Name }
                 else { $frameName = $owner + '::' + $definition.Name }
             }
-            if ($frameName.Length -eq 0) { $frameName = '{closure}' }
+            if ($null -ne $closure -or $frameName.Length -eq 0 -or $frameName -ceq '(closure)') { $frameName = $closureDispName }
             $frameArgs = @()
             if ($null -ne $callArgs) { $frameArgs = @($callArgs) }
             $isInternalCbFrame = [bool]$state.NextCallbackInternalFrame
@@ -12021,6 +13022,11 @@ class DateTimeImmutable implements DateTimeInterface {
                 IsUserFrame=$true; IsInternalCallback=$isInternalCbFrame; PassedArgs=@(); ParamNames=@()
             }
             [void]$state.CallStack.Add($topFrame)
+            $pushedClosureStack = $false
+            if ($null -ne $closure) {
+                [void]$state.ActiveClosureStack.Add($closure)
+                $pushedClosureStack = $true
+            }
             try {
                 $oldFileContext=Enter-PhpSourceUnitContext $definitionUnit
                 $state.ActiveSourceUnit=$definitionUnit
@@ -12028,8 +13034,8 @@ class DateTimeImmutable implements DateTimeInterface {
                 if ($null -ne $closure) {
                     $state.ClassContext=$closure.ClassContext
                     $state.TraitContext = if ($closure.PSObject.Properties['TraitContext']) { [string]$closure.TraitContext } else { '' }
-                    $state.CurrentFunctionName = '{closure}'
-                    $state.CurrentMethodName = '{closure}'
+                    $state.CurrentFunctionName = $closureDispName
+                    $state.CurrentMethodName = $closureDispName
                     foreach ($capturedName in $closure.Captures.Keys) {
                         $captured=$closure.Captures[$capturedName]
                         if (Is-PhpRefCell $captured) {
@@ -12140,41 +13146,65 @@ class DateTimeImmutable implements DateTimeInterface {
                             if ($isReferenceArgument) { $provided=$provided.Value }
                             $state.Vars[$param.Name] = Copy-PhpValue $provided
                         }
+                        if ($param.PSObject.Properties['TypeName'] -and -not [string]::IsNullOrEmpty($param.TypeName)) {
+                            $item = $state.Vars[$param.Name]
+                            $cell = $null
+                            if (Is-PhpRefCell $item) { $cell = $item; $item = $item.Value }
+                            $checked = Convert-PhpTypedValue $item $param.TypeName ('argument $' + $param.Name) ([bool]$callPolicy.ArgumentStrict) (New-PhpTypedContext $definition 'argument' $paramOrdinal $param.Name $callPolicy)
+                            if ($null -ne $cell) { $cell.Value = $checked }
+                            else { $state.Vars[$param.Name] = $checked }
+                        }
                     } elseif ($null -ne $param.Default) {
-                        $state.Vars[$param.Name] = Copy-PhpValue (Invoke-PhpExpr $param.Default)
+                        $defVal = Copy-PhpValue (Invoke-PhpExpr $param.Default)
+                        if ($param.PSObject.Properties['TypeName'] -and -not [string]::IsNullOrEmpty($param.TypeName)) {
+                            $defVal = Convert-PhpTypedValue $defVal $param.TypeName ('argument $' + $param.Name) ([bool]$callPolicy.ArgumentStrict) (New-PhpTypedContext $definition 'argument' $paramOrdinal $param.Name $callPolicy)
+                        }
+                        $state.Vars[$param.Name] = $defVal
                     } else {
+                        Remove-PhpReferenceTemporaryRoots $referenceBindingRoot
+                        if ($isCli -or $PhpDiagnostics) {
+                            $minReq = 0; $hasOpt = $false
+                            foreach ($cp in $definition.Params) {
+                                if ($cp.Variadic -or $null -ne $cp.Default) { $hasOpt = $true }
+                                elseif (-not $hasOpt) { $minReq++ }
+                            }
+                            $passedCnt = if ($null -ne $callArgs) { $callArgs.Count } else { 0 }
+                            $expectQual = if ($hasOpt -or ($definition.Params.Count -gt $minReq)) { 'at least ' + $minReq } else { 'exactly ' + $definition.Params.Count }
+                            $fnKindPrefix = if ($owner.Length -gt 0) { 'method ' + (Format-PhpClassDisplayName $owner) + '::' + $definition.Name + '()' } else { 'function ' + (Get-PhpTypedDisplayName $definition) + '()' }
+                            $callerPathStr = if ($null -ne $callPolicy -and $callPolicy.PSObject.Properties['CallerPath'] -and -not [string]::IsNullOrEmpty([string]$callPolicy.CallerPath)) { [string]$callPolicy.CallerPath } else { [string]$state.ScriptName }
+                            $callerLineNum = if ($null -ne $callPolicy -and $callPolicy.PSObject.Properties['CallerLine']) { [long]$callPolicy.CallerLine } else { [long]$oldLine }
+                            $acMsg = 'Too few arguments to ' + $fnKindPrefix + ', ' + $passedCnt + ' passed in ' + $callerPathStr + ' on line ' + $callerLineNum + ' and ' + $expectQual + ' expected'
+                            Ensure-PhpPrelude
+                            $acObj = Invoke-PhpExpr ([pscustomobject]@{ Kind='new'; Name='ArgumentCountError'; Args=@([pscustomobject]@{ Kind='literal'; Value=(To-PhpBytes $acMsg) }) })
+                            if ($null -ne $definitionUnit -and -not [object]::ReferenceEquals($definitionUnit, $state.InternalSourceUnit)) {
+                                $acObj.Props['file'] = To-PhpBytes ([string]$definitionUnit.SourcePath)
+                                $acObj.Props['line'] = if ($definition.PSObject.Properties['DefinitionLine'] -and $null -ne $definition.DefinitionLine) { [long]$definition.DefinitionLine } else { [long]$oldLine }
+                                $acObj | Add-Member -NotePropertyName DefinedSite -NotePropertyValue $true -Force
+                            }
+                            Throw-PhpObject $acObj ("ALL PHP: Too few arguments for $($definition.Name)")
+                        }
                         throw "ALL PHP: Too few arguments for $($definition.Name)"
                     }
                 }
                 Remove-PhpReferenceTemporaryRoots $referenceBindingRoot
-                # Enforce declared parameter types after resolving named/default/variadic
-                # arguments and before entering the function body.
+                # Enforce declared parameter types on variadic parameters after binding.
                 $parameterNumber=0
                 foreach ($param in $definition.Params) {
                     $parameterNumber++
+                    if (-not $param.Variadic) { continue }
                     if (-not $param.PSObject.Properties['TypeName'] -or
                         [string]::IsNullOrEmpty($param.TypeName)) { continue }
                     $name=[string]$param.Name
-                    if ($param.Variadic) {
-                        $argsArray=$state.Vars[$name]
-                        $variadicArgumentNumber=$parameterNumber
-                        foreach ($key in @($argsArray.Items.Keys)) {
-                            $item=$argsArray.Items[$key]
-                            $cell=$null
-                            if (Is-PhpRefCell $item) { $cell=$item; $item=$item.Value }
-                            $checked=Convert-PhpTypedValue $item $param.TypeName ('argument $' + $name) ([bool]$callPolicy.ArgumentStrict) (New-PhpTypedContext $definition 'argument' $variadicArgumentNumber '' $callPolicy)
-                            if ($null -ne $cell) { $cell.Value=$checked }
-                            else { Separate-PhpReferenceBacking $argsArray;$argsArray.Items[$key]=$checked }
-                            # Extra named arguments retain the number after positional ones.
-                            if($key.IsInteger){$variadicArgumentNumber++}
-                        }
-                    } else {
-                        $item=$state.Vars[$name]
+                    $argsArray=$state.Vars[$name]
+                    $variadicArgumentNumber=$parameterNumber
+                    foreach ($key in @($argsArray.Items.Keys)) {
+                        $item=$argsArray.Items[$key]
                         $cell=$null
                         if (Is-PhpRefCell $item) { $cell=$item; $item=$item.Value }
-                        $checked=Convert-PhpTypedValue $item $param.TypeName ('argument $' + $name) ([bool]$callPolicy.ArgumentStrict) (New-PhpTypedContext $definition 'argument' $parameterNumber $name $callPolicy)
+                        $checked=Convert-PhpTypedValue $item $param.TypeName ('argument $' + $name) ([bool]$callPolicy.ArgumentStrict) (New-PhpTypedContext $definition 'argument' $variadicArgumentNumber '' $callPolicy)
                         if ($null -ne $cell) { $cell.Value=$checked }
-                        else { $state.Vars[$name]=$checked }
+                        else { Separate-PhpReferenceBacking $argsArray;$argsArray.Items[$key]=$checked }
+                        if($key.IsInteger){$variadicArgumentNumber++}
                     }
                 }
                 $nonVariadicParams = [System.Collections.Generic.List[string]]::new()
@@ -12293,6 +13323,9 @@ class DateTimeImmutable implements DateTimeInterface {
                 $callableSucceeded = $true
                 return $callableRet
             } finally {
+                if ($pushedClosureStack -and $state.ActiveClosureStack.Count -gt 0) {
+                    $state.ActiveClosureStack.RemoveAt($state.ActiveClosureStack.Count - 1)
+                }
                 Remove-PhpReferenceTemporaryRoots $referenceFrameRoot
                 $state.ReferenceOwnerFrames.RemoveAt($state.ReferenceOwnerFrames.Count-1)
                 $state.CallDepth--
@@ -12600,6 +13633,8 @@ class DateTimeImmutable implements DateTimeInterface {
             return $rawPath
         }
         function Invoke-PhpFunction([string]$name, $callArgs, $callPolicy=$null) {
+            $discardForFunc = [bool]$state['DiscardPendingCall']
+            $state['DiscardPendingCall'] = $false
             if($null-eq$callPolicy){$callPolicy=Get-PhpDirectCallPolicy}
             $previousBuiltinPolicy=$state.BuiltinCallPolicy
             $state.BuiltinCallPolicy=$callPolicy
@@ -12622,6 +13657,7 @@ class DateTimeImmutable implements DateTimeInterface {
                             $callArgs=ConvertTo-PhpBase64Arguments $callArgs $base64FunctionName
                             break
                         }
+                        if ($base64FunctionName -ceq 'clone') { break }
                         if (Test-PhpNativeFunction $name) { Throw-PhpNativeUnsupported 'named native arguments are not implemented' }
                         throw 'ALL PHP: Named arguments for builtins are not yet supported'
                     }
@@ -13329,6 +14365,10 @@ class DateTimeImmutable implements DateTimeInterface {
                     }
                     return $true
                 }
+                'get_error_handler' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('get_error_handler() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    return $state.ErrorHandler
+                }
                 'set_exception_handler' {
                     if ($callArgs.Count -ne 1) { throw 'ALL PHP: set_exception_handler() requires one argument' }
                     $previous = $state.ExceptionHandler
@@ -13342,6 +14382,60 @@ class DateTimeImmutable implements DateTimeInterface {
                         $state.ExceptionHandlerStack.RemoveAt($state.ExceptionHandlerStack.Count - 1)
                     }
                     return $true
+                }
+                'get_exception_handler' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('get_exception_handler() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    return $state.ExceptionHandler
+                }
+                'php_ini_loaded_file' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('php_ini_loaded_file() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    return $false
+                }
+                'php_ini_scanned_files' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('php_ini_scanned_files() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    return $false
+                }
+                'extension_loaded' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('extension_loaded() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $extName = (Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'extension_loaded' 1 'extension')).ToLowerInvariant()
+                    return ($extName -in @('core','date','hash','json','pcre','random','reflection','spl','standard','uri'))
+                }
+                'get_loaded_extensions' {
+                    if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('get_loaded_extensions() expects at most 1 argument, ' + $callArgs.Count + ' given') }
+                    $zendExt = if ($callArgs.Count -eq 1) { ConvertTo-PhpBuiltinBoolean $callArgs[0] 'get_loaded_extensions' 1 'zend_extensions' } else { $false }
+                    $arr = New-PhpArray
+                    if (-not $zendExt) {
+                        foreach ($en in @('Core','date','hash','json','pcre','random','Reflection','SPL','standard','uri')) {
+                            Set-PhpArrayItem $arr $null (To-PhpBytes $en) $true
+                        }
+                    }
+                    return $arr
+                }
+                'clone' {
+                    $objArg = $null; $hasObj = $false; $withArg = $null; $hasWith = $false
+                    $cPos = 0; $cNamed = $false
+                    foreach ($ca in $callArgs) {
+                        if ($null -ne $ca -and $ca.PSObject.Properties['PhpType'] -and $ca.PhpType -ceq 'named_argument') {
+                            $cNamed = $true
+                            if ($ca.Name -ceq 'object') {
+                                if ($hasObj) { Throw-PhpError 'Error' 'Named parameter $object overwrites previous argument' }
+                                $objArg = $ca.Value; $hasObj = $true
+                            } elseif ($ca.Name -ceq 'withProperties') {
+                                if ($hasWith) { Throw-PhpError 'Error' 'Named parameter $withProperties overwrites previous argument' }
+                                $withArg = $ca.Value; $hasWith = $true
+                            } else {
+                                Throw-PhpError 'Error' ('Unknown named parameter $' + $ca.Name)
+                            }
+                        } else {
+                            if ($cNamed) { Throw-PhpError 'Error' 'Cannot use positional argument after named argument' }
+                            if ($cPos -eq 0) { $objArg = $ca; $hasObj = $true }
+                            elseif ($cPos -eq 1) { $withArg = $ca; $hasWith = $true }
+                            else { Throw-PhpError 'ArgumentCountError' ('clone() expects at most 2 arguments, ' + $callArgs.Count + ' given') }
+                            $cPos++
+                        }
+                    }
+                    if (-not $hasObj) { Throw-PhpError 'ArgumentCountError' 'clone() expects at least 1 argument, 0 given' }
+                    return (Invoke-PhpCloneOperation $objArg $hasWith $withArg $true)
                 }
                 { $_ -in @('trigger_error', 'user_error') } {
                     $errorFunction=ConvertTo-PhpAsciiLower $name
@@ -13380,12 +14474,14 @@ class DateTimeImmutable implements DateTimeInterface {
                     if ($callArgs.Count -lt 1) { throw 'ALL PHP: call_user_func() requires a callable' }
                     $rest = @()
                     if ($callArgs.Count -gt 1) { $rest = @($callArgs[1..($callArgs.Count - 1)]) }
+                    $state['DiscardPendingCall'] = $discardForFunc
                     return (Invoke-PhpValueCallable $callArgs[0] $rest 'call_user_func' $callPolicy)
                 }
                 'call_user_func_array' {
                     if ($callArgs.Count -ne 2 -or -not (Is-PhpArray $callArgs[1])) {
                         throw 'ALL PHP: call_user_func_array() requires a callable and an array'
                     }
+                    $state['DiscardPendingCall'] = $discardForFunc
                     return (Invoke-PhpValueCallable $callArgs[0] (Get-PhpCallbackArrayArguments $callArgs[1]) 'call_user_func_array' $callPolicy)
                 }
                 'get_class' {
@@ -15069,6 +16165,26 @@ class DateTimeImmutable implements DateTimeInterface {
                             [void]$sb.Append($ind + ')')
                             return $sb.ToString()
                         }
+                        if (Is-PhpObject $v) {
+                            if ($v.PSObject.Properties['EnumCase'] -and -not [string]::IsNullOrEmpty([string]$v.EnumCase)) {
+                                return ('\' + $v.Class + '::' + $v.EnumCase)
+                            }
+                            $osb = [Text.StringBuilder]::new()
+                            if ($v.Class -eq 'stdClass') {
+                                [void]$osb.Append("(object) array(`n")
+                            } else {
+                                [void]$osb.Append('\' + $v.Class + "::__set_state(array(`n")
+                            }
+                            foreach ($pe in (Get-PhpObjectDumpEntries $v)) {
+                                if (-not $pe.Present) { continue }
+                                $pk = "'" + ([string]$pe.Name).Replace('\','\\').Replace("'","\'") + "'"
+                                $pvStr = & $formatExport $pe.Value ($ind + '  ')
+                                [void]$osb.Append($ind + '   ' + $pk + ' => ' + $pvStr + ",`n")
+                            }
+                            if ($v.Class -eq 'stdClass') { [void]$osb.Append($ind + ')') }
+                            else { [void]$osb.Append($ind + '))') }
+                            return $osb.ToString()
+                        }
                         return 'NULL'
                     }
                     $exported = To-PhpBytes (& $formatExport $callArgs[0] '')
@@ -15099,6 +16215,28 @@ class DateTimeImmutable implements DateTimeInterface {
                             }
                             [void]$sb.Append('}')
                             return $sb.ToString()
+                        }
+                        if (Is-PhpObject $v) {
+                            if ($v.Class -in @('Uri\Rfc3986\Uri','Uri\WhatWg\Url')) {
+                                $uStr = if ($v.Class -ceq 'Uri\WhatWg\Url') { [string]$v.UriData.ascii_str } else { [string]$v.UriData.raw_str }
+                                $uBytes = [Text.Encoding]::UTF8.GetBytes($uStr)
+                                $cBytes = [Text.Encoding]::UTF8.GetBytes($v.Class)
+                                return ('O:' + $cBytes.Length + ':"' + $v.Class + '":2:{i:0;a:1:{s:3:"uri";s:' + $uBytes.Length + ':"' + $uStr + '";}i:1;a:0:{}}')
+                            }
+                            $serHook = Find-OptionalPhpMethod $v.Class '__serialize'
+                            if ($null -ne $serHook) {
+                                $sArr = Invoke-PhpMethod $v '__serialize' @()
+                                if (Is-PhpArray $sArr) {
+                                    $cBytes = [Text.Encoding]::UTF8.GetBytes($v.Class)
+                                    $innerSb = [Text.StringBuilder]::new()
+                                    foreach ($sk in $sArr.Items.Keys) {
+                                        if ($sk.IsInteger) { [void]$innerSb.Append('i:' + $sk.IntegerValue + ';') }
+                                        else { [void]$innerSb.Append('s:' + $sk.BytesValue.Length + ':"' + (Get-PhpKeyHostText $sk) + '";') }
+                                        [void]$innerSb.Append((& $ser $sArr.Items[$sk]))
+                                    }
+                                    return ('O:' + $cBytes.Length + ':"' + $v.Class + '":' + $sArr.Items.Count + ':{' + $innerSb.ToString() + '}')
+                                }
+                            }
                         }
                         return 'N;'
                     }
@@ -15149,6 +16287,47 @@ class DateTimeImmutable implements DateTimeInterface {
                             }
                             $script:unserPos++
                             return $arr
+                        }
+                        if ($tag -ceq 'O') {
+                            $colon1 = $str.IndexOf(':', $script:unserPos + 2)
+                            $cLen = [int]::Parse($str.Substring($script:unserPos + 2, $colon1 - ($script:unserPos + 2)))
+                            $cName = $str.Substring($colon1 + 2, $cLen)
+                            $colon2Start = $colon1 + 2 + $cLen + 2
+                            $colon2 = $str.IndexOf(':', $colon2Start)
+                            $pCnt = [int]::Parse($str.Substring($colon2Start, $colon2 - $colon2Start))
+                            $script:unserPos = $colon2 + 2
+                            $pArr = New-PhpArray
+                            for ($oi = 0; $oi -lt $pCnt; $oi++) {
+                                $ok = & $unser
+                                $ov = & $unser
+                                Set-PhpArrayItem $pArr $ok $ov $false
+                            }
+                            $script:unserPos++
+                            if ($phpPreludeTriggers.Contains($cName)) { Ensure-PhpPrelude }
+                            if ($cName -in @('Uri\Rfc3986\Uri','Uri\WhatWg\Url')) {
+                                $sub0 = Get-PhpArrayItem $pArr ([long]0)
+                                $uriBytesVal = Get-PhpArrayItem $sub0 'uri'
+                                return (Invoke-PhpExpr ([pscustomobject]@{ Kind='new'; Name=$cName; Args=@([pscustomobject]@{ Kind='literal'; Value=$uriBytesVal }) }))
+                            }
+                            if ($state.Classes.ContainsKey($cName)) {
+                                $inst = [pscustomobject]@{
+                                    PhpType='object'; Id=(New-PhpObjectId); Class=$cName
+                                    Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                                    PrivateProps=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                                    UnsetProps=[System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+                                }
+                                if (-not $state.ParsingInternalPrelude) { [void]$state.TrackedObjects.Add($inst) }
+                                Initialize-PhpObjectProperties $inst (Get-PhpClassChain $cName) $false
+                                $unserHook = Find-OptionalPhpMethod $cName '__unserialize'
+                                if ($null -ne $unserHook) {
+                                    [void](Invoke-PhpMethod $inst '__unserialize' @($pArr))
+                                } else {
+                                    foreach ($pk in $pArr.Items.Keys) {
+                                        $inst.Props[(Get-PhpKeyHostText $pk)] = Copy-PhpValue $pArr.Items[$pk]
+                                    }
+                                }
+                                return $inst
+                            }
                         }
                         return $false
                     }
@@ -15942,10 +17121,183 @@ class DateTimeImmutable implements DateTimeInterface {
                 if (Test-PhpPolyglotAllFunction $name) { return (Invoke-PhpPolyglotAllFunction $name $callArgs) }
                 throw "ALL PHP: Undefined function '$name'"
             }
+            $state['DiscardPendingCall'] = $discardForFunc
             return (Invoke-PhpCallable $state.Functions[$name] $callArgs $null '' $null $false $callPolicy)
             } finally {$state.BuiltinCallPolicy=$previousBuiltinPolicy;$state.ActiveBuiltinFrame=$prevBuiltinFrame}
         }
+        function Unlock-PhpCloneReadonlyProperties($obj) {
+            if ($obj.Class -eq 'stdClass' -or -not $state.Classes.ContainsKey($obj.Class)) { return $null }
+            $unlocked = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+            foreach ($cls in (Get-PhpClassChain $obj.Class)) {
+                foreach ($prop in $cls.Properties) {
+                    if ([bool]$prop.Static -or -not [bool]$prop.Readonly) { continue }
+                    $k = if ($prop.Visibility -eq 'private') { $prop.Owner + '::' + $prop.Name } else { [string]$prop.Name }
+                    [void]$unlocked.Add($k)
+                }
+            }
+            $obj | Add-Member -NotePropertyName CloneReadonlyUnlocked -NotePropertyValue $unlocked -Force
+            return $unlocked
+        }
+        function Invoke-PhpCloneOperation($original, [bool]$hasWith = $false, $withVal = $null, [bool]$isFunctionCall = $false) {
+            if (Is-PhpRefCell $original) { $original = $original.Value }
+            if ($null -ne $original -and $original.PSObject.Properties['PhpType'] -and $original.PhpType -in @('closure','first_class_callable')) {
+                if ($isFunctionCall) {
+                    if ($hasWith -and -not (Is-PhpArray $withVal)) {
+                        Throw-PhpError 'TypeError' ('clone(): Argument #2 ($withProperties) must be of type array, ' + (Get-PhpStrictUnionActualType $withVal) + ' given')
+                    }
+                }
+                Throw-PhpError 'Error' 'Trying to clone an uncloneable object of class Closure' 'ALL PHP: Trying to clone an uncloneable object of class Closure'
+            }
+            if (-not (Is-PhpObject $original)) {
+                Throw-PhpError 'TypeError' ('clone(): Argument #1 ($object) must be of type object, ' + (Get-PhpStrictUnionActualType $original) + ' given') 'ALL PHP: Cannot clone non-object'
+            }
+            if ($hasWith) {
+                if (Is-PhpRefCell $withVal) { $withVal = $withVal.Value }
+                if (-not (Is-PhpArray $withVal)) {
+                    Throw-PhpError 'TypeError' ('clone(): Argument #2 ($withProperties) must be of type array, ' + (Get-PhpStrictUnionActualType $withVal) + ' given')
+                }
+            }
+            if ($original.PSObject.Properties['EnumCase'] -or $original.Class -in @('Generator','Random\Engine\Secure')) {
+                Throw-PhpError 'Error' ('Trying to clone an uncloneable object of class ' + $original.Class) 'ALL PHP: Trying to clone an uncloneable object of class enum'
+            }
+            if ($original.Class -ne 'stdClass') {
+                $preHook = Find-OptionalPhpMethod $original.Class '__clone'
+                if ($null -ne $preHook) {
+                    Assert-PhpVisibility $preHook.Visibility $preHook.Owner 'method' '__clone'
+                }
+            }
+            $propRefCtx = $null
+            if ($original.Props -is [System.Collections.Specialized.OrderedDictionary]) {
+                $props=[System.Collections.Specialized.OrderedDictionary]::new([System.StringComparer]::Ordinal)
+            } else {
+                $props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+            }
+            foreach ($key in $original.Props.Keys) {
+                $pv = $original.Props[$key]
+                if (Is-PhpRefCell $pv) {
+                    if ($null -eq $propRefCtx) { $propRefCtx = New-PhpReferenceContext @($original) }
+                    if ((Get-PhpReferenceOwnerCount $propRefCtx $pv) -le 1) {
+                        $props[$key] = Copy-PhpValue $pv.Value
+                    } else {
+                        $props[$key] = $pv
+                    }
+                } else {
+                    $props[$key]=Copy-PhpValue $pv
+                }
+            }
+            $privProps=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+            if ($original.PSObject.Properties['PrivateProps'] -and $null -ne $original.PrivateProps) {
+                foreach ($key in $original.PrivateProps.Keys) {
+                    $ppv = $original.PrivateProps[$key]
+                    if (Is-PhpRefCell $ppv) {
+                        if ($null -eq $propRefCtx) { $propRefCtx = New-PhpReferenceContext @($original) }
+                        if ((Get-PhpReferenceOwnerCount $propRefCtx $ppv) -le 1) {
+                            $privProps[$key] = Copy-PhpValue $ppv.Value
+                        } else {
+                            $privProps[$key] = $ppv
+                        }
+                    } else {
+                        $privProps[$key]=Copy-PhpValue $ppv
+                    }
+                }
+            }
+            $clonedUnset = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+            if ($original.PSObject.Properties['UnsetProps'] -and $null -ne $original.UnsetProps) {
+                foreach ($uk in $original.UnsetProps) { [void]$clonedUnset.Add($uk) }
+            }
+            $copy=[pscustomobject]@{
+                PhpType='object'; Id=(New-PhpObjectId); Class=$original.Class; Props=$props; PrivateProps=$privProps; UnsetProps=$clonedUnset
+            }
+            if ($original.PSObject.Properties['UriData']) {
+                $copy | Add-Member -NotePropertyName UriData -NotePropertyValue $original.UriData -Force
+            }
+            if ($original.PSObject.Properties['DtOffset']) {
+                $copy | Add-Member -NotePropertyName DtOffset -NotePropertyValue $original.DtOffset -Force
+            }
+            if (-not $state.ParsingInternalPrelude) { [void]$state.TrackedObjects.Add($copy) }
+            $cloneRoot = $state.ReferenceTemporaryRoots.Count
+            [void]$state.ReferenceTemporaryRoots.Add($copy)
+            try {
+                if ($original.Class -ne 'stdClass') {
+                    $hook = Find-OptionalPhpMethod $original.Class '__clone'
+                    if ($null -ne $hook) {
+                        [void](Unlock-PhpCloneReadonlyProperties $copy)
+                        try {
+                            [void](Invoke-PhpMethod $copy '__clone' @())
+                        } finally {
+                            $copy | Add-Member -NotePropertyName CloneReadonlyUnlocked -NotePropertyValue $null -Force
+                        }
+                    }
+                }
+                if ($hasWith -and (Is-PhpArray $withVal) -and $withVal.Items.Count -gt 0) {
+                    $refCtx = $null
+                    [void](Unlock-PhpCloneReadonlyProperties $copy)
+                    try {
+                        foreach ($wKey in @($withVal.Items.Keys)) {
+                            $rawEntryVal = $withVal.Items[$wKey]
+                            if (Is-PhpRefCell $rawEntryVal) {
+                                if ($null -eq $refCtx) { $refCtx = New-PhpReferenceContext @($withVal) }
+                                if ((Get-PhpReferenceOwnerCount $refCtx $rawEntryVal) -gt 1) {
+                                    Throw-PhpError 'Error' 'Cannot assign by reference when cloning with updated properties'
+                                }
+                                $rawEntryVal = $rawEntryVal.Value
+                            }
+                            $propNameStr = if ($wKey.IsInteger) {
+                                $wKey.IntegerValue.ToString([Globalization.CultureInfo]::InvariantCulture)
+                            } else {
+                                Get-PhpHostText $wKey.BytesValue
+                            }
+                            if ($propNameStr.Length -eq 0 -or $propNameStr[0] -ceq [char]0) {
+                                Throw-PhpError 'Error' 'Cannot access property starting with "\0"'
+                            }
+                            $propTarget = [pscustomobject]@{
+                                Kind = 'property'
+                                Base = [pscustomobject]@{ Kind = 'literal'; Value = $copy }
+                                Name = $propNameStr
+                                NullSafe = $false
+                            }
+                            Set-LValue $propTarget $rawEntryVal '='
+                        }
+                    } finally {
+                        $copy | Add-Member -NotePropertyName CloneReadonlyUnlocked -NotePropertyValue $null -Force
+                    }
+                }
+            } finally {
+                Remove-PhpReferenceTemporaryRoots $cloneRoot
+            }
+            if ($null -ne (Find-OptionalPhpMethod $copy.Class '__destruct')) {
+                $copy | Add-Member -NotePropertyName Destructed -NotePropertyValue $false -Force
+                [void]$state.LiveObjects.Add($copy)
+            }
+            return $copy
+        }
+        function Invoke-PhpPipeOperator($lhsVal, $rhsVal, [bool]$discardResult = $false) {
+            $callee = Assert-PhpValueCallable $rhsVal
+            $def = Get-PhpValueCallableDefinition $callee
+            if ($null -ne $def -and $def.Params.Count -ge 1) {
+                $firstParam = $def.Params[0]
+                if ([bool]$firstParam.ByRef) {
+                    $dispName = Get-PhpTypedDisplayName $def
+                    Throw-PhpError 'Error' ($dispName + '(): Argument #1 ($' + $firstParam.Name + ') could not be passed by reference')
+                }
+            } elseif ($callee -is [string] -or ($null -ne $callee -and $callee.PSObject.Properties['PhpType'] -and $callee.PhpType -ceq 'first_class_callable' -and $callee.Mode -ceq 'function')) {
+                $fnStr = if ($callee -is [string]) { $callee } else { [string]$callee.Name }
+                $fnLower = ConvertTo-PhpAsciiLower $fnStr
+                if ($fnLower -in @('array_push','array_pop','array_shift','array_unshift','sort','rsort','asort','arsort','ksort','krsort','usort','uasort','uksort','array_splice','next','prev','reset','end','array_walk','array_walk_recursive','settype')) {
+                    Throw-PhpError 'Error' ($fnStr + '(): Argument #1 ($array) could not be passed by reference')
+                }
+            }
+            $prevPending = [bool]$state['DiscardPendingCall']
+            $state['DiscardPendingCall'] = $discardResult
+            try {
+                return (Invoke-PhpValueCallable $callee @($lhsVal))
+            } finally {
+                $state['DiscardPendingCall'] = $prevPending
+            }
+        }
         function Invoke-PhpMethod($object, [string]$name, $callArgs, $callPolicy=$null) {
+            $discardMethod = [bool]$state['DiscardPendingCall']
+            $state['DiscardPendingCall'] = $false
             if($null-eq$callPolicy){$callPolicy=Get-PhpDirectCallPolicy}
             if (-not (Is-PhpObject $object)) {
                 Throw-PhpError 'Error' ('Call to a member function ' + $name + '() on ' + (Get-PhpBuiltinTypeName $object)) 'ALL PHP: Method call requires object'
@@ -15973,14 +17325,27 @@ class DateTimeImmutable implements DateTimeInterface {
                         Set-PhpArrayItem $collected $null $a $true
                     }
                 }
-                return (Invoke-PhpCallable $magic @((To-PhpBytes $name), $collected) $object $magic.Owner $null $false $callPolicy)
+                $state['DiscardPendingCall'] = $discardMethod
+                $magicLabel = 'method ' + (Format-PhpClassDisplayName $object.Class) + '::' + $name + '()'
+                return (Invoke-PhpCallable $magic @((To-PhpBytes $name), $collected) $object $magic.Owner $null $false $callPolicy 'Only variables should be assigned by reference' $false $object.Class $magicLabel)
+            }
+            $state['DiscardPendingCall'] = $discardMethod
+            $directMagicLabel = ''
+            if (Test-PhpNameEqual $name '__call') {
+                $mOrig = [string]$state['DiscardMagicMethodName']
+                $state['DiscardMagicMethodName'] = ''
+                if ($mOrig.Length -gt 0) {
+                    $directMagicLabel = 'method ' + (Format-PhpClassDisplayName $object.Class) + '::' + $mOrig + '()'
+                }
             }
             if ($method.Static) {
-                return (Invoke-PhpCallable $method $callArgs $null $method.Owner $null $false $callPolicy)
+                return (Invoke-PhpCallable $method $callArgs $null $method.Owner $null $false $callPolicy 'Only variables should be assigned by reference' $false $object.Class $directMagicLabel)
             }
-            return (Invoke-PhpCallable $method $callArgs $object $method.Owner $null $false $callPolicy)
+            return (Invoke-PhpCallable $method $callArgs $object $method.Owner $null $false $callPolicy 'Only variables should be assigned by reference' $false $object.Class $directMagicLabel)
         }
         function Invoke-PhpStaticMethod([string]$className, [string]$methodName, $callArgs, $callPolicy=$null) {
+            $discardStatic = [bool]$state['DiscardPendingCall']
+            $state['DiscardPendingCall'] = $false
             if($null-eq$callPolicy){$callPolicy=Get-PhpDirectCallPolicy}
             $className=Resolve-PhpClass $className
             $method=Find-OptionalPhpMethod $className $methodName
@@ -16005,13 +17370,24 @@ class DateTimeImmutable implements DateTimeInterface {
                         Set-PhpArrayItem $collected $null $a $true
                     }
                 }
-                return (Invoke-PhpCallable $magic @((To-PhpBytes $methodName), $collected) $null $magic.Owner $null $false $callPolicy)
+                $state['DiscardPendingCall'] = $discardStatic
+                $magicStaticLabel = 'method ' + (Format-PhpClassDisplayName $className) + '::' + $methodName + '()'
+                return (Invoke-PhpCallable $magic @((To-PhpBytes $methodName), $collected) $null $magic.Owner $null $false $callPolicy 'Only variables should be assigned by reference' $false $className $magicStaticLabel)
             }
-            if ($method.Static) { return (Invoke-PhpCallable $method $callArgs $null $method.Owner $null $false $callPolicy) }
+            $state['DiscardPendingCall'] = $discardStatic
+            $directStaticMagicLabel = ''
+            if (Test-PhpNameEqual $methodName '__callStatic') {
+                $msOrig = [string]$state['DiscardMagicMethodName']
+                $state['DiscardMagicMethodName'] = ''
+                if ($msOrig.Length -gt 0) {
+                    $directStaticMagicLabel = 'method ' + (Format-PhpClassDisplayName $className) + '::' + $msOrig + '()'
+                }
+            }
+            if ($method.Static) { return (Invoke-PhpCallable $method $callArgs $null $method.Owner $null $false $callPolicy 'Only variables should be assigned by reference' $false $className $directStaticMagicLabel) }
             if ($state.Vars.ContainsKey('this')) {
                 $object=Get-PhpVariableValue 'this'
                 if (Is-PhpObject $object) {
-                    return (Invoke-PhpCallable $method $callArgs $object $method.Owner $null $false $callPolicy)
+                    return (Invoke-PhpCallable $method $callArgs $object $method.Owner $null $false $callPolicy 'Only variables should be assigned by reference' $false $className)
                 }
             }
             throw 'ALL PHP: Non-static method cannot be called statically'
@@ -16224,6 +17600,10 @@ class DateTimeImmutable implements DateTimeInterface {
                 Throw-PhpError 'Error' ('Class "' + $node.Parent + '" not found') "ALL PHP: Parent class not defined '$($node.Parent)'"
             }
             if ($null -ne $node.Parent -and $state.Classes[$node.Parent].Final) {
+                if ($isCli -or $PhpDiagnostics) {
+                    $extErrLine = if ($node.PSObject.Properties['Line'] -and $null -ne $node.Line) { [long]$node.Line } else { [long]$state.Line }
+                    Throw-PhpStrictCompileError ('Class ' + (Format-PhpClassDisplayName $node.Name) + ' cannot extend final class ' + (Format-PhpClassDisplayName $node.Parent)) $extErrLine "ALL PHP: Cannot extend final class '$($node.Parent)'"
+                }
                 throw "ALL PHP: Cannot extend final class '$($node.Parent)'"
             }
             if ($null -ne $node.Parent -and $state.Classes[$node.Parent].Readonly -and -not $node.Readonly) {
@@ -16520,6 +17900,7 @@ class DateTimeImmutable implements DateTimeInterface {
                     return $node.Name
                 }
                 'cast' { return (Convert-PhpCast (Invoke-PhpExpr $node.Arg) $node.Type) }
+                'print_expr' { Write-PhpBytes (Invoke-PhpExpr $node.Arg); return [long]1 }
                 'throw' {
                     Ensure-PhpPrelude
                     $thrownValue = Invoke-PhpExpr $node.Arg
@@ -16623,6 +18004,8 @@ class DateTimeImmutable implements DateTimeInterface {
                     throw 'ALL PHP: Value is not callable'
                 }
                 'invoke' {
+                    $isDiscardedInvoke = [object]::ReferenceEquals($node, $state['DiscardReturnTarget'])
+                    if ($isDiscardedInvoke) { $state['DiscardReturnTarget'] = $null }
                     $oldCallLine = $state.Line
                     if ($node.PSObject.Properties['Line'] -and $null -ne $node.Line -and [long]$node.Line -gt 0) {
                         $state.Line = [long]$node.Line
@@ -16632,6 +18015,7 @@ class DateTimeImmutable implements DateTimeInterface {
                     if ($null -ne $callee -and $callee.PSObject.Properties['PhpType'] -and
                         $callee.PhpType -ceq 'closure') {
                         $args=Evaluate-PhpUserArguments $node.Args $callee.Definition
+                        $state['DiscardPendingCall'] = $isDiscardedInvoke
                         return (Invoke-PhpCallable $callee.Definition $args $callee.BoundThis '' $callee)
                     }
                     if ($null -ne $callee -and $callee.PSObject.Properties['PhpType'] -and
@@ -16640,19 +18024,23 @@ class DateTimeImmutable implements DateTimeInterface {
                             if ($state.Functions.ContainsKey($callee.Name)) {
                                 $def=$state.Functions[$callee.Name]
                                 $args=Evaluate-PhpUserArguments $node.Args $def
+                                $state['DiscardPendingCall'] = $isDiscardedInvoke
                                 return (Invoke-PhpCallable $def $args $null)
                             }
                             $args=Evaluate-PhpBuiltinArguments $node.Args $callee.Name
+                            $state['DiscardPendingCall'] = $isDiscardedInvoke
                             return (Invoke-PhpFunction $callee.Name $args)
                         }
                         if ($callee.Mode -eq 'method') {
                             $def=Find-OptionalPhpMethod $callee.BoundThis.Class $callee.Name
                             $args=Evaluate-PhpUserArguments $node.Args $def
+                            $state['DiscardPendingCall'] = $isDiscardedInvoke
                             return (Invoke-PhpMethod $callee.BoundThis $callee.Name $args)
                         }
                         if ($callee.Mode -eq 'static') {
                             $def=Find-OptionalPhpMethod $callee.Class $callee.Name
                             $args=Evaluate-PhpUserArguments $node.Args $def
+                            $state['DiscardPendingCall'] = $isDiscardedInvoke
                             return (Invoke-PhpStaticMethod $callee.Class $callee.Name $args)
                         }
                         throw 'ALL PHP: Unknown first-class callable kind'
@@ -16660,24 +18048,29 @@ class DateTimeImmutable implements DateTimeInterface {
                     if (Is-PhpArray $callee) {
                         $definition=Get-PhpValueCallableDefinition $callee
                         $args=Evaluate-PhpUserArguments $node.Args $definition
+                        $state['DiscardPendingCall'] = $isDiscardedInvoke
                         return (Invoke-PhpValueCallable $callee $args)
                     }
                     if (Is-PhpObject $callee) {
                         $magic=Find-OptionalPhpMethod $callee.Class '__invoke'
                         if ($null -eq $magic) { throw 'ALL PHP: Object is not callable' }
                         $args=Evaluate-PhpUserArguments $node.Args $magic
+                        $state['DiscardPendingCall'] = $isDiscardedInvoke
                         return (Invoke-PhpMethod $callee '__invoke' $args)
                     }
                     if ($callee -is [string] -and $state.Functions.ContainsKey($callee)) {
                         $args=Evaluate-PhpUserArguments $node.Args $state.Functions[$callee]
+                        $state['DiscardPendingCall'] = $isDiscardedInvoke
                         return (Invoke-PhpCallable $state.Functions[$callee] $args $null)
                     }
                     if ($callee -is [string]) {
                         $args=Evaluate-PhpBuiltinArguments $node.Args $callee
+                        $state['DiscardPendingCall'] = $isDiscardedInvoke
                         return (Invoke-PhpFunction $callee $args)
                     }
                     throw 'ALL PHP: Value is not callable'
                     } finally {
+                        $state['DiscardPendingCall'] = $false
                         $state.Line = $oldCallLine
                     }
                 }
@@ -16691,6 +18084,8 @@ class DateTimeImmutable implements DateTimeInterface {
                     return (Get-PhpClassConstant $klass $node.Name)
                 }
                 'static_method' {
+                    $isDiscardedStatic = [object]::ReferenceEquals($node, $state['DiscardReturnTarget'])
+                    if ($isDiscardedStatic) { $state['DiscardReturnTarget'] = $null }
                     $oldCallLine = $state.Line
                     if ($node.PSObject.Properties['Line'] -and $null -ne $node.Line -and [long]$node.Line -gt 0) {
                         $state.Line = [long]$node.Line
@@ -16785,61 +18180,27 @@ class DateTimeImmutable implements DateTimeInterface {
                     }
                     if ($null -ne $def) {
                         $args=Evaluate-PhpUserArguments $node.Args $def
+                        $state['DiscardPendingCall'] = $isDiscardedStatic
                         return (Invoke-PhpStaticMethod $klass $methodName $args)
                     }
                     $magic=Find-OptionalPhpMethod $klass '__callStatic'
                     if ($null -eq $magic) { throw "ALL PHP: Undefined method '$methodName'" }
                     $collected=ConvertTo-PhpCallCollectedArray $node.Args
+                    $state['DiscardPendingCall'] = $isDiscardedStatic
+                    $state['DiscardMagicMethodName'] = $methodName
                     return (Invoke-PhpStaticMethod $klass '__callStatic' @($methodName,$collected))
                     } finally {
+                        $state['DiscardPendingCall'] = $false
                         $state.Line = $oldCallLine
                     }
                 }
                 'clone' {
                     $original=Invoke-PhpExpr $node.Arg
-                    if (-not (Is-PhpObject $original)) { throw 'ALL PHP: Cannot clone non-object' }
-                    if ($original.PSObject.Properties['EnumCase']) {
+                    if (-not (Is-PhpObject $original) -and -not $isCli -and -not $PhpDiagnostics) { throw 'ALL PHP: Cannot clone non-object' }
+                    if ((Is-PhpObject $original) -and $original.PSObject.Properties['EnumCase'] -and -not $isCli -and -not $PhpDiagnostics) {
                         throw 'ALL PHP: Trying to clone an uncloneable object of class enum'
                     }
-                    if ($original.Props -is [System.Collections.Specialized.OrderedDictionary]) {
-                        $props=[System.Collections.Specialized.OrderedDictionary]::new(
-                            [System.StringComparer]::Ordinal)
-                    } else {
-                        $props=[System.Collections.Generic.Dictionary[string,object]]::new(
-                            [System.StringComparer]::Ordinal)
-                    }
-                    foreach ($key in $original.Props.Keys) {
-                        $props[$key]=Copy-PhpValue $original.Props[$key]
-                    }
-                    $privProps=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
-                    if ($original.PSObject.Properties['PrivateProps'] -and $null -ne $original.PrivateProps) {
-                        foreach ($key in $original.PrivateProps.Keys) {
-                            $privProps[$key]=Copy-PhpValue $original.PrivateProps[$key]
-                        }
-                    }
-                    $clonedUnset = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
-                    if ($original.PSObject.Properties['UnsetProps'] -and $null -ne $original.UnsetProps) {
-                        foreach ($uk in $original.UnsetProps) { [void]$clonedUnset.Add($uk) }
-                    }
-                    $copy=[pscustomobject]@{
-                        PhpType='object'; Id=(New-PhpObjectId); Class=$original.Class; Props=$props; PrivateProps=$privProps; UnsetProps=$clonedUnset
-                    }
-                    if (-not $state.ParsingInternalPrelude) { [void]$state.TrackedObjects.Add($copy) }
-                    if ($original.Class -ne 'stdClass') {
-                        $hook=$null
-                        try { $hook=Find-PhpMethod $original.Class '__clone' }
-                        catch {
-                if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpGeneratorYield $_)) { throw }
-                            if ($_.Exception.Message -notlike 'ALL PHP: Undefined method*') { throw }
-                        }
-                        if ($null -ne $hook) {
-                            $cloneRoot = $state.ReferenceTemporaryRoots.Count
-                            [void]$state.ReferenceTemporaryRoots.Add($copy)
-                            try { [void](Invoke-PhpMethod $copy '__clone' @()) }
-                            finally { Remove-PhpReferenceTemporaryRoots $cloneRoot }
-                        }
-                    }
-                    return $copy
+                    return (Invoke-PhpCloneOperation $original $false $null $false)
                 }
                 'update' {
                     $updTarget = $node.Target
@@ -17193,11 +18554,22 @@ class DateTimeImmutable implements DateTimeInterface {
                         }
                         return $null
                     }
+                    $isDiscardedCall = [object]::ReferenceEquals($node, $state['DiscardReturnTarget'])
+                    if ($isDiscardedCall) { $state['DiscardReturnTarget'] = $null }
                     $callName = Resolve-PhpFunctionNodeName $node
                     $callbackName=(ConvertTo-PhpAsciiLower $callName)
                     if ($callbackName -ceq 'assert' -and -not $state.Functions.ContainsKey($callName)) {
                         $zendAssertions = if ($state.Ini.ContainsKey('zend.assertions')) { [long]$state.Ini['zend.assertions'] } else { [long]1 }
                         if ($zendAssertions -le 0) { return $true }
+                        $condAstNode = $null
+                        foreach ($rawA in @($node.Args)) {
+                            if ($rawA.PSObject.Properties['Kind'] -and $rawA.Kind -ceq 'named_argument') {
+                                if ($rawA.Name -ceq 'assertion') { $condAstNode = $rawA.Expr; break }
+                            } elseif (-not ($rawA.PSObject.Properties['Kind'] -and $rawA.Kind -ceq 'spread_argument')) {
+                                $condAstNode = $rawA; break
+                            }
+                        }
+                        $astDescBytes = if ($null -ne $condAstNode) { To-PhpBytes ('assert(' + (Format-PhpAstExpression $condAstNode) + ')') } else { To-PhpBytes 'assert(false)' }
                         $assertArgs = Evaluate-PhpBuiltinArguments $node.Args 'assert'
                         $condVal = $null; $hasCond = $false; $descVal = $null; $hasDesc = $false
                         $aPos = 0
@@ -17213,7 +18585,7 @@ class DateTimeImmutable implements DateTimeInterface {
                             }
                         }
                         if (-not $hasCond) { Throw-PhpError 'ArgumentCountError' 'assert() expects at least 1 argument, 0 given' }
-                        return (Invoke-PhpAssert $condVal $hasDesc $descVal)
+                        return (Invoke-PhpAssert $condVal $hasDesc $descVal $astDescBytes)
                     }
                     if ((Test-PhpNameEqual $node.Name $callName) -and
                         -not $state.Functions.ContainsKey($callName) -and
@@ -17228,20 +18600,37 @@ class DateTimeImmutable implements DateTimeInterface {
                             for ($argumentIndex=1;$argumentIndex -lt $node.Args.Count;$argumentIndex++) {
                                 [void]$earlyArgs.Add((Invoke-PhpExpr $node.Args[$argumentIndex]))
                             }
-                            return (Invoke-PhpFunction $callName ($earlyArgs.ToArray()))
+                            $state['DiscardPendingCall'] = $isDiscardedCall
+                            try {
+                                return (Invoke-PhpFunction $callName ($earlyArgs.ToArray()))
+                            } finally {
+                                $state['DiscardPendingCall'] = $false
+                            }
                         }
                     }
                     if ($state.Functions.ContainsKey($callName)) {
                         $args=Evaluate-PhpUserArguments $node.Args $state.Functions[$callName]
-                        return (Invoke-PhpCallable $state.Functions[$callName] $args $null)
+                        $state['DiscardPendingCall'] = $isDiscardedCall
+                        try {
+                            return (Invoke-PhpCallable $state.Functions[$callName] $args $null)
+                        } finally {
+                            $state['DiscardPendingCall'] = $false
+                        }
                     }
                     $callArgs = Evaluate-PhpBuiltinArguments $node.Args $callName
-                    return (Invoke-PhpFunction $callName $callArgs)
+                    $state['DiscardPendingCall'] = $isDiscardedCall
+                    try {
+                        return (Invoke-PhpFunction $callName $callArgs)
+                    } finally {
+                        $state['DiscardPendingCall'] = $false
+                    }
                     } finally {
                         $state.Line = $oldCallLine
                     }
                 }
                 'method' {
+                    $isDiscardedMethod = [object]::ReferenceEquals($node, $state['DiscardReturnTarget'])
+                    if ($isDiscardedMethod) { $state['DiscardReturnTarget'] = $null }
                     $oldCallLine = $state.Line
                     if ($node.PSObject.Properties['Line'] -and $null -ne $node.Line -and [long]$node.Line -gt 0) {
                         $state.Line = [long]$node.Line
@@ -17299,6 +18688,7 @@ class DateTimeImmutable implements DateTimeInterface {
                             ClassContext=[string]$newThis.Class; TraitContext=$base.TraitContext
                         }
                         $fwdArgs = if ($callRawArgs.Count -gt 1) { @($callRawArgs[1..($callRawArgs.Count - 1)]) } else { @() }
+                        $state['DiscardPendingCall'] = $isDiscardedMethod
                         return (Invoke-PhpCallable $boundCl.Definition $fwdArgs $newThis '' $boundCl)
                     }
                     if (-not (Is-PhpObject $base)) {
@@ -17310,13 +18700,17 @@ class DateTimeImmutable implements DateTimeInterface {
                     }
                     if ($null -ne $def) {
                         $args=Evaluate-PhpUserArguments $node.Args $def
+                        $state['DiscardPendingCall'] = $isDiscardedMethod
                         return (Invoke-PhpMethod $base $methodName $args)
                     }
                     $magic=Find-OptionalPhpMethod $base.Class '__call'
                     if ($null -eq $magic) { throw "ALL PHP: Undefined method '$methodName'" }
                     $collected=ConvertTo-PhpCallCollectedArray $node.Args
+                    $state['DiscardPendingCall'] = $isDiscardedMethod
+                    $state['DiscardMagicMethodName'] = $methodName
                     return (Invoke-PhpMethod $base '__call' @($methodName,$collected))
                     } finally {
+                        $state['DiscardPendingCall'] = $false
                         $state.Line = $oldCallLine
                     }
                 }
@@ -17454,6 +18848,21 @@ class DateTimeImmutable implements DateTimeInterface {
                     if ($node.Op -in @('||','or')) {
                         if (Is-Truthy (Invoke-PhpExpr $node.Left)) { return $true }
                         return (Is-Truthy (Invoke-PhpExpr $node.Right))
+                    }
+                    if ($node.Op -ceq '|>') {
+                        $isDiscardedPipe = [object]::ReferenceEquals($node, $state['DiscardReturnTarget'])
+                        if ($isDiscardedPipe) { $state['DiscardReturnTarget'] = $null }
+                        $lhsVal = Invoke-PhpExpr $node.Left
+                        $rhsVal = Invoke-PhpExpr $node.Right
+                        $oldPipeLine = $state.Line
+                        if ($node.PSObject.Properties['Line'] -and $null -ne $node.Line -and [long]$node.Line -gt 0) {
+                            $state.Line = [long]$node.Line
+                        }
+                        try {
+                            return (Invoke-PhpPipeOperator $lhsVal $rhsVal $isDiscardedPipe)
+                        } finally {
+                            $state.Line = $oldPipeLine
+                        }
                     }
                     $a = Invoke-PhpExpr $node.Left
                     $b = Invoke-PhpExpr $node.Right
@@ -17877,7 +19286,21 @@ class DateTimeImmutable implements DateTimeInterface {
                             Throw-PhpError 'Error' ('Undefined constant "' + $constSym + '"') 'ALL PHP: Undefined constant in expression statement'
                         }
                     }
-                    [void](Invoke-PhpExpr $node.Expr)
+                    $unwrapDiscard = $node.Expr
+                    while ($null -ne $unwrapDiscard -and $unwrapDiscard.Kind -ceq 'silence') {
+                        $unwrapDiscard = $unwrapDiscard.Arg
+                    }
+                    $prevDiscardTarget = $state['DiscardReturnTarget']
+                    if ($null -ne $unwrapDiscard -and ($unwrapDiscard.Kind -in @('call','method','static_method','invoke') -or ($unwrapDiscard.Kind -eq 'binary' -and $unwrapDiscard.Op -ceq '|>'))) {
+                        $state['DiscardReturnTarget'] = $unwrapDiscard
+                    } else {
+                        $state['DiscardReturnTarget'] = $null
+                    }
+                    try {
+                        [void](Invoke-PhpExpr $node.Expr)
+                    } finally {
+                        $state['DiscardReturnTarget'] = $prevDiscardTarget
+                    }
                     if ($state.TrackedObjects.Count -gt 0 -and $state.ReferenceTemporaryRoots.Count -eq 0) {
                         Reclaim-PhpUnreachableObjects
                     }

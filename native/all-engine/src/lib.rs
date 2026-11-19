@@ -5,6 +5,7 @@
 //! 2. [B] High-speed Native Standard Library & Zend 8.5.12 C ABI structures (`#[repr(C)]`)
 //! 3. C ABI exports (`#[no_mangle] pub extern "C"`) for zero-spawn in-process calls from ALL/PHP hosts.
 
+pub mod ext_uri;
 pub mod php_vm;
 pub mod vm;
 
@@ -773,6 +774,249 @@ pub unsafe extern "C" fn all_php_vm_exec_ex(
             } else {
                 -2
             }
+        }
+    }
+}
+
+fn json_escape_str(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn json_opt_str(opt: &Option<String>) -> String {
+    match opt {
+        Some(s) => json_escape_str(s),
+        None => "null".to_string(),
+    }
+}
+
+fn store_overflow_json(json_str: String, out_id: *mut u64, out_len: *mut c_int) -> c_int {
+    let bytes = json_str.into_bytes();
+    let len = bytes.len();
+    unsafe {
+        if !out_len.is_null() {
+            *out_len = len as c_int;
+        }
+        if let Ok(mut guard) = vm_overflow_map().lock() {
+            if guard.len() > 256 {
+                guard.clear();
+            }
+            let id = VM_OVERFLOW_SEQ.fetch_add(1, Ordering::Relaxed);
+            guard.insert(id, bytes);
+            if !out_id.is_null() {
+                *out_id = id;
+            }
+            0
+        } else {
+            -2
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn all_uri_parse_rfc3986(
+    uri_ptr: *const c_uchar,
+    uri_len: c_int,
+    base_ptr: *const c_uchar,
+    base_len: c_int,
+    out_id: *mut u64,
+    out_len: *mut c_int,
+) -> c_int {
+    if uri_len < 0 || base_len < -1 {
+        return -2;
+    }
+    let uri_bytes = if uri_len == 0 {
+        &[][..]
+    } else {
+        slice::from_raw_parts(uri_ptr, uri_len as usize)
+    };
+    let Ok(uri_str) = std::str::from_utf8(uri_bytes) else {
+        return store_overflow_json(
+            "{\"ok\":false,\"error\":\"URI contains invalid UTF-8\"}".into(),
+            out_id,
+            out_len,
+        );
+    };
+    let base_parts = if base_len >= 0 && !base_ptr.is_null() {
+        let bb = if base_len == 0 {
+            &[][..]
+        } else {
+            slice::from_raw_parts(base_ptr, base_len as usize)
+        };
+        let Ok(bs) = std::str::from_utf8(bb) else {
+            return store_overflow_json(
+                "{\"ok\":false,\"error\":\"Base URI invalid\"}".into(),
+                out_id,
+                out_len,
+            );
+        };
+        match ext_uri::parse_rfc3986(bs, None) {
+            Ok(bp) => Some(bp),
+            Err(e) => {
+                return store_overflow_json(
+                    format!("{{\"ok\":false,\"error\":{}}}", json_escape_str(&e)),
+                    out_id,
+                    out_len,
+                );
+            }
+        }
+    } else {
+        None
+    };
+
+    match ext_uri::parse_rfc3986(uri_str, base_parts.as_ref()) {
+        Ok(p) => {
+            let norm_user = p.raw_username.as_ref().map(|u| ext_uri::normalize_rfc3986_pct(u, false));
+            let norm_pass = p.raw_password.as_ref().map(|pw| ext_uri::normalize_rfc3986_pct(pw, false));
+            let port_json = p.port.map(|pt| pt.to_string()).unwrap_or_else(|| "null".into());
+            let j = format!(
+                "{{\"ok\":true,\"raw_scheme\":{},\"scheme\":{},\"raw_username\":{},\"username\":{},\"raw_password\":{},\"password\":{},\"raw_host\":{},\"host\":{},\"port\":{},\"raw_path\":{},\"path\":{},\"raw_query\":{},\"query\":{},\"raw_fragment\":{},\"fragment\":{},\"raw_str\":{},\"norm_str\":{}}}",
+                json_opt_str(&p.scheme),
+                json_opt_str(&p.normalized_scheme()),
+                json_opt_str(&p.raw_username),
+                json_opt_str(&norm_user),
+                json_opt_str(&p.raw_password),
+                json_opt_str(&norm_pass),
+                json_opt_str(&p.raw_host),
+                json_opt_str(&p.normalized_host()),
+                port_json,
+                json_escape_str(&p.raw_path),
+                json_escape_str(&p.normalized_path()),
+                json_opt_str(&p.raw_query),
+                json_opt_str(&p.normalized_query()),
+                json_opt_str(&p.raw_fragment),
+                json_opt_str(&p.normalized_fragment()),
+                json_escape_str(&p.to_raw_string()),
+                json_escape_str(&p.to_normalized_string()),
+            );
+            store_overflow_json(j, out_id, out_len)
+        }
+        Err(e) => store_overflow_json(
+            format!("{{\"ok\":false,\"error\":{}}}", json_escape_str(&e)),
+            out_id,
+            out_len,
+        ),
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn all_uri_parse_whatwg(
+    uri_ptr: *const c_uchar,
+    uri_len: c_int,
+    base_ptr: *const c_uchar,
+    base_len: c_int,
+    out_id: *mut u64,
+    out_len: *mut c_int,
+) -> c_int {
+    if uri_len < 0 || base_len < -1 {
+        return -2;
+    }
+    let uri_bytes = if uri_len == 0 {
+        &[][..]
+    } else {
+        slice::from_raw_parts(uri_ptr, uri_len as usize)
+    };
+    let Ok(uri_str) = std::str::from_utf8(uri_bytes) else {
+        return store_overflow_json(
+            "{\"ok\":false,\"error_type\":\"InvalidUrlUnit\",\"errors\":[{\"context\":\"\",\"type\":\"InvalidUrlUnit\",\"failure\":true}]}".into(),
+            out_id,
+            out_len,
+        );
+    };
+    let base_parts = if base_len >= 0 && !base_ptr.is_null() {
+        let bb = if base_len == 0 {
+            &[][..]
+        } else {
+            slice::from_raw_parts(base_ptr, base_len as usize)
+        };
+        let Ok(bs) = std::str::from_utf8(bb) else {
+            return store_overflow_json(
+                "{\"ok\":false,\"error_type\":\"InvalidUrlUnit\",\"errors\":[]}".into(),
+                out_id,
+                out_len,
+            );
+        };
+        match ext_uri::parse_whatwg(bs, None) {
+            Ok(bp) => Some(bp),
+            Err(errs) => {
+                let et = errs
+                    .iter()
+                    .find(|e| e.failure)
+                    .or_else(|| errs.first())
+                    .map(|e| e.error_type)
+                    .unwrap_or("InvalidUrlUnit");
+                return store_overflow_json(
+                    format!("{{\"ok\":false,\"error_type\":{},\"errors\":[]}}", json_escape_str(et)),
+                    out_id,
+                    out_len,
+                );
+            }
+        }
+    } else {
+        None
+    };
+
+    let format_errs = |errs: &[ext_uri::WhatWgValidationError]| -> String {
+        let items: Vec<String> = errs
+            .iter()
+            .map(|e| {
+                format!(
+                    "{{\"context\":{},\"type\":{},\"failure\":{}}}",
+                    json_escape_str(&e.context),
+                    json_escape_str(e.error_type),
+                    if e.failure { "true" } else { "false" }
+                )
+            })
+            .collect();
+        format!("[{}]", items.join(","))
+    };
+
+    match ext_uri::parse_whatwg(uri_str, base_parts.as_ref()) {
+        Ok(w) => {
+            let port_json = w.port.map(|pt| pt.to_string()).unwrap_or_else(|| "null".into());
+            let j = format!(
+                "{{\"ok\":true,\"scheme\":{},\"username\":{},\"password\":{},\"ascii_host\":{},\"unicode_host\":{},\"port\":{},\"path\":{},\"query\":{},\"fragment\":{},\"ascii_str\":{},\"unicode_str\":{},\"errors\":{}}}",
+                json_escape_str(&w.scheme),
+                json_escape_str(&w.username),
+                json_escape_str(&w.password),
+                json_opt_str(&w.ascii_host),
+                json_opt_str(&w.unicode_host),
+                port_json,
+                json_escape_str(&w.path),
+                json_opt_str(&w.query),
+                json_opt_str(&w.fragment),
+                json_escape_str(&w.serialize(false)),
+                json_escape_str(&w.serialize(true)),
+                format_errs(&w.soft_errors),
+            );
+            store_overflow_json(j, out_id, out_len)
+        }
+        Err(errs) => {
+            let et = errs
+                .iter()
+                .find(|e| e.failure)
+                .or_else(|| errs.first())
+                .map(|e| e.error_type)
+                .unwrap_or("InvalidUrlUnit");
+            let j = format!(
+                "{{\"ok\":false,\"error_type\":{},\"errors\":{}}}",
+                json_escape_str(et),
+                format_errs(&errs)
+            );
+            store_overflow_json(j, out_id, out_len)
         }
     }
 }

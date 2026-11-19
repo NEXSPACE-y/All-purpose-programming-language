@@ -1727,6 +1727,75 @@ ob_end_clean();
     [Console]::Out.Write("$vmCheck|$psCheckOk|$memOk")
 } 'VM82_OK|PS82_OK|MEM82_OK'
 
+# 32. Phase 8-3: PHP 8.5 Flagship Features (ext/uri RFC 3986 + WHATWG URL, |>, #[\NoDiscard] + (void), clone($obj, $with), Closure::getCurrent, get_error/exception_handler, php_ini_*_file, PHP_BUILD_DATE)
+Assert-Case 'phase8_3_php85_flagship_features_uri_pipe_nodiscard_clone_with' {
+    & $phpAdapter.Run -PhpDiagnostics @'
+<?php
+// 1. Pipe operator |> + first-class callable + Closure::getCurrent()
+$piped = '  hello php 8.5  '
+    |> trim(...)
+    |> strtoupper(...)
+    |> (fn(string $s): string => $s . '!');
+
+$fact = function (int $n): int {
+    $self = Closure::getCurrent();
+    return $n <= 1 ? 1 : $n * $self($n - 1);
+};
+$fact5 = $fact(5);
+
+// 2. clone($obj, $withProperties) with readonly unlock
+readonly class ImmutablePoint {
+    public function __construct(
+        public public(set) int $x,
+        public public(set) int $y,
+    ) {}
+}
+$pt1 = new ImmutablePoint(10, 20);
+$pt2 = clone($pt1, ['x' => 99]);
+
+// 3. #[\NoDiscard] + (void) suppression + get_error_handler / get_exception_handler
+#[\NoDiscard("use token")]
+function issueToken(): string {
+    return 'TOK';
+}
+$warns = [];
+$eh = function (int $errno, string $msg) use (&$warns): bool {
+    $warns[] = "$errno:$msg";
+    return true;
+};
+set_error_handler($eh);
+$sameEh = (get_error_handler() === $eh) ? 'EH_OK' : 'EH_BAD';
+issueToken();
+(void)issueToken();
+restore_error_handler();
+
+$exh = function (Throwable $e): void {};
+set_exception_handler($exh);
+$sameExh = (get_exception_handler() === $exh) ? 'EXH_OK' : 'EXH_BAD';
+restore_exception_handler();
+
+// 4. ext/uri RFC 3986 & WHATWG URL (including Punycode IDNA + IPv6 compression)
+$rfc = new Uri\Rfc3986\Uri('HTTPS://Example.COM:8443/a/b/../c?x=1#frag');
+$rfc2 = $rfc->withPath('/updated');
+$whatwg = Uri\WhatWg\Url::parse('http://user:pass@héééostname:8080/a/../b?q=1#top');
+$ipv6Url = new Uri\WhatWg\Url('https://[2001:0db8:0000:0000:0000:0000:0000:0001]/test');
+
+$iniCheck = (php_ini_loaded_file() === false && php_ini_scanned_files() === false && extension_loaded('uri') && is_string(PHP_BUILD_DATE)) ? 'INI_OK' : 'INI_BAD';
+$ndOk = (count($warns) === 1 && str_starts_with($warns[0], '512:') && str_contains($warns[0], 'use token')) ? 'ND_OK' : 'ND_BAD';
+
+echo implode('|', [
+    $piped,
+    $fact5,
+    $pt1->x . ',' . $pt2->x . ',' . $pt2->y,
+    $sameEh . ':' . $sameExh . ':' . $ndOk,
+    $rfc->toString() . ';' . $rfc2->getPath(),
+    $whatwg->getAsciiHost() . ';' . $whatwg->getUnicodeHost() . ';' . $whatwg->getPath(),
+    $ipv6Url->getAsciiHost(),
+    $iniCheck
+]);
+'@
+} 'HELLO PHP 8.5!|120|10,99,20|EH_OK:EXH_OK:ND_OK|https://example.com:8443/a/c?x=1#frag;/updated|xn--hostname-b1aaa;héééostname;/b|[2001:db8::1]|INI_OK'
+
 } finally {
     if (Test-Path $tempDir) { Remove-Item -Recurse -Force $tempDir }
 }

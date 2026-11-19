@@ -86,6 +86,30 @@ pub fn parse_phpt(path: &Path) -> Option<PhptCase> {
         }
     }
 
+    let mut skipif = sections.get("SKIPIF").cloned();
+    if let Some(ext_sec) = sections.get("EXTENSIONS") {
+        let mut ext_checks = String::from("<?php\n");
+        let mut any_ext = false;
+        for line in ext_sec.lines() {
+            let ext = line.trim();
+            if !ext.is_empty() {
+                any_ext = true;
+                let clean = ext.replace('\'', "");
+                ext_checks.push_str(&format!(
+                    "if (!extension_loaded('{}')) die('skip required extension not loaded: {}');\n",
+                    clean, clean
+                ));
+            }
+        }
+        if any_ext {
+            ext_checks.push_str("?>\n");
+            skipif = Some(match skipif {
+                Some(existing) => format!("{}{}", ext_checks, existing),
+                None => ext_checks,
+            });
+        }
+    }
+
     Some(PhptCase {
         path: path.to_path_buf(),
         title,
@@ -93,7 +117,7 @@ pub fn parse_phpt(path: &Path) -> Option<PhptCase> {
         expect: sections.get("EXPECT").cloned(),
         expectf: sections.get("EXPECTF").cloned(),
         expect_regex: sections.get("EXPECTREGEX").cloned(),
-        skipif: sections.get("SKIPIF").cloned(),
+        skipif,
         ini: sections.get("INI").cloned(),
         args: sections.get("ARGS").cloned(),
         stdin: sections.get("STDIN").cloned(),
