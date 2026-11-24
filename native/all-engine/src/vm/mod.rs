@@ -221,4 +221,65 @@ while (true) {
         let o3 = heap.alloc_object(&mut mem, "Fresh".into(), Vec::new(), NativePayload::None).unwrap();
         assert_eq!(heap.objects[o3 as usize].handle_id, 2);
     }
+
+    #[test]
+    fn test_gh20657_001_lazy_ghost_cycle_gc() {
+        let code = br#"<?php
+class C {
+    public $a;
+}
+$reflector = new ReflectionClass(C::class);
+for ($i = 0; $i < 10000; $i++) {
+    $obj = $reflector->newLazyGhost(function ($obj) {});
+    $obj2 = $obj;
+    unset($obj2);
+    $reflector->getProperty('a')->setRawValueWithoutLazyInitialization($obj, $obj);
+}
+var_dump($obj);
+"#;
+        match try_run_bytecode_vm(code, "gh20657_001.php", &HashMap::new(), &[]) {
+            ExecOutcome::Finished { stdout, exit_code, .. } => {
+                assert_eq!(exit_code, 0);
+                let s = String::from_utf8_lossy(&stdout);
+                assert!(s.contains("object(C)#") && s.contains("[\"a\"]=>\n  *RECURSION*"), "got: {}", s);
+            }
+            other => panic!("Expected Finished, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn test_gh20657_002_reset_as_lazy_during_gc() {
+        let code = br#"<?php
+class C {
+    public $a;
+}
+class D {
+    public $self;
+    public function __construct() {
+        $this->self = $this;
+    }
+    public function __destruct() {
+        global $obj, $reflector;
+        $reflector->resetAsLazyGhost($obj, function () {});
+    }
+}
+new D();
+$reflector = new ReflectionClass(C::class);
+for ($i = 0; $i < 10000; $i++) {
+    $obj = $reflector->newLazyGhost(function ($obj) {});
+    $obj2 = $obj;
+    unset($obj2);
+    $reflector->getProperty('a')->setRawValueWithoutLazyInitialization($obj, $obj);
+}
+var_dump($obj);
+"#;
+        match try_run_bytecode_vm(code, "gh20657_002.php", &HashMap::new(), &[]) {
+            ExecOutcome::Finished { stdout, exit_code, .. } => {
+                assert_eq!(exit_code, 0);
+                let s = String::from_utf8_lossy(&stdout);
+                assert!(s.contains("object(C)#") && s.contains("[\"a\"]=>\n  *RECURSION*"), "got: {}", s);
+            }
+            other => panic!("Expected Finished, got {:?}", other),
+        }
+    }
 }

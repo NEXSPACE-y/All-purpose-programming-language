@@ -227,15 +227,19 @@ fn main() -> ExitCode {
             source_path.replace('\'', "''"),
             code_b64
         );
-        let shell = if cfg!(windows) { "powershell.exe" } else { "pwsh" };
-        if let Ok(status) = Command::new(shell)
-            .args(["-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &ps_cmd])
-            .stdin(Stdio::inherit())
-            .stdout(Stdio::inherit())
-            .stderr(Stdio::inherit())
-            .status()
-        {
-            return ExitCode::from((status.code().unwrap_or(1) & 0xFF) as u8);
+        let shells: &[&str] = if cfg!(windows) { &["pwsh.exe", "powershell.exe"] } else { &["pwsh"] };
+        for shell in shells {
+            match Command::new(shell)
+                .args(["-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &ps_cmd])
+                .stdin(Stdio::inherit())
+                .stdout(Stdio::inherit())
+                .stderr(Stdio::inherit())
+                .status()
+            {
+                Ok(status) => return ExitCode::from((status.code().unwrap_or(1) & 0xFF) as u8),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(_) => break,
+            }
         }
     }
 

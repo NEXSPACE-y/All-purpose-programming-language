@@ -3,7 +3,7 @@
 //! `TimeLimitTracker` (`max_execution_time` / `set_time_limit`), output buffering,
 //! closures, `goto`, and PHP 8.5 `|>`, `#[\NoDiscard]`, `(void)` support.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
 use super::bytecode::*;
@@ -26,6 +26,7 @@ pub enum ExecOutcome {
 struct StackItem {
     val: Val,
     no_discard_fn: Option<String>,
+    skip_gc_root: bool,
 }
 
 impl StackItem {
@@ -34,6 +35,16 @@ impl StackItem {
         Self {
             val,
             no_discard_fn: None,
+            skip_gc_root: false,
+        }
+    }
+
+    #[inline]
+    fn assign_result(val: Val) -> Self {
+        Self {
+            val,
+            no_discard_fn: None,
+            skip_gc_root: true,
         }
     }
 }
@@ -48,6 +59,11 @@ struct CallFrame {
     caller_line: u32,
     caller_no_discard: Option<String>,
     discard_return: bool,
+    destruct_target: Option<ObjId>,
+    generator_target: Option<ObjId>,
+    foreach_stack: Vec<(Vec<(ArrKey, Val)>, usize)>,
+    finally_stack: Vec<usize>,
+    pending_return: Option<Val>,
 }
 
 enum StepSignal {
@@ -55,6 +71,7 @@ enum StepSignal {
     Exit(i32),
     Fatal { msg: String },
     Fallback(String),
+    Yielded { val: Val, key: Option<Val> },
 }
 
 pub struct BytecodeVm {
@@ -64,7 +81,10 @@ pub struct BytecodeVm {
     pub timer: TimeLimitTracker,
     pub ini: HashMap<String, String>,
     pub globals: HashMap<String, Val>,
+    pub constants: HashMap<String, Val>,
+    pub static_props: HashMap<(String, String), Val>,
     pub functions: HashMap<String, usize>, // lower_name -> chunk_id
+    pub classes: HashMap<String, ClassDef>, // lower_name -> ClassDef
     frames: Vec<CallFrame>,
     stdout: Vec<u8>,
     stderr: Vec<u8>,
@@ -73,6 +93,20 @@ pub struct BytecodeVm {
     silence_depth: u32,
     error_reporting: i64,
     max_call_depth: usize,
+    auto_gc_threshold: usize,
+    pending_destructors: VecDeque<ObjId>,
+    in_gc_destructors: Vec<ObjId>,
+    gc_possible_roots: Vec<GcRoot>,
+    gc_possible_root_set: HashSet<GcRoot>,
+    gc_threshold: usize,
+    gc_buffer_size: usize,
+    gc_running: bool,
+    gc_protected: bool,
+    gc_full: bool,
+    app_start: std::time::Instant,
+    gc_collector_time: f64,
+    gc_destructor_time: f64,
+    gc_free_time: f64,
 }
 
 impl BytecodeVm {
@@ -86,6 +120,7 @@ impl BytecodeVm {
         ini_map.insert("max_execution_time".into(), "0".into());
         ini_map.insert("error_reporting".into(), "-1".into());
         ini_map.insert("display_errors".into(), "1".into());
+        ini_map.insert("zend.enable_gc".into(), "1".into());
         for (k, v) in ini {
             ini_map.insert(k.clone(), v.clone());
         }
@@ -96,15 +131,25 @@ impl BytecodeVm {
             .get("error_reporting")
             .and_then(|s| s.parse::<i64>().ok())
             .unwrap_or(-1);
+        let gc_enabled_init = ini_map
+            .get("zend.enable_gc")
+            .map(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no" | ""))
+            .unwrap_or(true);
+
+        let mut heap = PhpHeap::new();
+        heap.gc_enabled = gc_enabled_init;
 
         let mut vm = Self {
             program,
-            heap: PhpHeap::new(),
+            heap,
             mem,
             timer,
             ini: ini_map,
             globals: HashMap::new(),
+            constants: HashMap::new(),
+            static_props: HashMap::new(),
             functions: HashMap::new(),
+            classes: HashMap::new(),
             frames: Vec::with_capacity(64),
             stdout: Vec::new(),
             stderr: Vec::new(),
@@ -113,9 +158,23 @@ impl BytecodeVm {
             silence_depth: 0,
             error_reporting: err_rep,
             max_call_depth: 8192,
+            auto_gc_threshold: 10000,
+            pending_destructors: VecDeque::new(),
+            in_gc_destructors: Vec::new(),
+            gc_possible_roots: Vec::new(),
+            gc_possible_root_set: HashSet::new(),
+            gc_threshold: 10001,
+            gc_buffer_size: 16384,
+            gc_running: false,
+            gc_protected: false,
+            gc_full: false,
+            app_start: std::time::Instant::now(),
+            gc_collector_time: 0.0,
+            gc_destructor_time: 0.0,
+            gc_free_time: 0.0,
         };
 
-        // Hoist top-level function definitions in chunk 0
+        // Hoist top-level function and class definitions in chunk 0
         let main_code = vm.program.chunks[0].code.clone();
         for ins in &main_code {
             if let Op::DefineFunc(cid) = ins.op {
@@ -135,6 +194,12 @@ impl BytecodeVm {
                     });
                 }
                 vm.functions.insert(lower, cid);
+            } else if let Op::DefineClass(ref def) = ins.op {
+                let lower = def.name.to_ascii_lowercase();
+                if matches!(lower.as_str(), "reflectionclass" | "reflectionproperty" | "stdclass" | "closure" | "exception" | "error") {
+                    return Err(ExecOutcome::Fallback("redeclare_builtin_class".into()));
+                }
+                vm.classes.entry(lower).or_insert_with(|| def.clone());
             }
         }
 
@@ -161,11 +226,37 @@ impl BytecodeVm {
             caller_line: 1,
             caller_no_discard: None,
             discard_return: true,
+            destruct_target: None,
+            generator_target: None,
+            foreach_stack: Vec::new(),
+            finally_stack: Vec::new(),
+            pending_return: None,
         });
 
         loop {
             if self.frames.is_empty() {
-                break;
+                // Schedule any remaining live object destructors at request shutdown (LIFO order)
+                if self.pending_destructors.is_empty() && self.in_gc_destructors.is_empty() {
+                    let mut remaining = Vec::new();
+                    for idx in (0..self.heap.objects.len()).rev() {
+                        if self.heap.objects[idx].alive && !self.heap.objects[idx].destructor_called {
+                            let cls_lower = self.heap.objects[idx].class_name.to_ascii_lowercase();
+                            if self
+                                .classes
+                                .get(&cls_lower)
+                                .map(|c| c.methods.iter().any(|m| m.name.eq_ignore_ascii_case("__destruct")))
+                                .unwrap_or(false)
+                            {
+                                self.heap.objects[idx].destructor_called = true;
+                                remaining.push(idx as ObjId);
+                            }
+                        }
+                    }
+                    self.pending_destructors.extend(remaining);
+                }
+                if !self.kick_next_destructor() {
+                    break;
+                }
             }
             match self.step() {
                 StepSignal::Continue => {}
@@ -192,6 +283,9 @@ impl BytecodeVm {
                 }
                 StepSignal::Fallback(reason) => {
                     return ExecOutcome::Fallback(reason);
+                }
+                StepSignal::Yielded { .. } => {
+                    return ExecOutcome::Fallback("yield_outside_generator".into());
                 }
             }
         }
@@ -302,6 +396,12 @@ impl BytecodeVm {
         }
     }
 
+    fn push_assign_result(&mut self, val: Val) {
+        if let Some(f) = self.frames.last_mut() {
+            f.eval_stack.push(StackItem::assign_result(val));
+        }
+    }
+
     fn step(&mut self) -> StepSignal {
         if let Err(te) = self.timer.poll() {
             let (file, line) = self.current_file_line();
@@ -334,6 +434,15 @@ impl BytecodeVm {
                             ),
                             line,
                         );
+                    }
+                    if !item.skip_gc_root {
+                        match item.val {
+                            Val::Obj(oid) => self.record_possible_root(GcRoot::Obj(oid)),
+                            Val::Array(aid) if !self.heap.arrays[aid as usize].entries.is_empty() => {
+                                self.record_possible_root(GcRoot::Arr(aid));
+                            }
+                            _ => {}
+                        }
                     }
                 }
                 StepSignal::Continue
@@ -426,13 +535,55 @@ impl BytecodeVm {
                         }
                     }
                 }
+                let old_slot = self.get_var_slot(&name);
                 self.set_var_val(&name, v.clone());
-                self.push_plain(v);
+                if let Some(old_v) = old_slot {
+                    match (old_v, &v) {
+                        (Val::Obj(old_oid), Val::Obj(new_oid)) if old_oid != *new_oid => {
+                            self.record_possible_root(GcRoot::Obj(old_oid));
+                        }
+                        (Val::Obj(old_oid), _) => {
+                            self.record_possible_root(GcRoot::Obj(old_oid));
+                        }
+                        (Val::Array(old_aid), Val::Array(new_aid)) if old_aid != *new_aid => {
+                            if !self.heap.arrays[old_aid as usize].entries.is_empty() {
+                                self.record_possible_root(GcRoot::Arr(old_aid));
+                            }
+                        }
+                        (Val::Array(old_aid), _) => {
+                            if !self.heap.arrays[old_aid as usize].entries.is_empty() {
+                                self.record_possible_root(GcRoot::Arr(old_aid));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                self.push_assign_result(v);
                 StepSignal::Continue
             }
             Op::AssignRefVar(_lhs) => {
                 // Delegate reference aliasing edge cases cleanly unless needed
                 StepSignal::Fallback("assign_ref_var".into())
+            }
+            Op::AssignRefVarFrom { lhs, rhs } => {
+                let rid = match self.promote_var_to_ref(&rhs) {
+                    Ok(r) => r,
+                    Err(me) => {
+                        let (file, _) = self.current_file_line();
+                        return StepSignal::Fatal {
+                            msg: me.format_fatal(&file, line),
+                        };
+                    }
+                };
+                let old_slot = self.set_var_raw_slot(&lhs, Val::Ref(rid));
+                if let Some(ov) = old_slot {
+                    if !matches!(ov, Val::Ref(orid) if orid == rid) {
+                        self.release_unset_val(ov);
+                    }
+                }
+                let dv = self.heap.deref(&Val::Ref(rid));
+                self.push_assign_result(dv);
+                StepSignal::Continue
             }
             Op::UnsetVar(name) => {
                 let is_global = self
@@ -440,10 +591,40 @@ impl BytecodeVm {
                     .last()
                     .map(|f| f.chunk_id == 0 || f.global_links.contains(&name))
                     .unwrap_or(true);
-                if is_global {
-                    self.globals.remove(&name);
+                let removed = if is_global {
+                    self.globals.remove(&name)
                 } else if let Some(f) = self.frames.last_mut() {
-                    f.locals.remove(&name);
+                    f.locals.remove(&name)
+                } else {
+                    None
+                };
+                if let Some(rv) = removed {
+                    self.release_unset_val(rv);
+                }
+                StepSignal::Continue
+            }
+            Op::IssetGlobalDim => {
+                let key_val = self.pop_val();
+                let Ok(kb) = self.val_to_bytes(&key_val, line) else {
+                    return StepSignal::Fallback("isset_globals_key_type".into());
+                };
+                let kstr = String::from_utf8_lossy(&kb);
+                let ok = self
+                    .globals
+                    .get(kstr.as_ref())
+                    .map(|v| !matches!(self.heap.deref(v), Val::Null))
+                    .unwrap_or(false);
+                self.push_plain(Val::Bool(ok));
+                StepSignal::Continue
+            }
+            Op::UnsetGlobalDim => {
+                let key_val = self.pop_val();
+                let Ok(kb) = self.val_to_bytes(&key_val, line) else {
+                    return StepSignal::Fallback("unset_globals_key_type".into());
+                };
+                let kstr = String::from_utf8_lossy(&kb).into_owned();
+                if let Some(rv) = self.globals.remove(&kstr) {
+                    self.release_unset_val(rv);
                 }
                 StepSignal::Continue
             }
@@ -583,6 +764,151 @@ impl BytecodeVm {
                 }
                 StepSignal::Continue
             }
+            Op::StoreVarDim { var_name, append } => {
+                let mut val = self.pop_val();
+                let key_val = if append { Val::Null } else { self.pop_val() };
+                if let Val::Array(vaid) = val {
+                    match self.heap.clone_array_cow(&mut self.mem, vaid) {
+                        Ok(cid) => val = Val::Array(cid),
+                        Err(me) => {
+                            let (file, _) = self.current_file_line();
+                            return StepSignal::Fatal {
+                                msg: me.format_fatal(&file, line),
+                            };
+                        }
+                    }
+                }
+                let aid = match self.ensure_var_array(&var_name) {
+                    Ok(Some(a)) => a,
+                    Ok(None) => return StepSignal::Fallback("store_var_dim_non_array".into()),
+                    Err(me) => {
+                        let (file, _) = self.current_file_line();
+                        return StepSignal::Fatal {
+                            msg: me.format_fatal(&file, line),
+                        };
+                    }
+                };
+                if append {
+                    if let Err(me) = self.mem.try_alloc(32) {
+                        let (file, _) = self.current_file_line();
+                        return StepSignal::Fatal {
+                            msg: me.format_fatal(&file, line),
+                        };
+                    }
+                    if let Err(e) = self.heap.arrays[aid as usize].append(val.clone()) {
+                        return StepSignal::Fallback(e.into());
+                    }
+                } else {
+                    let Some(k) = self.val_to_array_key(&key_val) else {
+                        return StepSignal::Fallback("store_var_dim_key".into());
+                    };
+                    if let Err(me) = self.mem.try_alloc(32) {
+                        let (file, _) = self.current_file_line();
+                        return StepSignal::Fatal {
+                            msg: me.format_fatal(&file, line),
+                        };
+                    }
+                    self.heap.arrays[aid as usize].set(k, val.clone());
+                }
+                self.push_assign_result(val);
+                StepSignal::Continue
+            }
+            Op::StoreVarDimRef {
+                var_name,
+                append,
+                rhs_var,
+            } => {
+                let key_val = if append { Val::Null } else { self.pop_val() };
+                let rid = match self.promote_var_to_ref(&rhs_var) {
+                    Ok(r) => r,
+                    Err(me) => {
+                        let (file, _) = self.current_file_line();
+                        return StepSignal::Fatal {
+                            msg: me.format_fatal(&file, line),
+                        };
+                    }
+                };
+                let aid = match self.ensure_var_array(&var_name) {
+                    Ok(Some(a)) => a,
+                    Ok(None) => return StepSignal::Fallback("store_var_dim_ref_non_array".into()),
+                    Err(me) => {
+                        let (file, _) = self.current_file_line();
+                        return StepSignal::Fatal {
+                            msg: me.format_fatal(&file, line),
+                        };
+                    }
+                };
+                if append {
+                    if let Err(me) = self.mem.try_alloc(32) {
+                        let (file, _) = self.current_file_line();
+                        return StepSignal::Fatal {
+                            msg: me.format_fatal(&file, line),
+                        };
+                    }
+                    if let Err(e) = self.heap.arrays[aid as usize].append(Val::Ref(rid)) {
+                        return StepSignal::Fallback(e.into());
+                    }
+                } else {
+                    let Some(k) = self.val_to_array_key(&key_val) else {
+                        return StepSignal::Fallback("store_var_dim_ref_key".into());
+                    };
+                    if let Err(me) = self.mem.try_alloc(32) {
+                        let (file, _) = self.current_file_line();
+                        return StepSignal::Fatal {
+                            msg: me.format_fatal(&file, line),
+                        };
+                    }
+                    self.heap.arrays[aid as usize].set(k, Val::Ref(rid));
+                }
+                let dv = self.heap.deref(&Val::Ref(rid));
+                self.push_assign_result(dv);
+                StepSignal::Continue
+            }
+            Op::StoreVarDim2RefSelf { var_name } => {
+                let k2_val = self.pop_val();
+                let k1_val = self.pop_val();
+                let (Some(k1), Some(k2)) = (self.val_to_array_key(&k1_val), self.val_to_array_key(&k2_val)) else {
+                    return StepSignal::Fallback("store_var_dim2_key".into());
+                };
+                let outer_aid = match self.get_var_slot(&var_name) {
+                    Some(v) => match self.heap.deref(&v) {
+                        Val::Array(aid) => aid,
+                        _ => return StepSignal::Fallback("store_var_dim2_non_array".into()),
+                    },
+                    None => return StepSignal::Fallback("store_var_dim2_undef".into()),
+                };
+                let existing_elem = self.heap.arrays[outer_aid as usize].get(&k1).cloned();
+                let rid = match existing_elem {
+                    Some(Val::Ref(r)) => r,
+                    Some(val) => {
+                        let r = match self.heap.alloc_ref(&mut self.mem, val) {
+                            Ok(r) => r,
+                            Err(me) => {
+                                let (file, _) = self.current_file_line();
+                                return StepSignal::Fatal {
+                                    msg: me.format_fatal(&file, line),
+                                };
+                            }
+                        };
+                        self.heap.arrays[outer_aid as usize].set(k1, Val::Ref(r));
+                        r
+                    }
+                    None => return StepSignal::Fallback("store_var_dim2_missing".into()),
+                };
+                let Val::Array(inner_aid) = self.heap.deref(&Val::Ref(rid)) else {
+                    return StepSignal::Fallback("store_var_dim2_inner_non_array".into());
+                };
+                if let Err(me) = self.mem.try_alloc(32) {
+                    let (file, _) = self.current_file_line();
+                    return StepSignal::Fatal {
+                        msg: me.format_fatal(&file, line),
+                    };
+                }
+                self.heap.arrays[inner_aid as usize].set(k2, Val::Ref(rid));
+                let dv = self.heap.deref(&Val::Ref(rid));
+                self.push_assign_result(dv);
+                StepSignal::Continue
+            }
             Op::IncDecVar { name, inc, pre } => {
                 let cur = match self.get_var_slot(&name) {
                     Some(v) => self.heap.deref(&v),
@@ -678,6 +1004,32 @@ impl BytecodeVm {
                         };
                         Val::Str(Rc::new(b))
                     }
+                    CastKind::Array => match v {
+                        Val::Array(aid) => Val::Array(aid),
+                        Val::Null => match self.heap.alloc_array(&mut self.mem, HeapArray::new()) {
+                            Ok(aid) => Val::Array(aid),
+                            Err(me) => {
+                                let (file, _) = self.current_file_line();
+                                return StepSignal::Fatal {
+                                    msg: me.format_fatal(&file, line),
+                                };
+                            }
+                        },
+                        Val::Bool(_) | Val::Int(_) | Val::Float(_) | Val::Str(_) => {
+                            let mut arr = HeapArray::new();
+                            let _ = arr.append(v);
+                            match self.heap.alloc_array(&mut self.mem, arr) {
+                                Ok(aid) => Val::Array(aid),
+                                Err(me) => {
+                                    let (file, _) = self.current_file_line();
+                                    return StepSignal::Fatal {
+                                        msg: me.format_fatal(&file, line),
+                                    };
+                                }
+                            }
+                        }
+                        _ => return StepSignal::Fallback("cast_complex".into()),
+                    },
                     _ => return StepSignal::Fallback("cast_complex".into()),
                 };
                 self.push_plain(out);
@@ -763,6 +1115,16 @@ impl BytecodeVm {
                     };
                     captures.push((cname, cv));
                 }
+                let bound_this = if !is_static {
+                    self.frames.last().and_then(|f| {
+                        f.locals.get("this").and_then(|v| match self.heap.deref(v) {
+                            Val::Obj(oid) => Some(oid),
+                            _ => None,
+                        })
+                    })
+                } else {
+                    None
+                };
                 match self.heap.alloc_object(
                     &mut self.mem,
                     "Closure".into(),
@@ -770,13 +1132,14 @@ impl BytecodeVm {
                     NativePayload::Closure {
                         chunk_id,
                         captures,
-                        bound_this: None,
+                        bound_this,
                         scope_class: None,
                         is_static,
                     },
                 ) {
                     Ok(oid) => {
                         self.push_plain(Val::Obj(oid));
+                        self.maybe_trigger_auto_gc();
                         StepSignal::Continue
                     }
                     Err(me) => {
@@ -786,6 +1149,431 @@ impl BytecodeVm {
                         }
                     }
                 }
+            }
+            Op::DefineClass(def) => {
+                let lower = def.name.to_ascii_lowercase();
+                if matches!(lower.as_str(), "reflectionclass" | "reflectionproperty" | "stdclass" | "closure" | "exception" | "error") {
+                    return StepSignal::Fallback("redeclare_builtin_class".into());
+                }
+                self.classes.entry(lower).or_insert(def);
+                StepSignal::Continue
+            }
+            Op::NewObject {
+                class_name,
+                argc,
+                strict_types,
+            } => self.exec_new_object(&class_name, argc, strict_types, line),
+            Op::LoadProp { name, nullsafe } => {
+                if nullsafe {
+                    return StepSignal::Fallback("nullsafe_load_prop".into());
+                }
+                let target = self.pop_val();
+                let Val::Obj(oid) = target else {
+                    return StepSignal::Fallback("load_prop_non_obj".into());
+                };
+                let obj = &self.heap.objects[oid as usize];
+                if obj.lazy.is_some() {
+                    return StepSignal::Fallback("load_prop_lazy".into());
+                }
+                if let Some(v) = obj.get_prop(&name) {
+                    let dv = self.heap.deref(v);
+                    self.push_plain(dv);
+                    StepSignal::Continue
+                } else {
+                    StepSignal::Fallback("load_prop_undefined".into())
+                }
+            }
+            Op::StoreProp { name } => {
+                let val = self.pop_val();
+                let target = self.pop_val();
+                let Val::Obj(oid) = target else {
+                    return StepSignal::Fallback("store_prop_non_obj".into());
+                };
+                if self.heap.objects[oid as usize].lazy.is_some() {
+                    return StepSignal::Fallback("store_prop_lazy".into());
+                }
+                self.heap.objects[oid as usize].set_prop(name.clone(), val.clone());
+                self.heap.objects[oid as usize].unset_props.remove(&name);
+                self.push_assign_result(val);
+                StepSignal::Continue
+            }
+            Op::StoreDynProp => {
+                let val = self.pop_val();
+                let name_val = self.pop_val();
+                let target = self.pop_val();
+                let Val::Obj(oid) = target else {
+                    return StepSignal::Fallback("store_dyn_prop_non_obj".into());
+                };
+                if self.heap.objects[oid as usize].lazy.is_some() {
+                    return StepSignal::Fallback("store_dyn_prop_lazy".into());
+                }
+                let Ok(nb) = self.val_to_bytes(&name_val, line) else {
+                    return StepSignal::Fallback("store_dyn_prop_name".into());
+                };
+                let Ok(pname) = std::str::from_utf8(&nb) else {
+                    return StepSignal::Fallback("store_dyn_prop_utf8".into());
+                };
+                let pname_owned = pname.to_string();
+                self.heap.objects[oid as usize].set_prop(pname_owned.clone(), val.clone());
+                self.heap.objects[oid as usize].unset_props.remove(&pname_owned);
+                self.push_assign_result(val);
+                StepSignal::Continue
+            }
+            Op::AppendPropDim { name } => {
+                let val = self.pop_val();
+                let target = self.pop_val();
+                let Val::Obj(oid) = target else {
+                    return StepSignal::Fallback("append_prop_dim_non_obj".into());
+                };
+                if self.heap.objects[oid as usize].lazy.is_some() {
+                    return StepSignal::Fallback("append_prop_dim_lazy".into());
+                }
+                let aid_opt = self.heap.objects[oid as usize]
+                    .get_prop(&name)
+                    .and_then(|v| match *v {
+                        Val::Array(aid) => Some(aid),
+                        _ => None,
+                    });
+                let Some(aid) = aid_opt else {
+                    return StepSignal::Fallback("append_prop_dim_non_array".into());
+                };
+                if let Err(me) = self.mem.try_alloc(32) {
+                    let (file, _) = self.current_file_line();
+                    return StepSignal::Fatal {
+                        msg: me.format_fatal(&file, line),
+                    };
+                }
+                if let Err(err_msg) = self.heap.arrays[aid as usize].append(val.clone()) {
+                    return StepSignal::Fallback(err_msg.into());
+                }
+                self.push_assign_result(val);
+                StepSignal::Continue
+            }
+            Op::StorePropDim { prop_name, append } => {
+                let mut val = self.pop_val();
+                let key_val = if append { Val::Null } else { self.pop_val() };
+                let target = self.pop_val();
+                let Val::Obj(oid) = target else {
+                    return StepSignal::Fallback("store_prop_dim_non_obj".into());
+                };
+                if self.heap.objects[oid as usize].lazy.is_some() {
+                    return StepSignal::Fallback("store_prop_dim_lazy".into());
+                }
+                if let Val::Array(vaid) = val {
+                    match self.heap.clone_array_cow(&mut self.mem, vaid) {
+                        Ok(cid) => val = Val::Array(cid),
+                        Err(me) => {
+                            let (file, _) = self.current_file_line();
+                            return StepSignal::Fatal {
+                                msg: me.format_fatal(&file, line),
+                            };
+                        }
+                    }
+                }
+                let aid_opt = self.heap.objects[oid as usize]
+                    .get_prop(&prop_name)
+                    .and_then(|v| match self.heap.deref(v) {
+                        Val::Array(aid) => Some(aid),
+                        _ => None,
+                    });
+                let Some(aid) = aid_opt else {
+                    return StepSignal::Fallback("store_prop_dim_non_array".into());
+                };
+                if append {
+                    if let Err(me) = self.mem.try_alloc(32) {
+                        let (file, _) = self.current_file_line();
+                        return StepSignal::Fatal {
+                            msg: me.format_fatal(&file, line),
+                        };
+                    }
+                    if let Err(e) = self.heap.arrays[aid as usize].append(val.clone()) {
+                        return StepSignal::Fallback(e.into());
+                    }
+                } else {
+                    let Some(k) = self.val_to_array_key(&key_val) else {
+                        return StepSignal::Fallback("store_prop_dim_key".into());
+                    };
+                    if let Err(me) = self.mem.try_alloc(32) {
+                        let (file, _) = self.current_file_line();
+                        return StepSignal::Fatal {
+                            msg: me.format_fatal(&file, line),
+                        };
+                    }
+                    self.heap.arrays[aid as usize].set(k, val.clone());
+                }
+                self.push_assign_result(val);
+                StepSignal::Continue
+            }
+            Op::StorePropDimRefSelf { prop_name, append } => {
+                let key_val = if append { Val::Null } else { self.pop_val() };
+                let target = self.pop_val();
+                let Val::Obj(oid) = target else {
+                    return StepSignal::Fallback("store_prop_dim_ref_non_obj".into());
+                };
+                if self.heap.objects[oid as usize].lazy.is_some() {
+                    return StepSignal::Fallback("store_prop_dim_ref_lazy".into());
+                }
+                let raw_prop = self.heap.objects[oid as usize].get_prop(&prop_name).cloned();
+                let rid = match raw_prop {
+                    Some(Val::Ref(r)) => r,
+                    Some(pv) => {
+                        let r = match self.heap.alloc_ref(&mut self.mem, pv) {
+                            Ok(r) => r,
+                            Err(me) => {
+                                let (file, _) = self.current_file_line();
+                                return StepSignal::Fatal {
+                                    msg: me.format_fatal(&file, line),
+                                };
+                            }
+                        };
+                        self.heap.objects[oid as usize].set_prop(prop_name.clone(), Val::Ref(r));
+                        r
+                    }
+                    None => return StepSignal::Fallback("store_prop_dim_ref_missing".into()),
+                };
+                let Val::Array(aid) = self.heap.deref(&Val::Ref(rid)) else {
+                    return StepSignal::Fallback("store_prop_dim_ref_non_array".into());
+                };
+                if append {
+                    if let Err(me) = self.mem.try_alloc(32) {
+                        let (file, _) = self.current_file_line();
+                        return StepSignal::Fatal {
+                            msg: me.format_fatal(&file, line),
+                        };
+                    }
+                    if let Err(e) = self.heap.arrays[aid as usize].append(Val::Ref(rid)) {
+                        return StepSignal::Fallback(e.into());
+                    }
+                } else {
+                    let Some(k) = self.val_to_array_key(&key_val) else {
+                        return StepSignal::Fallback("store_prop_dim_ref_key".into());
+                    };
+                    if let Err(me) = self.mem.try_alloc(32) {
+                        let (file, _) = self.current_file_line();
+                        return StepSignal::Fatal {
+                            msg: me.format_fatal(&file, line),
+                        };
+                    }
+                    self.heap.arrays[aid as usize].set(k, Val::Ref(rid));
+                }
+                let dv = self.heap.deref(&Val::Ref(rid));
+                self.push_assign_result(dv);
+                StepSignal::Continue
+            }
+            Op::StrReplaceCount { count_var } => {
+                let subj_val = self.pop_val();
+                let repl_val = self.pop_val();
+                let search_val = self.pop_val();
+                let (Ok(sb), Ok(rb), Ok(subjb)) = (
+                    self.val_to_bytes(&search_val, line),
+                    self.val_to_bytes(&repl_val, line),
+                    self.val_to_bytes(&subj_val, line),
+                ) else {
+                    return StepSignal::Fallback("str_replace_non_str".into());
+                };
+                let mut out = Vec::with_capacity(subjb.len());
+                let mut cnt: i64 = 0;
+                if sb.is_empty() {
+                    out = subjb;
+                } else {
+                    let mut i = 0;
+                    while i < subjb.len() {
+                        if i + sb.len() <= subjb.len() && &subjb[i..i + sb.len()] == sb.as_slice() {
+                            out.extend_from_slice(&rb);
+                            cnt += 1;
+                            i += sb.len();
+                        } else {
+                            out.push(subjb[i]);
+                            i += 1;
+                        }
+                    }
+                }
+                let old_slot = self.set_var_raw_slot(&count_var, Val::Int(cnt));
+                if let Some(ov) = old_slot {
+                    self.release_unset_val(ov);
+                }
+                match self.heap.alloc_str(&mut self.mem, out) {
+                    Ok(v) => {
+                        self.push_plain(v);
+                        StepSignal::Continue
+                    }
+                    Err(me) => {
+                        let (file, _) = self.current_file_line();
+                        StepSignal::Fatal {
+                            msg: me.format_fatal(&file, line),
+                        }
+                    }
+                }
+            }
+            Op::LoadStaticProp {
+                class_name,
+                prop_name,
+            } => {
+                let key = (class_name.to_ascii_lowercase(), prop_name);
+                if let Some(v) = self.static_props.get(&key).cloned() {
+                    let dv = self.heap.deref(&v);
+                    self.push_plain(dv);
+                    StepSignal::Continue
+                } else if self
+                    .classes
+                    .get(&key.0)
+                    .map(|c| c.properties.iter().any(|p| p.is_static && p.name == key.1))
+                    .unwrap_or(false)
+                {
+                    self.push_plain(Val::Null);
+                    StepSignal::Continue
+                } else {
+                    StepSignal::Fallback("static_prop_undefined".into())
+                }
+            }
+            Op::StoreStaticProp {
+                class_name,
+                prop_name,
+            } => {
+                let val = self.pop_val();
+                let key = (class_name.to_ascii_lowercase(), prop_name);
+                if !self
+                    .classes
+                    .get(&key.0)
+                    .map(|c| c.properties.iter().any(|p| p.is_static && p.name == key.1))
+                    .unwrap_or(false)
+                {
+                    return StepSignal::Fallback("static_prop_write_undefined".into());
+                }
+                let old = self.static_props.insert(key, val.clone());
+                if let Some(ov) = old {
+                    match ov {
+                        Val::Obj(old_oid) => self.record_possible_root(GcRoot::Obj(old_oid)),
+                        Val::Array(old_aid) => self.record_possible_root(GcRoot::Arr(old_aid)),
+                        _ => {}
+                    }
+                }
+                self.push_assign_result(val);
+                StepSignal::Continue
+            }
+            Op::LoadConst(name) => {
+                if let Some(v) = self.constants.get(&name).cloned() {
+                    self.push_plain(v);
+                    StepSignal::Continue
+                } else {
+                    StepSignal::Fallback(format!("bare_constant_{}", name))
+                }
+            }
+            Op::ForeachInit => {
+                let iter_val = self.pop_val();
+                let Val::Array(aid) = iter_val else {
+                    return StepSignal::Fallback("foreach_non_array".into());
+                };
+                let entries = self.heap.arrays[aid as usize].entries.clone();
+                if let Some(f) = self.frames.last_mut() {
+                    f.foreach_stack.push((entries, 0));
+                }
+                StepSignal::Continue
+            }
+            Op::ForeachNext {
+                jump_end,
+                key_var,
+                val_var,
+            } => {
+                let next_entry = {
+                    let frame = self.frames.last_mut().unwrap();
+                    if let Some((entries, cursor)) = frame.foreach_stack.last_mut() {
+                        if *cursor < entries.len() {
+                            let item = entries[*cursor].clone();
+                            *cursor += 1;
+                            Some(item)
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                };
+                if let Some((k, v)) = next_entry {
+                    if let Some(ref kv) = key_var {
+                        let kval = match k {
+                            ArrKey::Int(i) => Val::Int(i),
+                            ArrKey::Str(b) => match self.heap.alloc_str(&mut self.mem, b) {
+                                Ok(sv) => sv,
+                                Err(me) => {
+                                    let (file, _) = self.current_file_line();
+                                    return StepSignal::Fatal {
+                                        msg: me.format_fatal(&file, line),
+                                    };
+                                }
+                            },
+                        };
+                        self.set_var_val(kv, kval);
+                    }
+                    let dv = self.heap.deref(&v);
+                    self.set_var_val(&val_var, dv);
+                } else {
+                    let frame = self.frames.last_mut().unwrap();
+                    frame.foreach_stack.pop();
+                    frame.pc = jump_end;
+                }
+                StepSignal::Continue
+            }
+            Op::ForeachPop => {
+                if let Some(f) = self.frames.last_mut() {
+                    f.foreach_stack.pop();
+                }
+                StepSignal::Continue
+            }
+            Op::EnterTry {
+                catch_pc: _,
+                finally_pc,
+            } => {
+                if let Some(fpc) = finally_pc {
+                    if let Some(f) = self.frames.last_mut() {
+                        f.finally_stack.push(fpc);
+                    }
+                }
+                StepSignal::Continue
+            }
+            Op::LeaveTry => {
+                if let Some(f) = self.frames.last_mut() {
+                    f.finally_stack.pop();
+                }
+                StepSignal::Continue
+            }
+            Op::EndFinally => {
+                let next_fin = {
+                    let f = self.frames.last_mut().unwrap();
+                    if let Some(rv) = f.pending_return.take() {
+                        if let Some(outer_fpc) = f.finally_stack.pop() {
+                            f.pending_return = Some(rv);
+                            f.pc = outer_fpc;
+                            None
+                        } else {
+                            Some(rv)
+                        }
+                    } else {
+                        None
+                    }
+                };
+                if let Some(rv) = next_fin {
+                    let finished = self.frames.pop().unwrap();
+                    return self.finish_frame_return(finished, rv, true);
+                }
+                StepSignal::Continue
+            }
+            Op::CallMethod {
+                method_name,
+                argc,
+                nullsafe,
+                strict_types,
+            } => {
+                if nullsafe {
+                    return StepSignal::Fallback("nullsafe_call_method".into());
+                }
+                let mut args = Vec::with_capacity(argc);
+                for _ in 0..argc {
+                    args.push(self.pop_val());
+                }
+                args.reverse();
+                let target = self.pop_val();
+                self.exec_call_method(target, &method_name, args, strict_types, line)
             }
             Op::CallFunc {
                 name,
@@ -801,10 +1589,43 @@ impl BytecodeVm {
                 let clean = name.trim_start_matches('\\');
                 let lower = clean.to_ascii_lowercase();
                 if let Some(&cid) = self.functions.get(&lower) {
-                    self.enter_user_chunk(cid, args, Vec::new(), strict_types, line)
+                    self.enter_user_chunk(cid, args, Vec::new(), None, false, strict_types, line)
                 } else {
                     self.invoke_builtin(&lower, args, line)
                 }
+            }
+            Op::CallFuncWithRefVar {
+                name,
+                arg_vars,
+                argc,
+                strict_types,
+            } => {
+                let mut args = Vec::with_capacity(argc);
+                for _ in 0..argc {
+                    args.push(self.pop_val());
+                }
+                args.reverse();
+                let clean = name.trim_start_matches('\\');
+                let lower = clean.to_ascii_lowercase();
+                if let Some(&cid) = self.functions.get(&lower) {
+                    self.enter_user_chunk_with_vars(
+                        cid,
+                        args,
+                        &arg_vars,
+                        Vec::new(),
+                        None,
+                        false,
+                        strict_types,
+                        line,
+                    )
+                } else {
+                    self.invoke_builtin(&lower, args, line)
+                }
+            }
+            Op::Yield { has_key } => {
+                let val = self.pop_val();
+                let key = if has_key { Some(self.pop_val()) } else { None };
+                StepSignal::Yielded { val, key }
             }
             Op::CallCallable { argc, strict_types } => {
                 let mut args = Vec::with_capacity(argc);
@@ -817,28 +1638,14 @@ impl BytecodeVm {
             }
             Op::Return { has_val } => {
                 let ret_val = if has_val { self.pop_val() } else { Val::Null };
+                if let Some(fpc) = self.frames.last_mut().and_then(|f| f.finally_stack.pop()) {
+                    let cur = self.frames.last_mut().unwrap();
+                    cur.pending_return = Some(ret_val);
+                    cur.pc = fpc;
+                    return StepSignal::Continue;
+                }
                 let finished = self.frames.pop().unwrap();
-                let chunk = &self.program.chunks[finished.chunk_id];
-                if let Some(ref rt) = chunk.return_type {
-                    if !has_val && *rt != TypeSpec::Void && *rt != TypeSpec::Mixed {
-                        return StepSignal::Fallback("return_type_mismatch".into());
-                    }
-                    if has_val && *rt == TypeSpec::Void {
-                        return StepSignal::Fallback("void_return_val_error".into());
-                    }
-                    if *rt != TypeSpec::Void && !self.matches_type(rt, &ret_val, chunk.strict_types) {
-                        return StepSignal::Fallback("return_type_error".into());
-                    }
-                }
-                if !finished.discard_return {
-                    if let Some(caller) = self.frames.last_mut() {
-                        caller.eval_stack.push(StackItem {
-                            val: ret_val,
-                            no_discard_fn: finished.caller_no_discard,
-                        });
-                    }
-                }
-                StepSignal::Continue
+                self.finish_frame_return(finished, ret_val, has_val)
             }
             Op::Exit { has_arg } => {
                 if !has_arg {
@@ -883,7 +1690,7 @@ impl BytecodeVm {
                     if self.program.chunks[cid].params.first().map(|p| p.by_ref).unwrap_or(false) {
                         return StepSignal::Fallback("pipe_or_val_call_by_ref".into());
                     }
-                    self.enter_user_chunk(cid, args, Vec::new(), strict_types, line)
+                    self.enter_user_chunk(cid, args, Vec::new(), None, false, strict_types, line)
                 } else {
                     self.invoke_builtin(&clean, args, line)
                 }
@@ -891,7 +1698,7 @@ impl BytecodeVm {
             Val::Obj(oid) => {
                 let payload = self.heap.objects[oid as usize].payload.clone();
                 if let NativePayload::Closure {
-                    chunk_id, captures, ..
+                    chunk_id, captures, bound_this, ..
                 } = payload
                 {
                     if self.program.chunks[chunk_id]
@@ -902,7 +1709,7 @@ impl BytecodeVm {
                     {
                         return StepSignal::Fallback("closure_by_ref_param".into());
                     }
-                    self.enter_user_chunk(chunk_id, args, captures, strict_types, line)
+                    self.enter_user_chunk(chunk_id, args, captures, bound_this, false, strict_types, line)
                 } else {
                     StepSignal::Fallback("invokable_object".into())
                 }
@@ -916,6 +1723,31 @@ impl BytecodeVm {
         chunk_id: usize,
         args: Vec<Val>,
         captures: Vec<(String, Val)>,
+        this_obj: Option<ObjId>,
+        discard_return: bool,
+        caller_strict: bool,
+        caller_line: u32,
+    ) -> StepSignal {
+        self.enter_user_chunk_with_vars(
+            chunk_id,
+            args,
+            &[],
+            captures,
+            this_obj,
+            discard_return,
+            caller_strict,
+            caller_line,
+        )
+    }
+
+    fn enter_user_chunk_with_vars(
+        &mut self,
+        chunk_id: usize,
+        args: Vec<Val>,
+        arg_vars: &[Option<String>],
+        captures: Vec<(String, Val)>,
+        this_obj: Option<ObjId>,
+        discard_return: bool,
         caller_strict: bool,
         caller_line: u32,
     ) -> StepSignal {
@@ -923,20 +1755,37 @@ impl BytecodeVm {
             return StepSignal::Fallback("stack_overflow_throwable".into());
         }
         let params = self.program.chunks[chunk_id].params.clone();
-        if params.iter().any(|p| p.by_ref) {
-            return StepSignal::Fallback("user_func_by_ref".into());
-        }
+        let is_gen = self.program.chunks[chunk_id].is_generator;
         let no_discard_tag = self.program.chunks[chunk_id]
             .no_discard
             .as_ref()
             .map(|_| self.program.chunks[chunk_id].name.clone());
 
         let mut locals = HashMap::new();
+        if let Some(tid) = this_obj {
+            locals.insert("this".into(), Val::Obj(tid));
+        }
         for (ck, cv) in captures {
             locals.insert(ck, cv);
         }
 
         for (idx, p) in params.iter().enumerate() {
+            if p.by_ref {
+                let Some(Some(ref var_name)) = arg_vars.get(idx) else {
+                    return StepSignal::Fallback("user_func_by_ref".into());
+                };
+                let rid = match self.promote_var_to_ref(var_name) {
+                    Ok(r) => r,
+                    Err(me) => {
+                        let (file, _) = self.current_file_line();
+                        return StepSignal::Fatal {
+                            msg: me.format_fatal(&file, caller_line),
+                        };
+                    }
+                };
+                locals.insert(p.name.clone(), Val::Ref(rid));
+                continue;
+            }
             if p.variadic {
                 let mut var_arr = HeapArray::new();
                 for extra in args.iter().skip(idx) {
@@ -978,6 +1827,37 @@ impl BytecodeVm {
             locals.insert(p.name.clone(), val);
         }
 
+        if is_gen {
+            match self.heap.alloc_object(
+                &mut self.mem,
+                "Generator".into(),
+                Vec::new(),
+                NativePayload::Generator {
+                    chunk_id,
+                    pc: 0,
+                    locals,
+                    current_key: Val::Int(0),
+                    current_val: Val::Null,
+                    next_int_key: 0,
+                    started: false,
+                    finished: false,
+                },
+            ) {
+                Ok(gen_oid) => {
+                    if !discard_return {
+                        self.push_plain(Val::Obj(gen_oid));
+                    }
+                    return StepSignal::Continue;
+                }
+                Err(me) => {
+                    let (file, _) = self.current_file_line();
+                    return StepSignal::Fatal {
+                        msg: me.format_fatal(&file, caller_line),
+                    };
+                }
+            }
+        }
+
         self.frames.push(CallFrame {
             chunk_id,
             pc: 0,
@@ -986,8 +1866,882 @@ impl BytecodeVm {
             eval_stack: Vec::with_capacity(16),
             caller_line,
             caller_no_discard: no_discard_tag,
-            discard_return: false,
+            discard_return,
+            destruct_target: None,
+            generator_target: None,
+            foreach_stack: Vec::new(),
+            finally_stack: Vec::new(),
+            pending_return: None,
         });
+        StepSignal::Continue
+    }
+
+    fn set_var_raw_slot(&mut self, name: &str, new_val: Val) -> Option<Val> {
+        let is_global = self
+            .frames
+            .last()
+            .map(|f| f.chunk_id == 0 || f.global_links.contains(name))
+            .unwrap_or(true);
+        if is_global {
+            self.globals.insert(name.to_string(), new_val)
+        } else if let Some(f) = self.frames.last_mut() {
+            f.locals.insert(name.to_string(), new_val)
+        } else {
+            None
+        }
+    }
+
+    fn promote_var_to_ref(&mut self, name: &str) -> Result<RefId, MemoryExhaustedError> {
+        if let Some(Val::Ref(rid)) = self.get_var_slot(name) {
+            return Ok(rid);
+        }
+        let existing = self.get_var_slot(name).unwrap_or(Val::Null);
+        let rid = self.heap.alloc_ref(&mut self.mem, existing)?;
+        let _ = self.set_var_raw_slot(name, Val::Ref(rid));
+        Ok(rid)
+    }
+
+    fn ensure_var_array(&mut self, name: &str) -> Result<Option<ArrId>, MemoryExhaustedError> {
+        match self.get_var_slot(name) {
+            Some(Val::Array(aid)) => Ok(Some(aid)),
+            Some(Val::Ref(rid)) => match self.heap.refs[rid as usize].value {
+                Val::Array(aid) => Ok(Some(aid)),
+                Val::Null => {
+                    let aid = self.heap.alloc_array(&mut self.mem, HeapArray::new())?;
+                    self.heap.refs[rid as usize].value = Val::Array(aid);
+                    Ok(Some(aid))
+                }
+                _ => Ok(None),
+            },
+            Some(Val::Null) | None => {
+                let aid = self.heap.alloc_array(&mut self.mem, HeapArray::new())?;
+                let _ = self.set_var_raw_slot(name, Val::Array(aid));
+                Ok(Some(aid))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    fn release_unset_val(&mut self, val: Val) {
+        match val {
+            Val::Obj(oid) => self.record_possible_root(GcRoot::Obj(oid)),
+            Val::Ref(rid) => match self.heap.refs[rid as usize].value {
+                Val::Obj(oid) => self.record_possible_root(GcRoot::Obj(oid)),
+                Val::Array(aid) if !self.heap.arrays[aid as usize].entries.is_empty() => {
+                    self.record_possible_root(GcRoot::Arr(aid));
+                }
+                _ => {}
+            },
+            Val::Array(aid) => {
+                let idx = aid as usize;
+                if !self.heap.arrays[idx].alive {
+                    return;
+                }
+                let entries = std::mem::take(&mut self.heap.arrays[idx].entries);
+                self.heap.arrays[idx].index = None;
+                self.heap.arrays[idx].alive = false;
+                self.mem.free(56usize.saturating_add(entries.len().saturating_mul(32)));
+                for (_, elem) in entries {
+                    self.release_unset_val(elem);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn finish_frame_return(&mut self, finished: CallFrame, ret_val: Val, has_val: bool) -> StepSignal {
+        let chunk = &self.program.chunks[finished.chunk_id];
+        if let Some(ref rt) = chunk.return_type {
+            if !has_val && *rt != TypeSpec::Void && *rt != TypeSpec::Mixed {
+                return StepSignal::Fallback("return_type_mismatch".into());
+            }
+            if has_val && *rt == TypeSpec::Void {
+                return StepSignal::Fallback("void_return_val_error".into());
+            }
+            if *rt != TypeSpec::Void && !self.matches_type(rt, &ret_val, chunk.strict_types) {
+                return StepSignal::Fallback("return_type_error".into());
+            }
+        }
+        if let Some(g_oid) = finished.generator_target {
+            if let NativePayload::Generator {
+                ref mut locals,
+                ref mut current_val,
+                ref mut finished,
+                ..
+            } = self.heap.objects[g_oid as usize].payload
+            {
+                locals.clear();
+                *current_val = Val::Null;
+                *finished = true;
+            }
+        }
+        if finished.chunk_id != 0 {
+            for (k, v) in &finished.locals {
+                if k == "this" || finished.global_links.contains(k) {
+                    continue;
+                }
+                match (v, &ret_val) {
+                    (Val::Obj(oid), Val::Obj(roid)) if *oid == *roid => {}
+                    (Val::Obj(oid), _) => self.record_possible_root(GcRoot::Obj(*oid)),
+                    (Val::Array(aid), Val::Array(raid)) if *aid == *raid => {}
+                    (Val::Array(aid), _) if !self.heap.arrays[*aid as usize].entries.is_empty() => {
+                        self.record_possible_root(GcRoot::Arr(*aid));
+                    }
+                    (Val::Ref(rid), _) => match self.heap.refs[*rid as usize].value {
+                        Val::Obj(oid) => self.record_possible_root(GcRoot::Obj(oid)),
+                        Val::Array(aid) if !self.heap.arrays[aid as usize].entries.is_empty() => {
+                            self.record_possible_root(GcRoot::Arr(aid));
+                        }
+                        _ => {}
+                    },
+                    _ => {}
+                }
+            }
+        }
+        if !finished.discard_return {
+            if let Some(caller) = self.frames.last_mut() {
+                caller.eval_stack.push(StackItem {
+                    val: ret_val,
+                    no_discard_fn: finished.caller_no_discard,
+                    skip_gc_root: false,
+                });
+            }
+        }
+        if let Some(d_oid) = finished.destruct_target {
+            self.in_gc_destructors.retain(|&id| id != d_oid);
+            let t_free = std::time::Instant::now();
+            self.heap.finalize_destructed_object(&mut self.mem, d_oid, false);
+            self.gc_free_time += t_free.elapsed().as_secs_f64();
+            if !self.gc_running {
+                self.kick_next_destructor();
+            }
+        }
+        StepSignal::Continue
+    }
+
+    fn record_possible_root(&mut self, root: GcRoot) {
+        if !self.heap.gc_enabled || self.gc_running || self.gc_protected {
+            return;
+        }
+        if self.gc_possible_root_set.contains(&root) {
+            return;
+        }
+        if self.gc_possible_roots.len() >= self.gc_threshold.saturating_sub(1) {
+            let _ = self.run_gc_collect_cycles_sync(true);
+        }
+        if self.gc_possible_root_set.insert(root) {
+            self.gc_possible_roots.push(root);
+        }
+    }
+
+    fn run_gc_collect_cycles_sync(&mut self, from_root_buffer: bool) -> usize {
+        if self.gc_running {
+            return 0;
+        }
+        self.gc_running = true;
+        let t_coll = std::time::Instant::now();
+        let cands = std::mem::take(&mut self.gc_possible_roots);
+        self.gc_possible_root_set.clear();
+        let live_roots = self.collect_roots();
+        let classes = &self.classes;
+        let (mut total_collected, pending_dtors) = self.heap.collect_possible_roots(
+            &mut self.mem,
+            &live_roots,
+            &cands,
+            !from_root_buffer,
+            |cls| {
+                let lower = cls.to_ascii_lowercase();
+                classes
+                    .get(&lower)
+                    .map(|c| c.methods.iter().any(|m| m.name.eq_ignore_ascii_case("__destruct")))
+                    .unwrap_or(false)
+            },
+        );
+        self.heap.gc_runs += 1;
+        self.heap.gc_collected += total_collected;
+
+        if !pending_dtors.is_empty() {
+            let t_dtor = std::time::Instant::now();
+            let base_depth = self.frames.len();
+            for d_oid in pending_dtors {
+                let idx = d_oid as usize;
+                if idx >= self.heap.objects.len() || !self.heap.objects[idx].alive {
+                    continue;
+                }
+                let cls_lower = self.heap.objects[idx].class_name.to_ascii_lowercase();
+                let cid_opt = self
+                    .classes
+                    .get(&cls_lower)
+                    .and_then(|c| c.methods.iter().find(|m| m.name.eq_ignore_ascii_case("__destruct")))
+                    .map(|m| m.chunk_id);
+                if let Some(cid) = cid_opt {
+                    self.in_gc_destructors.push(d_oid);
+                    let mut locals = HashMap::new();
+                    locals.insert("this".into(), Val::Obj(d_oid));
+                    self.frames.push(CallFrame {
+                        chunk_id: cid,
+                        pc: 0,
+                        locals,
+                        global_links: std::collections::HashSet::new(),
+                        eval_stack: Vec::with_capacity(16),
+                        caller_line: 1,
+                        caller_no_discard: None,
+                        discard_return: true,
+                        destruct_target: Some(d_oid),
+                        generator_target: None,
+                        foreach_stack: Vec::new(),
+                        finally_stack: Vec::new(),
+                        pending_return: None,
+                    });
+                    while self.frames.len() > base_depth {
+                        match self.step() {
+                            StepSignal::Continue => {}
+                            _ => break,
+                        }
+                    }
+                } else {
+                    let t_free = std::time::Instant::now();
+                    self.heap.finalize_destructed_object(&mut self.mem, d_oid, false);
+                    self.gc_free_time += t_free.elapsed().as_secs_f64();
+                }
+            }
+            self.gc_destructor_time += t_dtor.elapsed().as_secs_f64();
+
+            // Post-destructor 1 rerun pass
+            let rerun_cands = std::mem::take(&mut self.gc_possible_roots);
+            self.gc_possible_root_set.clear();
+            let rerun_live = self.collect_roots();
+            let classes2 = &self.classes;
+            let (extra_collected, extra_dtors) = self.heap.collect_possible_roots(
+                &mut self.mem,
+                &rerun_live,
+                &rerun_cands,
+                false,
+                |cls| {
+                    let lower = cls.to_ascii_lowercase();
+                    classes2
+                        .get(&lower)
+                        .map(|c| c.methods.iter().any(|m| m.name.eq_ignore_ascii_case("__destruct")))
+                        .unwrap_or(false)
+                },
+            );
+            self.heap.gc_runs += 1;
+            self.heap.gc_collected += extra_collected;
+            total_collected += extra_collected;
+            for ed in extra_dtors {
+                self.pending_destructors.push_back(ed);
+            }
+        }
+        self.gc_collector_time += t_coll.elapsed().as_secs_f64();
+        self.gc_running = false;
+        total_collected
+    }
+
+    fn collect_roots(&self) -> Vec<Val> {
+        let mut roots: Vec<Val> = self.globals.values().cloned().collect();
+        roots.extend(self.static_props.values().cloned());
+        roots.extend(self.constants.values().cloned());
+        for f in &self.frames {
+            roots.extend(f.locals.values().cloned());
+            roots.extend(f.eval_stack.iter().map(|i| i.val.clone()));
+            if let Some(ref prv) = f.pending_return {
+                roots.push(prv.clone());
+            }
+            for (entries, _) in &f.foreach_stack {
+                for (_, ev) in entries {
+                    roots.push(ev.clone());
+                }
+            }
+        }
+        for &oid in &self.pending_destructors {
+            roots.push(Val::Obj(oid));
+        }
+        for &oid in &self.in_gc_destructors {
+            roots.push(Val::Obj(oid));
+        }
+        roots
+    }
+
+    fn kick_next_destructor(&mut self) -> bool {
+        if !self.in_gc_destructors.is_empty() {
+            return false;
+        }
+        while let Some(d_oid) = self.pending_destructors.pop_front() {
+            let idx = d_oid as usize;
+            if idx >= self.heap.objects.len() || !self.heap.objects[idx].alive {
+                continue;
+            }
+            let cls_lower = self.heap.objects[idx].class_name.to_ascii_lowercase();
+            let Some(cid) = self
+                .classes
+                .get(&cls_lower)
+                .and_then(|c| c.methods.iter().find(|m| m.name.eq_ignore_ascii_case("__destruct")))
+                .map(|m| m.chunk_id)
+            else {
+                self.heap.finalize_destructed_object(&mut self.mem, d_oid, !self.gc_running);
+                continue;
+            };
+            self.in_gc_destructors.push(d_oid);
+            let mut locals = HashMap::new();
+            locals.insert("this".into(), Val::Obj(d_oid));
+            self.frames.push(CallFrame {
+                chunk_id: cid,
+                pc: 0,
+                locals,
+                global_links: std::collections::HashSet::new(),
+                eval_stack: Vec::with_capacity(16),
+                caller_line: 1,
+                caller_no_discard: None,
+                discard_return: true,
+                destruct_target: Some(d_oid),
+                generator_target: None,
+                foreach_stack: Vec::new(),
+                finally_stack: Vec::new(),
+                pending_return: None,
+            });
+            return true;
+        }
+        false
+    }
+
+    fn maybe_trigger_auto_gc(&mut self) {
+        if !self.heap.gc_enabled || self.gc_running {
+            return;
+        }
+        if self.gc_possible_roots.len() >= self.gc_threshold.saturating_sub(1) {
+            let _ = self.run_gc_collect_cycles_sync(true);
+            return;
+        }
+        if self.heap.alive_objects < self.auto_gc_threshold {
+            return;
+        }
+        // Only trigger fallback alive-object sweep when root buffer has not been actively collecting
+        if self.auto_gc_threshold < 100_000 {
+            self.auto_gc_threshold = 100_000;
+            if self.heap.alive_objects < self.auto_gc_threshold {
+                return;
+            }
+        }
+        let roots = self.collect_roots();
+        let classes = &self.classes;
+        let pending = self.heap.collect_unreachable(&mut self.mem, &roots, |cls| {
+            let lower = cls.to_ascii_lowercase();
+            classes
+                .get(&lower)
+                .map(|c| c.methods.iter().any(|m| m.name.eq_ignore_ascii_case("__destruct")))
+                .unwrap_or(false)
+        });
+        self.auto_gc_threshold = self.heap.alive_objects.saturating_mul(2).max(100_000);
+        if !pending.is_empty() {
+            self.pending_destructors.extend(pending);
+            self.kick_next_destructor();
+        }
+    }
+
+    fn exec_new_object(
+        &mut self,
+        class_name: &str,
+        argc: usize,
+        strict_types: bool,
+        line: u32,
+    ) -> StepSignal {
+        let mut args = Vec::with_capacity(argc);
+        for _ in 0..argc {
+            args.push(self.pop_val());
+        }
+        args.reverse();
+        let clean = class_name.trim_start_matches('\\');
+        let lower = clean.to_ascii_lowercase();
+        if lower == "reflectionclass" {
+            if args.len() != 1 {
+                return StepSignal::Fallback("reflection_class_arity".into());
+            }
+            let target = match &args[0] {
+                Val::Obj(toid) => self.heap.objects[*toid as usize].class_name.clone(),
+                Val::Str(sb) => match std::str::from_utf8(sb) {
+                    Ok(s) => s.trim_start_matches('\\').to_string(),
+                    Err(_) => return StepSignal::Fallback("reflection_class_non_utf8".into()),
+                },
+                _ => return StepSignal::Fallback("reflection_class_arg_type".into()),
+            };
+            let tlower = target.to_ascii_lowercase();
+            let canonical = if let Some(cd) = self.classes.get(&tlower) {
+                cd.name.clone()
+            } else if tlower == "stdclass" {
+                "stdClass".to_string()
+            } else {
+                return StepSignal::Fallback("reflection_unknown_class".into());
+            };
+            match self.heap.alloc_object(
+                &mut self.mem,
+                "ReflectionClass".into(),
+                Vec::new(),
+                NativePayload::ReflectionClass {
+                    target_class: canonical,
+                },
+            ) {
+                Ok(oid) => {
+                    self.push_plain(Val::Obj(oid));
+                    self.maybe_trigger_auto_gc();
+                    StepSignal::Continue
+                }
+                Err(me) => {
+                    let (file, _) = self.current_file_line();
+                    StepSignal::Fatal {
+                        msg: me.format_fatal(&file, line),
+                    }
+                }
+            }
+        } else if lower == "stdclass" {
+            if !args.is_empty() {
+                return StepSignal::Fallback("stdclass_args".into());
+            }
+            match self.heap.alloc_object(
+                &mut self.mem,
+                "stdClass".into(),
+                Vec::new(),
+                NativePayload::None,
+            ) {
+                Ok(oid) => {
+                    self.push_plain(Val::Obj(oid));
+                    self.maybe_trigger_auto_gc();
+                    StepSignal::Continue
+                }
+                Err(me) => {
+                    let (file, _) = self.current_file_line();
+                    StepSignal::Fatal {
+                        msg: me.format_fatal(&file, line),
+                    }
+                }
+            }
+        } else if let Some(cdef) = self.classes.get(&lower).cloned() {
+            let mut props = Vec::with_capacity(cdef.properties.len());
+            for p in &cdef.properties {
+                if p.is_static {
+                    continue;
+                }
+                let pval = if let Some(ref dops) = p.default_ops {
+                    if dops.len() == 1 && matches!(dops[0].op, Op::NewArray(_)) {
+                        match self.heap.alloc_array(&mut self.mem, HeapArray::new()) {
+                            Ok(aid) => Val::Array(aid),
+                            Err(me) => {
+                                let (file, _) = self.current_file_line();
+                                return StepSignal::Fatal {
+                                    msg: me.format_fatal(&file, line),
+                                };
+                            }
+                        }
+                    } else {
+                        match self.eval_const_ops(dops) {
+                            Some(v) => v,
+                            None => return StepSignal::Fallback("complex_prop_default".into()),
+                        }
+                    }
+                } else {
+                    Val::Null
+                };
+                props.push((p.name.clone(), pval));
+            }
+            match self
+                .heap
+                .alloc_object(&mut self.mem, cdef.name.clone(), props, NativePayload::None)
+            {
+                Ok(oid) => {
+                    self.push_plain(Val::Obj(oid));
+                    if let Some(ctor) = cdef
+                        .methods
+                        .iter()
+                        .find(|m| m.name.eq_ignore_ascii_case("__construct"))
+                    {
+                        self.enter_user_chunk(
+                            ctor.chunk_id,
+                            args,
+                            Vec::new(),
+                            Some(oid),
+                            true,
+                            strict_types,
+                            line,
+                        )
+                    } else {
+                        self.maybe_trigger_auto_gc();
+                        StepSignal::Continue
+                    }
+                }
+                Err(me) => {
+                    let (file, _) = self.current_file_line();
+                    StepSignal::Fatal {
+                        msg: me.format_fatal(&file, line),
+                    }
+                }
+            }
+        } else {
+            StepSignal::Fallback(format!("new_unknown_class_{}", clean))
+        }
+    }
+
+    fn exec_call_method(
+        &mut self,
+        target: Val,
+        method_name: &str,
+        args: Vec<Val>,
+        strict_types: bool,
+        line: u32,
+    ) -> StepSignal {
+        let Val::Obj(oid) = target else {
+            return StepSignal::Fallback("call_method_non_object".into());
+        };
+        if self.heap.objects[oid as usize].lazy.is_some() {
+            return StepSignal::Fallback("call_method_on_lazy_object".into());
+        }
+        let payload = self.heap.objects[oid as usize].payload.clone();
+        match payload {
+            NativePayload::ReflectionClass { target_class } => {
+                let mlow = method_name.to_ascii_lowercase();
+                match mlow.as_str() {
+                    "getname" => {
+                        if !args.is_empty() {
+                            return StepSignal::Fallback("reflection_getname_args".into());
+                        }
+                        match self
+                            .heap
+                            .alloc_str(&mut self.mem, target_class.into_bytes())
+                        {
+                            Ok(v) => {
+                                self.push_plain(v);
+                                StepSignal::Continue
+                            }
+                            Err(me) => {
+                                let (file, _) = self.current_file_line();
+                                StepSignal::Fatal {
+                                    msg: me.format_fatal(&file, line),
+                                }
+                            }
+                        }
+                    }
+                    "newlazyghost" => {
+                        if args.is_empty() || args.len() > 2 {
+                            return StepSignal::Fallback("newLazyGhost_arity".into());
+                        }
+                        if args.len() == 2 && !matches!(args[1], Val::Int(0)) {
+                            return StepSignal::Fallback("newLazyGhost_options".into());
+                        }
+                        let Val::Obj(init_oid) = args[0] else {
+                            return StepSignal::Fallback("newLazyGhost_callable".into());
+                        };
+                        if !matches!(
+                            self.heap.objects[init_oid as usize].payload,
+                            NativePayload::Closure { .. }
+                        ) {
+                            return StepSignal::Fallback("newLazyGhost_callable".into());
+                        }
+                        let Some(cdef) = self.classes.get(&target_class.to_ascii_lowercase()).cloned() else {
+                            return StepSignal::Fallback("newLazyGhost_non_user_class".into());
+                        };
+                        let mut lazy_props = HashSet::with_capacity(cdef.properties.len());
+                        for p in &cdef.properties {
+                            lazy_props.insert(p.name.clone());
+                        }
+                        match self.heap.alloc_object(
+                            &mut self.mem,
+                            cdef.name.clone(),
+                            Vec::new(),
+                            NativePayload::None,
+                        ) {
+                            Ok(ghost_oid) => {
+                                self.heap.objects[ghost_oid as usize].lazy = Some(LazyState {
+                                    initializer: Val::Obj(init_oid),
+                                    lazy_props,
+                                    initialized: false,
+                                });
+                                self.push_plain(Val::Obj(ghost_oid));
+                                self.maybe_trigger_auto_gc();
+                                StepSignal::Continue
+                            }
+                            Err(me) => {
+                                let (file, _) = self.current_file_line();
+                                StepSignal::Fatal {
+                                    msg: me.format_fatal(&file, line),
+                                }
+                            }
+                        }
+                    }
+                    "resetaslazyghost" => {
+                        if args.len() < 2 || args.len() > 3 {
+                            return StepSignal::Fallback("resetAsLazyGhost_arity".into());
+                        }
+                        if args.len() == 3 && !matches!(args[2], Val::Int(0)) {
+                            return StepSignal::Fallback("resetAsLazyGhost_options".into());
+                        }
+                        let Val::Obj(target_oid) = args[0] else {
+                            return StepSignal::Fallback("resetAsLazyGhost_target".into());
+                        };
+                        let Val::Obj(init_oid) = args[1] else {
+                            return StepSignal::Fallback("resetAsLazyGhost_callable".into());
+                        };
+                        if !matches!(
+                            self.heap.objects[init_oid as usize].payload,
+                            NativePayload::Closure { .. }
+                        ) {
+                            return StepSignal::Fallback("resetAsLazyGhost_callable".into());
+                        }
+                        let Some(cdef) = self.classes.get(&target_class.to_ascii_lowercase()).cloned() else {
+                            return StepSignal::Fallback("resetAsLazyGhost_non_user_class".into());
+                        };
+                        let t_obj = &mut self.heap.objects[target_oid as usize];
+                        if !t_obj.class_name.eq_ignore_ascii_case(&cdef.name)
+                            || !matches!(t_obj.payload, NativePayload::None)
+                        {
+                            return StepSignal::Fallback("resetAsLazyGhost_mismatch".into());
+                        }
+                        let mut lazy_props = HashSet::with_capacity(cdef.properties.len());
+                        for p in &cdef.properties {
+                            lazy_props.insert(p.name.clone());
+                        }
+                        t_obj.props.clear();
+                        t_obj.prop_index = None;
+                        t_obj.private_props.clear();
+                        t_obj.unset_props.clear();
+                        t_obj.lazy = Some(LazyState {
+                            initializer: Val::Obj(init_oid),
+                            lazy_props,
+                            initialized: false,
+                        });
+                        self.push_plain(Val::Null);
+                        StepSignal::Continue
+                    }
+                    "getproperty" => {
+                        if args.len() != 1 {
+                            return StepSignal::Fallback("reflection_getProperty_arity".into());
+                        }
+                        let Val::Str(pb) = &args[0] else {
+                            return StepSignal::Fallback("reflection_getProperty_type".into());
+                        };
+                        let Ok(pname) = std::str::from_utf8(pb) else {
+                            return StepSignal::Fallback("reflection_getProperty_utf8".into());
+                        };
+                        let Some(cdef) = self.classes.get(&target_class.to_ascii_lowercase()) else {
+                            return StepSignal::Fallback("reflection_getProperty_non_user_class".into());
+                        };
+                        if !cdef.properties.iter().any(|p| p.name == pname) {
+                            return StepSignal::Fallback("reflection_getProperty_missing".into());
+                        }
+                        match self.heap.alloc_object(
+                            &mut self.mem,
+                            "ReflectionProperty".into(),
+                            Vec::new(),
+                            NativePayload::ReflectionProperty {
+                                target_class,
+                                prop_name: pname.to_string(),
+                            },
+                        ) {
+                            Ok(rp_oid) => {
+                                self.push_plain(Val::Obj(rp_oid));
+                                self.maybe_trigger_auto_gc();
+                                StepSignal::Continue
+                            }
+                            Err(me) => {
+                                let (file, _) = self.current_file_line();
+                                StepSignal::Fatal {
+                                    msg: me.format_fatal(&file, line),
+                                }
+                            }
+                        }
+                    }
+                    _ => StepSignal::Fallback(format!("reflection_class_method_{}", method_name)),
+                }
+            }
+            NativePayload::ReflectionProperty {
+                target_class,
+                prop_name,
+            } => {
+                if method_name.eq_ignore_ascii_case("setRawValueWithoutLazyInitialization") {
+                    if args.len() != 2 {
+                        return StepSignal::Fallback("setRawValue_arity".into());
+                    }
+                    let Val::Obj(target_oid) = args[0] else {
+                        return StepSignal::Fallback("setRawValue_target".into());
+                    };
+                    let t_obj = &mut self.heap.objects[target_oid as usize];
+                    if !t_obj.class_name.eq_ignore_ascii_case(&target_class) {
+                        return StepSignal::Fallback("setRawValue_class_mismatch".into());
+                    }
+                    let new_val = args[1].clone();
+                    if let Some((_, slot)) = t_obj.props.iter_mut().find(|(k, _)| k == &prop_name) {
+                        *slot = new_val;
+                    } else {
+                        t_obj.props.push((prop_name.clone(), new_val));
+                    }
+                    t_obj.unset_props.remove(&prop_name);
+                    if let Some(ref mut lz) = t_obj.lazy {
+                        lz.lazy_props.remove(&prop_name);
+                        if lz.lazy_props.is_empty() {
+                            t_obj.lazy = None;
+                        }
+                    }
+                    self.push_plain(Val::Null);
+                    StepSignal::Continue
+                } else {
+                    StepSignal::Fallback(format!("reflection_prop_method_{}", method_name))
+                }
+            }
+            NativePayload::Generator {
+                started,
+                finished,
+                ..
+            } => {
+                let mlow = method_name.to_ascii_lowercase();
+                match mlow.as_str() {
+                    "current" => {
+                        if !started && !finished {
+                            let sig = self.advance_generator(oid);
+                            if !matches!(sig, StepSignal::Continue) {
+                                return sig;
+                            }
+                        }
+                        let v = match &self.heap.objects[oid as usize].payload {
+                            NativePayload::Generator { current_val, .. } => self.heap.deref(current_val),
+                            _ => Val::Null,
+                        };
+                        self.push_plain(v);
+                        StepSignal::Continue
+                    }
+                    "key" => {
+                        if !started && !finished {
+                            let sig = self.advance_generator(oid);
+                            if !matches!(sig, StepSignal::Continue) {
+                                return sig;
+                            }
+                        }
+                        let v = match &self.heap.objects[oid as usize].payload {
+                            NativePayload::Generator { current_key, .. } => self.heap.deref(current_key),
+                            _ => Val::Null,
+                        };
+                        self.push_plain(v);
+                        StepSignal::Continue
+                    }
+                    "valid" => {
+                        if !started && !finished {
+                            let sig = self.advance_generator(oid);
+                            if !matches!(sig, StepSignal::Continue) {
+                                return sig;
+                            }
+                        }
+                        let is_val = match &self.heap.objects[oid as usize].payload {
+                            NativePayload::Generator { finished, .. } => !*finished,
+                            _ => false,
+                        };
+                        self.push_plain(Val::Bool(is_val));
+                        StepSignal::Continue
+                    }
+                    "next" => {
+                        if !started && !finished {
+                            let sig = self.advance_generator(oid);
+                            if !matches!(sig, StepSignal::Continue) {
+                                return sig;
+                            }
+                        }
+                        let is_fin = match &self.heap.objects[oid as usize].payload {
+                            NativePayload::Generator { finished, .. } => *finished,
+                            _ => true,
+                        };
+                        if !is_fin {
+                            let sig = self.advance_generator(oid);
+                            if !matches!(sig, StepSignal::Continue) {
+                                return sig;
+                            }
+                        }
+                        self.push_plain(Val::Null);
+                        StepSignal::Continue
+                    }
+                    _ => StepSignal::Fallback(format!("generator_method_{}", method_name)),
+                }
+            }
+            NativePayload::None => {
+                let cls_lower = self.heap.objects[oid as usize].class_name.to_ascii_lowercase();
+                let cid_opt = self
+                    .classes
+                    .get(&cls_lower)
+                    .and_then(|c| c.methods.iter().find(|m| m.name.eq_ignore_ascii_case(method_name)))
+                    .map(|m| m.chunk_id);
+                if let Some(cid) = cid_opt {
+                    self.enter_user_chunk(cid, args, Vec::new(), Some(oid), false, strict_types, line)
+                } else {
+                    StepSignal::Fallback(format!("undefined_method_{}", method_name))
+                }
+            }
+            _ => StepSignal::Fallback(format!("native_method_{}", method_name)),
+        }
+    }
+
+    fn advance_generator(&mut self, gen_oid: ObjId) -> StepSignal {
+        let (chunk_id, pc, locals) = match &mut self.heap.objects[gen_oid as usize].payload {
+            NativePayload::Generator {
+                chunk_id,
+                pc,
+                locals,
+                started,
+                finished,
+                ..
+            } => {
+                if *finished {
+                    return StepSignal::Continue;
+                }
+                *started = true;
+                (*chunk_id, *pc, std::mem::take(locals))
+            }
+            _ => return StepSignal::Fallback("not_generator".into()),
+        };
+        let base_depth = self.frames.len();
+        self.frames.push(CallFrame {
+            chunk_id,
+            pc,
+            locals,
+            global_links: std::collections::HashSet::new(),
+            eval_stack: Vec::with_capacity(16),
+            caller_line: 1,
+            caller_no_discard: None,
+            discard_return: true,
+            destruct_target: None,
+            generator_target: Some(gen_oid),
+            foreach_stack: Vec::new(),
+            finally_stack: Vec::new(),
+            pending_return: None,
+        });
+        while self.frames.len() > base_depth {
+            match self.step() {
+                StepSignal::Continue => {}
+                StepSignal::Yielded { val, key } => {
+                    let gframe = self.frames.pop().unwrap();
+                    if let NativePayload::Generator {
+                        ref mut pc,
+                        ref mut locals,
+                        ref mut current_key,
+                        ref mut current_val,
+                        ref mut next_int_key,
+                        ..
+                    } = self.heap.objects[gen_oid as usize].payload
+                    {
+                        *pc = gframe.pc;
+                        *locals = gframe.locals;
+                        *current_val = val;
+                        if let Some(k) = key {
+                            if let Val::Int(ki) = k {
+                                if ki >= *next_int_key {
+                                    *next_int_key = ki.saturating_add(1);
+                                }
+                            }
+                            *current_key = k;
+                        } else {
+                            let ki = *next_int_key;
+                            *next_int_key = ki.saturating_add(1);
+                            *current_key = Val::Int(ki);
+                        }
+                    }
+                    return StepSignal::Continue;
+                }
+                other => return other,
+            }
+        }
         StepSignal::Continue
     }
 
@@ -1035,7 +2789,12 @@ impl BytecodeVm {
                         Val::Str(s) => std::str::from_utf8(s).ok().map(|fnm| self.functions.contains_key(&fnm.to_ascii_lowercase())).unwrap_or(false),
                         _ => false,
                     },
-                    _ => false,
+                    _ => match val {
+                        Val::Obj(oid) => self.heap.objects[*oid as usize]
+                            .class_name
+                            .eq_ignore_ascii_case(name),
+                        _ => false,
+                    },
                 }
             }
         }
@@ -1071,6 +2830,11 @@ impl BytecodeVm {
                     if let Ok(er) = new_val.trim().parse::<i64>() {
                         self.error_reporting = er;
                     }
+                } else if key == "zend.enable_gc" {
+                    self.heap.gc_enabled = !matches!(
+                        new_val.trim().to_ascii_lowercase().as_str(),
+                        "0" | "off" | "false" | "no" | ""
+                    );
                 } else if key == "zend.assertions" {
                     return StepSignal::Fallback("ini_zend_assertions".into());
                 }
@@ -1118,15 +2882,84 @@ impl BytecodeVm {
                 self.push_plain(Val::Int(self.mem.peak_usage(real) as i64));
                 StepSignal::Continue
             }
-            "gc_collect_cycles" => {
-                let mut roots: Vec<Val> = self.globals.values().cloned().collect();
-                for f in &self.frames {
-                    roots.extend(f.locals.values().cloned());
-                    roots.extend(f.eval_stack.iter().map(|i| i.val.clone()));
+            "define" => {
+                if args.len() != 2 {
+                    return StepSignal::Fallback("define_arity".into());
                 }
-                let before = self.heap.gc_collected;
-                let _ = self.heap.collect_unreachable(&mut self.mem, &roots, |_| false);
-                let delta = self.heap.gc_collected.saturating_sub(before);
+                let Ok(nb) = self.val_to_bytes(&args[0], line) else {
+                    return StepSignal::Fallback("define_name".into());
+                };
+                let cname = String::from_utf8_lossy(&nb).into_owned();
+                if cname.is_empty() {
+                    return StepSignal::Fallback("define_empty".into());
+                }
+                self.constants.insert(cname, args[1].clone());
+                self.push_plain(Val::Bool(true));
+                StepSignal::Continue
+            }
+            "gc_enabled" => {
+                if !args.is_empty() {
+                    return StepSignal::Fallback("gc_enabled_arity".into());
+                }
+                self.push_plain(Val::Bool(self.heap.gc_enabled));
+                StepSignal::Continue
+            }
+            "gc_enable" => {
+                if !args.is_empty() {
+                    return StepSignal::Fallback("gc_enable_arity".into());
+                }
+                self.heap.gc_enabled = true;
+                self.ini.insert("zend.enable_gc".into(), "1".into());
+                self.push_plain(Val::Null);
+                StepSignal::Continue
+            }
+            "gc_disable" => {
+                if !args.is_empty() {
+                    return StepSignal::Fallback("gc_disable_arity".into());
+                }
+                self.heap.gc_enabled = false;
+                self.ini.insert("zend.enable_gc".into(), "0".into());
+                self.push_plain(Val::Null);
+                StepSignal::Continue
+            }
+            "gc_status" => {
+                if !args.is_empty() {
+                    return StepSignal::Fallback("gc_status_arity".into());
+                }
+                let mut arr = HeapArray::new();
+                arr.set(ArrKey::Str(b"running".to_vec()), Val::Bool(self.gc_running));
+                arr.set(ArrKey::Str(b"protected".to_vec()), Val::Bool(self.gc_protected));
+                arr.set(ArrKey::Str(b"full".to_vec()), Val::Bool(self.gc_full));
+                arr.set(ArrKey::Str(b"runs".to_vec()), Val::Int(self.heap.gc_runs as i64));
+                arr.set(ArrKey::Str(b"collected".to_vec()), Val::Int(self.heap.gc_collected as i64));
+                arr.set(ArrKey::Str(b"threshold".to_vec()), Val::Int(self.gc_threshold as i64));
+                arr.set(ArrKey::Str(b"buffer_size".to_vec()), Val::Int(self.gc_buffer_size as i64));
+                arr.set(ArrKey::Str(b"roots".to_vec()), Val::Int(self.gc_possible_roots.len() as i64));
+                arr.set(
+                    ArrKey::Str(b"application_time".to_vec()),
+                    Val::Float(self.app_start.elapsed().as_secs_f64()),
+                );
+                arr.set(ArrKey::Str(b"collector_time".to_vec()), Val::Float(self.gc_collector_time));
+                arr.set(ArrKey::Str(b"destructor_time".to_vec()), Val::Float(self.gc_destructor_time));
+                arr.set(ArrKey::Str(b"free_time".to_vec()), Val::Float(self.gc_free_time));
+                match self.heap.alloc_array(&mut self.mem, arr) {
+                    Ok(aid) => {
+                        self.push_plain(Val::Array(aid));
+                        StepSignal::Continue
+                    }
+                    Err(me) => {
+                        let (file, _) = self.current_file_line();
+                        StepSignal::Fatal {
+                            msg: me.format_fatal(&file, line),
+                        }
+                    }
+                }
+            }
+            "gc_collect_cycles" => {
+                if !args.is_empty() {
+                    return StepSignal::Fallback("gc_collect_cycles_arity".into());
+                }
+                let delta = self.run_gc_collect_cycles_sync(false);
                 self.push_plain(Val::Int(delta as i64));
                 StepSignal::Continue
             }
@@ -1174,6 +3007,42 @@ impl BytecodeVm {
             "ob_get_level" => {
                 self.push_plain(Val::Int(self.ob_stack.len() as i64));
                 StepSignal::Continue
+            }
+            "range" => {
+                if args.len() != 2 {
+                    return StepSignal::Fallback("range_arity".into());
+                }
+                let (Val::Int(start), Val::Int(end)) = (&args[0], &args[1]) else {
+                    return StepSignal::Fallback("range_non_int".into());
+                };
+                let mut arr = HeapArray::new();
+                if *start <= *end {
+                    let mut x = *start;
+                    loop {
+                        let _ = arr.append(Val::Int(x));
+                        if x == *end { break; }
+                        x += 1;
+                    }
+                } else {
+                    let mut x = *start;
+                    loop {
+                        let _ = arr.append(Val::Int(x));
+                        if x == *end { break; }
+                        x -= 1;
+                    }
+                }
+                match self.heap.alloc_array(&mut self.mem, arr) {
+                    Ok(aid) => {
+                        self.push_plain(Val::Array(aid));
+                        StepSignal::Continue
+                    }
+                    Err(me) => {
+                        let (file, _) = self.current_file_line();
+                        StepSignal::Fatal {
+                            msg: me.format_fatal(&file, line),
+                        }
+                    }
+                }
             }
             "strlen" => {
                 if args.len() != 1 {
@@ -1330,8 +3199,10 @@ impl BytecodeVm {
                     return StepSignal::Fallback("var_dump_empty".into());
                 }
                 let mut buf = Vec::new();
+                let mut visiting_objs = HashSet::new();
+                let mut visiting_arrs = HashSet::new();
                 for a in &args {
-                    if !self.dump_val(a, 0, &mut buf) {
+                    if !self.dump_val(a, 0, &mut visiting_objs, &mut visiting_arrs, &mut buf) {
                         return StepSignal::Fallback("var_dump_complex".into());
                     }
                 }
@@ -1418,7 +3289,14 @@ impl BytecodeVm {
         }
     }
 
-    fn dump_val(&self, v: &Val, indent: usize, out: &mut Vec<u8>) -> bool {
+    fn dump_val(
+        &self,
+        v: &Val,
+        indent: usize,
+        visiting_objs: &mut HashSet<ObjId>,
+        visiting_arrs: &mut HashSet<ArrId>,
+        out: &mut Vec<u8>,
+    ) -> bool {
         let pad = "  ".repeat(indent);
         out.extend_from_slice(pad.as_bytes());
         match v {
@@ -1433,6 +3311,10 @@ impl BytecodeVm {
                 out.extend_from_slice(b"\"\n");
             }
             Val::Array(aid) => {
+                if !visiting_arrs.insert(*aid) {
+                    out.extend_from_slice(b"*RECURSION*\n");
+                    return true;
+                }
                 let arr = &self.heap.arrays[*aid as usize];
                 out.extend_from_slice(format!("array({}) {{\n", arr.entries.len()).as_bytes());
                 for (k, ev) in &arr.entries {
@@ -1447,10 +3329,40 @@ impl BytecodeVm {
                     }
                     out.extend_from_slice(b"]=>\n");
                     let dv = self.heap.deref(ev);
-                    if !self.dump_val(&dv, indent + 1, out) {
+                    if !self.dump_val(&dv, indent + 1, visiting_objs, visiting_arrs, out) {
+                        visiting_arrs.remove(aid);
                         return false;
                     }
                 }
+                visiting_arrs.remove(aid);
+                out.extend_from_slice(format!("{}}}\n", pad).as_bytes());
+            }
+            Val::Obj(oid) => {
+                let obj = &self.heap.objects[*oid as usize];
+                if obj.lazy.is_some() || !matches!(obj.payload, NativePayload::None) {
+                    return false;
+                }
+                if !visiting_objs.insert(*oid) {
+                    out.extend_from_slice(b"*RECURSION*\n");
+                    return true;
+                }
+                let active_props: Vec<&(String, Val)> = obj
+                    .props
+                    .iter()
+                    .filter(|(k, _)| !obj.unset_props.contains(k))
+                    .collect();
+                out.extend_from_slice(
+                    format!("object({})#{} ({}) {{\n", obj.class_name, obj.handle_id, active_props.len()).as_bytes(),
+                );
+                for (pname, pval) in active_props {
+                    out.extend_from_slice(format!("{}  [\"{}\"]=>\n", pad, pname).as_bytes());
+                    let dv = self.heap.deref(pval);
+                    if !self.dump_val(&dv, indent + 1, visiting_objs, visiting_arrs, out) {
+                        visiting_objs.remove(oid);
+                        return false;
+                    }
+                }
+                visiting_objs.remove(oid);
                 out.extend_from_slice(format!("{}}}\n", pad).as_bytes());
             }
             _ => return false,

@@ -1680,12 +1680,12 @@ for ($i = 1; $i <= 300000; $i++) {
 echo $total . ':' . recSum(300) . ':' . PHP_BUILD_DATE;
 '@
     $vmOk = [AllPhp.NativeEngine.RustBridge]::TryExecutePhpBytecodeEx(
-        $vmLoopCode, 'phase8_2_vm.php', '', $phpAdapterDir,
+        $vmLoopCode, 'phase8_2_vm.php', '', $root,
         [ref]$outBytes, [ref]$errBytes, [ref]$ec)
     $vmText = if ($vmOk) { [System.Text.Encoding]::UTF8.GetString($outBytes) } else { 'FALLBACK' }
     $vmCheck = if ($vmOk -and $ec -eq 0 -and $vmText -ceq '45000150000:45150:Oct 26 2026 09:50:37') { 'VM82_OK' } else { "VM82_BAD($vmOk,$ec,$vmText)" }
 
-    $psCheck = & $phpAdapter.Run -PhpDiagnostics @'
+    $psCheckSrc = @'
 <?php
 set_time_limit(30);
 $u1 = memory_get_usage() > 0 ? 'M1' : 'M0';
@@ -1696,6 +1696,18 @@ $c = gc_collect_cycles();
 $st = gc_status();
 echo implode(':', [$u1, $p1, $ge, is_int($c) ? 'GC_INT' : 'GC_BAD', isset($st['runs']) ? 'ST_OK' : 'ST_BAD', ini_get('max_execution_time')]);
 '@
+    $psMs = [System.IO.MemoryStream]::new()
+    $psErrMs = [System.IO.MemoryStream]::new()
+    $psCtx = @{
+        SourceMode = 'file'
+        SourcePath = 'ps82_check.php'
+        OutputByteStream = $psMs
+        ErrorByteStream = $psErrMs
+        InitialIni = @{}
+        ScriptArguments = @('ps82_check.php')
+    }
+    & $phpAdapter.Run -Code $psCheckSrc -PhpDiagnostics -CliContext $psCtx
+    $psCheck = [System.Text.Encoding]::UTF8.GetString($psMs.ToArray())
     $psCheckOk = if ($psCheck.Trim() -ceq 'M1:P1:GE1:GC_INT:ST_OK:30') { 'PS82_OK' } else { "PS82_BAD($psCheck)" }
 
     $memSrc = @'

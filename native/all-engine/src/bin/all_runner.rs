@@ -9,9 +9,10 @@ use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone)]
 pub struct PhptCase {
@@ -73,10 +74,15 @@ pub fn parse_phpt(path: &Path) -> Option<PhptCase> {
         }
     }
 
-    let code = sections
-        .get("FILE")
-        .or_else(|| sections.get("FILEEOF"))?
-        .clone();
+    let code = if let Some(f) = sections.get("FILE") {
+        let mut c = f.clone();
+        if has_lines.get("FILE").copied().unwrap_or(false) {
+            c.push('\n');
+        }
+        c
+    } else {
+        sections.get("FILEEOF")?.clone()
+    };
     let title = sections.get("TEST").cloned().unwrap_or_default();
     let mut unsupported_section = None;
     for sec in UNSUPPORTED_SECTIONS {
@@ -177,6 +183,10 @@ fn compile_expectf(pattern: &str) -> Vec<ExpectToken> {
             match next {
                 '%' => {
                     lit.push('%');
+                    i += 2;
+                }
+                '0' => {
+                    lit.push('\0');
                     i += 2;
                 }
                 'e' => {
@@ -1024,6 +1034,8 @@ fn extract_json_usize_field(json_line: &str, field: &str) -> Option<usize> {
 // ============================================================================
 
 const WORKER_PS1: &str = r#"$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$OutputEncoding = [System.Text.Encoding]::UTF8
 $manifestPath = $args[0]
 $adapterPath = $args[1]
 
@@ -1160,6 +1172,8 @@ if (($cases -is [array]) -and $cases.Count -eq 1 -and ($cases[0] -is [array])) {
 
 foreach ($c in @($cases)) {
     $idx = [int]$c.index
+    [Console]::Out.WriteLine("__PHPT_START__:$idx")
+    [Console]::Out.Flush()
     $sourcePath = [string]$c.source_path
     $unsupportedSec = [string]$c.unsupported_section
     if ($unsupportedSec.Length -gt 0) {
@@ -1194,7 +1208,20 @@ foreach ($c in @($cases)) {
 
     $stdinText = if ($c.stdin_b64) { [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([string]$c.stdin_b64)) } else { '' }
     $fileCode = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([string]$c.code_b64))
-    $runRes = Invoke-PhptSnippet $fileCode $sourcePath $iniMap $scriptArgs $stdinText
+    $createdTempPhp = $false
+    if ($sourcePath.Length -gt 0 -and -not [System.IO.File]::Exists($sourcePath)) {
+        try {
+            [System.IO.File]::WriteAllText($sourcePath, $fileCode, [System.Text.UTF8Encoding]::new($false))
+            $createdTempPhp = $true
+        } catch {}
+    }
+    try {
+        $runRes = Invoke-PhptSnippet $fileCode $sourcePath $iniMap $scriptArgs $stdinText
+    } finally {
+        if ($createdTempPhp) {
+            try { [System.IO.File]::Delete($sourcePath) } catch {}
+        }
+    }
     $cleanCode = if ($c.clean_b64) { [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([string]$c.clean_b64)) } else { '' }
     if ($cleanCode.Length -gt 0) {
         [void](Invoke-PhptSnippet $cleanCode $sourcePath $iniMap $scriptArgs '')
@@ -1283,140 +1310,287 @@ fn normalize_unsupported_reason(err: &str) -> String {
         return format!("{} at offset <N>", &first_line[..pos]);
     }
     if first_line.len() > 140 {
-        return format!("{}...", &first_line[..140]);
+        let mut end = 140;
+        while !first_line.is_char_boundary(end) {
+            end -= 1;
+        }
+        return format!("{}...", &first_line[..end]);
     }
     first_line.to_string()
+}
+
+enum WorkerEvent {
+    Start(usize),
+    Result(WorkerCaseResult),
 }
 
 fn run_worker_batch(
     worker_id: usize,
     batch: &[(usize, PhptCase)],
     adapter_path: &Path,
+    timeout_sec: u64,
 ) -> Vec<WorkerCaseResult> {
-    let tmp_dir = env::temp_dir().join(format!("all_phpt_run_{}_{}", std::process::id(), worker_id));
-    let _ = fs::create_dir_all(&tmp_dir);
-    let manifest_path = tmp_dir.join("manifest.json");
-    let worker_ps1_path = tmp_dir.join("worker.ps1");
+    let mut results = Vec::with_capacity(batch.len());
+    let mut pos = 0usize;
+    let mut attempt = 0usize;
+    let shells: &[&str] = if cfg!(windows) {
+        &["pwsh.exe", "powershell.exe"]
+    } else {
+        &["pwsh", "powershell"]
+    };
 
-    let mut manifest = String::from("[\n");
-    for (i, (orig_idx, case)) in batch.iter().enumerate() {
-        if i > 0 {
-            manifest.push_str(",\n");
-        }
-        let stem = case
-            .path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("test");
-        let source_path = case
-            .path
-            .parent()
-            .unwrap_or_else(|| Path::new("."))
-            .join(format!("{}.php", stem));
-        let skipif_b64 = case
-            .skipif
-            .as_deref()
-            .map(|s| base64_encode(s.as_bytes()))
-            .unwrap_or_default();
-        let ini_b64 = case
-            .ini
-            .as_deref()
-            .map(|s| base64_encode(s.as_bytes()))
-            .unwrap_or_default();
-        let args_b64 = case
-            .args
-            .as_deref()
-            .map(|s| base64_encode(s.as_bytes()))
-            .unwrap_or_default();
-        let stdin_b64 = case
-            .stdin
-            .as_deref()
-            .map(|s| base64_encode(s.as_bytes()))
-            .unwrap_or_default();
-        let clean_b64 = case
-            .clean
-            .as_deref()
-            .map(|s| base64_encode(s.as_bytes()))
-            .unwrap_or_default();
-        let code_b64 = base64_encode(case.code.as_bytes());
-        let unsup_sec = case.unsupported_section.as_deref().unwrap_or("");
-
-        manifest.push_str(&format!(
-            "  {{\"index\":{},\"source_path\":{},\"unsupported_section\":{},\"skipif_b64\":{},\"ini_b64\":{},\"args_b64\":{},\"stdin_b64\":{},\"clean_b64\":{},\"code_b64\":{}}}",
-            orig_idx,
-            json_escape(&source_path.to_string_lossy()),
-            json_escape(unsup_sec),
-            json_escape(&skipif_b64),
-            json_escape(&ini_b64),
-            json_escape(&args_b64),
-            json_escape(&stdin_b64),
-            json_escape(&clean_b64),
-            json_escape(&code_b64),
+    while pos < batch.len() {
+        let slice = &batch[pos..];
+        let tmp_dir = env::temp_dir().join(format!(
+            "all_phpt_run_{}_{}_{}",
+            std::process::id(),
+            worker_id,
+            attempt
         ));
-    }
-    manifest.push_str("\n]\n");
+        attempt += 1;
+        let _ = fs::create_dir_all(&tmp_dir);
+        let manifest_path = tmp_dir.join("manifest.json");
+        let worker_ps1_path = tmp_dir.join("worker.ps1");
 
-    let _ = fs::write(&manifest_path, manifest.as_bytes());
-    let _ = fs::write(&worker_ps1_path, WORKER_PS1.as_bytes());
+        let mut manifest = String::from("[\n");
+        for (i, (orig_idx, case)) in slice.iter().enumerate() {
+            if i > 0 {
+                manifest.push_str(",\n");
+            }
+            let stem = case
+                .path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("test");
+            let source_path = case
+                .path
+                .parent()
+                .unwrap_or_else(|| Path::new("."))
+                .join(format!("{}.php", stem));
+            let skipif_b64 = case
+                .skipif
+                .as_deref()
+                .map(|s| base64_encode(s.as_bytes()))
+                .unwrap_or_default();
+            let ini_b64 = case
+                .ini
+                .as_deref()
+                .map(|s| base64_encode(s.as_bytes()))
+                .unwrap_or_default();
+            let args_b64 = case
+                .args
+                .as_deref()
+                .map(|s| base64_encode(s.as_bytes()))
+                .unwrap_or_default();
+            let stdin_b64 = case
+                .stdin
+                .as_deref()
+                .map(|s| base64_encode(s.as_bytes()))
+                .unwrap_or_default();
+            let clean_b64 = case
+                .clean
+                .as_deref()
+                .map(|s| base64_encode(s.as_bytes()))
+                .unwrap_or_default();
+            let code_b64 = base64_encode(case.code.as_bytes());
+            let unsup_sec = case.unsupported_section.as_deref().unwrap_or("");
 
-    let mut results = Vec::new();
-    let child = Command::new("powershell.exe")
-        .arg("-NoProfile")
-        .arg("-ExecutionPolicy")
-        .arg("Bypass")
-        .arg("-File")
-        .arg(&worker_ps1_path)
-        .arg(&manifest_path)
-        .arg(adapter_path)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn();
+            manifest.push_str(&format!(
+                "  {{\"index\":{},\"source_path\":{},\"unsupported_section\":{},\"skipif_b64\":{},\"ini_b64\":{},\"args_b64\":{},\"stdin_b64\":{},\"clean_b64\":{},\"code_b64\":{}}}",
+                orig_idx,
+                json_escape(&source_path.to_string_lossy()),
+                json_escape(unsup_sec),
+                json_escape(&skipif_b64),
+                json_escape(&ini_b64),
+                json_escape(&args_b64),
+                json_escape(&stdin_b64),
+                json_escape(&clean_b64),
+                json_escape(&code_b64),
+            ));
+        }
+        manifest.push_str("\n]\n");
 
-    match child {
-        Ok(mut proc_handle) => {
-            if let Some(stdout) = proc_handle.stdout.take() {
-                let reader = BufReader::new(stdout);
-                for line_res in reader.lines() {
-                    if let Ok(line) = line_res {
-                        if let Some(json_part) = line.strip_prefix("__PHPT_RES__:") {
-                            if let (Some(idx), Some(status)) = (
-                                extract_json_usize_field(json_part, "index"),
-                                extract_json_str_field(json_part, "status"),
-                            ) {
-                                let out_b64 = extract_json_str_field(json_part, "output_b64")
-                                    .unwrap_or_default();
-                                let err_b64 = extract_json_str_field(json_part, "error_b64")
-                                    .unwrap_or_default();
-                                let output =
-                                    String::from_utf8_lossy(&base64_decode(&out_b64)).into_owned();
-                                let error =
-                                    String::from_utf8_lossy(&base64_decode(&err_b64)).into_owned();
-                                results.push(WorkerCaseResult {
-                                    index: idx,
-                                    status,
-                                    output,
-                                    error,
-                                });
-                            }
-                        }
-                    }
+        let _ = fs::write(&manifest_path, manifest.as_bytes());
+        let _ = fs::write(&worker_ps1_path, WORKER_PS1.as_bytes());
+
+        let mut child = Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "No PowerShell binary found",
+        ));
+        for shell in shells {
+            match Command::new(shell)
+                .arg("-NoProfile")
+                .arg("-ExecutionPolicy")
+                .arg("Bypass")
+                .arg("-File")
+                .arg(&worker_ps1_path)
+                .arg(&manifest_path)
+                .arg(adapter_path)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+            {
+                Ok(h) => {
+                    child = Ok(h);
+                    break;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => {
+                    child = Err(e);
+                    break;
                 }
             }
-            let _ = proc_handle.wait();
         }
-        Err(e) => {
-            for (orig_idx, _) in batch {
-                results.push(WorkerCaseResult {
-                    index: *orig_idx,
-                    status: "unsupported".to_string(),
-                    output: String::new(),
-                    error: format!("Worker launch failed: {}", e),
+
+        match child {
+            Ok(mut proc_handle) => {
+                let (tx, rx) = mpsc::channel::<WorkerEvent>();
+                let stdout_handle = proc_handle.stdout.take().map(|stdout| {
+                    thread::spawn(move || {
+                        let reader = BufReader::new(stdout);
+                        for line_res in reader.lines() {
+                            if let Ok(line) = line_res {
+                                if let Some(start_part) = line.strip_prefix("__PHPT_START__:") {
+                                    if let Ok(idx) = start_part.trim().parse::<usize>() {
+                                        let _ = tx.send(WorkerEvent::Start(idx));
+                                    }
+                                } else if let Some(json_part) = line.strip_prefix("__PHPT_RES__:") {
+                                    if let (Some(idx), Some(status)) = (
+                                        extract_json_usize_field(json_part, "index"),
+                                        extract_json_str_field(json_part, "status"),
+                                    ) {
+                                        let out_b64 = extract_json_str_field(json_part, "output_b64")
+                                            .unwrap_or_default();
+                                        let err_b64 = extract_json_str_field(json_part, "error_b64")
+                                            .unwrap_or_default();
+                                        let output = String::from_utf8_lossy(&base64_decode(&out_b64))
+                                            .into_owned();
+                                        let error = String::from_utf8_lossy(&base64_decode(&err_b64))
+                                            .into_owned();
+                                        let _ = tx.send(WorkerEvent::Result(WorkerCaseResult {
+                                            index: idx,
+                                            status,
+                                            output,
+                                            error,
+                                        }));
+                                    }
+                                }
+                            }
+                        }
+                    })
                 });
+                let stderr_handle = proc_handle.stderr.take().map(|mut stderr| {
+                    thread::spawn(move || {
+                        let _ = std::io::copy(&mut stderr, &mut std::io::sink());
+                    })
+                });
+
+                let mut active_case_idx = slice[0].0;
+                let mut completed_in_slice = 0usize;
+                let mut timed_out_case: Option<usize> = None;
+                let init_grace_sec = timeout_sec.saturating_add(30);
+                let mut deadline = if timeout_sec > 0 {
+                    Some(Instant::now() + Duration::from_secs(init_grace_sec))
+                } else {
+                    None
+                };
+
+                loop {
+                    let evt = match deadline {
+                        None => rx.recv().ok(),
+                        Some(dl) => {
+                            let rem = dl.saturating_duration_since(Instant::now());
+                            match rx.recv_timeout(rem) {
+                                Ok(e) => Some(e),
+                                Err(mpsc::RecvTimeoutError::Timeout) => {
+                                    timed_out_case = Some(active_case_idx);
+                                    let _ = proc_handle.kill();
+                                    break;
+                                }
+                                Err(mpsc::RecvTimeoutError::Disconnected) => None,
+                            }
+                        }
+                    };
+                    match evt {
+                        Some(WorkerEvent::Start(idx)) => {
+                            active_case_idx = idx;
+                            if timeout_sec > 0 {
+                                deadline = Some(Instant::now() + Duration::from_secs(timeout_sec));
+                            }
+                        }
+                        Some(WorkerEvent::Result(res)) => {
+                            let res_idx = res.index;
+                            results.push(res);
+                            if let Some(rel) = slice[completed_in_slice..]
+                                .iter()
+                                .position(|(orig_i, _)| *orig_i == res_idx)
+                            {
+                                completed_in_slice += rel + 1;
+                            } else {
+                                completed_in_slice += 1;
+                            }
+                            if completed_in_slice >= slice.len() {
+                                break;
+                            }
+                            active_case_idx = slice[completed_in_slice].0;
+                            if timeout_sec > 0 {
+                                deadline = Some(Instant::now() + Duration::from_secs(timeout_sec));
+                            }
+                        }
+                        None => break,
+                    }
+                }
+
+                let _ = proc_handle.wait();
+                if let Some(h) = stdout_handle {
+                    let _ = h.join();
+                }
+                if let Some(h) = stderr_handle {
+                    let _ = h.join();
+                }
+
+                if let Some(to_idx) = timed_out_case {
+                    let advance = slice[completed_in_slice..]
+                        .iter()
+                        .position(|(orig_i, _)| *orig_i == to_idx)
+                        .map(|p| completed_in_slice + p + 1)
+                        .unwrap_or(completed_in_slice + 1);
+                    results.push(WorkerCaseResult {
+                        index: to_idx,
+                        status: "timeout".to_string(),
+                        output: format!("PHPT runner timeout after {}s", timeout_sec),
+                        error: format!("Timeout after {}s", timeout_sec),
+                    });
+                    pos += advance;
+                } else if completed_in_slice == 0 {
+                    results.push(WorkerCaseResult {
+                        index: slice[0].0,
+                        status: "unsupported".to_string(),
+                        output: String::new(),
+                        error: "Worker terminated unexpectedly without producing case result".to_string(),
+                    });
+                    pos += 1;
+                } else {
+                    pos += completed_in_slice;
+                }
+            }
+            Err(e) => {
+                for (orig_idx, _) in slice {
+                    results.push(WorkerCaseResult {
+                        index: *orig_idx,
+                        status: "unsupported".to_string(),
+                        output: String::new(),
+                        error: format!("Worker launch failed: {}", e),
+                    });
+                }
+                let _ = fs::remove_dir_all(&tmp_dir);
+                break;
             }
         }
+
+        let _ = fs::remove_dir_all(&tmp_dir);
     }
 
-    let _ = fs::remove_dir_all(&tmp_dir);
     results
 }
 
@@ -1733,27 +1907,49 @@ fn try_execute_phpt_native(idx: usize, case: &PhptCase) -> Option<WorkerCaseResu
     })
     .ok()?;
 
-    match main_res {
-        all_engine::php_vm::PhpVmOutcome::Executed { output, .. } => {
-            let out_str = String::from_utf8_lossy(&output).into_owned();
-            if match_phpt_output(&out_str, case) {
-                Some(WorkerCaseResult {
-                    index: idx,
-                    status: "executed".to_string(),
-                    output: out_str,
-                    error: String::new(),
-                })
-            } else {
-                None
-            }
+    if let all_engine::php_vm::PhpVmOutcome::Executed { output, .. } = main_res {
+        let out_str = String::from_utf8_lossy(&output).into_owned();
+        if match_phpt_output(&out_str, case) {
+            return Some(WorkerCaseResult {
+                index: idx,
+                status: "executed".to_string(),
+                output: out_str,
+                error: String::new(),
+            });
         }
-        all_engine::php_vm::PhpVmOutcome::Unsupported(_) => None,
     }
+
+    let vm_res = std::panic::catch_unwind(|| {
+        all_engine::vm::try_run_bytecode_vm(
+            case.code.as_bytes(),
+            &source_path_str,
+            &ini,
+            &script_args,
+        )
+    })
+    .ok()?;
+
+    if let all_engine::vm::exec::ExecOutcome::Finished {
+        combined_output, ..
+    } = vm_res
+    {
+        let out_str = String::from_utf8_lossy(&combined_output).into_owned();
+        if match_phpt_output(&out_str, case) {
+            return Some(WorkerCaseResult {
+                index: idx,
+                status: "executed".to_string(),
+                output: out_str,
+                error: String::new(),
+            });
+        }
+    }
+
+    None
 }
 
 fn cmd_run_phpt(args: &[String]) {
     if args.is_empty() {
-        eprintln!("Usage: all_runner run-phpt <phpt-dir> [--filter <substr>] [--limit <N>] [--adapter <php.ps1>] [--oracle <php.exe>] [--report <out.json>] [--workers <N>]");
+        eprintln!("Usage: all_runner run-phpt <phpt-dir> [--filter <substr>] [--limit <N>] [--adapter <php.ps1>] [--oracle <php.exe>] [--report <out.json>] [--workers <N>] [--timeout <sec>]");
         std::process::exit(2);
     }
 
@@ -1763,6 +1959,7 @@ fn cmd_run_phpt(args: &[String]) {
     let mut adapter_path = default_adapter_path();
     let mut oracle_path: Option<PathBuf> = None;
     let mut report_path: Option<PathBuf> = None;
+    let mut timeout_sec: u64 = 0;
     let mut workers = thread::available_parallelism()
         .map(|n| n.get().min(8))
         .unwrap_or(4);
@@ -1793,6 +1990,15 @@ fn cmd_run_phpt(args: &[String]) {
             "--workers" if i + 1 < args.len() => {
                 if let Ok(w) = args[i + 1].parse::<usize>() {
                     workers = w.max(1).min(32);
+                }
+                i += 2;
+            }
+            "--timeout" if i + 1 < args.len() => {
+                if let Ok(t) = args[i + 1].parse::<u64>() {
+                    timeout_sec = t;
+                } else {
+                    eprintln!("Invalid --timeout value: {}", args[i + 1]);
+                    std::process::exit(2);
                 }
                 i += 2;
             }
@@ -1887,7 +2093,7 @@ fn cmd_run_phpt(args: &[String]) {
         let res_arc = Arc::clone(&all_results);
         let adp = Arc::clone(&adapter_arc);
         handles.push(thread::spawn(move || {
-            let batch_res = run_worker_batch(wid, &bucket, &adp);
+            let batch_res = run_worker_batch(wid, &bucket, &adp, timeout_sec);
             res_arc.lock().unwrap().extend(batch_res);
         }));
     }
@@ -1906,6 +2112,8 @@ fn cmd_run_phpt(args: &[String]) {
     let mut unsupported_count = 0usize;
     let mut unsupported_reasons: BTreeMap<String, usize> = BTreeMap::new();
     let mut fail_samples: Vec<FailureSample> = Vec::new();
+    let mut failed_files: Vec<String> = Vec::new();
+    let mut unsupported_files: Vec<(String, String)> = Vec::new();
 
     let oracle_tmp = env::temp_dir().join(format!("all_phpt_oracle_{}", std::process::id()));
     if oracle_path.is_some() {
@@ -1937,6 +2145,28 @@ fn cmd_run_phpt(args: &[String]) {
             unsupported_count += 1;
             let key = normalize_unsupported_reason(&res.error);
             *unsupported_reasons.entry(key).or_insert(0) += 1;
+            unsupported_files.push((rel_path, truncate_str(&res.error, 200)));
+            continue;
+        }
+
+        if res.status == "timeout" {
+            fail_count += 1;
+            failed_files.push(rel_path.clone());
+            if fail_samples.len() < 40 {
+                let expected_preview = case
+                    .expect
+                    .as_deref()
+                    .or(case.expectf.as_deref())
+                    .or(case.expect_regex.as_deref())
+                    .unwrap_or("");
+                fail_samples.push(FailureSample {
+                    path: rel_path,
+                    title: case.title.clone(),
+                    expected: truncate_str(expected_preview, 300),
+                    actual: truncate_str(&res.output, 300),
+                    oracle_actual: None,
+                });
+            }
             continue;
         }
 
@@ -1945,6 +2175,7 @@ fn cmd_run_phpt(args: &[String]) {
             *unsupported_reasons
                 .entry("Missing EXPECT/EXPECTF/EXPECTREGEX section".to_string())
                 .or_insert(0) += 1;
+            unsupported_files.push((rel_path, "Missing EXPECT/EXPECTF/EXPECTREGEX section".to_string()));
             continue;
         }
 
@@ -1952,6 +2183,7 @@ fn cmd_run_phpt(args: &[String]) {
             pass_count += 1;
         } else {
             fail_count += 1;
+            failed_files.push(rel_path.clone());
             if fail_samples.len() < 40 {
                 let oracle_actual = oracle_path
                     .as_ref()
@@ -2030,6 +2262,25 @@ fn cmd_run_phpt(args: &[String]) {
             json_escape(&sample.expected),
             json_escape(&sample.actual),
             oracle_json,
+            comma
+        ));
+    }
+    report.push_str("  ],\n");
+
+    report.push_str("  \"failed_files\": [\n");
+    for (idx, fp) in failed_files.iter().enumerate() {
+        let comma = if idx + 1 < failed_files.len() { "," } else { "" };
+        report.push_str(&format!("    {}{}\n", json_escape(fp), comma));
+    }
+    report.push_str("  ],\n");
+
+    report.push_str("  \"unsupported_files\": [\n");
+    for (idx, (fp, err)) in unsupported_files.iter().enumerate() {
+        let comma = if idx + 1 < unsupported_files.len() { "," } else { "" };
+        report.push_str(&format!(
+            "    {{\"path\": {}, \"error\": {}}}{}\n",
+            json_escape(fp),
+            json_escape(err),
             comma
         ));
     }

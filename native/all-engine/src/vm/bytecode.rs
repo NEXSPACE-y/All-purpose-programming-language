@@ -112,6 +112,7 @@ pub enum Op {
     LoadVar(String),
     StoreVar(String),
     AssignRefVar(String),
+    AssignRefVarFrom { lhs: String, rhs: String },
     UnsetVar(String),
     IssetVar(String),
     EmptyVar(String),
@@ -125,13 +126,36 @@ pub enum Op {
 
     LoadDim,
     StoreDim { append: bool },
+    StoreVarDim { var_name: String, append: bool },
+    StoreVarDimRef {
+        var_name: String,
+        append: bool,
+        rhs_var: String,
+    },
+    StoreVarDim2RefSelf { var_name: String },
     IssetDim,
     UnsetDim,
+    IssetGlobalDim,
+    UnsetGlobalDim,
 
     LoadProp { name: String, nullsafe: bool },
     StoreProp { name: String },
+    StoreDynProp,
+    AppendPropDim { name: String },
+    StorePropDim { prop_name: String, append: bool },
+    StorePropDimRefSelf { prop_name: String, append: bool },
     LoadStaticProp { class_name: String, prop_name: String },
     StoreStaticProp { class_name: String, prop_name: String },
+    LoadConst(String),
+    StrReplaceCount { count_var: String },
+
+    ForeachInit,
+    ForeachNext {
+        jump_end: usize,
+        key_var: Option<String>,
+        val_var: String,
+    },
+    ForeachPop,
 
     IncDecVar { name: String, inc: bool, pre: bool },
     Binary(BinOp),
@@ -159,6 +183,12 @@ pub enum Op {
     CallFunc {
         name: String,
         fallback_name: Option<String>,
+        argc: usize,
+        strict_types: bool,
+    },
+    CallFuncWithRefVar {
+        name: String,
+        arg_vars: Vec<Option<String>>,
         argc: usize,
         strict_types: bool,
     },
@@ -202,6 +232,7 @@ pub enum Op {
         finally_pc: Option<usize>,
     },
     LeaveTry,
+    EndFinally,
     Throw,
 
     Yield { has_key: bool },
