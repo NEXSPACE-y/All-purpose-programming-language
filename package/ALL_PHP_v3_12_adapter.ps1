@@ -4774,6 +4774,33 @@ namespace AllPhp.FiberRuntime
             $signal.Data['AllPhpCliExit'] = $cliExitToken
             throw $signal
         }
+        function Throw-PhpTypeRedeclaration([string]$typeName, [long]$errLine) {
+            $prevObj = $null
+            $prevKind = 'class'
+            if ($state.Classes.ContainsKey($typeName)) {
+                $prevObj = $state.Classes[$typeName]
+                if ($prevObj.PSObject.Properties['Enum'] -and [bool]$prevObj.Enum) { $prevKind = 'enum' }
+            } elseif ($state.Interfaces.ContainsKey($typeName)) {
+                $prevObj = $state.Interfaces[$typeName]
+                $prevKind = 'interface'
+            } elseif ($state.Traits.ContainsKey($typeName)) {
+                $prevObj = $state.Traits[$typeName]
+                $prevKind = 'trait'
+            }
+            $prevLoc = ''
+            if ($null -ne $prevObj -and
+                $prevObj.PSObject.Properties['SourcePath'] -and -not [string]::IsNullOrEmpty([string]$prevObj.SourcePath) -and
+                $prevObj.PSObject.Properties['Line'] -and $null -ne $prevObj.Line -and [long]$prevObj.Line -gt 0) {
+                $prevLoc = ' (previously declared in ' + [string]$prevObj.SourcePath + ':' + [long]$prevObj.Line + ')'
+            }
+            Throw-PhpStrictCompileError ('Cannot redeclare ' + $prevKind + ' ' + (Format-PhpClassDisplayName $typeName) + $prevLoc) $errLine ("ALL PHP: Type already declared '$typeName'")
+        }
+        function Assert-PhpNotIncompleteObject($obj, [string]$action = 'modify a property on') {
+            if ((Is-PhpObject $obj) -and $obj.Class -ieq '__PHP_Incomplete_Class') {
+                $incName = if ($obj.Props.Contains('__PHP_Incomplete_Class_Name')) { To-PhpText $obj.Props['__PHP_Incomplete_Class_Name'] } else { 'unknown' }
+                Throw-PhpError 'Error' ('The script tried to ' + $action + ' an incomplete object. Please ensure that the class definition "' + $incName + '" of the object you are trying to operate on was loaded _before_ unserialize() gets called or provide an autoloader to load the class definition') 'ALL PHP: Incomplete object modification'
+            }
+        }
 
         function Get-PhpNativeName([string]$name) {
             if ($name.StartsWith([string][char]92)) { return $name.Substring(1) }
@@ -5454,16 +5481,50 @@ namespace AllPhp.FiberRuntime
                             # PHP attributes the entire import list to its first target token.
                             $importLine = [long]$lines[$j]
                             $group = ''
+                            $inGroup = $false
+                            $groupItemCount = 0
+                            $justSawComma = $false
+                            $isUnmixedGroup = ($kind -ne 'class')
+                            $groupExpectIdent = if ($isUnmixedGroup) { 'expecting identifier or namespaced name' } else { 'expecting identifier or namespaced name or "function" or "const"' }
                             while ($j -lt $total -and $tokens[$j] -cne ';') {
                                 $item = $tokens[$j]
-                                if ($item -ceq ',' ) { $j++; continue }
-                                if ($item -ceq '}') { $group = ''; $j++; continue }
+                                if ($item -ceq ',' ) {
+                                    if ($inGroup) {
+                                        if ($groupItemCount -eq 0) {
+                                            $msg = 'syntax error, unexpected token ",", ' + $groupExpectIdent
+                                            $errLn = [long]$lines[$j]
+                                            if ($isCli) { $CliContext['CompileError'] = [pscustomobject]@{ Type='ParseError'; Reason='group_use_syntax'; Message=$msg; SourcePath=$state.ScriptName; Line=$errLn } }
+                                            if (-not $isCli) { $state.SourceCompileDiagnostic = [pscustomobject]@{ Type='ParseError'; Reason='group_use_syntax'; Message=$msg; SourcePath=$state.ScriptName; Line=$errLn } }
+                                            throw ('ALL PHP: ' + $msg)
+                                        }
+                                        if ($justSawComma) {
+                                            $msg = 'syntax error, unexpected token ",", expecting "}"'
+                                            $errLn = [long]$lines[$j]
+                                            if ($isCli) { $CliContext['CompileError'] = [pscustomobject]@{ Type='ParseError'; Reason='group_use_syntax'; Message=$msg; SourcePath=$state.ScriptName; Line=$errLn } }
+                                            if (-not $isCli) { $state.SourceCompileDiagnostic = [pscustomobject]@{ Type='ParseError'; Reason='group_use_syntax'; Message=$msg; SourcePath=$state.ScriptName; Line=$errLn } }
+                                            throw ('ALL PHP: ' + $msg)
+                                        }
+                                        $justSawComma = $true
+                                    }
+                                    $j++; continue
+                                }
+                                if ($item -ceq '}') {
+                                    if ($inGroup -and $groupItemCount -eq 0) {
+                                        $msg = 'syntax error, unexpected token "}", ' + $groupExpectIdent
+                                        $errLn = [long]$lines[$j]
+                                        if ($isCli) { $CliContext['CompileError'] = [pscustomobject]@{ Type='ParseError'; Reason='group_use_syntax'; Message=$msg; SourcePath=$state.ScriptName; Line=$errLn } }
+                                        if (-not $isCli) { $state.SourceCompileDiagnostic = [pscustomobject]@{ Type='ParseError'; Reason='group_use_syntax'; Message=$msg; SourcePath=$state.ScriptName; Line=$errLn } }
+                                        throw ('ALL PHP: ' + $msg)
+                                    }
+                                    $inGroup = $false; $group = ''; $justSawComma = $false; $j++; continue
+                                }
                                 $itemKind = $kind
                                 if ($item -ieq 'function' -and $group.Length -gt 0) { $itemKind = 'function'; $j++; $item = $tokens[$j] }
                                 elseif ($item -ieq 'const' -and $group.Length -gt 0) { $itemKind = 'const'; $j++; $item = $tokens[$j] }
                                 if ($j + 1 -lt $total -and $tokens[$j + 1] -ceq '{') {
                                     $group = $item.TrimStart('\')
                                     if (-not $group.EndsWith('\')) { $group += '\' }
+                                    $inGroup = $true; $groupItemCount = 0; $justSawComma = $false
                                     $j += 2
                                     continue
                                 }
@@ -5489,6 +5550,7 @@ namespace AllPhp.FiberRuntime
                                     throw ('ALL PHP: ' + $message)
                                 }
                                 $imports[$alias] = $target
+                                if ($inGroup) { $groupItemCount++; $justSawComma = $false }
                             }
                             $i = $j
                             continue
@@ -5520,9 +5582,36 @@ namespace AllPhp.FiberRuntime
                             }
                             $emit = $resolved
                         } elseif ($prev -ieq 'class' -or $prev -ieq 'interface' -or $prev -ieq 'trait' -or $prev -ieq 'enum') {
+                            if ($useClass.ContainsKey($t)) {
+                                $declKindWord = ConvertTo-PhpAsciiLower $prev
+                                $declFullName = & $prefix $t
+                                $message = 'Cannot redeclare ' + $declKindWord + ' ' + $declFullName + ' (previously declared as local import)'
+                                if ($isCli) {
+                                    $CliContext['CompileError'] = [pscustomobject]@{
+                                        Type='CompileError'; Reason='duplicate_import'; ImportKind='class'
+                                        Target=$declFullName; Alias=$t; Message=$message
+                                        SourcePath=$state.ScriptName; Line=[long]$lines[$i]
+                                    }
+                                }
+                                if(-not$isCli){$state.SourceCompileDiagnostic=[pscustomobject]@{Type='CompileError';Reason='duplicate_import';Message=$message;SourcePath=$state.ScriptName;Line=[long]$lines[$i]}}
+                                throw ('ALL PHP: ' + $message)
+                            }
                             $emit = & $prefix $t
                         } elseif ($prev -ieq 'function' -or ($prev -ceq '&' -and $i -gt 1 -and $tokens[$i - 2] -ieq 'function')) {
                             if (-not $inClass) {
+                                if ($useFunc.ContainsKey($t)) {
+                                    $declFullName = & $prefix $t
+                                    $message = 'Cannot redeclare function ' + $declFullName + '() (previously declared as local import)'
+                                    if ($isCli) {
+                                        $CliContext['CompileError'] = [pscustomobject]@{
+                                            Type='CompileError'; Reason='duplicate_import'; ImportKind='function'
+                                            Target=$declFullName; Alias=$t; Message=$message
+                                            SourcePath=$state.ScriptName; Line=[long]$lines[$i]
+                                        }
+                                    }
+                                    if(-not$isCli){$state.SourceCompileDiagnostic=[pscustomobject]@{Type='CompileError';Reason='duplicate_import';Message=$message;SourcePath=$state.ScriptName;Line=[long]$lines[$i]}}
+                                    throw ('ALL PHP: ' + $message)
+                                }
                                 $emit = & $prefix $t
                                 if ($pass -eq 1) { [void]$declFunctions.Add($emit) }
                             }
@@ -7266,9 +7355,13 @@ namespace AllPhp.FiberRuntime
                                 [void](Next-Token)
                                 $byRef=$true
                             }
+                            $capVarLine = [long]$state.TokenLines[$state.Pos]
                             $name=Next-Token
                             if ($name -cnotmatch '^\$[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff]*$') {
                                 throw 'ALL PHP: Invalid closure capture variable'
+                            }
+                            if ($name -ceq '$this') {
+                                Throw-PhpStrictCompileError 'Cannot use $this as lexical variable' $capVarLine 'ALL PHP: Cannot use $this as lexical variable'
                             }
                             [void]$captures.Add([pscustomobject]@{
                                 Name=$name.Substring(1); ByRef=$byRef
@@ -8140,11 +8233,17 @@ namespace AllPhp.FiberRuntime
                     if (-not $gPeek.StartsWith('$')) {
                         throw 'ALL PHP: Expected variable in global declaration'
                     }
+                    $gVarLine = [long]$state.TokenLines[$state.Pos]
                     $gVarNode = Read-Primary
                     if ($gVarNode.Kind -notin @('variable','dynamic_variable')) {
                         throw 'ALL PHP: Expected variable in global declaration'
                     }
-                    if ($gVarNode.Kind -ceq 'variable') { [void]$names.Add([string]$gVarNode.Name) }
+                    if ($gVarNode.Kind -ceq 'variable') {
+                        if ($gVarNode.Name -ceq 'this') {
+                            Throw-PhpStrictCompileError 'Cannot use $this as global variable' $gVarLine 'ALL PHP: Cannot use $this as global variable'
+                        }
+                        [void]$names.Add([string]$gVarNode.Name)
+                    }
                     [void]$targets.Add($gVarNode)
                     if ((Peek-Token) -cne ',') { break }
                     [void](Next-Token)
@@ -8164,6 +8263,9 @@ namespace AllPhp.FiberRuntime
                     if ($name -cnotmatch '^\$[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff]*$') {
                         throw 'ALL PHP: Expected variable in static local declaration'
                     }
+                    if ($name -ceq '$this') {
+                        Throw-PhpStrictCompileError 'Cannot use $this as static variable' $declLine 'ALL PHP: Cannot use $this as static variable'
+                    }
                     $init = $null
                     if ((Peek-Token) -ceq '=') {
                         [void](Next-Token)
@@ -8177,10 +8279,24 @@ namespace AllPhp.FiberRuntime
                 return [pscustomobject]@{ Kind='staticdecl'; Decls=$decls.ToArray() }
             }
             if ((Test-PhpNameEqual $token 'interface')) {
+                $ifDeclLine = [long]$state.TokenLines[$state.Pos]
                 [void](Next-Token)
+                $ifNameLine = [long]$state.TokenLines[$state.Pos]
                 $name = Next-Token
                 if ($name -cnotmatch '^[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff\\]*$') {
                     throw 'ALL PHP: Expected interface name'
+                }
+                $ifShortName = ($name -split '\\')[-1]
+                if ($ifShortName -ceq '_') {
+                    [void]$state.LiteralWarnings.Add([pscustomobject]@{
+                        Level = [long]8192
+                        Message = 'Using "_" as an interface name is deprecated since 8.4'
+                        Line = $ifNameLine
+                    })
+                }
+                $ifShortLow = ConvertTo-PhpAsciiLower $ifShortName
+                if ($ifShortLow -in @('int','float','bool','string','true','false','null','void','iterable','object','mixed','never','resource','numeric','self','parent','static')) {
+                    Throw-PhpStrictCompileError ('Cannot use "' + $ifShortLow + '" as an interface name as it is reserved') $ifNameLine 'ALL PHP: Reserved interface name'
                 }
                 $parents = [System.Collections.Generic.List[string]]::new()
                 if ((Peek-Token) -eq 'extends') {
@@ -8314,7 +8430,7 @@ namespace AllPhp.FiberRuntime
                 Assert-PhpBuiltinAttributeTargets $stmtAttributes 'interface'
                 return [pscustomobject]@{
                     Kind='interfacedef'; Name=$name; Parents=$parents.ToArray()
-                    Methods=$methods.ToArray(); Properties=$properties.ToArray(); Constants=$constants.ToArray(); Attributes=$stmtAttributes
+                    Methods=$methods.ToArray(); Properties=$properties.ToArray(); Constants=$constants.ToArray(); Attributes=$stmtAttributes; Line=$ifDeclLine
                 }
             }
             if ((Test-PhpNameEqual $token 'enum') -and ($state.Pos + 2 -lt $state.Tokens.Count) -and
@@ -8333,6 +8449,10 @@ namespace AllPhp.FiberRuntime
                         Message = 'Using "_" as an enum name is deprecated since 8.4'
                         Line = $enumLine
                     })
+                }
+                $enumShortLow = ConvertTo-PhpAsciiLower $enumShort
+                if ($enumShortLow -in @('int','float','bool','string','true','false','null','void','iterable','object','mixed','never','resource','numeric','self','parent','static')) {
+                    Throw-PhpStrictCompileError ('Cannot use "' + $enumShortLow + '" as an enum name as it is reserved') $enumLine 'ALL PHP: Reserved enum name'
                 }
                 $backingType=$null
                 if ((Peek-Token) -ceq ':') {
@@ -8565,13 +8685,21 @@ namespace AllPhp.FiberRuntime
                 if ($name -cnotmatch '^[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff\\]*$') {
                     throw 'ALL PHP: Expected class name'
                 }
+                $declTypeLabel = if ($isTrait) { 'trait' } else { 'class' }
                 $clsShortName = $name
                 $clsSlashIdx = $clsShortName.LastIndexOf('\')
                 if ($clsSlashIdx -ge 0) { $clsShortName = $clsShortName.Substring($clsSlashIdx + 1) }
+                if ($clsShortName -ceq '_') {
+                    [void]$state.LiteralWarnings.Add([pscustomobject]@{
+                        Level = [long]8192
+                        Message = ('Using "_" as a ' + $declTypeLabel + ' name is deprecated since 8.4')
+                        Line = $clsDeclLine
+                    })
+                }
                 $clsShortLow = ConvertTo-PhpAsciiLower $clsShortName
                 if ($clsShortLow -in @('int','float','bool','string','true','false','null','void','iterable','object','mixed','never','resource','numeric','self','parent','static')) {
                     $cErrLine = if ($state.Pos -gt 0 -and ($state.Pos - 1) -lt $state.TokenLines.Count) { [long]$state.TokenLines[$state.Pos - 1] } else { [long]$state.Line }
-                    Throw-PhpStrictCompileError ('Cannot use "' + $clsShortLow + '" as a class name as it is reserved') $cErrLine 'ALL PHP: Reserved class name'
+                    Throw-PhpStrictCompileError ('Cannot use "' + $clsShortLow + '" as a ' + $declTypeLabel + ' name as it is reserved') $cErrLine 'ALL PHP: Reserved class name'
                 }
                 $parent = $null
                 if ((Peek-Token) -eq 'extends') {
@@ -8896,7 +9024,11 @@ namespace AllPhp.FiberRuntime
                     }
                     $varName = $null
                     if ((Peek-Token) -cmatch '^\$[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff]*$') {
+                        $catchVarLine = [long]$state.TokenLines[$state.Pos]
                         $varName = (Next-Token).Substring(1)
+                        if ($varName -ceq 'this') {
+                            Throw-PhpStrictCompileError 'Cannot re-assign $this' $catchVarLine 'ALL PHP: Cannot re-assign $this'
+                        }
                     }
                     Expect-Token ')'
                     if ((Peek-Token) -cne '{') { throw "ALL PHP: Expected '{', got '$(Peek-Token)'" }
@@ -9425,6 +9557,9 @@ namespace AllPhp.FiberRuntime
                 # boundary. Raw SourceBytes/path operands belong in its returned unit.
                 & $CompileAction $SourceText $StartInPhpCode
             } catch {
+                if($null-ne$State-and$State.Contains('LiteralWarnings')-and$null-ne$State['LiteralWarnings']-and$State['LiteralWarnings'].Count-gt0) {
+                    $_.Exception.Data['PhpCompileLiteralWarnings']=@($State['LiteralWarnings'].ToArray())
+                }
                 if($null-ne$CliContext-and$CliContext.Contains('CompileError')) {
                     $_.Exception.Data['PhpNestedCompileError']=$CliContext['CompileError']
                 }
@@ -9956,9 +10091,14 @@ namespace AllPhp.FiberRuntime
                 try {throw $rootCompilation.ErrorRecord} catch {
                 if (-not $isCli -or -not ($CliContext.Keys -contains 'CompileError')) { throw }
                 $compileError = $CliContext['CompileError']
-                Write-PhpBytes (To-PhpBytes ('Fatal error: ' + $compileError.Message + ' in ' +
-                    $compileError.SourcePath + ' on line ' + $compileError.Line +
-                    "`nStack trace:`n#0 {main}`n")) $true
+                if ($compileError.Type -ceq 'ParseError') {
+                    Write-PhpBytes (To-PhpBytes ('Parse error: ' + $compileError.Message + ' in ' +
+                        $compileError.SourcePath + ' on line ' + $compileError.Line + "`n")) $true
+                } else {
+                    Write-PhpBytes (To-PhpBytes ('Fatal error: ' + $compileError.Message + ' in ' +
+                        $compileError.SourcePath + ' on line ' + $compileError.Line +
+                        "`nStack trace:`n#0 {main}`n")) $true
+                }
                 $CliContext['ExitCode'] = [long]255
                 $CliContext['Terminated'] = $true
                 $CliContext['TerminationReason'] = 'compile_error'
@@ -9968,6 +10108,23 @@ namespace AllPhp.FiberRuntime
                 try {throw $rootCompilation.ErrorRecord} catch {
                 if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpGeneratorYield $_)) { throw }
             if (-not $isCli -or -not ($CliContext.Keys -contains 'CompileError')) { throw }
+            $compLitWarnings = $null
+            if ($_.Exception.Data.Contains('PhpCompileLiteralWarnings')) {
+                $compLitWarnings = @($_.Exception.Data['PhpCompileLiteralWarnings'])
+            } elseif ($null -ne $state.LiteralWarnings -and $state.LiteralWarnings.Count -gt 0) {
+                $compLitWarnings = @($state.LiteralWarnings)
+            }
+            if ($null -ne $compLitWarnings) {
+                $savedCwLine = $state.Line
+                try {
+                    foreach ($cw in $compLitWarnings) {
+                        $state.Line = [long]$cw.Line
+                        Write-PhpDiagnostic ([long]$cw.Level) ([string]$cw.Message)
+                    }
+                } finally {
+                    $state.Line = $savedCwLine
+                }
+            }
             $compileError = $CliContext['CompileError']
             $compilePrefix=if($compileError.Type-ceq'CompileError'){'Fatal error: '}else{'Parse error: '}
             Write-PhpBytes (To-PhpBytes ($compilePrefix + $compileError.Message + ' in ' +
@@ -9989,7 +10146,7 @@ namespace AllPhp.FiberRuntime
     protected `$code = 0;
     protected `$file = '';
     protected `$line = 0;
-    protected `$previous = null;
+    protected ?Throwable `$previous = null;
     protected `$__trace = '';
     protected `$__trace_array = [];
     public function __construct(`$message = null, `$code = null, `$previous = null) {
@@ -10778,6 +10935,63 @@ class SplStack extends SplDoublyLinkedList {
         $this->setIteratorMode(self::IT_MODE_LIFO | self::IT_MODE_KEEP);
     }
 }
+class SplFixedArray implements Iterator, ArrayAccess, Countable, JsonSerializable {
+    private int $size = 0;
+    private array $data = [];
+    private int $cursor = 0;
+    public function __construct(int $size = 0) {
+        if ($size < 0) {
+            throw new ValueError('SplFixedArray::__construct(): Argument #1 ($size) must be greater than or equal to 0');
+        }
+        $this->size = $size;
+        $this->data = $size > 0 ? array_fill(0, $size, null) : [];
+    }
+    public function count(): int { return $this->size; }
+    public function getSize(): int { return $this->size; }
+    public function setSize(int $size): bool {
+        if ($size < 0) {
+            throw new ValueError('SplFixedArray::setSize(): Argument #1 ($size) must be greater than or equal to 0');
+        }
+        if ($size < $this->size) {
+            $next = [];
+            for ($i = 0; $i < $size; $i++) { $next[$i] = $this->data[$i] ?? null; }
+            $this->data = $next;
+        } elseif ($size > $this->size) {
+            for ($i = $this->size; $i < $size; $i++) { $this->data[$i] = null; }
+        }
+        $this->size = $size;
+        return true;
+    }
+    public function toArray(): array { return $this->data; }
+    public function offsetExists(mixed $index): bool {
+        if (!is_int($index) && !(is_string($index) && is_numeric($index))) { return false; }
+        $idx = (int)$index;
+        return $idx >= 0 && $idx < $this->size && isset($this->data[$idx]);
+    }
+    public function &offsetGet(mixed $index): mixed {
+        if (!is_int($index)) { throw new RuntimeException('Index invalid or out of range'); }
+        if ($index < 0 || $index >= $this->size) { throw new RuntimeException('Index invalid or out of range'); }
+        return $this->data[$index];
+    }
+    public function offsetSet(mixed $index, mixed $value): void {
+        if ($index === null || !is_int($index) || $index < 0 || $index >= $this->size) {
+            throw new RuntimeException('Index invalid or out of range');
+        }
+        $this->data[$index] = $value;
+    }
+    public function offsetUnset(mixed $index): void {
+        if (!is_int($index) || $index < 0 || $index >= $this->size) {
+            throw new RuntimeException('Index invalid or out of range');
+        }
+        $this->data[$index] = null;
+    }
+    public function rewind(): void { $this->cursor = 0; }
+    public function valid(): bool { return $this->cursor >= 0 && $this->cursor < $this->size; }
+    public function current(): mixed { return $this->data[$this->cursor] ?? null; }
+    public function key(): int { return $this->cursor; }
+    public function next(): void { $this->cursor++; }
+    public function jsonSerialize(): array { return $this->data; }
+}
 #[AllowDynamicProperties]
 class stdClass {}
 '@
@@ -10789,7 +11003,7 @@ class stdClass {}
                 'DomainException','InvalidArgumentException','LengthException','OutOfRangeException',
                 'OutOfBoundsException','OverflowException','RangeException','UnderflowException',
                 'UnexpectedValueException','JsonException','TypeError','ArgumentCountError','ValueError',
-                'ArithmeticError','DivisionByZeroError','AssertionError','UnhandledMatchError','Traversable','Iterator','OuterIterator','RecursiveIterator','IteratorAggregate','Countable','JsonSerializable','ArrayAccess','Serializable','__PHP_Incomplete_Class','Attribute','AllowDynamicProperties','Deprecated','NoDiscard','ReturnTypeWillChange','WeakReference','WeakMap','WeakMapIterator','Random\Engine','Random\Engine\Secure','Random\Engine\Xoshiro256StarStar','Random\IntervalBoundary','Generator','Fiber','FiberError','ReflectionException','ReflectionType','ReflectionNamedType','ReflectionUnionType','ReflectionIntersectionType','ReflectionAttribute','ReflectionParameter','ReflectionProperty','ReflectionFunction','ReflectionMethod','ReflectionClass','ReflectionObject','ReflectionConstant','ReflectionClassConstant','UnitEnum','BackedEnum','PropertyHookType','RoundingMode','ReflectionEnum','ReflectionEnumUnitCase','ReflectionEnumBackedCase','SplObjectStorage','ArrayIterator','ArrayObject','IteratorIterator','FilterIterator','CallbackFilterIterator','RegexIterator','RecursiveArrayIterator','RecursiveIteratorIterator','SplDoublyLinkedList','SplStack','Closure','DateTimeInterface','DateInterval','DateTimeZone','DateTime','DateTimeImmutable','Uri\UriComparisonMode','Uri\UriError','Uri\UriException','Uri\InvalidUriException','Uri\Rfc3986\Uri','Uri\WhatWg\UrlValidationErrorType','Uri\WhatWg\UrlValidationError','Uri\WhatWg\InvalidUrlException','Uri\WhatWg\Url','yield')) {
+                'ArithmeticError','DivisionByZeroError','AssertionError','UnhandledMatchError','Traversable','Iterator','OuterIterator','RecursiveIterator','IteratorAggregate','Countable','JsonSerializable','ArrayAccess','Serializable','__PHP_Incomplete_Class','Attribute','AllowDynamicProperties','Deprecated','NoDiscard','ReturnTypeWillChange','WeakReference','WeakMap','WeakMapIterator','Random\Engine','Random\Engine\Secure','Random\Engine\Xoshiro256StarStar','Random\IntervalBoundary','Generator','Fiber','FiberError','ReflectionException','ReflectionType','ReflectionNamedType','ReflectionUnionType','ReflectionIntersectionType','ReflectionAttribute','ReflectionParameter','ReflectionProperty','ReflectionFunction','ReflectionMethod','ReflectionClass','ReflectionObject','ReflectionConstant','ReflectionClassConstant','UnitEnum','BackedEnum','PropertyHookType','RoundingMode','ReflectionEnum','ReflectionEnumUnitCase','ReflectionEnumBackedCase','SplObjectStorage','ArrayIterator','ArrayObject','IteratorIterator','FilterIterator','CallbackFilterIterator','RegexIterator','RecursiveArrayIterator','RecursiveIteratorIterator','SplDoublyLinkedList','SplStack','SplFixedArray','Closure','DateTimeInterface','DateInterval','DateTimeZone','DateTime','DateTimeImmutable','Uri\UriComparisonMode','Uri\UriError','Uri\UriException','Uri\InvalidUriException','Uri\Rfc3986\Uri','Uri\WhatWg\UrlValidationErrorType','Uri\WhatWg\UrlValidationError','Uri\WhatWg\InvalidUrlException','Uri\WhatWg\Url','yield')) {
                 [void]$triggers.Add($word)
             }
             $script:ALLPhpPreludeTriggersV17 = $triggers
@@ -21318,6 +21532,7 @@ class stdClass {}
                     $node = [pscustomobject]@{ Kind='static_property'; Base=[pscustomobject]@{ Kind='literal'; Value=(To-PhpBytes $sKlass) }; Name=$sPropName }
                 } elseif ($node.Kind -ceq 'property') {
                     $pBase = Invoke-PhpExpr $node.Base
+                    Assert-PhpNotIncompleteObject $pBase 'modify a property on'
                     $pName = Resolve-PhpMemberNodeName $node
                     $node = [pscustomobject]@{ Kind='property'; Base=[pscustomobject]@{ Kind='literal'; Value=$pBase }; Name=$pName; NullSafe=[bool]$node.NullSafe }
                 }
@@ -21351,8 +21566,20 @@ class stdClass {}
                             $preEvaluatedIndexKey = $aaKey; $hasPreEvaluatedIndexKey = $true
                             $previous = Invoke-PhpMethod $resolvedIndexBase 'offsetGet' @($aaKey)
                             $handledPrevious = $true
+                        } elseif ($null -eq $node.Key) {
+                            if (Is-PhpArray $resolvedIndexBase) {
+                                $appKey = Allocate-PhpAppendKey $resolvedIndexBase
+                                $preEvaluatedIndexKey = Get-PhpKeyValue $appKey
+                                $hasPreEvaluatedIndexKey = $true
+                                $previous = $null
+                                $handledPrevious = $true
+                            } elseif ($null -eq $resolvedIndexBase -or ($resolvedIndexBase -is [bool] -and -not $resolvedIndexBase)) {
+                                $previous = $null
+                                $handledPrevious = $true
+                            } else {
+                                Throw-PhpRuntimeFatalError 'Cannot use [] for reading' 'ALL PHP: Cannot read an empty [] index'
+                            }
                         } else {
-                            if ($null -eq $node.Key) { Throw-PhpRuntimeFatalError 'Cannot use [] for reading' 'ALL PHP: Cannot read an empty [] index' }
                             $arrKeyVal = Invoke-PhpExpr $node.Key
                             $preEvaluatedIndexKey = $arrKeyVal; $hasPreEvaluatedIndexKey = $true
                             if ($null -eq $resolvedIndexBase -or ($resolvedIndexBase -is [bool] -and -not $resolvedIndexBase)) {
@@ -21477,7 +21704,7 @@ class stdClass {}
                 } else {
                     Invoke-PhpExpr $node.Base
                 }
-                $append = ($null -eq $node.Key)
+                $append = ($null -eq $node.Key -and -not $hasPreEvaluatedIndexKey)
                 $key = $null
                 if ($hasPreEvaluatedIndexKey) { $key = $preEvaluatedIndexKey }
                 elseif (-not $append) { $key = Invoke-PhpExpr $node.Key }
@@ -21548,6 +21775,7 @@ class stdClass {}
                     $pName = Resolve-PhpMemberNodeName $node
                     Throw-PhpError 'Error' ('Attempt to assign property "' + $pName + '" on ' + (Get-PhpStrictUnionActualType $base)) 'ALL PHP: Property assignment requires object'
                 }
+                Assert-PhpNotIncompleteObject $base 'modify a property on'
                 $propName = Resolve-PhpMemberNodeName $node
                 if ($base.PSObject.Properties['EnumCase']) {
                     $isRoEnumProp = ($propName -ceq 'name' -or ($state.Classes.ContainsKey($base.Class) -and $null -ne $state.Classes[$base.Class].BackingType -and $propName -ceq 'value'))
@@ -25014,6 +25242,9 @@ class stdClass {}
                         if ($k.IsInteger) { continue }
                         $varName = Get-PhpKeyHostText $k
                         if ($varName -cmatch '^[A-Za-z_-￿][A-Za-z_0-9-￿]*$') {
+                            if ($varName -ceq 'this') {
+                                Throw-PhpError 'Error' 'Cannot re-assign $this' 'ALL PHP: Cannot re-assign $this'
+                            }
                             Set-PhpVariableValue $varName $arr.Items[$k]
                             $extracted++
                         }
@@ -25432,7 +25663,15 @@ class stdClass {}
                     $orig = (To-PhpText $callArgs[0]).TrimStart('\')
                     $alias = (To-PhpText $callArgs[1]).TrimStart('\')
                     $doAuto = if ($callArgs.Count -ge 3) { Is-Truthy $callArgs[2] } else { $true }
-                    if ($phpPreludeTriggers.Contains($orig)) { Ensure-PhpPrelude }
+                    $aliasShort = ($alias -split '\\')[-1]
+                    if ($aliasShort -ceq '_') {
+                        Write-PhpDiagnostic 8192 'Using "_" as a class alias is deprecated since 8.4'
+                    }
+                    $aliasShortLow = ConvertTo-PhpAsciiLower $aliasShort
+                    if ($aliasShortLow -in @('int','float','bool','string','true','false','null','void','iterable','object','mixed','never','resource','numeric','self','parent','static')) {
+                        Throw-PhpRuntimeFatalError ('Cannot use "' + $aliasShortLow + '" as a class alias as it is reserved') 'ALL PHP: Reserved class alias'
+                    }
+                    if ($orig -ieq 'stdClass' -or $phpPreludeTriggers.Contains($orig)) { Ensure-PhpPrelude }
                     if (-not $state.Classes.ContainsKey($orig) -and -not $state.Interfaces.ContainsKey($orig) -and -not $state.Traits.ContainsKey($orig) -and $doAuto) {
                         [void](Invoke-PhpAutoload $orig)
                     }
@@ -25790,6 +26029,9 @@ class stdClass {}
                 }
                 'serialize' {
                     if ($callArgs.Count -ne 1) { throw 'ALL PHP: serialize() requires 1 argument' }
+                    $savedSerBuiltin = $state.ActiveBuiltinFrame
+                    if ($null -ne $savedSerBuiltin) { [void]$state.CallStack.Add($savedSerBuiltin); $state.ActiveBuiltinFrame = $null }
+                    try {
                     $serState = @{
                         Seq = [long]0
                         ObjMap = [System.Collections.Generic.Dictionary[int,long]]::new()
@@ -26042,38 +26284,56 @@ class stdClass {}
                         return 'N;'
                     }
                     return (To-PhpBytes (& $ser $callArgs[0]))
+                    } finally {
+                        if ($null -ne $savedSerBuiltin) {
+                            if ($state.CallStack.Count -gt 0) { $state.CallStack.RemoveAt($state.CallStack.Count - 1) }
+                            $state.ActiveBuiltinFrame = $savedSerBuiltin
+                        }
+                    }
                 }
                 'unserialize' {
                     if ($callArgs.Count -lt 1) { throw 'ALL PHP: unserialize() requires 1 argument' }
                     $str = To-PhpText $callArgs[0]
+                    if ($str.Length -eq 0) { return $false }
+                    $savedUnserBuiltin = $state.ActiveBuiltinFrame
+                    if ($null -ne $savedUnserBuiltin) { [void]$state.CallStack.Add($savedUnserBuiltin); $state.ActiveBuiltinFrame = $null }
+                    try {
+                    $unserFail = { param([int]$off) throw [System.FormatException]::new('ALLPHP_UNSER_ERR:' + $off) }
                     $script:unserPos = 0
                     $unserRefs = [System.Collections.Generic.List[object]]::new()
                     [void]$unserRefs.Add($null)
                     $unserRefCells = [System.Collections.Generic.Dictionary[int,object]]::new()
                     $unser = {
                         param([bool]$track = $true)
-                        if ($script:unserPos -ge $str.Length) { return $null }
+                        if ($script:unserPos -ge $str.Length) { & $unserFail $str.Length }
                         $tag = $str[$script:unserPos]
                         if ($tag -ceq 'N') {
+                            if ($script:unserPos + 2 -gt $str.Length -or $str.Substring($script:unserPos, 2) -cne 'N;') { & $unserFail $script:unserPos }
                             $script:unserPos += 2
                             if ($track) { [void]$unserRefs.Add($null) }
                             return $null
                         }
                         if ($tag -ceq 'b') {
+                            if ($script:unserPos + 4 -gt $str.Length -or $str[$script:unserPos + 1] -cne ':' -or $str[$script:unserPos + 3] -cne ';') { & $unserFail $script:unserPos }
                             $val = ($str[$script:unserPos + 2] -ceq '1')
                             $script:unserPos += 4
                             if ($track) { [void]$unserRefs.Add($val) }
                             return $val
                         }
                         if ($tag -ceq 'i') {
+                            if ($script:unserPos + 2 -gt $str.Length -or $str[$script:unserPos + 1] -cne ':') { & $unserFail $script:unserPos }
                             $semi = $str.IndexOf(';', $script:unserPos + 2)
-                            $num = [long]::Parse($str.Substring($script:unserPos + 2, $semi - ($script:unserPos + 2)), [Globalization.CultureInfo]::InvariantCulture)
+                            if ($semi -lt 0) { & $unserFail $str.Length }
+                            [long]$num = 0
+                            if (-not [long]::TryParse($str.Substring($script:unserPos + 2, $semi - ($script:unserPos + 2)), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$num)) { & $unserFail $script:unserPos }
                             $script:unserPos = $semi + 1
                             if ($track) { [void]$unserRefs.Add($num) }
                             return $num
                         }
                         if ($tag -ceq 'd') {
+                            if ($script:unserPos + 2 -gt $str.Length -or $str[$script:unserPos + 1] -cne ':') { & $unserFail $script:unserPos }
                             $semi = $str.IndexOf(';', $script:unserPos + 2)
+                            if ($semi -lt 0) { & $unserFail $str.Length }
                             $dSub = $str.Substring($script:unserPos + 2, $semi - ($script:unserPos + 2))
                             $num = if ($dSub -ceq 'INF') { [double]::PositiveInfinity } elseif ($dSub -ceq '-INF') { [double]::NegativeInfinity } elseif ($dSub -ceq 'NAN') { [double]::NaN } else { Parse-PhpExactFloat $dSub }
                             $script:unserPos = $semi + 1
@@ -26081,25 +26341,35 @@ class stdClass {}
                             return $num
                         }
                         if ($tag -ceq 's') {
+                            if ($script:unserPos + 2 -gt $str.Length -or $str[$script:unserPos + 1] -cne ':') { & $unserFail $script:unserPos }
                             $colon = $str.IndexOf(':', $script:unserPos + 2)
-                            $len = [int]::Parse($str.Substring($script:unserPos + 2, $colon - ($script:unserPos + 2)))
+                            if ($colon -lt 0) { & $unserFail $str.Length }
+                            [int]$len = 0
+                            if (-not [int]::TryParse($str.Substring($script:unserPos + 2, $colon - ($script:unserPos + 2)), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$len) -or $len -lt 0) { & $unserFail $script:unserPos }
                             $start = $colon + 2
+                            if ($start + $len + 2 -gt $str.Length) { & $unserFail $str.Length }
                             $val = To-PhpBytes $str.Substring($start, $len)
                             $script:unserPos = $start + $len + 2
                             if ($track) { [void]$unserRefs.Add($val) }
                             return $val
                         }
                         if ($tag -ceq 'r') {
+                            if ($script:unserPos + 2 -gt $str.Length -or $str[$script:unserPos + 1] -cne ':') { & $unserFail $script:unserPos }
                             $semi = $str.IndexOf(';', $script:unserPos + 2)
-                            $refIdx = [int]::Parse($str.Substring($script:unserPos + 2, $semi - ($script:unserPos + 2)), [Globalization.CultureInfo]::InvariantCulture)
+                            if ($semi -lt 0) { & $unserFail $str.Length }
+                            [int]$refIdx = 0
+                            if (-not [int]::TryParse($str.Substring($script:unserPos + 2, $semi - ($script:unserPos + 2)), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$refIdx)) { & $unserFail $script:unserPos }
                             $script:unserPos = $semi + 1
                             $rTarget = if ($refIdx -gt 0 -and $refIdx -lt $unserRefs.Count) { $unserRefs[$refIdx] } else { $null }
                             if (Is-PhpRefCell $rTarget) { $rTarget = $rTarget.Value }
                             return $rTarget
                         }
                         if ($tag -ceq 'R') {
+                            if ($script:unserPos + 2 -gt $str.Length -or $str[$script:unserPos + 1] -cne ':') { & $unserFail $script:unserPos }
                             $semi = $str.IndexOf(';', $script:unserPos + 2)
-                            $refIdx = [int]::Parse($str.Substring($script:unserPos + 2, $semi - ($script:unserPos + 2)), [Globalization.CultureInfo]::InvariantCulture)
+                            if ($semi -lt 0) { & $unserFail $str.Length }
+                            [int]$refIdx = 0
+                            if (-not [int]::TryParse($str.Substring($script:unserPos + 2, $semi - ($script:unserPos + 2)), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$refIdx)) { & $unserFail $script:unserPos }
                             $script:unserPos = $semi + 1
                             if (-not $unserRefCells.ContainsKey($refIdx)) {
                                 $rTarget = if ($refIdx -gt 0 -and $refIdx -lt $unserRefs.Count) { $unserRefs[$refIdx] } else { $null }
@@ -26110,9 +26380,13 @@ class stdClass {}
                         }
                         if ($tag -ceq 'E') {
                             $eStartOff = $script:unserPos
+                            if ($script:unserPos + 2 -gt $str.Length -or $str[$script:unserPos + 1] -cne ':') { & $unserFail $eStartOff }
                             $colon = $str.IndexOf(':', $script:unserPos + 2)
-                            $len = [int]::Parse($str.Substring($script:unserPos + 2, $colon - ($script:unserPos + 2)))
+                            if ($colon -lt 0) { & $unserFail $str.Length }
+                            [int]$len = 0
+                            if (-not [int]::TryParse($str.Substring($script:unserPos + 2, $colon - ($script:unserPos + 2)), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$len) -or $len -lt 0) { & $unserFail $eStartOff }
                             $start = $colon + 2
+                            if ($start + $len + 2 -gt $str.Length) { & $unserFail $str.Length }
                             $eTag = $str.Substring($start, $len)
                             $script:unserPos = $start + $len + 2
                             $sp = $eTag.IndexOf(':')
@@ -26154,8 +26428,12 @@ class stdClass {}
                             return $eVal
                         }
                         if ($tag -ceq 'a') {
+                            if ($script:unserPos + 2 -gt $str.Length -or $str[$script:unserPos + 1] -cne ':') { & $unserFail $script:unserPos }
                             $colon = $str.IndexOf(':', $script:unserPos + 2)
-                            $cnt = [int]::Parse($str.Substring($script:unserPos + 2, $colon - ($script:unserPos + 2)))
+                            if ($colon -lt 0) { & $unserFail $str.Length }
+                            [int]$cnt = 0
+                            if (-not [int]::TryParse($str.Substring($script:unserPos + 2, $colon - ($script:unserPos + 2)), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$cnt) -or $cnt -lt 0) { & $unserFail $script:unserPos }
+                            if ($colon + 2 -gt $str.Length -or $str[$colon + 1] -cne '{') { & $unserFail ($colon + 1) }
                             $script:unserPos = $colon + 2
                             $arr = New-PhpArray
                             if ($track) { [void]$unserRefs.Add($arr) }
@@ -26173,17 +26451,27 @@ class stdClass {}
                                     Set-PhpArrayItem $arr $k $v $false
                                 }
                             }
+                            if ($script:unserPos -ge $str.Length -or $str[$script:unserPos] -cne '}') {
+                                & $unserFail $(if ($script:unserPos -ge $str.Length) { $str.Length } else { $script:unserPos })
+                            }
                             $script:unserPos++
                             return $arr
                         }
                         if ($tag -ceq 'C') {
+                            if ($script:unserPos + 2 -gt $str.Length -or $str[$script:unserPos + 1] -cne ':') { & $unserFail $script:unserPos }
                             $colon1 = $str.IndexOf(':', $script:unserPos + 2)
-                            $cLen = [int]::Parse($str.Substring($script:unserPos + 2, $colon1 - ($script:unserPos + 2)))
+                            if ($colon1 -lt 0) { & $unserFail $str.Length }
+                            [int]$cLen = 0
+                            if (-not [int]::TryParse($str.Substring($script:unserPos + 2, $colon1 - ($script:unserPos + 2)), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$cLen) -or $cLen -lt 0) { & $unserFail $script:unserPos }
+                            if ($colon1 + 2 + $cLen + 2 -gt $str.Length) { & $unserFail $str.Length }
                             $cName = $str.Substring($colon1 + 2, $cLen)
                             $colon2Start = $colon1 + 2 + $cLen + 2
                             $colon2 = $str.IndexOf(':', $colon2Start)
-                            $pLen = [int]::Parse($str.Substring($colon2Start, $colon2 - $colon2Start))
+                            if ($colon2 -lt 0) { & $unserFail $str.Length }
+                            [int]$pLen = 0
+                            if (-not [int]::TryParse($str.Substring($colon2Start, $colon2 - $colon2Start), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$pLen) -or $pLen -lt 0) { & $unserFail $colon2Start }
                             $pStart = $colon2 + 2
+                            if ($pStart + $pLen + 1 -gt $str.Length) { & $unserFail $str.Length }
                             $payload = $str.Substring($pStart, $pLen)
                             $script:unserPos = $pStart + $pLen + 1
                             if ($phpPreludeTriggers.Contains($cName)) { Ensure-PhpPrelude }
@@ -26252,12 +26540,19 @@ class stdClass {}
                             return $inc
                         }
                         if ($tag -ceq 'O') {
+                            if ($script:unserPos + 2 -gt $str.Length -or $str[$script:unserPos + 1] -cne ':') { & $unserFail $script:unserPos }
                             $colon1 = $str.IndexOf(':', $script:unserPos + 2)
-                            $cLen = [int]::Parse($str.Substring($script:unserPos + 2, $colon1 - ($script:unserPos + 2)))
+                            if ($colon1 -lt 0) { & $unserFail $str.Length }
+                            [int]$cLen = 0
+                            if (-not [int]::TryParse($str.Substring($script:unserPos + 2, $colon1 - ($script:unserPos + 2)), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$cLen) -or $cLen -lt 0) { & $unserFail $script:unserPos }
+                            if ($colon1 + 2 + $cLen + 2 -ge $str.Length) { & $unserFail $str.Length }
                             $cName = $str.Substring($colon1 + 2, $cLen)
                             $colon2Start = $colon1 + 2 + $cLen + 2
                             $colon2 = $str.IndexOf(':', $colon2Start)
-                            $pCnt = [int]::Parse($str.Substring($colon2Start, $colon2 - $colon2Start))
+                            if ($colon2 -lt 0) { & $unserFail $str.Length }
+                            [int]$pCnt = 0
+                            if (-not [int]::TryParse($str.Substring($colon2Start, $colon2 - $colon2Start), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$pCnt) -or $pCnt -lt 0) { & $unserFail $colon2Start }
+                            if ($colon2 + 2 -gt $str.Length -or $str[$colon2 + 1] -cne '{') { & $unserFail ($colon2 + 1) }
                             $script:unserPos = $colon2 + 2
                             if ($phpPreludeTriggers.Contains($cName)) { Ensure-PhpPrelude }
                             if ($cName -in @('WeakReference','WeakMap','WeakMapIterator','Closure','Generator')) {
@@ -26315,6 +26610,9 @@ class stdClass {}
                                 [void]$pValOffsets.Add($valOff)
                                 [void]$pPropEntries.Add([pscustomobject]@{ Key=$ok; Val=$ov; Offset=$valOff })
                             }
+                            if ($script:unserPos -ge $str.Length -or $str[$script:unserPos] -cne '}') {
+                                & $unserFail $(if ($script:unserPos -ge $str.Length) { $str.Length } else { $script:unserPos })
+                            }
                             $script:unserPos++
                             if ($cName -in @('Uri\Rfc3986\Uri','Uri\WhatWg\Url')) {
                                 $sub0 = Get-PhpArrayItem $pArr ([long]0)
@@ -26355,6 +26653,11 @@ class stdClass {}
                                                 Write-PhpDiagnostic 2 ('unserialize(): Error at offset ' + $pEntry.Offset + ' of ' + $str.Length + ' bytes')
                                                 return $false
                                             }
+                                            if ($null -ne $uDecl -and -not [string]::IsNullOrEmpty([string]$uDecl.TypeName)) {
+                                                $rawUCheck = if (Is-PhpRefCell $uVal) { $uVal.Value } else { $uVal }
+                                                $typedUVal = Convert-PhpTypedValue $rawUCheck ([string]$uDecl.TypeName) ('property ' + $uDecl.Name) $false (New-PhpPropertyTypedContext $uDecl)
+                                                if (Is-PhpRefCell $uVal) { $uVal.Value = $typedUVal } else { $uVal = $typedUVal }
+                                            }
                                             if ($mOwner -ceq '*') {
                                                 $inst.Props[$mProp] = $uVal
                                             } else {
@@ -26376,6 +26679,11 @@ class stdClass {}
                                         Write-PhpDiagnostic 2 ('unserialize(): Cannot unserialize value for virtual property ' + (Format-PhpClassDisplayName $uDecl.Owner) + '::$' + $uDecl.Name)
                                         Write-PhpDiagnostic 2 ('unserialize(): Error at offset ' + $pEntry.Offset + ' of ' + $str.Length + ' bytes')
                                         return $false
+                                    }
+                                    if ($null -ne $uDecl -and -not [string]::IsNullOrEmpty([string]$uDecl.TypeName)) {
+                                        $rawUCheck = if (Is-PhpRefCell $uVal) { $uVal.Value } else { $uVal }
+                                        $typedUVal = Convert-PhpTypedValue $rawUCheck ([string]$uDecl.TypeName) ('property ' + $uDecl.Name) $false (New-PhpPropertyTypedContext $uDecl)
+                                        if (Is-PhpRefCell $uVal) { $uVal.Value = $typedUVal } else { $uVal = $typedUVal }
                                     }
                                     if ($null -eq $uDecl -and -not $inst.Props.ContainsKey($rawKeyStr) -and $state.Classes.ContainsKey($realCls) -and [bool]$state.Classes[$realCls].Readonly) {
                                         Throw-PhpError 'Error' ('Cannot create dynamic property ' + (Format-PhpClassDisplayName $realCls) + '::$' + $rawKeyStr) 'ALL PHP: Cannot create dynamic property on readonly class'
@@ -26440,9 +26748,24 @@ class stdClass {}
                             if (-not $state.ParsingInternalPrelude) { [void]$state.TrackedObjects.Add($inc) }
                             return $inc
                         }
-                        return $false
+                        & $unserFail $script:unserPos
                     }
-                    return (& $unser)
+                    try {
+                        return (& $unser)
+                    } catch {
+                        if ($_.Exception -is [System.FormatException] -and $_.Exception.Message -like 'ALLPHP_UNSER_ERR:*') {
+                            $errOff = [int]$_.Exception.Message.Substring(17)
+                            Write-PhpDiagnostic 2 ('unserialize(): Error at offset ' + $errOff + ' of ' + $str.Length + ' bytes')
+                            return $false
+                        }
+                        throw
+                    }
+                    } finally {
+                        if ($null -ne $savedUnserBuiltin) {
+                            if ($state.CallStack.Count -gt 0) { $state.CallStack.RemoveAt($state.CallStack.Count - 1) }
+                            $state.ActiveBuiltinFrame = $savedUnserBuiltin
+                        }
+                    }
                 }
                 'func_num_args' {
                     Assert-PhpStringBuiltinArity 'func_num_args' $callArgs 0 0
@@ -26541,35 +26864,38 @@ class stdClass {}
                         [void](Invoke-PhpAutoload $cName)
                     }
                     if (-not $state.Classes.ContainsKey($cName)) {
-                        Throw-PhpError 'Error' ('Class "' + $cName + '" does not exist')
+                        Throw-PhpError 'TypeError' ('get_class_vars(): Argument #1 ($class) must be a valid class name, ' + $cName + ' given')
                     }
                     Ensure-PhpClassStaticsInitialized $cName
                     $out = New-PhpArray
                     $chain = Get-PhpClassChain $cName
                     $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
-                    foreach ($cls in $chain) {
-                        foreach ($prop in $cls.Properties) {
-                            if (Test-PhpPropertyIsVirtual $prop) { continue }
-                            if (-not (Test-PhpVisibilityAllowed $prop.Visibility $prop.Owner 'property' $prop.Name)) { continue }
-                            if (-not $seen.Add([string]$prop.Name)) { continue }
-                            if ($prop.Static) {
-                                $sStore = $state.Classes[$prop.Owner].StaticValues
-                                if (-not $sStore.ContainsKey($prop.Name)) {
-                                    Set-PhpArrayItem $out $prop.Name $null $false
-                                    continue
+                    foreach ($passStatic in @($false, $true)) {
+                        foreach ($cls in $chain) {
+                            foreach ($prop in $cls.Properties) {
+                                if ([bool]$prop.Static -ne $passStatic) { continue }
+                                if (Test-PhpPropertyIsVirtual $prop) { continue }
+                                if (-not (Test-PhpVisibilityAllowed $prop.Visibility $prop.Owner 'property' $prop.Name)) { continue }
+                                if (-not $seen.Add([string]$prop.Name)) { continue }
+                                if ($prop.Static) {
+                                    $sStore = $state.Classes[$prop.Owner].StaticValues
+                                    if (-not $sStore.ContainsKey($prop.Name)) {
+                                        Set-PhpArrayItem $out $prop.Name $null $false
+                                        continue
+                                    }
+                                    $v = $sStore[$prop.Name]
+                                    if (Is-PhpRefCell $v) { $v = $v.Value }
+                                    Set-PhpArrayItem $out $prop.Name (Copy-PhpValue $v) $false
+                                } else {
+                                    $prevGcvCtx = $state.ClassContext
+                                    $state.ClassContext = [string]$prop.Owner
+                                    try {
+                                        $v = if ($null -ne $prop.Default) { Invoke-PhpExpr $prop.Default } else { $null }
+                                    } finally {
+                                        $state.ClassContext = $prevGcvCtx
+                                    }
+                                    Set-PhpArrayItem $out $prop.Name (Copy-PhpValue $v) $false
                                 }
-                                $v = $sStore[$prop.Name]
-                                if (Is-PhpRefCell $v) { $v = $v.Value }
-                                Set-PhpArrayItem $out $prop.Name (Copy-PhpValue $v) $false
-                            } else {
-                                $prevGcvCtx = $state.ClassContext
-                                $state.ClassContext = [string]$prop.Owner
-                                try {
-                                    $v = if ($null -ne $prop.Default) { Invoke-PhpExpr $prop.Default } else { $null }
-                                } finally {
-                                    $state.ClassContext = $prevGcvCtx
-                                }
-                                Set-PhpArrayItem $out $prop.Name (Copy-PhpValue $v) $false
                             }
                         }
                     }
@@ -28196,7 +28522,7 @@ class stdClass {}
             if ($state.Classes.ContainsKey($node.Name) -or
                 $state.Interfaces.ContainsKey($node.Name) -or
                 $state.Traits.ContainsKey($node.Name)) {
-                Throw-PhpStrictCompileError ('Cannot declare class ' + (Format-PhpClassDisplayName $node.Name) + ', because the name is already in use') $clsErrLine "ALL PHP: Type already declared '$($node.Name)'"
+                Throw-PhpTypeRedeclaration $node.Name $clsErrLine
             }
             if ($null -ne $node.Parent) {
                 if ($node.Parent -ieq 'stdClass' -and -not $state.Classes.ContainsKey('stdClass')) {
@@ -28713,6 +29039,7 @@ class stdClass {}
                 StaticsNeedRuntimeInit=$isLazyCliProps
                 Attributes=$(if($node.PSObject.Properties['Attributes']){$node.Attributes}else{@()})
                 SourcePath=([string]$state.ScriptName)
+                Line=$clsErrLine
                 DefinitionLine=$(if($node.PSObject.Properties['Line']){[long]$node.Line}else{[long]0})
             }
             if (-not $state.ParsingInternalPrelude) {
@@ -28854,7 +29181,7 @@ class stdClass {}
                     Throw-PhpStrictCompileError ('Class ' + $dispClass + ' contains ' + $mCnt + ' abstract ' + $mWord + ' and must therefore be declared abstract or implement the remaining ' + $mWord + ' (' + $mList + ')') $clsErrLine $legacyAbstractMsg
                 }
             }
-            if (-not $state.ParsingInternalPrelude -and $state.Interfaces.ContainsKey('Serializable') -and
+            if (-not $state.ParsingInternalPrelude -and -not $node.Abstract -and $state.Interfaces.ContainsKey('Serializable') -and
                 (Test-PhpImplements $node.Name 'Serializable') -and $null -eq (Find-OptionalPhpMethod $node.Name '__serialize')) {
                 $savedDepLine = $state.Line
                 $state.Line = $clsErrLine
@@ -29591,10 +29918,32 @@ class stdClass {}
                         $updTarget = [pscustomobject]@{ Kind='static_property'; Base=[pscustomobject]@{ Kind='literal'; Value=(To-PhpBytes $sKlass) }; Name=$sPropName }
                     } elseif ($updTarget.Kind -ceq 'property') {
                         $pBase = Invoke-PhpExpr $updTarget.Base
+                        Assert-PhpNotIncompleteObject $pBase 'modify a property on'
                         $pName = Resolve-PhpMemberNodeName $updTarget
                         $updTarget = [pscustomobject]@{ Kind='property'; Base=[pscustomobject]@{ Kind='literal'; Value=$pBase }; Name=$pName; NullSafe=[bool]$updTarget.NullSafe }
                     } elseif ($updTarget.Kind -ceq 'index') {
                         $uBase = Invoke-PhpExpr $updTarget.Base
+                        if ($null -eq $updTarget.Key) {
+                            if (Is-PhpStringValue $uBase) { Throw-PhpError 'Error' '[] operator not supported for strings' }
+                            if (Is-PhpArray $uBase) {
+                                $appUKey = Allocate-PhpAppendKey $uBase
+                                $uAppValKey = Get-PhpKeyValue $appUKey
+                                $before = $null
+                                $after = Step-PhpIncrementDecrement $before $node.Op
+                                Set-PhpArrayItem $uBase $uAppValKey $after $false
+                                if ($node.Prefix) { return $after }
+                                return $before
+                            }
+                            if ($null -eq $uBase -or ($uBase -is [bool] -and -not $uBase)) {
+                                if ($uBase -is [bool]) { Write-PhpDiagnostic 8192 'Automatic conversion of false to array is deprecated' }
+                                $before = $null
+                                $after = Step-PhpIncrementDecrement $before $node.Op
+                                $uEmptyTarget = [pscustomobject]@{ Kind='index'; Base=$updTarget.Base; Key=$null }
+                                Set-LValue $uEmptyTarget $after '='
+                                if ($node.Prefix) { return $after }
+                                return $before
+                            }
+                        }
                         $uKey = if ($null -eq $updTarget.Key) { $null } else { Invoke-PhpExpr $updTarget.Key }
                         if ((Is-PhpObject $uBase) -and $state.PreludeLoaded -and (Test-PhpInstanceOf $uBase.Class 'ArrayAccess')) {
                             $ogMethod = Find-OptionalPhpMethod $uBase.Class 'offsetGet'
@@ -30883,7 +31232,7 @@ class stdClass {}
                     if ($state.Classes.ContainsKey($node.Name) -or
                         $state.Interfaces.ContainsKey($node.Name) -or
                         $state.Traits.ContainsKey($node.Name)) {
-                        Throw-PhpStrictCompileError ('Cannot declare enum ' + (Format-PhpClassDisplayName $node.Name) + ', because the name is already in use') $clsErrLine "ALL PHP: Type already declared '$($node.Name)'"
+                        Throw-PhpTypeRedeclaration $node.Name $clsErrLine
                     }
                     $seenEnumIfaces = [System.Collections.Generic.HashSet[string]]::new([AllPhp.ValidTextSymbols.Comparers]::Ascii)
                     foreach ($iface in $node.Interfaces) {
@@ -31077,6 +31426,8 @@ class stdClass {}
                         BackingType=$node.BackingType; EnumCases=$enumCases.ToArray()
                         EnumCasesInitialized=($null -eq $node.BackingType)
                         Attributes=$(if($node.PSObject.Properties['Attributes']){$node.Attributes}else{@()})
+                        SourcePath=([string]$state.ScriptName)
+                        Line=$clsErrLine
                     }
                     $state.Classes[$node.Name]=$enumClsObj
                     if (-not $state.ParsingInternalPrelude) {
@@ -31137,7 +31488,7 @@ class stdClass {}
                     if ($state.Classes.ContainsKey($node.Name) -or
                         $state.Interfaces.ContainsKey($node.Name) -or
                         $state.Traits.ContainsKey($node.Name)) {
-                        Throw-PhpStrictCompileError ('Cannot declare interface ' + (Format-PhpClassDisplayName $node.Name) + ', because the name is already in use') $ifErrLine "ALL PHP: Type already declared '$($node.Name)'"
+                        Throw-PhpTypeRedeclaration $node.Name $ifErrLine
                     }
                     foreach ($parent in $node.Parents) {
                         if ($phpPreludeTriggers.Contains($parent)) { Ensure-PhpPrelude }
@@ -31212,15 +31563,18 @@ class stdClass {}
                         Properties=$(if($node.PSObject.Properties['Properties']){@($node.Properties)}else{@()})
                         Constants=$constants
                         Attributes=$(if($node.PSObject.Properties['Attributes']){$node.Attributes}else{@()})
+                        SourcePath=([string]$state.ScriptName)
+                        Line=$ifErrLine
                     }
                     return
                 }
                 'traitdef' {
                     if ($node.PSObject.Properties['Hoisted'] -and [bool]$node.Hoisted) { return }
+                    $trErrLine = if ($node.PSObject.Properties['Line'] -and $null -ne $node.Line) { [long]$node.Line } else { [long]$state.Line }
                     if ($state.Classes.ContainsKey($node.Name) -or
                         $state.Interfaces.ContainsKey($node.Name) -or
                         $state.Traits.ContainsKey($node.Name)) {
-                        throw "ALL PHP: Type already declared '$($node.Name)'"
+                        Throw-PhpTypeRedeclaration $node.Name $trErrLine
                     }
                     if ($null -ne $node.Parent -or $node.Interfaces.Count -gt 0) {
                         throw "ALL PHP: Expected '{' after trait name; traits cannot extend classes or implement interfaces"
@@ -31243,6 +31597,7 @@ class stdClass {}
                         $node.Methods=$merged.ToArray()
                         $node.Properties=$props.ToArray()
                     }
+                    $node | Add-Member -NotePropertyName SourcePath -NotePropertyValue ([string]$state.ScriptName) -Force
                     $state.Traits[$node.Name]=$node
                     return
                 }
