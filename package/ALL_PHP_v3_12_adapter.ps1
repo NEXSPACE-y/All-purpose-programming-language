@@ -6972,7 +6972,13 @@ namespace AllPhp.FiberRuntime
                         if (Take-PhpFirstClassCallableArgs) {
                             $pendingFccAttrErr = $true
                         } else {
-                            $attrArgs = Read-Arguments $true
+                            $prevAttrDepth = if ($state.ContainsKey('InConstExprParseDepth')) { [int]$state['InConstExprParseDepth'] } else { 0 }
+                            $state['InConstExprParseDepth'] = $prevAttrDepth + 1
+                            try {
+                                $attrArgs = Read-Arguments $true
+                            } finally {
+                                $state['InConstExprParseDepth'] = $prevAttrDepth
+                            }
                             foreach ($aArgNode in @($attrArgs)) {
                                 $chkAttrExpr = if ($aArgNode.PSObject.Properties['Kind'] -and $aArgNode.Kind -ceq 'named_argument') { $aArgNode.Expr } else { $aArgNode }
                                 Assert-PhpConstantExpression $chkAttrExpr $attrLine
@@ -7393,7 +7399,12 @@ namespace AllPhp.FiberRuntime
             }
             return $false
         }
-        function Assert-PhpConstantExpression($expr, [long]$errLine) {
+        function Read-PhpConstExpr {
+            $prevDepth = if ($state.ContainsKey('InConstExprParseDepth')) { [int]$state['InConstExprParseDepth'] } else { 0 }
+            $state['InConstExprParseDepth'] = $prevDepth + 1
+            try { return (Read-Expr 1) } finally { $state['InConstExprParseDepth'] = $prevDepth }
+        }
+        function Assert-PhpConstantExpression($expr, [long]$errLine, [bool]$allowNew = $true) {
             if ($null -eq $expr -or $state.ParsingInternalPrelude) { return }
             switch ($expr.Kind) {
                 'variable' { Throw-PhpStrictCompileError 'Constant expression contains invalid operations' $errLine 'ALL PHP: Variable in constant expression' }
@@ -7407,31 +7418,58 @@ namespace AllPhp.FiberRuntime
                         Throw-PhpStrictCompileError 'Constant expression contains invalid operations' $errLine 'ALL PHP: Interpolation in constant expression'
                     }
                 }
-                'unary' { Assert-PhpConstantExpression $expr.Arg $errLine }
-                'binary' { Assert-PhpConstantExpression $expr.Left $errLine; Assert-PhpConstantExpression $expr.Right $errLine }
+                'unary' { Assert-PhpConstantExpression $expr.Arg $errLine $allowNew }
+                'binary' { Assert-PhpConstantExpression $expr.Left $errLine $allowNew; Assert-PhpConstantExpression $expr.Right $errLine $allowNew }
                 'ternary' {
-                    Assert-PhpConstantExpression $expr.Test $errLine
-                    if ($null -ne $expr.Yes) { Assert-PhpConstantExpression $expr.Yes $errLine }
-                    Assert-PhpConstantExpression $expr.No $errLine
+                    Assert-PhpConstantExpression $expr.Test $errLine $allowNew
+                    if ($null -ne $expr.Yes) { Assert-PhpConstantExpression $expr.Yes $errLine $allowNew }
+                    Assert-PhpConstantExpression $expr.No $errLine $allowNew
                 }
                 'array' {
                     foreach ($ent in @($expr.Entries)) {
-                        if ($null -ne $ent.Key) { Assert-PhpConstantExpression $ent.Key $errLine }
-                        if ($null -ne $ent.Value) { Assert-PhpConstantExpression $ent.Value $errLine }
+                        if ($ent.PSObject.Properties['Skipped'] -and [bool]$ent.Skipped) {
+                            Throw-PhpStrictCompileError 'Cannot use empty array elements in arrays' $errLine
+                        }
+                        if ($null -ne $ent.Key) { Assert-PhpConstantExpression $ent.Key $errLine $allowNew }
+                        if ($null -ne $ent.Value) { Assert-PhpConstantExpression $ent.Value $errLine $allowNew }
                     }
                 }
                 'index' {
-                    Assert-PhpConstantExpression $expr.Base $errLine
-                    if ($null -ne $expr.Key) { Assert-PhpConstantExpression $expr.Key $errLine }
+                    Assert-PhpConstantExpression $expr.Base $errLine $allowNew
+                    if ($null -ne $expr.Key) { Assert-PhpConstantExpression $expr.Key $errLine $allowNew }
                 }
-                'property' { Assert-PhpConstantExpression $expr.Base $errLine }
+                'property' { Assert-PhpConstantExpression $expr.Base $errLine $allowNew }
                 'static_property' { Throw-PhpStrictCompileError 'Constant expression contains invalid operations' $errLine 'ALL PHP: Static property in constant expression' }
+                'new' {
+                    if (-not $allowNew) {
+                        Throw-PhpStrictCompileError 'New expressions are not supported in this context' $errLine
+                    }
+                    foreach ($na in @($expr.Args)) {
+                        $naExpr = if ($null -ne $na -and $na.PSObject.Properties['Kind'] -and $na.Kind -ceq 'named_argument') { $na.Expr } else { $na }
+                        Assert-PhpConstantExpression $naExpr $errLine $allowNew
+                    }
+                }
+                'cast' {
+                    if (-not $allowNew -and $expr.Type -ceq 'object') {
+                        Throw-PhpStrictCompileError 'Object casts are not supported in this context' $errLine
+                    }
+                    Assert-PhpConstantExpression $expr.Arg $errLine $allowNew
+                }
                 'class_const' {
-                    if ($null -ne $expr.Base -and $expr.Base.Kind -ceq 'class_name' -and
-                        $expr.PSObject.Properties['Name'] -and [string]$expr.Name -ieq 'class') {
-                        if ([string]$expr.Base.Name -ieq 'static') {
+                    if ($null -ne $expr.Base -and $expr.Base.Kind -cne 'class_name') {
+                        if ($expr.PSObject.Properties['Name'] -and [string]$expr.Name -ieq 'class') {
+                            Throw-PhpStrictCompileError '(expression)::class cannot be used in constant expressions' $errLine
+                        }
+                        Throw-PhpStrictCompileError 'Dynamic class names are not allowed in compile-time class constant references' $errLine
+                    }
+                    if ($null -ne $expr.Base -and $expr.Base.Kind -ceq 'class_name' -and [string]$expr.Base.Name -ieq 'static') {
+                        if ($expr.PSObject.Properties['Name'] -and [string]$expr.Name -ieq 'class') {
                             Throw-PhpStrictCompileError 'static::class cannot be used for compile-time class name resolution' $errLine 'ALL PHP: static::class in constant expression'
                         }
+                        Throw-PhpStrictCompileError '"static::" is not allowed in compile-time constants' $errLine
+                    }
+                    if ($null -ne $expr.Base -and $expr.Base.Kind -ceq 'class_name' -and
+                        $expr.PSObject.Properties['Name'] -and [string]$expr.Name -ieq 'class') {
                         if ([string]$expr.Base.Name -ieq 'parent' -and -not [bool]$state['ParseClassIsTrait'] -and
                             ([string]::IsNullOrEmpty([string]$state.ParseClassName) -or [string]::IsNullOrEmpty([string]$state['ParseClassParent']))) {
                             Throw-PhpStrictCompileError 'Cannot use "parent" when current class scope has no parent' $errLine 'ALL PHP: parent::class without parent in constant expression'
@@ -7912,8 +7950,8 @@ namespace AllPhp.FiberRuntime
                             Throw-PhpStrictCompileError ('Private constant ' + (Format-PhpClassDisplayName $name) + '::' + $constName + ' cannot be final as it is not visible to other classes') $eachConstLine
                         }
                         Expect-Token '='
-                        $constValue=Read-Expr 1
-                        Assert-PhpConstantExpression $constValue $eachConstLine
+                        $constValue=Read-PhpConstExpr
+                        Assert-PhpConstantExpression $constValue $eachConstLine $false
                         [void]$constants.Add([pscustomobject]@{
                             Name=$constName; Value=$constValue; Visibility=$visibility; Final=$isFinalMethod
                             TypeName=$constType; Attributes=$memberAttrs; Line=$eachConstLine; DocComment=$eachConstDoc
@@ -7966,8 +8004,8 @@ namespace AllPhp.FiberRuntime
                     $defaultExpr = $null
                     if ((Peek-Token) -ceq '=') {
                         [void](Next-Token)
-                        $defaultExpr = Read-Expr 1
-                        Assert-PhpConstantExpression $defaultExpr $phpStrictPropertyLine
+                        $defaultExpr = Read-PhpConstExpr
+                        Assert-PhpConstantExpression $defaultExpr $phpStrictPropertyLine $false
                     }
                     $getHook=$null
                     $setHook=$null
@@ -8504,7 +8542,7 @@ namespace AllPhp.FiberRuntime
                     return [pscustomobject]@{ Kind='call'; Name='clone'; Args=@($cloneCallArgs); Fallback=$null; ResolvedName='clone'; Line=$callKeywordLine; SourceName=$identSourceName }
                 }
                 if ((Test-PhpNameEqual $token 'stdClass')) {
-                    return [pscustomobject]@{ Kind='class_name'; Name=$token; SourceName=$identSourceName }
+                    return [pscustomobject]@{ Kind='class_name'; Name=$token; SourceName=$identSourceName; Line=$callKeywordLine }
                 }
                 if ((Peek-Token) -ceq '(') {
                     if (Take-PhpFirstClassCallableArgs) {
@@ -8560,7 +8598,7 @@ namespace AllPhp.FiberRuntime
                     }
                     return [pscustomobject]@{ Kind='call'; Name=$token; Args=@($callArgs); Fallback=$fallbackName; ResolvedName=$null; LeadingSlash=$leadingSlash; Line=$phpStrictDefinitionLine; SourceName=$identSourceName }
                 }
-                return [pscustomobject]@{ Kind='class_name'; Name=$token; Fallback=$fallbackName; ResolvedName=$null; LeadingSlash=$leadingSlash; SourceName=$identSourceName }
+                return [pscustomobject]@{ Kind='class_name'; Name=$token; Fallback=$fallbackName; ResolvedName=$null; LeadingSlash=$leadingSlash; SourceName=$identSourceName; Line=$callKeywordLine }
             }
             throw "ALL PHP: Unsupported expression starting with '$token'"
         }
@@ -8662,7 +8700,7 @@ namespace AllPhp.FiberRuntime
                         $callArgs = Read-Arguments
                         return [pscustomobject]@{ Kind='static_method'; Base=$expr; Name=''; NameExpr=$mExpr; Args=@($callArgs); Line=$memberLine }
                     }
-                    return [pscustomobject]@{ Kind='class_const'; Base=$expr; Name=''; NameExpr=$mExpr }
+                    return [pscustomobject]@{ Kind='class_const'; Base=$expr; Name=''; NameExpr=$mExpr; Line=$memberLine }
                 }
                 if ($member -ceq '$' -and ($state.Pos + 1) -lt $state.Tokens.Count -and $state.Tokens[$state.Pos + 1] -ceq '{') {
                     $mExpr = Read-Primary
@@ -8747,7 +8785,7 @@ namespace AllPhp.FiberRuntime
                         $callArgs = Read-Arguments
                         return [pscustomobject]@{ Kind='static_method'; Base=$expr; Name=$member; Args=@($callArgs); Line=$memberLine }
                     }
-                    if ((Test-PhpNameEqual $member 'class') -and $expr.Kind -cne 'class_name') {
+                    if ((Test-PhpNameEqual $member 'class') -and $expr.Kind -cne 'class_name' -and -not ($state.ContainsKey('InConstExprParseDepth') -and [int]$state['InConstExprParseDepth'] -gt 0)) {
                         if ($expr.Kind -ceq 'literal' -and -not (Is-PhpStringValue $expr.Value)) {
                             Throw-PhpStrictCompileError 'Illegal class name' $memberLine
                         }
@@ -8758,7 +8796,7 @@ namespace AllPhp.FiberRuntime
                             }
                         }
                     }
-                    return [pscustomobject]@{ Kind='class_const'; Base=$expr; Name=$member }
+                    return [pscustomobject]@{ Kind='class_const'; Base=$expr; Name=$member; Line=$memberLine }
                 }
                 throw 'ALL PHP: Invalid static member name'
             }
@@ -8843,6 +8881,12 @@ namespace AllPhp.FiberRuntime
                     if (Test-PhpIsTemporaryWriteChain $expr) {
                         Throw-PhpStrictCompileError 'Cannot use temporary expression in write context' $updOpLine
                     }
+                    if ($expr.Kind -in @('call','invoke')) {
+                        Throw-PhpStrictCompileError "Can't use function return value in write context" $updOpLine 'ALL PHP: Invalid postfix update target'
+                    }
+                    if ($expr.Kind -in @('method','static_method','parent_hook_call')) {
+                        Throw-PhpStrictCompileError "Can't use method return value in write context" $updOpLine 'ALL PHP: Invalid postfix update target'
+                    }
                     if ($expr.Kind -notin @('variable','dynamic_variable','index','property','static_property')) {
                         throw 'ALL PHP: Invalid postfix update target'
                     }
@@ -8899,7 +8943,10 @@ namespace AllPhp.FiberRuntime
                 if (Test-PhpContainsNullsafeChain $target) {
                     Throw-PhpStrictCompileError "Can't use nullsafe operator in write context" $opLine 'ALL PHP: Cannot use nullsafe access as assignment target'
                 }
-                if ($target.Kind -in @('call','method','static_method','invoke','parent_hook_call') -or (Test-PhpIsTemporaryWriteChain $target)) {
+                if ($target.Kind -in @('call','invoke')) {
+                    Throw-PhpStrictCompileError "Can't use function return value in write context" $opLine 'ALL PHP: Invalid prefix update target'
+                }
+                if ($target.Kind -in @('method','static_method','parent_hook_call') -or (Test-PhpIsTemporaryWriteChain $target)) {
                     Throw-PhpStrictCompileError "Can't use method return value in write context" $opLine 'ALL PHP: Invalid prefix update target'
                 }
                 if ($target.Kind -notin @('variable','dynamic_variable','index','property','static_property')) {
@@ -9437,8 +9484,8 @@ namespace AllPhp.FiberRuntime
                             Throw-PhpStrictCompileError ('Access type for interface constant ' + (Format-PhpClassDisplayName $name) + '::' + $constName + ' must be public') $ifConstLine 'ALL PHP: Invalid interface constant visibility'
                         }
                         Expect-Token '='
-                        $expr=Read-Expr 1
-                        Assert-PhpConstantExpression $expr $ifConstLine
+                        $expr=Read-PhpConstExpr
+                        Assert-PhpConstantExpression $expr $ifConstLine $false
                         Expect-Token ';'
                         Assert-PhpBuiltinAttributeTargets $memberAttrs 'class_constant'
                         [void]$constants.Add([pscustomobject]@{
@@ -9608,8 +9655,8 @@ namespace AllPhp.FiberRuntime
                         $caseExpr=$null
                         if ((Peek-Token) -ceq '=') {
                             [void](Next-Token)
-                            $caseExpr=Read-Expr 1
-                            Assert-PhpConstantExpression $caseExpr $caseLine
+                            $caseExpr=Read-PhpConstExpr
+                            Assert-PhpConstantExpression $caseExpr $caseLine $false
                         }
                         if ($null -eq $backingType -and $null -ne $caseExpr) {
                             Throw-PhpStrictCompileError ('Case ' + $caseName + ' of non-backed enum ' + (Format-PhpClassDisplayName $enumName) + ' must not have a value') $caseLine 'ALL PHP: Unit enum cases cannot have values'
@@ -9656,8 +9703,8 @@ namespace AllPhp.FiberRuntime
                                 throw 'ALL PHP: Expected enum constant name'
                             }
                             Expect-Token '='
-                            $constValue=Read-Expr 1
-                            Assert-PhpConstantExpression $constValue $eachConstLine
+                            $constValue=Read-PhpConstExpr
+                            Assert-PhpConstantExpression $constValue $eachConstLine $false
                             [void]$enumConstants.Add([pscustomobject]@{
                                 Name=$constName; Value=$constValue; Visibility=$visibility; Final=$isFinalMethod
                                 TypeName=$constType; Attributes=$enumMemberAttrs; Line=$eachConstLine; DocComment=''
@@ -10065,7 +10112,7 @@ namespace AllPhp.FiberRuntime
                     }
                     $constValLine = [long]$state.TokenLines[$state.Pos]
                     Expect-Token '='
-                    $constValExpr = Read-Expr 1
+                    $constValExpr = Read-PhpConstExpr
                     Assert-PhpConstantExpression $constValExpr $constValLine
                     [void]$decls.Add([pscustomobject]@{ Name=$constName; Value=$constValExpr })
                     if ((Peek-Token) -cne ',') { break }
@@ -10471,7 +10518,7 @@ namespace AllPhp.FiberRuntime
                         if ($variadic) { Throw-PhpStrictCompileError 'Variadic parameter cannot have a default value' ([long]$state.TokenLines[$state.Pos]) 'ALL PHP: Variadic parameters cannot have defaults' }
                         [void](Next-Token)
                         $defLine = [long]$state.TokenLines[$state.Pos]
-                        $default = Read-Expr 1
+                        $default = Read-PhpConstExpr
                         Assert-PhpConstantExpression $default $defLine
                     }
                     $prmGetHook = $null
@@ -10799,8 +10846,12 @@ namespace AllPhp.FiberRuntime
                 # Official controls: these E_COMPILE_ERROR diagnostics are not
                 # catchable merely because a CompileError class exists.
                 if($isCli) {
-                    $btText = if ($info.PSObject.Properties['StackTrace'] -and -not [string]::IsNullOrEmpty([string]$info.StackTrace)) { [string]$info.StackTrace } else { '#0 {main}' }
-                    Write-PhpBytes (To-PhpBytes ('Fatal error: '+$info.Message+' in '+$info.SourcePath+' on line '+$info.Line+"`nStack trace:`n"+$btText+"`n")) $true
+                    $errLineText = 'Fatal error: '+$info.Message+' in '+$info.SourcePath+' on line '+$info.Line+"`n"
+                    if (Test-PhpFatalBacktraceEnabled) {
+                        $btText = if ($info.PSObject.Properties['StackTrace'] -and -not [string]::IsNullOrEmpty([string]$info.StackTrace)) { [string]$info.StackTrace } else { '#0 {main}' }
+                        $errLineText += "Stack trace:`n"+$btText+"`n"
+                    }
+                    Write-PhpBytes (To-PhpBytes $errLineText) $true
                     $CliContext['ExitCode']=[long]255;$CliContext['Terminated']=$true;$CliContext['TerminationReason']='compile_error'
                     $signal=[Exception]::new('ALL PHP: private CLI loaded compile failure')
                     $signal.Data['AllPhpCliExit']=$cliExitToken;throw $signal
@@ -19953,7 +20004,10 @@ class stdClass {}
                 Props=[System.Collections.Specialized.OrderedDictionary]::new(
                     [System.StringComparer]::Ordinal)
             }
-            if (-not $state.ParsingInternalPrelude) { [void]$state.TrackedObjects.Add($stdObj) }
+            if (-not $state.ParsingInternalPrelude) {
+                [void]$state.TrackedObjects.Add($stdObj)
+                $state['ObjAllocCount'] = [long]$state['ObjAllocCount'] + 1
+            }
             return $stdObj
         }
         function Convert-JsonToPhp($value, [bool]$assoc, [int]$depth = 0) {
@@ -20295,6 +20349,13 @@ class stdClass {}
                         return (To-PhpInt $parsed)
                     }
                     if (Is-PhpArray $value) { if ($value.Items.Count -gt 0) { return [long]1 }; return [long]0 }
+                    if ((Is-PhpObject $value) -or ($null -ne $value -and $value.PSObject.Properties['PhpType'] -and $value.PhpType -in @('closure','first_class_callable'))) {
+                        if ($isCli -or $PhpDiagnostics) {
+                            $castCls = if (Is-PhpObject $value) { Format-PhpClassDisplayName ([string]$value.Class) } else { 'Closure' }
+                            Write-PhpDiagnostic 2 ('Object of class ' + $castCls + ' could not be converted to int')
+                        }
+                        return [long]1
+                    }
                     return [long]1
                 }
                 { $_ -in @('float', 'double') } {
@@ -20310,6 +20371,13 @@ class stdClass {}
                         return [double]$parsed
                     }
                     if (Is-PhpArray $value) { if ($value.Items.Count -gt 0) { return [double]1 }; return [double]0 }
+                    if ((Is-PhpObject $value) -or ($null -ne $value -and $value.PSObject.Properties['PhpType'] -and $value.PhpType -in @('closure','first_class_callable'))) {
+                        if ($isCli -or $PhpDiagnostics) {
+                            $castCls = if (Is-PhpObject $value) { Format-PhpClassDisplayName ([string]$value.Class) } else { 'Closure' }
+                            Write-PhpDiagnostic 2 ('Object of class ' + $castCls + ' could not be converted to float')
+                        }
+                        return [double]1
+                    }
                     return [double]1
                 }
                 'void' { return $null }
@@ -20511,6 +20579,10 @@ class stdClass {}
                 }
                 $bytesObj = To-PhpBytes $value
                 if ($op -ceq '--') {
+                    if ($bytesObj.Length -eq 0) {
+                        Write-PhpDiagnostic 8192 'Decrement on empty string is deprecated as non-numeric'
+                        return [long]-1
+                    }
                     Write-PhpDiagnostic 8192 'Decrement on non-numeric string has no effect and is deprecated'
                     return $bytesObj
                 }
@@ -20541,8 +20613,9 @@ class stdClass {}
                 }
                 return [AllPhp.ByteValues.PhpBytes]::FromBytes($out)
             }
+            $typeLabel = if ($value -is [pscustomobject] -and (($value.PSObject.Properties['PhpType'] -and $value.PhpType -ceq 'resource') -or ($value.PSObject.Properties['IsPhpResource'] -and [bool]$value.IsPhpResource))) { 'resource' } else { Get-PhpBuiltinTypeName $value }
             $opVerb = if ($op -ceq '++') { 'increment' } else { 'decrement' }
-            Throw-PhpError 'TypeError' ('Cannot ' + $opVerb + ' ' + (Get-PhpBuiltinTypeName $value)) 'ALL PHP: Unsupported numeric operand'
+            Throw-PhpError 'TypeError' ('Cannot ' + $opVerb + ' ' + $typeLabel) 'ALL PHP: Unsupported numeric operand'
         }
         function To-Number($value) {
             if (Is-PhpRefCell $value) { $value=$value.Value }
@@ -20910,8 +20983,12 @@ class stdClass {}
         }
         function Resolve-PhpClass([string]$name) {
             if ($name -in @('self','parent','static')) {
+                $inConstScope = ($state.ContainsKey('InConstExpr') -and [bool]$state['InConstExpr'])
                 if ($null -eq $state.ClassContext) {
-                    if ($state.CallDepth -le 0 -and -not ($state.ContainsKey('InConstExpr') -and [bool]$state['InConstExpr'])) {
+                    if ($inConstScope) {
+                        Throw-PhpError 'Error' ('Cannot access "' + $name + '" when no class scope is active') ("ALL PHP: '$name' used outside class context")
+                    }
+                    if ($state.CallDepth -le 0) {
                         Throw-PhpError 'Error' ('Cannot use "' + $name + '" in the global scope') ("ALL PHP: '$name' used outside class context")
                     }
                     Throw-PhpError 'Error' ('Cannot use "' + $name + '" when no class scope is active') ("ALL PHP: '$name' used outside class context")
@@ -20920,7 +20997,8 @@ class stdClass {}
                 if ($name -eq 'parent') {
                     $base=$state.Classes[$state.ClassContext]
                     if ($null -eq $base -or $null -eq $base.Parent) {
-                        Throw-PhpError 'Error' 'Cannot use "parent" when current class scope has no parent' 'ALL PHP: No parent class'
+                        $pMsg = if ($inConstScope) { 'Cannot access "parent" when current class scope has no parent' } else { 'Cannot use "parent" when current class scope has no parent' }
+                        Throw-PhpError 'Error' $pMsg 'ALL PHP: No parent class'
                     }
                     return $base.Parent
                 }
@@ -22013,9 +22091,19 @@ class stdClass {}
                                 $prevStConst = ($state.ContainsKey('InConstExpr') -and [bool]$state['InConstExpr'])
                                 $stConstFrame = [pscustomobject]@{ Name='[constant expression]'; Line=$state.Line; SourcePath=$state.ScriptName; Args=@(); IsInternalCallback=$false }
                                 [void]$state.CallStack.Add($stConstFrame)
+                                $prevStScript = $state.ScriptName
+                                $prevStLine = $state.Line
+                                if ($cls.PSObject.Properties['SourcePath'] -and -not [string]::IsNullOrEmpty([string]$cls.SourcePath)) {
+                                    $state.ScriptName = [string]$cls.SourcePath
+                                }
+                                if ($prop.PSObject.Properties['DefinitionLine'] -and $null -ne $prop.DefinitionLine -and [long]$prop.DefinitionLine -gt 0) {
+                                    $state.Line = [long]$prop.DefinitionLine
+                                }
                                 $state['InConstExpr'] = $true
                                 try { Invoke-PhpExpr $prop.Default }
                                 finally {
+                                    $state.ScriptName = $prevStScript
+                                    $state.Line = $prevStLine
                                     $state['InConstExpr'] = $prevStConst
                                     if ($state.CallStack.Count -gt 0) { $state.CallStack.RemoveAt($state.CallStack.Count - 1) }
                                 }
@@ -22493,6 +22581,15 @@ class stdClass {}
                     }
                     if (($PhpDiagnostics -or $isCli) -and $state.QuietDepth -eq 0) {
                         Write-PhpDiagnostic 2 ('Undefined property: ' + (Format-PhpClassDisplayName $storageBase.Class) + '::$' + $propName)
+                        $reStorageInfo = Get-PhpObjectPropertyStorage $storageBase $declared $propName
+                        $rePresent = if ($reStorageInfo.Store -is [System.Collections.Specialized.OrderedDictionary]) {
+                            $reStorageInfo.Store.Contains($reStorageInfo.Key)
+                        } else { $reStorageInfo.Store.ContainsKey($reStorageInfo.Key) }
+                        if ($rePresent -and -not (Test-PhpTypedCellUninitialized $reStorageInfo.Store[$reStorageInfo.Key] $reStorageInfo.Store $reStorageInfo.Key)) {
+                            $reVal = $reStorageInfo.Store[$reStorageInfo.Key]
+                            if (Is-PhpRefCell $reVal) { return $reVal.Value }
+                            return $reVal
+                        }
                         return $null
                     }
                     throw "ALL PHP: Undefined property '$propName'"
@@ -23710,7 +23807,7 @@ class stdClass {}
                     $frameMemBytes = if ($state.CallDepth -ge 32) { [long]262144 } else { [long]8192 }
                     Add-PhpMemoryAllocation $frameMemBytes
                 }
-                if (-not [object]::ReferenceEquals($state.ActiveSourceUnit, $definitionUnit)) {
+                if (-not [object]::ReferenceEquals($state.ActiveSourceUnit, $definitionUnit) -or ($null -ne $definitionUnit -and -not [object]::ReferenceEquals($definitionUnit, $state.InternalSourceUnit) -and $state.ScriptName -cne [string]$definitionUnit.SourcePath)) {
                     $oldFileContext=Enter-PhpSourceUnitContext $definitionUnit
                     $state.ActiveSourceUnit=$definitionUnit
                 }
@@ -24171,6 +24268,7 @@ class stdClass {}
                 if ($frameMemBytes -gt 0) { Free-PhpMemoryAllocation $frameMemBytes }
                 if ($null -ne $frameLocalVars) {
                     $objVarKeys = [System.Collections.Generic.List[string]]::new()
+                    $hasDroppedObjectRef = $false
                     foreach ($fkv in $frameLocalVars.GetEnumerator()) {
                         if ($fkv.Key -ceq 'this') { continue }
                         if ($null -ne $frameLocalGlobals -and $frameLocalGlobals.Contains($fkv.Key)) { continue }
@@ -24178,6 +24276,9 @@ class stdClass {}
                         if ($fkv.Value -is [pscustomobject]) {
                             Add-PhpGcRootReleaseCount $fkv.Value
                             [void]$objVarKeys.Add([string]$fkv.Key)
+                            if (-not $hasDroppedObjectRef -and $fkv.Value.PSObject.Properties['PhpType'] -and ($fkv.Value.PhpType -ceq 'object' -or $fkv.Value.PhpType -ceq 'closure' -or $fkv.Value.PhpType -ceq 'refcell')) {
+                                $hasDroppedObjectRef = $true
+                            }
                         }
                     }
                     if ($callableSucceeded -and $objVarKeys.Count -gt 1 -and $state.TrackedObjects.Count -gt 0 -and $state.TrackedObjects.Count -le 64 -and -not [bool]$state.DestructorsRan) {
@@ -24188,7 +24289,7 @@ class stdClass {}
                             foreach ($ovk in $objVarKeys) {
                                 [void]$frameLocalVars.Remove($ovk)
                                 try {
-                                    Reclaim-PhpUnreachableObjects $callableRet $object $false $true
+                                    Reclaim-PhpUnreachableObjects $callableRet $object $false $false
                                 } catch {
                                     $stepCurEx = $_
                                     if ($stepDtorExList.Count -gt 0) {
@@ -24218,8 +24319,9 @@ class stdClass {}
                     $frameLocalVars = $null
                 }
                 if ($callableSucceeded -and $state.TrackedObjects.Count -gt 0 -and -not [bool]$state.DestructorsRan) {
-                    if ([bool]$state['HasDestructibleTracked'] -or $state.ActiveWeakMaps.Count -gt 0 -or $state.WeakRefSingletons.Count -gt 0 -or [long]$state['ObjAllocCount'] -ne [long]$state['LastAutoReclaimAlloc'] -or [long]$state['LastGcCollected'] -ne 0 -or ([bool]$state.GcEnabled -and [long]$state['GcRootBufferCount'] -ge 10000)) {
-                        Reclaim-PhpUnreachableObjects $callableRet $object $false $true
+                    $forceFrameReclaim = ($null -ne $objVarKeys -and $objVarKeys.Count -eq 1 -and $hasDroppedObjectRef -and $state.TrackedObjects.Count -le 64)
+                    if ($forceFrameReclaim -or [bool]$state['HasDestructibleTracked'] -or $state.ActiveWeakMaps.Count -gt 0 -or $state.WeakRefSingletons.Count -gt 0 -or [long]$state['ObjAllocCount'] -ne [long]$state['LastAutoReclaimAlloc'] -or [long]$state['LastGcCollected'] -ne 0 -or ([bool]$state.GcEnabled -and [long]$state['GcRootBufferCount'] -ge 10000)) {
+                        Reclaim-PhpUnreachableObjects $callableRet $object $false (-not $forceFrameReclaim)
                     }
                 } elseif (-not $callableSucceeded -and $null -ne $caughtErrInCall -and $state.TrackedObjects.Count -gt 0 -and -not [bool]$state.DestructorsRan -and -not (Test-PhpGeneratorYield $caughtErrInCall) -and -not ($isCli -and (Test-PhpCliExit $caughtErrInCall))) {
                     $origEx = Get-PhpThrown $caughtErrInCall
@@ -30296,7 +30398,7 @@ class stdClass {}
             $state['ActiveConstEntry'] = $entry
             $prevCtx = $state.ClassContext
             $prevConstExpr = ($state.ContainsKey('InConstExpr') -and [bool]$state['InConstExpr'])
-            $pushConstFrame = ($null -ne $entry.Expr -and $entry.Expr.PSObject.Properties['Kind'] -and $entry.Expr.Kind -cne 'class_name')
+            $pushConstFrame = (-not $prevConstExpr -and $null -ne $entry.Expr -and $entry.Expr.PSObject.Properties['Kind'] -and $entry.Expr.Kind -cne 'class_name')
             if ($pushConstFrame) {
                 $constFrame = [pscustomobject]@{
                     Name='[constant expression]'; Line=$state.Line; SourcePath=$state.ScriptName; Args=@()
@@ -30305,8 +30407,13 @@ class stdClass {}
                 [void]$state.CallStack.Add($constFrame)
             }
             $prevConstLine = $state.Line
+            $prevConstScript = $state.ScriptName
             if ($entry.PSObject.Properties['Line'] -and $null -ne $entry.Line -and [long]$entry.Line -gt 0) {
                 $state.Line = [long]$entry.Line
+            }
+            $ownerDef = if ($state.Classes.ContainsKey($entry.Owner)) { $state.Classes[$entry.Owner] } elseif ($state.Interfaces.ContainsKey($entry.Owner)) { $state.Interfaces[$entry.Owner] } elseif ($state.Traits.ContainsKey($entry.Owner)) { $state.Traits[$entry.Owner] } else { $null }
+            if ($null -ne $ownerDef -and $ownerDef.PSObject.Properties['SourcePath'] -and -not [string]::IsNullOrEmpty([string]$ownerDef.SourcePath)) {
+                $state.ScriptName = [string]$ownerDef.SourcePath
             }
             $state.ClassContext = [string]$entry.Owner
             $state['InConstExpr'] = $true
@@ -30325,6 +30432,7 @@ class stdClass {}
                 $entry | Add-Member -NotePropertyName ActiveChildRef -NotePropertyValue $null -Force
                 $state['ActiveConstEntry'] = $prevConstEntry
                 if ($pushConstFrame -and $state.CallStack.Count -gt 0) { $state.CallStack.RemoveAt($state.CallStack.Count - 1) }
+                $state.ScriptName = $prevConstScript
                 $state.Line = $prevConstLine
                 $state.ClassContext = $prevCtx
                 $state['InConstExpr'] = $prevConstExpr
@@ -31614,13 +31722,20 @@ class stdClass {}
                     }
                 }
                 'class_name' {
-                    $constantName = Resolve-PhpConstantNodeName $node
-                    if ($state.Constants.ContainsKey($constantName)) { return (ConvertTo-PhpOwnedValue $state.Constants[$constantName]) }
-                    if ($phpConstants.ContainsKey($constantName)) { return (ConvertTo-PhpOwnedValue $phpConstants[$constantName]) }
-                    if ($isCli -or $PhpDiagnostics) {
-                        Throw-PhpError 'Error' ('Undefined constant "' + $constantName + '"') ("ALL PHP: Undefined constant '$constantName'")
+                    $prevCnLine = $state.Line
+                    $chgCnLine = ($state.ContainsKey('InConstExpr') -and [bool]$state['InConstExpr'] -and $node.PSObject.Properties['Line'] -and [long]$node.Line -gt 0)
+                    if ($chgCnLine) { $state.Line = [long]$node.Line }
+                    try {
+                        $constantName = Resolve-PhpConstantNodeName $node
+                        if ($state.Constants.ContainsKey($constantName)) { return (ConvertTo-PhpOwnedValue $state.Constants[$constantName]) }
+                        if ($phpConstants.ContainsKey($constantName)) { return (ConvertTo-PhpOwnedValue $phpConstants[$constantName]) }
+                        if ($isCli -or $PhpDiagnostics) {
+                            Throw-PhpError 'Error' ('Undefined constant "' + $constantName + '"') ("ALL PHP: Undefined constant '$constantName'")
+                        }
+                        return $node.Name
+                    } finally {
+                        if ($chgCnLine) { $state.Line = $prevCnLine }
                     }
-                    return $node.Name
                 }
                 'cast' { return (Convert-PhpCast (Invoke-PhpExpr $node.Arg) $node.Type) }
                 'print_expr' { Write-PhpBytes (Invoke-PhpExpr $node.Arg); return [long]1 }
@@ -31954,29 +32069,36 @@ class stdClass {}
                 }
                 'static_property' { return (Get-LValue $node) }
                 'class_const' {
-                    $rawBase = if ($node.Base.Kind -ceq 'class_name') { [string]$node.Base.Name } else { '' }
-                    if ($null -ne $node.Base -and $node.Base.Kind -cne 'class_name') {
-                        $ccBaseVal = Invoke-PhpChainBaseExpr $node.Base
-                        if ([object]::ReferenceEquals($ccBaseVal, $script:ALLPhpNullsafeSentinel)) { return (Return-PhpNullsafeShortCircuit) }
-                    }
-                    $prevCcNsD = [int]$state['NullsafeChainDepth']
-                    $state['NullsafeChainDepth'] = 0
+                    $prevCcLine = $state.Line
+                    $chgCcLine = ($state.ContainsKey('InConstExpr') -and [bool]$state['InConstExpr'] -and $node.PSObject.Properties['Line'] -and [long]$node.Line -gt 0)
+                    if ($chgCcLine) { $state.Line = [long]$node.Line }
                     try {
-                        $cConstName = Resolve-PhpMemberNodeName $node
-                        if ($null -ne $node.Base -and $node.Base.Kind -cne 'class_name' -and (Test-PhpNameEqual $cConstName 'class')) {
-                            if (Is-PhpObject $ccBaseVal) { return (To-PhpBytes ([string]$ccBaseVal.Class)) }
-                            if (Is-PhpStringValue $ccBaseVal) { return (To-PhpBytes ((Get-PhpHostText $ccBaseVal).TrimStart('\'))) }
-                            $ccBadType = Get-PhpBuiltinTypeName $ccBaseVal
-                            Throw-PhpError 'TypeError' ('Cannot use "::class" on ' + $ccBadType) 'ALL PHP: Cannot use ::class on non-object'
+                        $rawBase = if ($node.Base.Kind -ceq 'class_name') { [string]$node.Base.Name } else { '' }
+                        if ($null -ne $node.Base -and $node.Base.Kind -cne 'class_name') {
+                            $ccBaseVal = Invoke-PhpChainBaseExpr $node.Base
+                            if ([object]::ReferenceEquals($ccBaseVal, $script:ALLPhpNullsafeSentinel)) { return (Return-PhpNullsafeShortCircuit) }
                         }
-                        $klass = if ($null -ne $node.Base -and $node.Base.Kind -cne 'class_name') { Resolve-PhpClassRef $ccBaseVal } else { Resolve-PhpClass ([string]$node.Base.Name) }
-                        if ($state.Traits.ContainsKey($klass) -and $rawBase -ceq 'self' -and -not (Test-PhpNameEqual $cConstName 'class')) {
-                            Throw-PhpError 'Error' ('Undefined constant self::' + $cConstName) "ALL PHP: Undefined class constant '$cConstName'"
+                        $prevCcNsD = [int]$state['NullsafeChainDepth']
+                        $state['NullsafeChainDepth'] = 0
+                        try {
+                            $cConstName = Resolve-PhpMemberNodeName $node
+                            if ($null -ne $node.Base -and $node.Base.Kind -cne 'class_name' -and (Test-PhpNameEqual $cConstName 'class')) {
+                                if (Is-PhpObject $ccBaseVal) { return (To-PhpBytes ([string]$ccBaseVal.Class)) }
+                                if (Is-PhpStringValue $ccBaseVal) { return (To-PhpBytes ((Get-PhpHostText $ccBaseVal).TrimStart('\'))) }
+                                $ccBadType = Get-PhpBuiltinTypeName $ccBaseVal
+                                Throw-PhpError 'TypeError' ('Cannot use "::class" on ' + $ccBadType) 'ALL PHP: Cannot use ::class on non-object'
+                            }
+                            $klass = if ($null -ne $node.Base -and $node.Base.Kind -cne 'class_name') { Resolve-PhpClassRef $ccBaseVal } else { Resolve-PhpClass ([string]$node.Base.Name) }
+                            if ($state.Traits.ContainsKey($klass) -and $rawBase -ceq 'self' -and -not (Test-PhpNameEqual $cConstName 'class')) {
+                                Throw-PhpError 'Error' ('Undefined constant self::' + $cConstName) "ALL PHP: Undefined class constant '$cConstName'"
+                            }
+                            $rawRefLabel = if (-not [string]::IsNullOrEmpty($rawBase)) { $rawBase + '::' + $cConstName } else { '' }
+                            return (Get-PhpClassConstant $klass $cConstName $rawRefLabel)
+                        } finally {
+                            $state['NullsafeChainDepth'] = $prevCcNsD
                         }
-                        $rawRefLabel = if (-not [string]::IsNullOrEmpty($rawBase)) { $rawBase + '::' + $cConstName } else { '' }
-                        return (Get-PhpClassConstant $klass $cConstName $rawRefLabel)
                     } finally {
-                        $state['NullsafeChainDepth'] = $prevCcNsD
+                        if ($chgCcLine) { $state.Line = $prevCcLine }
                     }
                 }
                 'static_method' {
@@ -33047,19 +33169,40 @@ class stdClass {}
                         Throw-PhpError 'Error' ('Cannot instantiate enum ' + (Format-PhpClassDisplayName $className)) 'ALL PHP: Cannot instantiate enum'
                     }
                     if ($className -eq 'stdClass') {
+                        $stdObj = New-PhpStdObject
                         if ($node.Args.Count -gt 0) {
-                            if ($isCli -or $PhpDiagnostics) {
-                                $stdCollected = ConvertTo-PhpCallCollectedArray $node.Args
-                                foreach ($sk in $stdCollected.Items.Keys) {
-                                    if (-not $sk.IsInteger) {
-                                        Throw-PhpError 'Error' ('Unknown named parameter $' + (Get-PhpHostText $sk.BytesValue))
+                            $stdRoot = $state.ReferenceTemporaryRoots.Count
+                            [void]$state.ReferenceTemporaryRoots.Add($stdObj)
+                            $stdSucceeded = $false
+                            try {
+                                if ($isCli -or $PhpDiagnostics) {
+                                    try {
+                                        $stdCollected = ConvertTo-PhpCallCollectedArray $node.Args
+                                    } catch {
+                                        if ($state.TrackedObjects.Count -gt 0 -and $state.TrackedObjects.Count -le 64 -and -not [bool]$state.DestructorsRan -and -not ($isCli -and (Test-PhpCliExit $_)) -and -not (Test-PhpGeneratorYield $_)) {
+                                            Reclaim-PhpUnreachableObjects $null $null $false $false
+                                        }
+                                        throw
                                     }
+                                    foreach ($sk in $stdCollected.Items.Keys) {
+                                        if (-not $sk.IsInteger) {
+                                            Throw-PhpError 'Error' ('Unknown named parameter $' + (Get-PhpHostText $sk.BytesValue))
+                                        }
+                                    }
+                                } else {
+                                    throw 'ALL PHP: stdClass constructor takes no arguments'
                                 }
-                            } else {
-                                throw 'ALL PHP: stdClass constructor takes no arguments'
+                                $stdSucceeded = $true
+                            } finally {
+                                Remove-PhpReferenceTemporaryRoots $stdRoot
+                                if (-not $stdSucceeded) {
+                                    $stdObj | Add-Member -NotePropertyName Destructed -NotePropertyValue $true -Force
+                                    [void]$state.TrackedObjects.Remove($stdObj)
+                                    if ($stdObj.Id -gt 0) { $state.FreeObjectIds.Push([long]$stdObj.Id) }
+                                }
                             }
                         }
-                        return (New-PhpStdObject)
+                        return $stdObj
                     }
                     $chain=Get-PhpClassChain $className
                     if ($state.Classes[$className].Abstract) {
@@ -33071,6 +33214,7 @@ class stdClass {}
                                 [void](Evaluate-PhpLazyConstantEntry $chain[$ciConst].Constants[$ck] $ck)
                             }
                         }
+                        Ensure-PhpClassStaticsInitialized $className
                     }
                     $construct=$null
                     try { $construct=Find-PhpMethod $className '__construct' }
@@ -33091,7 +33235,10 @@ class stdClass {}
                         UnsetProps=[System.Collections.Generic.HashSet[string]]::new(
                             [System.StringComparer]::Ordinal)
                     }
-                    if (-not $state.ParsingInternalPrelude) { [void]$state.TrackedObjects.Add($object) }
+                    if (-not $state.ParsingInternalPrelude) {
+                        [void]$state.TrackedObjects.Add($object)
+                        $state['ObjAllocCount'] = [long]$state['ObjAllocCount'] + 1
+                    }
                     $newObjRoot = $state.ReferenceTemporaryRoots.Count
                     [void]$state.ReferenceTemporaryRoots.Add($object)
                     $ctorSucceeded = $false
@@ -33102,7 +33249,14 @@ class stdClass {}
                             Initialize-PhpThrowable $object
                         }
                         if ($null -ne $construct) {
-                            $callArgs=Evaluate-PhpUserArguments $node.Args $construct
+                            try {
+                                $callArgs=Evaluate-PhpUserArguments $node.Args $construct
+                            } catch {
+                                if ($state.TrackedObjects.Count -gt 0 -and $state.TrackedObjects.Count -le 64 -and -not [bool]$state.DestructorsRan -and -not ($isCli -and (Test-PhpCliExit $_)) -and -not (Test-PhpGeneratorYield $_)) {
+                                    Reclaim-PhpUnreachableObjects $null $null $false $false
+                                }
+                                throw
+                            }
                             $prevNewCtorLine = $state.Line
                             if ($node.PSObject.Properties['CtorLine'] -and $null -ne $node.CtorLine -and [long]$node.CtorLine -gt 0) {
                                 $state.Line = [long]$node.CtorLine
@@ -33113,7 +33267,14 @@ class stdClass {}
                                 $state.Line = $prevNewCtorLine
                             }
                         } elseif ($node.Args.Count -gt 0) {
-                            $expandedCtorArgs=ConvertTo-PhpCallCollectedArray $node.Args
+                            try {
+                                $expandedCtorArgs=ConvertTo-PhpCallCollectedArray $node.Args
+                            } catch {
+                                if ($state.TrackedObjects.Count -gt 0 -and $state.TrackedObjects.Count -le 64 -and -not [bool]$state.DestructorsRan -and -not ($isCli -and (Test-PhpCliExit $_)) -and -not (Test-PhpGeneratorYield $_)) {
+                                    Reclaim-PhpUnreachableObjects $null $null $false $false
+                                }
+                                throw
+                            }
                             foreach ($ck in $expandedCtorArgs.Items.Keys) {
                                 if (-not $ck.IsInteger) {
                                     Throw-PhpError 'Error' ('Unknown named parameter $' + (Get-PhpHostText $ck.BytesValue))
@@ -33129,6 +33290,7 @@ class stdClass {}
                         if (-not $ctorSucceeded) {
                             $object | Add-Member -NotePropertyName Destructed -NotePropertyValue $true -Force
                             [void]$state.TrackedObjects.Remove($object)
+                            if ($object.Id -gt 0) { $state.FreeObjectIds.Push([long]$object.Id) }
                         }
                     }
                     if ($null -ne (Find-OptionalPhpMethod $className '__destruct')) {
@@ -33572,7 +33734,10 @@ class stdClass {}
                                 $state.Flow.LoopControl = $null
                                 $state.Flow['GotoLabel'] = $null
                                 if ($null -ne $handler.Var) { Set-PhpVariableValue $handler.Var $thrown }
-                                if ($state.TrackedObjects.Count -gt 0) { Reclaim-PhpUnreachableObjects $null $null $false $true }
+                                if ($state.TrackedObjects.Count -gt 0) {
+                                    $catchReclaimAuto = ($state.TrackedObjects.Count -gt 64)
+                                    Reclaim-PhpUnreachableObjects $null $null $false $catchReclaimAuto
+                                }
                                 Invoke-PhpStatement $handler.Body
                             }
                             $postSeek = if ($state.Flow.ContainsKey('GotoLabel')) { $state.Flow['GotoLabel'] } else { $null }
