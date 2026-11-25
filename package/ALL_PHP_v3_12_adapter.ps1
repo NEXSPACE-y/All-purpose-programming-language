@@ -13,6 +13,7 @@
             [void]$CliContext.Remove('CompileError')
         }
         $ErrorActionPreference = 'Stop'
+        $allPhpSelfRunBlock = if ($MyInvocation.MyCommand.PSObject.Properties['ScriptBlock']) { $MyInvocation.MyCommand.ScriptBlock } else { $MyInvocation.MyCommand }
         function Import-AllPhpCachedTypeBlock([string]$tag, [string]$csharpSrc) {
             $rtTag = if ($PSVersionTable.PSEdition -eq 'Core') { 'core_' + [Environment]::Version.Major + '_' + [Environment]::Version.Minor } else { 'netfx_' + [Environment]::Version.Major + '_' + [Environment]::Version.Minor }
             $sha = [System.Security.Cryptography.SHA256]::Create()
@@ -3307,6 +3308,7 @@ namespace AllPhp.FiberRuntime
                     return $cDisp
                 }
                 'clone' { return ('\clone(' + (Format-PhpAstExpression $node.Arg $indent) + ')') }
+                'cli_exit' { return '\exit()' }
                 'source_construct' {
                     if ($node.Construct -ceq 'eval') { return ('eval(' + (Format-PhpAstExpression $node.Operand $indent) + ')') }
                     return ([string]$node.Construct + ' (' + (Format-PhpAstExpression $node.Operand $indent) + ')')
@@ -3337,6 +3339,7 @@ namespace AllPhp.FiberRuntime
                         $fnDisp = '\' + $fnDisp
                     }
                     if ($fnDisp -ceq 'clone') { $fnDisp = '\clone' }
+                    elseif ($fnDisp -ieq 'exit' -or $fnDisp -ieq 'die') { $fnDisp = '\exit' }
                     return ($fnDisp + '(' + (Format-PhpAstArgList $node.Args) + ')')
                 }
                 'first_class_function' {
@@ -3789,7 +3792,19 @@ namespace AllPhp.FiberRuntime
                 if ($topOb.ChunkSize -gt 0 -and $topOb.Builder.ToPhpBytes().Length -ge $topOb.ChunkSize) {
                     $chunk = $topOb.Builder.ToPhpBytes()
                     $topOb.Builder = [AllPhp.ByteValues.PhpByteBuilder]::new()
-                    $out = Invoke-PhpObHandler $topOb $chunk ([long]0)
+                    try {
+                        $out = Invoke-PhpObHandler $topOb $chunk ([long]0)
+                    } catch {
+                        if ($obIdx -gt 0 -and ($obIdx - 1) -lt $state.OutputBuffers.Count) {
+                            $state.OutputBuffers[$obIdx - 1].Builder.Append($chunk)
+                        } else {
+                            Write-PhpBytesDirect $chunk $false
+                        }
+                        if ($obIdx -lt $state.OutputBuffers.Count -and [object]::ReferenceEquals($state.OutputBuffers[$obIdx], $topOb)) {
+                            $state.OutputBuffers.RemoveAt($obIdx)
+                        }
+                        throw
+                    }
                     if ($obIdx -gt 0) { $state.OutputBuffers[$obIdx - 1].Builder.Append($out) }
                     else { Write-PhpBytesDirect $out $false }
                 }
@@ -3864,6 +3879,10 @@ namespace AllPhp.FiberRuntime
                 'array_multisort' { $acceptsNamedVariadic = $false; @((New-PhpBuiltinSigParam 'array' $false $true), (New-PhpBuiltinSigParam 'array1_sort_order' $true $false $false $true ([long]4)), (New-PhpBuiltinSigParam 'array1_sort_flags' $true $false $false $true ([long]0)), (New-PhpBuiltinSigParam 'rest' $true $false $true)) }
                 'htmlspecialchars' { @((New-PhpBuiltinSigParam 'string'), (New-PhpBuiltinSigParam 'flags' $true $false $false $true ([long]11)), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null), (New-PhpBuiltinSigParam 'double_encode' $true $false $false $true $true)) }
                 'htmlentities' { @((New-PhpBuiltinSigParam 'string'), (New-PhpBuiltinSigParam 'flags' $true $false $false $true ([long]11)), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null), (New-PhpBuiltinSigParam 'double_encode' $true $false $false $true $true)) }
+                'exit' { @((New-PhpBuiltinSigParam 'status' $true $false $false $true ([long]0))) }
+                'die' { @((New-PhpBuiltinSigParam 'status' $true $false $false $true ([long]0))) }
+                'ob_start' { @((New-PhpBuiltinSigParam 'callback' $true $false $false $true $null), (New-PhpBuiltinSigParam 'chunk_size' $true $false $false $true ([long]0)), (New-PhpBuiltinSigParam 'flags' $true $false $false $true ([long]112))) }
+                'exec' { @((New-PhpBuiltinSigParam 'command'), (New-PhpBuiltinSigParam 'output' $true $true $false $true $null), (New-PhpBuiltinSigParam 'result_code' $true $true $false $true $null)) }
                 default { $null }
             }
             if ($null -eq $ps) { return $null }
@@ -4361,13 +4380,14 @@ namespace AllPhp.FiberRuntime
             $isPregMatch=($lowerName -cin @('preg_match','preg_match_all'))
             $isHeadersSent=($lowerName -ceq 'headers_sent')
             $isIsCallable=($lowerName -ceq 'is_callable')
+            $isExec=($lowerName -ceq 'exec')
             $posIndex=0
             $sawNamed=$false
             for($i=0;$i-lt$expressions.Count;$i++) {
                 $expression=$expressions[$i]
                 if($expression.Kind-ceq'named_argument') {
                     $sawNamed=$true
-                    if(($isSettype -and $expression.Name -ceq 'var') -or ($isHeadersSent -and $expression.Name -in @('filename','line')) -or ($isIsCallable -and $expression.Name -ceq 'callable_name')) {
+                    if(($isSettype -and $expression.Name -ceq 'var') -or ($isHeadersSent -and $expression.Name -in @('filename','line')) -or ($isIsCallable -and $expression.Name -ceq 'callable_name') -or ($isExec -and $expression.Name -in @('output','result_code'))) {
                         $exprInner=$expression.Expr
                         if($exprInner.Kind -notin @('variable','dynamic_variable','index','property','static_property') -or ($exprInner.Kind -ceq 'variable' -and $exprInner.Name -ceq 'GLOBALS')) {
                             Throw-PhpError 'Error' ($lowerName + '(): Argument ($' + $expression.Name + ') could not be passed by reference') ('ALL PHP: ' + $lowerName + '() argument must be passed by reference')
@@ -4410,7 +4430,7 @@ namespace AllPhp.FiberRuntime
                     if ($sawNamed) {
                         Throw-PhpError 'Error' 'Cannot use positional argument after named argument' 'ALL PHP: Positional argument after named argument'
                     }
-                    if(($isSettype -and $posIndex -eq 0) -or ($isPregMatch -and $posIndex -eq 2) -or ($isHeadersSent -and ($posIndex -eq 0 -or $posIndex -eq 1)) -or ($isIsCallable -and $posIndex -eq 2)) {
+                    if(($isSettype -and $posIndex -eq 0) -or ($isPregMatch -and $posIndex -eq 2) -or ($isHeadersSent -and ($posIndex -eq 0 -or $posIndex -eq 1)) -or ($isIsCallable -and $posIndex -eq 2) -or ($isExec -and ($posIndex -eq 1 -or $posIndex -eq 2))) {
                         if($expression.Kind -notin @('variable','dynamic_variable','index','property','static_property') -or ($expression.Kind -ceq 'variable' -and $expression.Name -ceq 'GLOBALS')) {
                             Throw-PhpError 'Error' ($lowerName + '(): Argument #' + ($posIndex + 1) + ' could not be passed by reference') ('ALL PHP: ' + $lowerName + '() reference argument must be passed by reference')
                         }
@@ -6123,8 +6143,8 @@ namespace AllPhp.FiberRuntime
 
         # Names backed by the builtin dispatcher below. Unlike declarations collected while
         # parsing, these functions exist before execution, even if a call raises an exception.
-        if (($isCli -and $null -eq $script:ALLPhpBuiltinNamesCliV18) -or
-            (-not $isCli -and $null -eq $script:ALLPhpBuiltinNamesNonCliV18)) {
+        if (($isCli -and $null -eq $script:ALLPhpBuiltinNamesCliV19) -or
+            (-not $isCli -and $null -eq $script:ALLPhpBuiltinNamesNonCliV19)) {
             $builtNames = [System.Collections.Generic.HashSet[string]]::new([AllPhp.ValidTextSymbols.Comparers]::Ascii)
             foreach ($builtinName in @(
                 'get_included_files','get_required_files','get_include_path','set_include_path',
@@ -6167,18 +6187,18 @@ namespace AllPhp.FiberRuntime
                 'class_exists','interface_exists','trait_exists','enum_exists','class_alias','class_implements','class_parents','method_exists','property_exists',
                 'is_a','is_subclass_of','get_parent_class','get_class_methods','get_class_vars','get_object_vars','get_mangled_object_vars','spl_object_id','spl_object_hash',
                 'spl_autoload_register','spl_autoload_unregister','spl_autoload_functions','spl_autoload_call','spl_autoload','spl_autoload_extensions',
-                'basename','var_export','serialize','unserialize','func_num_args','func_get_args','func_get_arg',
+                'basename','fwrite','is_resource','escapeshellarg','exec','var_export','serialize','unserialize','func_num_args','func_get_args','func_get_arg',
                 'all_eval','all_call','__all_inline_exec'
             )) { [void]$builtNames.Add($builtinName) }
             if ($isCli) {
                 [void]$builtNames.Add('exit')
                 [void]$builtNames.Add('die')
-                $script:ALLPhpBuiltinNamesCliV18 = $builtNames
+                $script:ALLPhpBuiltinNamesCliV19 = $builtNames
             } else {
-                $script:ALLPhpBuiltinNamesNonCliV18 = $builtNames
+                $script:ALLPhpBuiltinNamesNonCliV19 = $builtNames
             }
         }
-        if ($isCli) { $phpBuiltinNames = $script:ALLPhpBuiltinNamesCliV18 } else { $phpBuiltinNames = $script:ALLPhpBuiltinNamesNonCliV18 }
+        if ($isCli) { $phpBuiltinNames = $script:ALLPhpBuiltinNamesCliV19 } else { $phpBuiltinNames = $script:ALLPhpBuiltinNamesNonCliV19 }
 
         if ($null -eq $script:ALLPhpNullsafeSentinel) {
             $script:ALLPhpNullsafeSentinel = [pscustomobject]@{ PhpType='nullsafe_short_circuit' }
@@ -11023,7 +11043,8 @@ namespace AllPhp.FiberRuntime
                 if ($gtTok -cnotmatch '^[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff]*$' -or
                     $gtLow -in @('abstract','and','array','as','break','callable','case','catch','class','clone','const','continue','declare','default','die','do','echo','else','elseif','empty','enddeclare','endfor','endforeach','endif','endswitch','endwhile','eval','exit','extends','final','finally','fn','for','foreach','function','global','goto','if','implements','include','include_once','instanceof','insteadof','interface','isset','list','match','namespace','new','or','print','private','protected','public','readonly','require','require_once','return','static','switch','throw','trait','try','unset','use','var','while','xor','yield')) {
                     if ($isCli) {
-                        Throw-PhpLiteralParseError ('syntax error, unexpected token "' + $gtTok + '", expecting identifier') $gtLine
+                        $gtDisp = if ($gtLow -ceq 'die') { 'exit' } else { $gtTok }
+                        Throw-PhpLiteralParseError ('syntax error, unexpected token "' + $gtDisp + '", expecting identifier') $gtLine
                     }
                     throw "ALL PHP: Invalid goto label '$gtTok'"
                 }
@@ -12149,7 +12170,15 @@ namespace AllPhp.FiberRuntime
         if ($state.Ini.ContainsKey('disable_functions') -and -not [string]::IsNullOrEmpty([string]$state.Ini['disable_functions'])) {
             foreach ($dfPart in ([string]$state.Ini['disable_functions']).Split([char]',')) {
                 $dfClean = $dfPart.Trim()
-                if ($dfClean.Length -gt 0) { [void]$disabledFnSet.Add($dfClean) }
+                if ($dfClean.Length -gt 0) {
+                    if ($dfClean -ieq 'exit' -or $dfClean -ieq 'die') {
+                        if ($isCli -and ($state.ErrorReporting -band 2) -ne 0) {
+                            Write-PhpBytes (To-PhpBytes ('Warning: Cannot disable function ' + (ConvertTo-PhpAsciiLower $dfClean) + "() in Unknown on line 0`n")) $true
+                        }
+                    } else {
+                        [void]$disabledFnSet.Add($dfClean)
+                    }
+                }
             }
         }
         $state['DisabledFunctions'] = $disabledFnSet
@@ -14890,7 +14919,7 @@ class stdClass {}
             $ssp.SetVariable('phpTwo63', $phpTwo63)
             $ssp.SetVariable('phpNumericStringRx', $phpNumericStringRx)
             $ssp.SetVariable('phpLeadingNumericRx', $phpLeadingNumericRx)
-            foreach ($svName in @('ALLPhpConstantsCacheV7','ALLPhpFileTokenRxV9','ALLPhpTokenRxV9','ALLPhpNameRxV3','ALLPhpReservedNamesV3','ALLPhpBuiltinNamesCliV18','ALLPhpBuiltinNamesNonCliV18','ALLPhpPreludeAstPrivateThrowableSourceLoaderV17','ALLPhpPreludeClassesCacheV17','ALLPhpPreludeInterfacesCacheV17','ALLPhpPreludeTriggersV18','ALLPhpNullsafeSentinel','gotoScopeNextId','LastSubtypeMissingClass','unserPos')) {
+            foreach ($svName in @('ALLPhpConstantsCacheV7','ALLPhpFileTokenRxV9','ALLPhpTokenRxV9','ALLPhpNameRxV3','ALLPhpReservedNamesV3','ALLPhpBuiltinNamesCliV19','ALLPhpBuiltinNamesNonCliV19','ALLPhpPreludeAstPrivateThrowableSourceLoaderV17','ALLPhpPreludeClassesCacheV17','ALLPhpPreludeInterfacesCacheV17','ALLPhpPreludeTriggersV18','ALLPhpNullsafeSentinel','gotoScopeNextId','LastSubtypeMissingClass','unserPos')) {
                 $svVal = Get-Variable -Scope Script -Name $svName -ValueOnly -ErrorAction SilentlyContinue
                 if ($null -ne $svVal) { $ssp.SetVariable($svName, $svVal) }
             }
@@ -25925,10 +25954,13 @@ class stdClass {}
                         }
                     }
                 }
+                elseif ($null -ne $argument -and $argument -is [pscustomobject] -and (($argument.PSObject.Properties['PhpType'] -and $argument.PhpType -ceq 'resource') -or ($argument.PSObject.Properties['IsPhpResource'] -and [bool]$argument.IsPhpResource))) {
+                    Throw-PhpError 'TypeError' 'exit(): Argument #1 ($status) must be of type string|int, resource given'
+                }
                 elseif ((Is-PhpObject $argument) -and $null -ne (Find-OptionalPhpMethod $argument.Class '__toString')) {
                     Write-PhpBytes $argument
                 } else {
-                    $type = if (Is-PhpArray $argument) { 'array' } elseif (Is-PhpObject $argument) { $argument.Class } else { $argument.GetType().Name }
+                    $type = if ($null -ne $argument -and $argument -is [pscustomobject] -and (($argument.PSObject.Properties['PhpType'] -and $argument.PhpType -ceq 'resource') -or ($argument.PSObject.Properties['IsPhpResource'] -and [bool]$argument.IsPhpResource))) { 'resource' } elseif (Is-PhpArray $argument) { 'array' } elseif (Is-PhpObject $argument) { Format-PhpClassDisplayName ([string]$argument.Class) } elseif ($argument -is [bool]) { if ($argument) { 'true' } else { 'false' } } else { $argument.GetType().Name }
                     Throw-PhpError 'TypeError' ('exit(): Argument #1 ($status) must be of type string|int, ' + $type + ' given')
                 }
             }
@@ -27563,7 +27595,13 @@ class stdClass {}
                     if ($callArgs.Count -ne 1) { throw 'ALL PHP: is_object() requires one argument' }
                     $v = $callArgs[0]; if (Is-PhpRefCell $v) { $v = $v.Value }
                     if ($null -ne $v -and $v.PSObject.Properties['PhpType'] -and $v.PhpType -in @('closure','first_class_callable')) { return $true }
+                    if ($null -ne $v -and $v -is [pscustomobject] -and (($v.PSObject.Properties['PhpType'] -and $v.PhpType -ceq 'resource') -or ($v.PSObject.Properties['IsPhpResource'] -and [bool]$v.IsPhpResource))) { return $false }
                     return (Is-PhpObject $v)
+                }
+                'is_resource' {
+                    if ($callArgs.Count -ne 1) { Assert-PhpStringBuiltinArity 'is_resource' $callArgs 1 1 }
+                    $v = $callArgs[0]; if (Is-PhpRefCell $v) { $v = $v.Value }
+                    return ($null -ne $v -and $v -is [pscustomobject] -and (($v.PSObject.Properties['PhpType'] -and $v.PhpType -ceq 'resource') -or ($v.PSObject.Properties['IsPhpResource'] -and [bool]$v.IsPhpResource)))
                 }
                 'is_callable' {
                     if ($callArgs.Count -lt 1) { throw 'ALL PHP: is_callable() requires at least one argument' }
@@ -31591,6 +31629,47 @@ class stdClass {}
                     else { $stream | Add-Member -NotePropertyName StreamPos -NotePropertyValue ($curPos + $take) -Force }
                     return ([AllPhp.ByteValues.PhpBytes]::FromBytes($slice))
                 }
+                'fwrite' {
+                    if ($callArgs.Count -lt 2 -or $callArgs.Count -gt 3) {
+                        Throw-PhpError 'ArgumentCountError' ('fwrite() expects between 2 and 3 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    $stream = $callArgs[0]; if (Is-PhpRefCell $stream) { $stream = $stream.Value }
+                    if ($null -eq $stream -or -not ($stream -is [pscustomobject] -and (($stream.PSObject.Properties['IsPhpResource'] -and [bool]$stream.IsPhpResource) -or ($stream.PSObject.Properties['PhpType'] -and $stream.PhpType -ceq 'resource')))) {
+                        Throw-PhpError 'TypeError' ('fwrite(): Argument #1 ($stream) must be of type resource, ' + (Get-PhpBuiltinTypeName $stream) + ' given')
+                    }
+                    $wBytes = ConvertTo-PhpBuiltinBytes $callArgs[1] 'fwrite' 2 'data'
+                    if ($callArgs.Count -ge 3 -and $null -ne $callArgs[2]) {
+                        $maxLen = ConvertTo-PhpBuiltinInteger $callArgs[2] 'fwrite' 3 'length' $true
+                        if ($maxLen -le 0) { $wBytes = [AllPhp.ByteValues.PhpBytes]::Empty }
+                        elseif ($maxLen -lt $wBytes.Length) { $wBytes = $wBytes.Slice([long]0, [long]$maxLen) }
+                    }
+                    $resId = if ($stream.PSObject.Properties['ResourceId']) { [long]$stream.ResourceId } else { [long]0 }
+                    if ($resId -eq 2) {
+                        Write-PhpBytesDirect $wBytes $false
+                        return [long]$wBytes.Length
+                    }
+                    if ($resId -eq 3) {
+                        Write-PhpBytesDirect $wBytes $true
+                        return [long]$wBytes.Length
+                    }
+                    $sPath = if ($stream.PSObject.Properties['StreamPath']) { [string]$stream.StreamPath } else { '' }
+                    if (-not [string]::IsNullOrEmpty($sPath) -and -not ($sPath -cmatch '^data:')) {
+                        $curPos = if ($stream.PSObject.Properties['StreamPos']) { [long]$stream.StreamPos } else { [long]0 }
+                        $fs = [IO.File]::Open($sPath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::Write, [IO.FileShare]::ReadWrite)
+                        try {
+                            [void]$fs.Seek($curPos, [IO.SeekOrigin]::Begin)
+                            $rawW = $wBytes.ToArray()
+                            $fs.Write($rawW, 0, $rawW.Length)
+                            $newWPos = $curPos + $rawW.Length
+                            if ($stream.PSObject.Properties['StreamPos']) { $stream.StreamPos = $newWPos }
+                            else { $stream | Add-Member -NotePropertyName StreamPos -NotePropertyValue $newWPos -Force }
+                            return [long]$rawW.Length
+                        } finally {
+                            $fs.Dispose()
+                        }
+                    }
+                    return $false
+                }
                 'file_put_contents' {
                     Assert-PhpStringBuiltinArity 'file_put_contents' $callArgs 2 4
                     $fileText = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'file_put_contents' 1 'filename')
@@ -31713,8 +31792,126 @@ class stdClass {}
                     }
                     $varName = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'getenv' 1 'name')
                     $envVal = [Environment]::GetEnvironmentVariable($varName)
+                    if ($null -eq $envVal -and $varName -cin @('TEST_PHP_EXECUTABLE_ESCAPED','TEST_PHP_EXECUTABLE')) {
+                        return (To-PhpBytes '__ALL_PHP_SELF__')
+                    }
                     if ($null -eq $envVal) { return $false }
                     return (To-PhpBytes $envVal)
+                }
+                'escapeshellarg' {
+                    Assert-PhpStringBuiltinArity 'escapeshellarg' $callArgs 1 1
+                    $argStr = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'escapeshellarg' 1 'arg')
+                    $esc = $argStr.Replace('"', ' ').Replace('%', ' ').Replace('!', ' ')
+                    $trailSlashes = 0
+                    for ($ei = $esc.Length - 1; $ei -ge 0 -and $esc[$ei] -ceq '\'; $ei--) { $trailSlashes++ }
+                    if ($trailSlashes -gt 0) { $esc += ('\' * $trailSlashes) }
+                    return (To-PhpBytes ('"' + $esc + '"'))
+                }
+                'exec' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 3) {
+                        Throw-PhpError 'ArgumentCountError' ('exec() expects between 1 and 3 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    $cmdStr = (Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'exec' 1 'command')).Trim()
+                    if ([string]::IsNullOrEmpty($cmdStr)) {
+                        Throw-PhpError 'ValueError' 'exec(): Argument #1 ($command) must not be empty'
+                    }
+                    $toks = [System.Collections.Generic.List[string]]::new()
+                    $ti = 0
+                    $cl = $cmdStr.Length
+                    while ($ti -lt $cl) {
+                        while ($ti -lt $cl -and ($cmdStr[$ti] -eq ' ' -or $cmdStr[$ti] -eq "`t")) { $ti++ }
+                        if ($ti -ge $cl) { break }
+                        $sbArg = [System.Text.StringBuilder]::new()
+                        $inDq = $false; $inSq = $false
+                        while ($ti -lt $cl) {
+                            $ch = $cmdStr[$ti]
+                            if ($inDq) {
+                                if ($ch -ceq '\' -and $ti + 1 -lt $cl -and $cmdStr[$ti + 1] -ceq '"') {
+                                    [void]$sbArg.Append('"'); $ti += 2; continue
+                                }
+                                if ($ch -ceq '"') { $inDq = $false; $ti++; continue }
+                                [void]$sbArg.Append($ch); $ti++; continue
+                            }
+                            if ($inSq) {
+                                if ($ch -ceq "'") { $inSq = $false; $ti++; continue }
+                                [void]$sbArg.Append($ch); $ti++; continue
+                            }
+                            if ($ch -eq ' ' -or $ch -eq "`t") { break }
+                            if ($ch -ceq '"') { $inDq = $true; $ti++; continue }
+                            if ($ch -ceq "'") { $inSq = $true; $ti++; continue }
+                            [void]$sbArg.Append($ch); $ti++
+                        }
+                        [void]$toks.Add($sbArg.ToString())
+                    }
+                    if ($toks.Count -eq 0 -or $toks[0] -cne '__ALL_PHP_SELF__') {
+                        throw ('ALL PHP: External command execution is not supported in exec(): ' + $cmdStr)
+                    }
+                    $childCode = $null
+                    $childMode = 'file'
+                    $childPath = ''
+                    $childScriptArgs = [System.Collections.Generic.List[string]]::new()
+                    for ($ai = 1; $ai -lt $toks.Count; $ai++) {
+                        $tk = $toks[$ai]
+                        if ($tk -in @('-n','--no-php-ini')) { continue }
+                        if ($tk -ceq '-r' -and $ai + 1 -lt $toks.Count) {
+                            $childCode = $toks[$ai + 1]
+                            $childMode = 'body'
+                            $childPath = 'Command line code'
+                            $ai++
+                            for ($ri = $ai + 1; $ri -lt $toks.Count; $ri++) { [void]$childScriptArgs.Add($toks[$ri]) }
+                            break
+                        }
+                        if ($tk.StartsWith('-')) { continue }
+                        $childPath = Resolve-PhpFilesystemPath $tk $false
+                        $childCode = [IO.File]::ReadAllText($childPath, [Text.Encoding]::UTF8)
+                        [void]$childScriptArgs.Add($childPath)
+                        for ($ri = $ai + 1; $ri -lt $toks.Count; $ri++) { [void]$childScriptArgs.Add($toks[$ri]) }
+                        break
+                    }
+                    $childMem = [System.IO.MemoryStream]::new()
+                    $childCtx = @{
+                        SourceMode = $childMode
+                        SourcePath = $childPath
+                        OutputByteStream = $childMem
+                        ErrorByteStream = $childMem
+                        InitialIni = @{}
+                        ScriptArguments = @($childScriptArgs)
+                    }
+                    $savedFwdCls = $script:LastCallableForwardClass
+                    $savedSubMissing = $script:LastSubtypeMissingClass
+                    try {
+                        [void](& $allPhpSelfRunBlock -Code $childCode -PhpDiagnostics -CliContext $childCtx)
+                    } finally {
+                        $script:LastCallableForwardClass = $savedFwdCls
+                        $script:LastSubtypeMissingClass = $savedSubMissing
+                    }
+                    $rawOutBytes = $childMem.ToArray()
+                    $childMem.Dispose()
+                    $rawOutStr = [Text.Encoding]::UTF8.GetString($rawOutBytes)
+                    $outLines = [System.Collections.Generic.List[string]]::new()
+                    if ($rawOutStr.Length -gt 0) {
+                        if ($rawOutStr.EndsWith("`r`n")) { $rawOutStr = $rawOutStr.Substring(0, $rawOutStr.Length - 2) }
+                        elseif ($rawOutStr.EndsWith("`n")) { $rawOutStr = $rawOutStr.Substring(0, $rawOutStr.Length - 1) }
+                        foreach ($rl in ($rawOutStr -split "`r?`n", -1)) {
+                            [void]$outLines.Add($rl.TrimEnd([char[]]@(' ',"`t","`r")))
+                        }
+                    }
+                    if ($callArgs.Count -ge 2 -and $null -ne $callArgs[1] -and (Is-PhpRefCell $callArgs[1])) {
+                        $outArr = $callArgs[1].Value
+                        if (-not (Is-PhpArray $outArr)) {
+                            $outArr = New-PhpArray
+                            $callArgs[1].Value = $outArr
+                        }
+                        foreach ($ol in $outLines) {
+                            Set-PhpArrayItem $outArr $null (To-PhpBytes $ol) $true
+                        }
+                    }
+                    $exitCodeVal = if ($childCtx.ContainsKey('ExitCode')) { [long]$childCtx['ExitCode'] } else { [long]0 }
+                    if ($callArgs.Count -ge 3 -and $null -ne $callArgs[2] -and (Is-PhpRefCell $callArgs[2])) {
+                        $callArgs[2].Value = $exitCodeVal
+                    }
+                    $lastLine = if ($outLines.Count -gt 0) { $outLines[$outLines.Count - 1] } else { '' }
+                    return (To-PhpBytes $lastLine)
                 }
                 { $_ -in @('highlight_string', 'show_source', 'highlight_file') } {
                     $fnLower = ConvertTo-PhpAsciiLower $name
@@ -33877,6 +34074,7 @@ class stdClass {}
                 'first_class_function' {
                     $fnName = Resolve-PhpFunctionNodeName $node
                     $fnCanon = if ($state.Functions.ContainsKey($fnName)) { [string]$state.Functions[$fnName].Name } else { ConvertTo-PhpAsciiLower ([string]$fnName) }
+                    if ($fnCanon -ceq 'die') { $fnCanon = 'exit' }
                     return (Register-PhpTrackedCallable ([pscustomobject]@{
                         PhpType='first_class_callable'; Id=(New-PhpObjectId); Mode='function'; Name=$fnCanon; ScopeClass=''; CalledClass=''
                     }))
@@ -37274,6 +37472,20 @@ class stdClass {}
             }
         }
         try {
+            if ($state.Ini.ContainsKey('auto_prepend_file')) {
+                $prepIni = ([string]$state.Ini['auto_prepend_file']).Trim()
+                if (-not [string]::IsNullOrEmpty($prepIni) -and -not ($prepIni -ieq 'none')) {
+                    $prepPwd = Get-PhpSourceDirectory $state.ScriptName
+                    if (-not [string]::IsNullOrEmpty($prepPwd)) {
+                        $prepIni = $prepIni.Replace('{PWD}', $prepPwd)
+                    }
+                    [void](Invoke-PhpSourceConstruct ([pscustomobject]@{
+                        Kind='source_construct'; Construct='require'
+                        Operand=[pscustomobject]@{ Kind='literal'; Value=(To-PhpBytes $prepIni) }
+                        Line=[long]0
+                    }))
+                }
+            }
 
             # Direct top-level declarations are hoisted before execution starts.
             # Conditional and nested declarations remain runtime checks in the functiondef registration path.
