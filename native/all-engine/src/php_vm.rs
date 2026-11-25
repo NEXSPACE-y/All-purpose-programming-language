@@ -6,6 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::rc::Rc;
 
 #[derive(Debug, Clone)]
 pub enum PhpVmOutcome {
@@ -27,6 +28,7 @@ enum ArrayKey {
 struct PhpArray {
     entries: Vec<(ArrayKey, PhpVal)>,
     next_index: i64,
+    is_packed: bool,
 }
 
 impl PhpArray {
@@ -34,18 +36,62 @@ impl PhpArray {
         Self {
             entries: Vec::new(),
             next_index: 0,
+            is_packed: true,
+        }
+    }
+
+    fn with_capacity(cap: usize) -> Self {
+        Self {
+            entries: Vec::with_capacity(cap),
+            next_index: 0,
+            is_packed: true,
         }
     }
 
     fn get(&self, key: &ArrayKey) -> Option<&PhpVal> {
+        if self.is_packed {
+            if let ArrayKey::Int(idx) = key {
+                if *idx >= 0 && (*idx as usize) < self.entries.len() {
+                    return Some(&self.entries[*idx as usize].1);
+                }
+            }
+            return None;
+        }
         self.entries.iter().find(|(k, _)| k == key).map(|(_, v)| v)
     }
 
     fn get_mut(&mut self, key: &ArrayKey) -> Option<&mut PhpVal> {
+        if self.is_packed {
+            if let ArrayKey::Int(idx) = key {
+                if *idx >= 0 && (*idx as usize) < self.entries.len() {
+                    return Some(&mut self.entries[*idx as usize].1);
+                }
+            }
+            return None;
+        }
         self.entries.iter_mut().find(|(k, _)| k == key).map(|(_, v)| v)
     }
 
     fn set(&mut self, key: ArrayKey, val: PhpVal) {
+        if self.is_packed {
+            if let ArrayKey::Int(idx) = key {
+                if idx >= 0 {
+                    let u = idx as usize;
+                    if u < self.entries.len() {
+                        self.entries[u].1 = val;
+                        return;
+                    }
+                    if u == self.entries.len() {
+                        if idx >= self.next_index {
+                            self.next_index = idx.saturating_add(1);
+                        }
+                        self.entries.push((key, val));
+                        return;
+                    }
+                }
+            }
+            self.is_packed = false;
+        }
         if let ArrayKey::Int(idx) = key {
             if idx >= self.next_index {
                 self.next_index = idx.saturating_add(1);
@@ -60,11 +106,15 @@ impl PhpArray {
 
     fn append(&mut self, val: PhpVal) {
         let idx = self.next_index;
+        if self.is_packed && idx != self.entries.len() as i64 {
+            self.is_packed = false;
+        }
         self.next_index = idx.saturating_add(1);
         self.entries.push((ArrayKey::Int(idx), val));
     }
 
     fn remove(&mut self, key: &ArrayKey) {
+        self.is_packed = false;
         if let Some(pos) = self.entries.iter().position(|(k, _)| k == key) {
             self.entries.remove(pos);
         }
@@ -78,7 +128,7 @@ enum PhpVal {
     Int(i64),
     Float(f64),
     Str(Vec<u8>),
-    Array(PhpArray),
+    Array(Rc<PhpArray>),
 }
 
 impl PhpVal {
@@ -90,6 +140,32 @@ impl PhpVal {
             PhpVal::Float(f) => *f != 0.0,
             PhpVal::Str(s) => !s.is_empty() && s.as_slice() != b"0",
             PhpVal::Array(a) => !a.entries.is_empty(),
+        }
+    }
+
+    fn append_bytes_to(&self, out: &mut Vec<u8>) -> Result<(), RuntimeSignal> {
+        match self {
+            PhpVal::Null => Ok(()),
+            PhpVal::Bool(b) => {
+                if *b {
+                    out.push(b'1');
+                }
+                Ok(())
+            }
+            PhpVal::Int(i) => {
+                use std::io::Write;
+                let _ = write!(out, "{}", i);
+                Ok(())
+            }
+            PhpVal::Float(f) => {
+                out.extend_from_slice(format_php_float(*f).as_bytes());
+                Ok(())
+            }
+            PhpVal::Str(s) => {
+                out.extend_from_slice(s);
+                Ok(())
+            }
+            PhpVal::Array(_) => Err(RuntimeSignal::Unsupported("array to string conversion".into())),
         }
     }
 
@@ -1901,6 +1977,7 @@ impl<'a> Vm<'a> {
         consts.insert("PHP_OS_FAMILY".into(), PhpVal::Str(b"Windows".to_vec()));
         consts.insert("PHP_VERSION".into(), PhpVal::Str(b"8.5.12".to_vec()));
         consts.insert("PHP_SAPI".into(), PhpVal::Str(b"cli".to_vec()));
+        consts.insert("PHP_DEBUG".into(), PhpVal::Int(0));
         consts.insert("E_ERROR".into(), PhpVal::Int(1));
         consts.insert("E_WARNING".into(), PhpVal::Int(2));
         consts.insert("E_PARSE".into(), PhpVal::Int(4));
@@ -1925,7 +2002,7 @@ impl<'a> Vm<'a> {
             argv_arr.append(PhpVal::Str(a.as_bytes().to_vec()));
         }
         globals.insert("argc".into(), PhpVal::Int(argv.len() as i64));
-        globals.insert("argv".into(), PhpVal::Array(argv_arr));
+        globals.insert("argv".into(), PhpVal::Array(Rc::new(argv_arr)));
 
         Self {
             script_path,
@@ -1947,7 +2024,7 @@ impl<'a> Vm<'a> {
 
     fn tick(&mut self) -> Result<(), RuntimeSignal> {
         self.steps += 1;
-        if self.steps > 5_000_000 {
+        if self.steps > 20_000_000 {
             return Err(RuntimeSignal::Unsupported("step limit exceeded".into()));
         }
         Ok(())
@@ -2128,6 +2205,27 @@ impl<'a> Vm<'a> {
             }
             Stmt::ExprStmt(expr, line) => {
                 self.line = *line;
+                if let Expr::Assign { target, op, value, line: aline } = expr {
+                    if op == ".=" {
+                        if let Expr::Var(vname, _) = target.as_ref() {
+                            if matches!(vars.get(vname), Some(PhpVal::Str(_))) {
+                                self.line = *aline;
+                                let rhs = self.eval_expr(value, vars)?;
+                                if let Some(PhpVal::Str(buf)) = vars.get_mut(vname) {
+                                    rhs.append_bytes_to(buf)?;
+                                    return Ok(());
+                                } else {
+                                    let prev = vars.get(vname).cloned().ok_or_else(|| {
+                                        RuntimeSignal::Unsupported(format!("undefined variable ${}", vname))
+                                    })?;
+                                    let next = self.eval_binary_op(".", prev, rhs)?;
+                                    vars.insert(vname.clone(), next);
+                                    return Ok(());
+                                }
+                            }
+                        }
+                    }
+                }
                 let _ = self.eval_expr(expr, vars)?;
                 Ok(())
             }
@@ -2274,15 +2372,15 @@ impl<'a> Vm<'a> {
                     PhpVal::Array(a) => a,
                     _ => return Err(RuntimeSignal::Unsupported("foreach non-array fallback".into())),
                 };
-                for (k, v) in arr.entries {
+                for (k, v) in &arr.entries {
                     if let Some(kv) = key_var {
                         let kval = match k {
-                            ArrayKey::Int(i) => PhpVal::Int(i),
-                            ArrayKey::Str(s) => PhpVal::Str(s),
+                            ArrayKey::Int(i) => PhpVal::Int(*i),
+                            ArrayKey::Str(s) => PhpVal::Str(s.clone()),
                         };
                         vars.insert(kv.clone(), kval);
                     }
-                    vars.insert(val_var.clone(), v);
+                    vars.insert(val_var.clone(), v.clone());
                     match self.exec_stmt(body, vars, scope_id, global_links) {
                         Ok(()) => {}
                         Err(RuntimeSignal::Continue(n)) => {
@@ -2344,7 +2442,7 @@ impl<'a> Vm<'a> {
                 let ak = to_array_key(&kval)?;
                 if let Expr::Var(vname, _) = base.as_ref() {
                     if let Some(PhpVal::Array(arr)) = vars.get_mut(vname) {
-                        arr.remove(&ak);
+                        Rc::make_mut(arr).remove(&ak);
                         return Ok(());
                     }
                 }
@@ -2375,7 +2473,7 @@ impl<'a> Vm<'a> {
                         arr.append(val);
                     }
                 }
-                Ok(PhpVal::Array(arr))
+                Ok(PhpVal::Array(Rc::new(arr)))
             }
             Expr::Var(name, line) => {
                 self.line = *line;
@@ -2523,6 +2621,31 @@ impl<'a> Vm<'a> {
                 let Some(ke) = key else {
                     return Err(RuntimeSignal::Unsupported("cannot use [] for reading".into()));
                 };
+                if let Expr::Var(vn, _) = base.as_ref() {
+                    let kval = self.eval_expr(ke, vars)?;
+                    if let Some(PhpVal::Array(arr)) = vars.get(vn) {
+                        let ak = to_array_key(&kval)?;
+                        return arr.get(&ak).cloned().ok_or_else(|| {
+                            RuntimeSignal::Unsupported("undefined array key warning".into())
+                        });
+                    }
+                    let bval = self.eval_expr(base, vars)?;
+                    return match bval {
+                        PhpVal::Str(bytes) => {
+                            let idx = kval.to_int()?;
+                            let resolved = if idx < 0 {
+                                (bytes.len() as i64) + idx
+                            } else {
+                                idx
+                            };
+                            if resolved < 0 || (resolved as usize) >= bytes.len() {
+                                return Err(RuntimeSignal::Unsupported("string offset warning".into()));
+                            }
+                            Ok(PhpVal::Str(vec![bytes[resolved as usize]]))
+                        }
+                        _ => Err(RuntimeSignal::Unsupported("index read on non-array".into())),
+                    };
+                }
                 let bval = self.eval_expr(base, vars)?;
                 let kval = self.eval_expr(ke, vars)?;
                 match bval {
@@ -2553,6 +2676,24 @@ impl<'a> Vm<'a> {
                     let rhs = self.eval_expr(value, vars)?;
                     self.write_target(target, rhs.clone(), vars)?;
                     return Ok(rhs);
+                }
+                if op == ".=" {
+                    if let Expr::Var(vname, _) = target.as_ref() {
+                        if matches!(vars.get(vname), Some(PhpVal::Str(_))) {
+                            let rhs = self.eval_expr(value, vars)?;
+                            if let Some(PhpVal::Str(buf)) = vars.get_mut(vname) {
+                                rhs.append_bytes_to(buf)?;
+                                return Ok(PhpVal::Str(buf.clone()));
+                            } else {
+                                let prev = vars.get(vname).cloned().ok_or_else(|| {
+                                    RuntimeSignal::Unsupported(format!("undefined variable ${}", vname))
+                                })?;
+                                let next = self.eval_binary_op(".", prev, rhs)?;
+                                vars.insert(vname.clone(), next.clone());
+                                return Ok(next);
+                            }
+                        }
+                    }
                 }
                 let base_op = op.trim_end_matches('=');
                 let prev = self.eval_expr(target, vars)?;
@@ -2639,16 +2780,18 @@ impl<'a> Vm<'a> {
                     Expr::Var(vname, _) => {
                         let entry = vars
                             .entry(vname.clone())
-                            .or_insert_with(|| PhpVal::Array(PhpArray::new()));
+                            .or_insert_with(|| PhpVal::Array(Rc::new(PhpArray::new())));
                         match entry {
                             PhpVal::Null => {
-                                *entry = PhpVal::Array(PhpArray::new());
-                                if let PhpVal::Array(arr) = entry {
+                                *entry = PhpVal::Array(Rc::new(PhpArray::new()));
+                                if let PhpVal::Array(rc) = entry {
+                                    let arr = Rc::make_mut(rc);
                                     if let Some(k) = ak { arr.set(k, val); } else { arr.append(val); }
                                 }
                                 Ok(())
                             }
-                            PhpVal::Array(arr) => {
+                            PhpVal::Array(rc) => {
+                                let arr = Rc::make_mut(rc);
                                 if let Some(k) = ak { arr.set(k, val); } else { arr.append(val); }
                                 Ok(())
                             }
@@ -2728,13 +2871,14 @@ impl<'a> Vm<'a> {
             "xor" => Ok(PhpVal::Bool(l.is_truthy() ^ r.is_truthy())),
             "+" | "-" | "*" | "**" => {
                 let (l, r) = match (op, l, r) {
-                    ("+", PhpVal::Array(mut la), PhpVal::Array(ra)) => {
-                        for (k, v) in ra.entries {
-                            if la.get(&k).is_none() {
-                                la.set(k, v);
+                    ("+", PhpVal::Array(la), PhpVal::Array(ra)) => {
+                        let mut out = (*la).clone();
+                        for (k, v) in &ra.entries {
+                            if out.get(k).is_none() {
+                                out.set(k.clone(), v.clone());
                             }
                         }
-                        return Ok(PhpVal::Array(la));
+                        return Ok(PhpVal::Array(Rc::new(out)));
                     }
                     (_, l, r) => (l, r),
                 };
@@ -3163,7 +3307,7 @@ impl<'a> Vm<'a> {
                     }
                 }
                 arr.append(PhpVal::Str(str_b[start..].to_vec()));
-                Ok(PhpVal::Array(arr))
+                Ok(PhpVal::Array(Rc::new(arr)))
             }
             "implode" => {
                 let (glue, pieces) = if args.len() == 1 {
@@ -3176,10 +3320,10 @@ impl<'a> Vm<'a> {
                 let PhpVal::Array(arr) = pieces else {
                     return Err(RuntimeSignal::Unsupported("implode non-array".into()));
                 };
-                let mut out = Vec::new();
+                let mut out = Vec::with_capacity(arr.entries.len().saturating_mul(16));
                 for (i, (_, v)) in arr.entries.iter().enumerate() {
                     if i > 0 { out.extend_from_slice(&glue); }
-                    out.extend_from_slice(&v.to_bytes()?);
+                    v.append_bytes_to(&mut out)?;
                 }
                 Ok(PhpVal::Str(out))
             }
@@ -3357,18 +3501,18 @@ impl<'a> Vm<'a> {
                         ArrayKey::Str(s) => PhpVal::Str(s.clone()),
                     });
                 }
-                Ok(PhpVal::Array(out))
+                Ok(PhpVal::Array(Rc::new(out)))
             }
             "array_values" => {
                 let [a] = expect_1(args, "array_values")?;
                 let PhpVal::Array(arr) = a else {
                     return Err(RuntimeSignal::Unsupported("array_values non-array".into()));
                 };
-                let mut out = PhpArray::new();
-                for (_, v) in arr.entries {
-                    out.append(v);
+                let mut out = PhpArray::with_capacity(arr.entries.len());
+                for (_, v) in &arr.entries {
+                    out.append(v.clone());
                 }
-                Ok(PhpVal::Array(out))
+                Ok(PhpVal::Array(Rc::new(out)))
             }
             "array_sum" => {
                 let [a] = expect_1(args, "array_sum")?;
@@ -3378,7 +3522,7 @@ impl<'a> Vm<'a> {
                 let mut is_float = false;
                 let mut isum: i64 = 0;
                 let mut fsum: f64 = 0.0;
-                for (_, v) in arr.entries {
+                for (_, v) in &arr.entries {
                     match v.to_number()? {
                         NumVal::Int(i) => {
                             if !is_float {
@@ -3411,7 +3555,7 @@ impl<'a> Vm<'a> {
                 let mut is_float = false;
                 let mut iprod: i64 = 1;
                 let mut fprod: f64 = 1.0;
-                for (_, v) in arr.entries {
+                for (_, v) in &arr.entries {
                     match v.to_number()? {
                         NumVal::Int(i) => {
                             if !is_float {
@@ -3442,35 +3586,37 @@ impl<'a> Vm<'a> {
                     let PhpVal::Array(a) = arg else {
                         return Err(RuntimeSignal::Unsupported("array_merge non-array".into()));
                     };
-                    for (k, v) in a.entries {
+                    for (k, v) in &a.entries {
                         match k {
-                            ArrayKey::Int(_) => out.append(v),
-                            ArrayKey::Str(s) => out.set(ArrayKey::Str(s), v),
+                            ArrayKey::Int(_) => out.append(v.clone()),
+                            ArrayKey::Str(s) => out.set(ArrayKey::Str(s.clone()), v.clone()),
                         }
                     }
                 }
-                Ok(PhpVal::Array(out))
+                Ok(PhpVal::Array(Rc::new(out)))
             }
             "array_reverse" => {
                 if args.is_empty() || args.len() > 2 {
                     return Err(RuntimeSignal::Unsupported("array_reverse arity".into()));
                 }
                 let preserve = args.get(1).map(|v| v.is_truthy()).unwrap_or(false);
-                let PhpVal::Array(mut a) = args[0].clone() else {
+                let PhpVal::Array(a_rc) = &args[0] else {
                     return Err(RuntimeSignal::Unsupported("array_reverse non-array".into()));
                 };
+                let mut a = (**a_rc).clone();
                 a.entries.reverse();
+                a.is_packed = false;
                 if preserve {
-                    Ok(PhpVal::Array(a))
+                    Ok(PhpVal::Array(Rc::new(a)))
                 } else {
-                    let mut out = PhpArray::new();
+                    let mut out = PhpArray::with_capacity(a.entries.len());
                     for (k, v) in a.entries {
                         match k {
                             ArrayKey::Int(_) => out.append(v),
                             ArrayKey::Str(s) => out.set(ArrayKey::Str(s), v),
                         }
                     }
-                    Ok(PhpVal::Array(out))
+                    Ok(PhpVal::Array(Rc::new(out)))
                 }
             }
             "array_slice" => {
@@ -3483,7 +3629,7 @@ impl<'a> Vm<'a> {
                 let n = a.entries.len() as i64;
                 let mut offset = args[1].to_int()?;
                 if offset < 0 { offset = (n + offset).max(0); }
-                if offset >= n { return Ok(PhpVal::Array(PhpArray::new())); }
+                if offset >= n { return Ok(PhpVal::Array(Rc::new(PhpArray::new()))); }
                 let mut end = n;
                 if args.len() >= 3 && !matches!(args[2], PhpVal::Null) {
                     let l = args[2].to_int()?;
@@ -3499,7 +3645,7 @@ impl<'a> Vm<'a> {
                         ArrayKey::Str(s) => out.set(ArrayKey::Str(s.clone()), v.clone()),
                     }
                 }
-                Ok(PhpVal::Array(out))
+                Ok(PhpVal::Array(Rc::new(out)))
             }
             "in_array" => {
                 if args.len() < 2 || args.len() > 3 {
@@ -3526,6 +3672,36 @@ impl<'a> Vm<'a> {
                 };
                 Ok(PhpVal::Bool(arr.get(&ak).is_some()))
             }
+            "array_fill" => {
+                if args.len() != 3 {
+                    return Err(RuntimeSignal::Unsupported("array_fill arity".into()));
+                }
+                let start = args[0].to_int()?;
+                let count = args[1].to_int()?;
+                if count < 0 || count > 1_000_000 {
+                    return Err(RuntimeSignal::Unsupported("array_fill bounds".into()));
+                }
+                if count == 0 {
+                    return Ok(PhpVal::Array(Rc::new(PhpArray::new())));
+                }
+                let val = args[2].clone();
+                let mut arr = PhpArray::with_capacity(count as usize);
+                if start >= 0 {
+                    for i in 0..count {
+                        arr.entries.push((ArrayKey::Int(start + i), val.clone()));
+                    }
+                    arr.next_index = start.saturating_add(count);
+                    arr.is_packed = start == 0;
+                } else {
+                    arr.entries.push((ArrayKey::Int(start), val.clone()));
+                    for i in 1..count {
+                        arr.entries.push((ArrayKey::Int(i - 1), val.clone()));
+                    }
+                    arr.next_index = (count - 1).max(0);
+                    arr.is_packed = false;
+                }
+                Ok(PhpVal::Array(Rc::new(arr)))
+            }
             "range" => {
                 if args.len() != 2 {
                     return Err(RuntimeSignal::Unsupported("range step/char fallback".into()));
@@ -3537,13 +3713,13 @@ impl<'a> Vm<'a> {
                 if count > 100_000 {
                     return Err(RuntimeSignal::Unsupported("range large".into()));
                 }
-                let mut out = PhpArray::new();
+                let mut out = PhpArray::with_capacity(count as usize);
                 if s <= e {
                     for x in *s..=*e { out.append(PhpVal::Int(x)); }
                 } else {
                     for x in (*e..=*s).rev() { out.append(PhpVal::Int(x)); }
                 }
-                Ok(PhpVal::Array(out))
+                Ok(PhpVal::Array(Rc::new(out)))
             }
             "define" => {
                 let (n, v) = expect_2(args, "define")?;
@@ -3620,6 +3796,22 @@ impl<'a> Vm<'a> {
                 Ok(PhpVal::Int(prev))
             }
             "zend_version" => Ok(PhpVal::Str(b"4.5.12".to_vec())),
+            "microtime" => {
+                if args.len() > 1 {
+                    return Err(RuntimeSignal::Unsupported("microtime arity".into()));
+                }
+                let as_float = args.first().map(|v| v.is_truthy()).unwrap_or(false);
+                let dur = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default();
+                if as_float {
+                    Ok(PhpVal::Float(dur.as_secs() as f64 + (dur.subsec_nanos() as f64) * 1e-9))
+                } else {
+                    Ok(PhpVal::Str(
+                        format!("{:.8} {}", (dur.subsec_nanos() as f64) * 1e-9, dur.as_secs()).into_bytes(),
+                    ))
+                }
+            }
             "sprintf" | "printf" => {
                 if args.is_empty() {
                     return Err(RuntimeSignal::Unsupported("sprintf arity".into()));
@@ -3718,10 +3910,10 @@ fn is_fast_vm_builtin(low: &str) -> bool {
             | "fdiv" | "floor" | "ceil" | "round" | "md5" | "sha1" | "crc32" | "levenshtein"
             | "ord" | "chr" | "bin2hex" | "hex2bin" | "base64_encode" | "base64_decode"
             | "array_keys" | "array_values" | "array_sum" | "array_product" | "array_merge"
-            | "array_reverse" | "array_slice" | "in_array" | "array_key_exists" | "range"
+            | "array_reverse" | "array_slice" | "in_array" | "array_key_exists" | "array_fill" | "range"
             | "array_first" | "array_last" | "array_key_first" | "array_key_last" | "array_is_list"
             | "define" | "defined" | "constant" | "function_exists" | "extension_loaded"
-            | "php_sapi_name" | "php_uname" | "getenv" | "ini_get" | "error_reporting" | "zend_version"
+            | "php_sapi_name" | "php_uname" | "getenv" | "ini_get" | "error_reporting" | "zend_version" | "microtime"
     )
 }
 

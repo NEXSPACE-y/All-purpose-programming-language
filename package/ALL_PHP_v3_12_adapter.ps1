@@ -27663,8 +27663,8 @@ class stdClass {}
                     if($times-lt0){Throw-PhpError 'ValueError' 'str_repeat(): Argument #2 ($times) must be greater than or equal to 0'}
                     if ($bytes.Length -gt 0 -and $times -gt 0) {
                         $repLen = [long]$bytes.Length * [long]$times
-                        if ($state.MemoryLimitBytes -ge 0 -and ($state.MemoryBytes + $repLen) -gt $state.MemoryLimitBytes) {
-                            Throw-PhpRuntimeFatalError ('Allowed memory size of ' + $state.MemoryLimitBytes + ' bytes exhausted (tried to allocate ' + $repLen + ' bytes)')
+                        if ($state.MemoryLimitBytes -ge 0) {
+                            Add-PhpMemoryAllocation $repLen
                         }
                     }
                     return $bytes.Repeat($times)
@@ -35264,6 +35264,9 @@ class stdClass {}
                                     [void]$state.Vars.Remove($varName)
                                 }
                                 Try-PhpDestructUnsetValue $removedVal
+                                if ((Is-PhpStringValue $removedVal) -and $removedVal.Length -ge 65536) {
+                                    Free-PhpMemoryAllocation $removedVal.Length
+                                }
                                 if ($removedVal -is [pscustomobject]) { Add-PhpGcPossibleRoot $removedVal }
                             } elseif ($arg.Kind -eq 'index') {
                                 $fullChain = [System.Collections.Generic.List[object]]::new()

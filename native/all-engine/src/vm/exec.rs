@@ -421,7 +421,9 @@ impl BytecodeVm {
         match instr.op {
             Op::Nop => StepSignal::Continue,
             Op::Pop => {
-                let _ = self.frames.last_mut().unwrap().eval_stack.pop();
+                if let Some(item) = self.frames.last_mut().unwrap().eval_stack.pop() {
+                    self.free_if_unique_str(&item.val);
+                }
                 StepSignal::Continue
             }
             Op::PopStmtResult => {
@@ -436,14 +438,15 @@ impl BytecodeVm {
                         );
                     }
                     if !item.skip_gc_root {
-                        match item.val {
-                            Val::Obj(oid) => self.record_possible_root(GcRoot::Obj(oid)),
-                            Val::Array(aid) if !self.heap.arrays[aid as usize].entries.is_empty() => {
-                                self.record_possible_root(GcRoot::Arr(aid));
+                        match &item.val {
+                            Val::Obj(oid) => self.record_possible_root(GcRoot::Obj(*oid)),
+                            Val::Array(aid) if !self.heap.arrays[*aid as usize].entries.is_empty() => {
+                                self.record_possible_root(GcRoot::Arr(*aid));
                             }
                             _ => {}
                         }
                     }
+                    self.free_if_unique_str(&item.val);
                 }
                 StepSignal::Continue
             }
@@ -553,6 +556,11 @@ impl BytecodeVm {
                         (Val::Array(old_aid), _) => {
                             if !self.heap.arrays[old_aid as usize].entries.is_empty() {
                                 self.record_possible_root(GcRoot::Arr(old_aid));
+                            }
+                        }
+                        (Val::Str(old_s), _) => {
+                            if Rc::strong_count(&old_s) == 1 {
+                                self.mem.free(old_s.len().saturating_add(24));
                             }
                         }
                         _ => {}
@@ -1922,9 +1930,22 @@ impl BytecodeVm {
         }
     }
 
+    fn free_if_unique_str(&mut self, val: &Val) {
+        if let Val::Str(s) = val {
+            if Rc::strong_count(s) == 1 {
+                self.mem.free(s.len().saturating_add(24));
+            }
+        }
+    }
+
     fn release_unset_val(&mut self, val: Val) {
         match val {
             Val::Obj(oid) => self.record_possible_root(GcRoot::Obj(oid)),
+            Val::Str(s) => {
+                if Rc::strong_count(&s) == 1 {
+                    self.mem.free(s.len().saturating_add(24));
+                }
+            }
             Val::Ref(rid) => match self.heap.refs[rid as usize].value {
                 Val::Obj(oid) => self.record_possible_root(GcRoot::Obj(oid)),
                 Val::Array(aid) if !self.heap.arrays[aid as usize].entries.is_empty() => {
@@ -3415,6 +3436,10 @@ impl BytecodeVm {
                     });
                 }
                 lb.extend_from_slice(&rb);
+                self.free_if_unique_str(&lhs);
+                drop(lhs);
+                self.free_if_unique_str(&rhs);
+                drop(rhs);
                 Ok(Val::Str(Rc::new(lb)))
             }
             BinOp::Identical => Ok(Val::Bool(self.is_identical(&lhs, &rhs))),
