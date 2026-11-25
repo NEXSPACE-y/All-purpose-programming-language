@@ -1963,10 +1963,13 @@ namespace AllPhp.FiberRuntime
                     Push-PhpActiveFiberRootContexts $rootStack $true
                     foreach ($ac in $state.ActiveClosureStack) { $rootStack.Push($ac) }
                     foreach ($clsDef in $state.Classes.Values) {
-                        if ($null -ne $clsDef.StaticValues -and $clsDef.StaticValues.Count -gt 0) {
+                        $isInternalCls = ($clsDef.PSObject.Properties['IsInternalPrelude'] -and [bool]$clsDef.IsInternalPrelude)
+                        $hasStatics = ($null -ne $clsDef.StaticValues -and $clsDef.StaticValues.Count -gt 0)
+                        if ($isInternalCls -and -not $hasStatics) { continue }
+                        if ($hasStatics) {
                             foreach ($v in $clsDef.StaticValues.Values) { if ($null -ne $v -and $v -is [pscustomobject]) { $rootStack.Push($v) } }
                         }
-                        if ($null -ne $clsDef.Constants -and $clsDef.Constants.Count -gt 0) {
+                        if (-not $isInternalCls -and $null -ne $clsDef.Constants -and $clsDef.Constants.Count -gt 0) {
                             foreach ($ce in $clsDef.Constants.Values) {
                                 if ($null -ne $ce -and $ce.PSObject.Properties['Evaluated'] -and [bool]$ce.Evaluated -and $null -ne $ce.Value -and $ce.Value -is [pscustomobject]) {
                                     $rootStack.Push($ce.Value)
@@ -1975,6 +1978,7 @@ namespace AllPhp.FiberRuntime
                         }
                     }
                     foreach ($ifaceDef in $state.Interfaces.Values) {
+                        if ($ifaceDef.PSObject.Properties['IsInternalPrelude'] -and [bool]$ifaceDef.IsInternalPrelude) { continue }
                         if ($null -ne $ifaceDef.Constants -and $ifaceDef.Constants.Count -gt 0) {
                             foreach ($ce in $ifaceDef.Constants.Values) {
                                 if ($null -ne $ce -and $ce.PSObject.Properties['Evaluated'] -and [bool]$ce.Evaluated -and $null -ne $ce.Value -and $ce.Value -is [pscustomobject]) {
@@ -5009,7 +5013,7 @@ namespace AllPhp.FiberRuntime
             Assert-PhpGlobalFunctionScopeTypes $nodes
             Validate-PhpGotoInRoots $roots
             $unit=New-PhpSourceUnit ([bool]$state.CompiledStrictTypes) $state.ScriptName
-            foreach($node in $nodes){if(-not$node.PSObject.Properties['StrictSourceUnit']){$node|Add-Member -NotePropertyName StrictSourceUnit -NotePropertyValue $unit}}
+            foreach($node in $nodes){if(-not$node.PSObject.Properties['StrictSourceUnit']){$node.PSObject.Properties.Add([System.Management.Automation.PSNoteProperty]::new('StrictSourceUnit',$unit))}}
             $state.ActiveSourceUnit=$unit
         }
         function Assert-PhpMagicMethodReturnTypes($nodes) {
@@ -6143,8 +6147,8 @@ namespace AllPhp.FiberRuntime
 
         # Names backed by the builtin dispatcher below. Unlike declarations collected while
         # parsing, these functions exist before execution, even if a call raises an exception.
-        if (($isCli -and $null -eq $script:ALLPhpBuiltinNamesCliV19) -or
-            (-not $isCli -and $null -eq $script:ALLPhpBuiltinNamesNonCliV19)) {
+        if (($isCli -and $null -eq $script:ALLPhpBuiltinNamesCliV20) -or
+            (-not $isCli -and $null -eq $script:ALLPhpBuiltinNamesNonCliV20)) {
             $builtNames = [System.Collections.Generic.HashSet[string]]::new([AllPhp.ValidTextSymbols.Comparers]::Ascii)
             foreach ($builtinName in @(
                 'get_included_files','get_required_files','get_include_path','set_include_path',
@@ -6187,18 +6191,18 @@ namespace AllPhp.FiberRuntime
                 'class_exists','interface_exists','trait_exists','enum_exists','class_alias','class_implements','class_parents','method_exists','property_exists',
                 'is_a','is_subclass_of','get_parent_class','get_class_methods','get_class_vars','get_object_vars','get_mangled_object_vars','spl_object_id','spl_object_hash',
                 'spl_autoload_register','spl_autoload_unregister','spl_autoload_functions','spl_autoload_call','spl_autoload','spl_autoload_extensions',
-                'basename','fwrite','is_resource','escapeshellarg','exec','var_export','serialize','unserialize','func_num_args','func_get_args','func_get_arg',
+                'basename','fwrite','is_resource','escapeshellarg','exec','strtr','var_export','serialize','unserialize','func_num_args','func_get_args','func_get_arg',
                 'all_eval','all_call','__all_inline_exec'
             )) { [void]$builtNames.Add($builtinName) }
             if ($isCli) {
                 [void]$builtNames.Add('exit')
                 [void]$builtNames.Add('die')
-                $script:ALLPhpBuiltinNamesCliV19 = $builtNames
+                $script:ALLPhpBuiltinNamesCliV20 = $builtNames
             } else {
-                $script:ALLPhpBuiltinNamesNonCliV19 = $builtNames
+                $script:ALLPhpBuiltinNamesNonCliV20 = $builtNames
             }
         }
-        if ($isCli) { $phpBuiltinNames = $script:ALLPhpBuiltinNamesCliV19 } else { $phpBuiltinNames = $script:ALLPhpBuiltinNamesNonCliV19 }
+        if ($isCli) { $phpBuiltinNames = $script:ALLPhpBuiltinNamesCliV20 } else { $phpBuiltinNames = $script:ALLPhpBuiltinNamesNonCliV20 }
 
         if ($null -eq $script:ALLPhpNullsafeSentinel) {
             $script:ALLPhpNullsafeSentinel = [pscustomobject]@{ PhpType='nullsafe_short_circuit' }
@@ -6221,7 +6225,7 @@ namespace AllPhp.FiberRuntime
         }
         # Tokenize before parsing. Unknown characters produce an error, never disappear.
         $pattern = '(?:[ \t\r\n]+|//[^\r\n]*|\#\[|\#(?!\[)[^\r\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''|`(?:\\.|[^`\\])*`|\${2,}[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff]*|\$[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff]*|\$(?=\$|\{)|0[xX][0-9a-fA-F]+(?:_[0-9a-fA-F]+)*|0[bB][01]+(?:_[01]+)*|0[oO][0-7]+(?:_[0-7]+)*|(?:(?:[0-9]+(?:_[0-9]+)*\.(?:[0-9]+(?:_[0-9]+)*)?|\.[0-9]+(?:_[0-9]+)*)(?:[eE][+-]?[0-9]+(?:_[0-9]+)*)?|[0-9]+(?:_[0-9]+)*(?:[eE][+-]?[0-9]+(?:_[0-9]+)*)?)|\\?[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff]*(?:\\[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff]*)*\\?|<=>|<>|\|>|::|\.\.\.|<<=|>>=|<<|>>|===|!==|==|!=|<=|>=|&&|\|\||=>|->|\*\*=|\*\*|\?\?=|\?\?|\?->|\+\+|--|\*=|/=|%=|&=|\|=|\^=|\+=|-=|\.=|[+\-*/%.=<>!?:;{},()\[\]&|^~@\\])'
-        if ($null -eq $script:ALLPhpTokenRxV9) { $script:ALLPhpTokenRxV9 = [regex]::new('\G' + $pattern) }
+        if ($null -eq $script:ALLPhpTokenRxV9) { $script:ALLPhpTokenRxV9 = [regex]::new('\G' + $pattern, [Text.RegularExpressions.RegexOptions]::Compiled) }
         $rx = $script:ALLPhpTokenRxV9
         $phpLiteralUtf8 = [Text.UTF8Encoding]::new($false,$true)
         function Throw-PhpLiteralParseError([string]$message,[long]$line) {
@@ -6434,7 +6438,7 @@ namespace AllPhp.FiberRuntime
                 # block comment. Those stay whole tokens under the existing rx.
                 if ($null -eq $script:ALLPhpFileTokenRxV9) {
                     $filePattern = $pattern.Replace('//[^\r\n]*','//(?:(?!\?>)[^\r\n])*').Replace('\#(?!\[)[^\r\n]*','\#(?:(?!\?>)(?!\[)[^\r\n])*')
-                    $script:ALLPhpFileTokenRxV9 = [regex]::new('\G' + $filePattern)
+                    $script:ALLPhpFileTokenRxV9 = [regex]::new('\G' + $filePattern, [Text.RegularExpressions.RegexOptions]::Compiled)
                 }
                 $tokenRx = $script:ALLPhpFileTokenRxV9
             }
@@ -6478,7 +6482,8 @@ namespace AllPhp.FiberRuntime
                     $insidePhp = $false
                     continue
                 }
-                $doc = Read-PhpDocToken $text $offset $line
+                $chDoc = $text[$offset]
+                $doc = if ($chDoc -ceq '<' -or $chDoc -ceq 'b' -or $chDoc -ceq 'B') { Read-PhpDocToken $text $offset $line } else { $null }
                 if ($null -ne $doc) {
                     [void]$tokens.Add($doc.Token);[void]$lines.Add($line)
                     $offset += $doc.Length;$line += $doc.Newlines
@@ -6510,16 +6515,17 @@ namespace AllPhp.FiberRuntime
                     throw "ALL PHP: Unknown character at offset $offset"
                 }
                 $token = $match.Value
+                $t0 = $token[0]
                 if ($token.StartsWith('/**') -and $token.Length -gt 4 -and -not $state.ParsingInternalPrelude) {
                     $pendingDocComment = $token
-                } elseif ($token -cnotmatch '^[ \t\r\n]+$' -and
+                } elseif (-not ($t0 -ceq ' ' -or $t0 -ceq "`t" -or $t0 -ceq "`r" -or $t0 -ceq "`n") -and
                     -not $token.StartsWith('//') -and
                     ($token -ceq '#[' -or -not $token.StartsWith('#')) -and
                     -not $token.StartsWith('/*')) {
-                    if ($token -cmatch '^0[0-9_]*[89][0-9_]*$') {
+                    if ($t0 -ceq '0' -and $token.Length -gt 1 -and $token -cmatch '^0[0-9_]*[89][0-9_]*$') {
                         Throw-PhpLiteralParseError 'Invalid numeric literal' $line
                     }
-                    if ($token -ieq '__halt_compiler' -and ($tokens.Count -eq 0 -or $tokens[$tokens.Count - 1] -cnotin @('->','?->','::','function','const'))) {
+                    if ($token.Length -eq 15 -and $token -ieq '__halt_compiler' -and ($tokens.Count -eq 0 -or $tokens[$tokens.Count - 1] -cnotin @('->','?->','::','function','const'))) {
                         if ($tokNonNsBraceDepth -gt 0) {
                             Throw-PhpStrictCompileError '__HALT_COMPILER() can only be used from the outermost scope' $line '' $true
                         }
@@ -6581,8 +6587,11 @@ namespace AllPhp.FiberRuntime
                         if (-not $tokBraceStack.Pop()) { $tokNonNsBraceDepth-- }
                     }
                 }
-                if ($FileMode) { $line += [regex]::Matches($token,"`r`n|`r|`n").Count }
-                elseif ($token.IndexOf([char]10) -ge 0) { $line += ($token.Split([char]10).Count - 1) }
+                if ($FileMode) {
+                    if ($token.IndexOf([char]10) -ge 0 -or $token.IndexOf([char]13) -ge 0) {
+                        $line += [regex]::Matches($token,"`r`n|`r|`n").Count
+                    }
+                } elseif ($token.IndexOf([char]10) -ge 0) { $line += ($token.Split([char]10).Count - 1) }
                 $offset += $token.Length
             }
             [void]$tokens.Add('(EOF)')
@@ -11778,7 +11787,9 @@ namespace AllPhp.FiberRuntime
                 foreach($warning in $compiled.CompileArtifacts.LiteralWarnings) {
                     $state.Line=$warning.Line;Write-PhpDiagnostic $warning.Level $warning.Message
                 }
-                foreach($token in $compiled.CompileArtifacts.Tokens){if($phpPreludeTriggers.Contains($token)){Ensure-PhpPrelude;break}}
+                if (-not $state.PreludeLoaded) {
+                    foreach($token in $compiled.CompileArtifacts.Tokens){if($phpPreludeTriggers.Contains($token)){Ensure-PhpPrelude;break}}
+                }
                 $loadedHoistTypes = [System.Collections.Generic.List[object]]::new()
                 foreach($declaration in $compiled.Statements) {
                     if ($declaration.Kind -ceq 'functiondef') {
@@ -11957,9 +11968,34 @@ namespace AllPhp.FiberRuntime
                 $input=Read-PhpLoadedSource $physical
                 # Once registration precedes compilation, including ParseError.
                 Add-PhpIncludedSource $physical
-                $compiled=Compile-PhpNestedSourceUnit $input.Text $physical $false
-                if(-not$compiled.Succeeded){Raise-PhpLoadedCompileFailure $compiled}
-                $compiled|Add-Member -NotePropertyName RawSourceBytes -NotePropertyValue $input.Bytes
+                if (-not $state.ContainsKey('CompiledIncludeCache')) {
+                    $state['CompiledIncludeCache'] = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::OrdinalIgnoreCase)
+                }
+                $compiled = $null
+                $incCache = $state['CompiledIncludeCache']
+                if ($incCache.ContainsKey($physical)) {
+                    $cachedInc = $incCache[$physical]
+                    if ([string]::Equals($cachedInc.Text, $input.Text, [StringComparison]::Ordinal)) {
+                        $compiled = $cachedInc.Compiled
+                    }
+                }
+                if ($null -eq $compiled) {
+                    $compiled=Compile-PhpNestedSourceUnit $input.Text $physical $false
+                    if(-not$compiled.Succeeded){Raise-PhpLoadedCompileFailure $compiled}
+                    $compiled|Add-Member -NotePropertyName RawSourceBytes -NotePropertyValue $input.Bytes
+                    if ($null -eq $compiled.CompileArtifacts.CompilerHaltOffset) {
+                        $hasTypeOrFnDecl = $false
+                        foreach ($stItem in $compiled.Statements) {
+                            if ($stItem.Kind -in @('functiondef','interfacedef','traitdef','enumdef','classdef')) {
+                                $hasTypeOrFnDecl = $true
+                                break
+                            }
+                        }
+                        if (-not $hasTypeOrFnDecl) {
+                            $incCache[$physical] = [pscustomobject]@{ Text = $input.Text; Compiled = $compiled }
+                        }
+                    }
+                }
                 return (Invoke-PhpLoadedUnit $compiled $false $node.Construct $operand)
             } finally {$state.Line=$oldLine}
         }
@@ -11990,19 +12026,41 @@ namespace AllPhp.FiberRuntime
             try {
         # Only programs that actually use namespaces, imports or qualified names take this pass.
         $needsNameResolution = $false
-        for ($scan = 0; $scan -lt $state.Tokens.Count; $scan++) {
+        $fastLeadingSlashIndices = [System.Collections.Generic.List[int]]::new()
+        $tokCountScan = $state.Tokens.Count
+        for ($scan = 0; $scan -lt $tokCountScan; $scan++) {
             $candidate = $state.Tokens[$scan]
             if ($candidate.Length -eq 0) { continue }
             $firstChar = $candidate[0]
-            if ($firstChar -eq [char]'"' -or $firstChar -eq [char]"'" -or $firstChar -eq [char]'$') { continue }
-            if ($candidate.Contains('\') -or $candidate -ieq 'namespace' -or $candidate -ieq '__NAMESPACE__') {
+            if ($firstChar -eq [char]'"' -or $firstChar -eq [char]"'" -or $firstChar -eq [char]'$' -or $firstChar -eq [char]29 -or $firstChar -eq [char]30) { continue }
+            if ($candidate.Contains('\')) {
+                if ($candidate.Length -ge 2 -and $firstChar -ceq '\' -and $candidate.IndexOf('\', 1) -lt 0) {
+                    $prevTokScan = if ($scan -gt 0) { $state.Tokens[$scan - 1] } else { '' }
+                    if ($prevTokScan -notin @('class','interface','trait','enum','function','const','namespace','use')) {
+                        [void]$fastLeadingSlashIndices.Add($scan)
+                        continue
+                    }
+                }
                 $needsNameResolution = $true; break
             }
-            if ($candidate -ieq 'use' -and $scan + 1 -lt $state.Tokens.Count -and
+            if ($candidate -ieq 'namespace' -or $candidate -ieq '__NAMESPACE__') {
+                $needsNameResolution = $true; break
+            }
+            if ($candidate -ieq 'use' -and $scan + 1 -lt $tokCountScan -and
                 $state.Tokens[$scan + 1] -cne '(') { $needsNameResolution = $true; break }
         }
         $state.StrictDirectivePrefix=Get-PhpDirectivePrefix $state.Tokens
             } catch {return (New-PhpSourceCompileFailure 'prefix-scan' $_)}
+            if (-not $needsNameResolution) {
+                $state['NamespaceLeadingSlash'] = [System.Collections.Generic.HashSet[int]]::new()
+                if ($fastLeadingSlashIndices.Count -gt 0) {
+                    $lsSet = $state['NamespaceLeadingSlash']
+                    foreach ($lsIdx in $fastLeadingSlashIndices) {
+                        $state.Tokens[$lsIdx] = $state.Tokens[$lsIdx].Substring(1)
+                        [void]$lsSet.Add($lsIdx)
+                    }
+                }
+            }
             if ($needsNameResolution) {
                 try {$resolvedNames=Resolve-PhpNamespaceTokens $state.Tokens $state.TokenLines}
                 catch {return (New-PhpSourceCompileFailure 'namespace' $_)}
@@ -12113,23 +12171,31 @@ namespace AllPhp.FiberRuntime
             }
             if (-not $PhpDiagnostics -and -not $isCli) { return }
             if (($state.ErrorReporting -band $level) -eq 0) { return }
-            $label='Warning'
-            if ($level -eq 8 -or $level -eq 1024) { $label='Notice' }
-            elseif ($level -eq 8192 -or $level -eq 16384) { $label='Deprecated' }
-            elseif ($level -eq 256) { $label='Fatal error' }
-            $builder=[AllPhp.ByteValues.PhpByteBuilder]::new()
-            if (Test-PhpHtmlErrorsEnabled) {
-                $msgText = To-PhpText $messageBytes
-                $htmlBody = Format-PhpHtmlDiagnosticMessage $msgText
-                $encFile = Encode-PhpHtmlCompat ([string]$state.ScriptName)
-                $builder.AppendUtf8("<br />`n<b>" + $label + "</b>:  " + $htmlBody + ' in <b>' + $encFile + '</b> on line <b>' + $state.Line + "</b><br />`n")
-            } else {
-                $mergedCliStreams = ($isCli -and ($CliContext.Keys -contains 'OutputByteStream') -and ($CliContext.Keys -contains 'ErrorByteStream') -and $null -ne $CliContext['OutputByteStream'] -and [object]::ReferenceEquals($CliContext['OutputByteStream'], $CliContext['ErrorByteStream']))
-                if (-not $isCli -or $level -eq 256 -or $mergedCliStreams) { $builder.AppendUtf8("`n") }
-                $builder.AppendUtf8($label+': ');$builder.Append($messageBytes)
-                $builder.AppendUtf8(' in '+$state.ScriptName+' on line '+$state.Line+"`n")
+            $displayDiag = $true
+            if ($state.Ini.ContainsKey('display_errors')) {
+                $dispVal = ([string]$state.Ini['display_errors']).Trim().ToLowerInvariant()
+                if ($dispVal -in @('0','off','false','no','')) { $displayDiag = $false }
             }
-            Write-PhpBytes ($builder.ToPhpBytes()) (-not (Test-PhpHtmlErrorsEnabled) -and $isCli)
+            if ($displayDiag) {
+                $label='Warning'
+                if ($level -eq 8 -or $level -eq 1024) { $label='Notice' }
+                elseif ($level -eq 8192 -or $level -eq 16384) { $label='Deprecated' }
+                elseif ($level -eq 256) { $label='Fatal error' }
+                $builder=[AllPhp.ByteValues.PhpByteBuilder]::new()
+                if (Test-PhpHtmlErrorsEnabled) {
+                    $msgText = To-PhpText $messageBytes
+                    $htmlBody = Format-PhpHtmlDiagnosticMessage $msgText
+                    $encFile = Encode-PhpHtmlCompat ([string]$state.ScriptName)
+                    $builder.AppendUtf8("<br />`n<b>" + $label + "</b>:  " + $htmlBody + ' in <b>' + $encFile + '</b> on line <b>' + $state.Line + "</b><br />`n")
+                } else {
+                    $mergedCliStreams = ($isCli -and ($CliContext.Keys -contains 'OutputByteStream') -and ($CliContext.Keys -contains 'ErrorByteStream') -and $null -ne $CliContext['OutputByteStream'] -and [object]::ReferenceEquals($CliContext['OutputByteStream'], $CliContext['ErrorByteStream']))
+                    if (-not $isCli -or $level -eq 256 -or $mergedCliStreams) { $builder.AppendUtf8("`n") }
+                    $builder.AppendUtf8($label+': ');$builder.Append($messageBytes)
+                    $builder.AppendUtf8(' in '+$state.ScriptName+' on line '+$state.Line+"`n")
+                }
+                $diagToStderr = ($isCli -and $state.Ini.ContainsKey('display_errors') -and ([string]$state.Ini['display_errors']).Trim().ToLowerInvariant() -ceq 'stderr')
+                Write-PhpBytes ($builder.ToPhpBytes()) $diagToStderr
+            }
             if ($level -eq 256 -and $isCli) {
                 $CliContext['ExitCode'] = [long]255
                 $CliContext['Terminated'] = $true
@@ -14919,7 +14985,7 @@ class stdClass {}
             $ssp.SetVariable('phpTwo63', $phpTwo63)
             $ssp.SetVariable('phpNumericStringRx', $phpNumericStringRx)
             $ssp.SetVariable('phpLeadingNumericRx', $phpLeadingNumericRx)
-            foreach ($svName in @('ALLPhpConstantsCacheV7','ALLPhpFileTokenRxV9','ALLPhpTokenRxV9','ALLPhpNameRxV3','ALLPhpReservedNamesV3','ALLPhpBuiltinNamesCliV19','ALLPhpBuiltinNamesNonCliV19','ALLPhpPreludeAstPrivateThrowableSourceLoaderV17','ALLPhpPreludeClassesCacheV17','ALLPhpPreludeInterfacesCacheV17','ALLPhpPreludeTriggersV18','ALLPhpNullsafeSentinel','gotoScopeNextId','LastSubtypeMissingClass','unserPos')) {
+            foreach ($svName in @('ALLPhpConstantsCacheV7','ALLPhpFileTokenRxV9','ALLPhpTokenRxV9','ALLPhpNameRxV3','ALLPhpReservedNamesV3','ALLPhpBuiltinNamesCliV20','ALLPhpBuiltinNamesNonCliV20','ALLPhpPreludeAstPrivateThrowableSourceLoaderV17','ALLPhpPreludeClassesCacheV17','ALLPhpPreludeInterfacesCacheV17','ALLPhpPreludeTriggersV18','ALLPhpNullsafeSentinel','gotoScopeNextId','LastSubtypeMissingClass','unserPos')) {
                 $svVal = Get-Variable -Scope Script -Name $svName -ValueOnly -ErrorAction SilentlyContinue
                 if ($null -ne $svVal) { $ssp.SetVariable($svName, $svVal) }
             }
@@ -17855,22 +17921,40 @@ class stdClass {}
                 }
                 'ArrayContainer::offsetExists' {
                     $k = $evalArgs[2]
-                    if ($null -eq $k) { return $false }
-                    $ek = To-PhpKey $k
-                    return [bool]$self.ArrayData.Items.Contains($ek)
+                    if ((Is-PhpArray $k) -or ((Is-PhpObject $k) -and -not ($k.PSObject.Properties['IsPhpResource'] -and [bool]$k.IsPhpResource))) {
+                        Throw-PhpError 'TypeError' ('Cannot access offset of type ' + (Get-PhpBuiltinTypeName $k) + ' in isset or empty')
+                    }
+                    $ek = To-PhpKey $k $false (Format-PhpClassDisplayName $self.Class)
+                    if (-not $self.ArrayData.Items.Contains($ek)) { return $false }
+                    $ev = $self.ArrayData.Items[$ek]
+                    if (Is-PhpRefCell $ev) { $ev = $ev.Value }
+                    return ($null -ne $ev)
                 }
                 'ArrayContainer::offsetGet' {
-                    return (Get-PhpArrayItem $self.ArrayData $evalArgs[2])
+                    $k = $evalArgs[2]
+                    if ((Is-PhpArray $k) -or ((Is-PhpObject $k) -and -not ($k.PSObject.Properties['IsPhpResource'] -and [bool]$k.IsPhpResource))) {
+                        Throw-PhpError 'TypeError' ('Cannot access offset of type ' + (Get-PhpBuiltinTypeName $k) + ' on ' + (Format-PhpClassDisplayName $self.Class))
+                    }
+                    return (Get-PhpArrayItem $self.ArrayData $k)
                 }
                 'ArrayContainer::offsetSet' {
                     $k = $evalArgs[2]; $v = $evalArgs[3]
                     if ($null -eq $k) { Set-PhpArrayItem $self.ArrayData $null $v $true }
-                    else { Set-PhpArrayItem $self.ArrayData $k $v $false }
+                    else {
+                        if ((Is-PhpArray $k) -or ((Is-PhpObject $k) -and -not ($k.PSObject.Properties['IsPhpResource'] -and [bool]$k.IsPhpResource))) {
+                            Throw-PhpError 'TypeError' ('Cannot access offset of type ' + (Get-PhpBuiltinTypeName $k) + ' on ' + (Format-PhpClassDisplayName $self.Class))
+                        }
+                        Set-PhpArrayItem $self.ArrayData $k $v $false
+                    }
                     if ($self.PSObject.Properties['ArrayKeys']) { $self.ArrayKeys = @($self.ArrayData.Items.Keys) }
                     return $null
                 }
                 'ArrayContainer::offsetUnset' {
-                    $ek = To-PhpKey $evalArgs[2]
+                    $k = $evalArgs[2]
+                    if ((Is-PhpArray $k) -or ((Is-PhpObject $k) -and -not ($k.PSObject.Properties['IsPhpResource'] -and [bool]$k.IsPhpResource))) {
+                        Throw-PhpError 'TypeError' ('Cannot unset offset of type ' + (Get-PhpBuiltinTypeName $k) + ' on ' + (Format-PhpClassDisplayName $self.Class))
+                    }
+                    $ek = To-PhpKey $k $false (Format-PhpClassDisplayName $self.Class)
                     if ($self.ArrayData.Items.Contains($ek)) {
                         Separate-PhpReferenceBacking $self.ArrayData
                         Remove-PhpTraversalEntry $self.ArrayData $ek
@@ -19199,15 +19283,27 @@ class stdClass {}
         # Raise a built-in PHP error from inside the interpreter.
         function Throw-PhpError([string]$className, $message, [string]$legacyText = '') {
             Ensure-PhpPrelude
-            if ($className -ceq 'FiberError') {
+            $isFastBuiltinErr = (-not [bool]$state['HasDestructibleTracked']) -and (
+                ($className -ceq 'FiberError') -or (
+                    $state.Classes.ContainsKey($className) -and
+                    $state.Classes[$className].PSObject.Properties['IsInternalPrelude'] -and
+                    [bool]$state.Classes[$className].IsInternalPrelude -and
+                    $className -cin @(
+                        'Error','TypeError','ValueError','ArgumentCountError','ArithmeticError','DivisionByZeroError','UnhandledMatchError',
+                        'Exception','RuntimeException','LogicException','InvalidArgumentException','OutOfRangeException','BadMethodCallException',
+                        'DomainException','LengthException','OutOfBoundsException','OverflowException','RangeException','UnderflowException','UnexpectedValueException'
+                    )
+                )
+            )
+            if ($isFastBuiltinErr) {
                 $object = [pscustomobject]@{
-                    PhpType='object'; Id=(New-PhpObjectId); Class='FiberError'
+                    PhpType='object'; Id=(New-PhpObjectId); Class=$className
                     Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
                     PrivateProps=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
                     UnsetProps=[System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
                 }
                 if (-not $state.ParsingInternalPrelude) { [void]$state.TrackedObjects.Add($object) }
-                $object.Props['message'] = To-PhpBytes $message
+                $object.Props['message'] = if ($null -eq $message) { [AllPhp.ByteValues.PhpBytes]::Empty } else { To-PhpBytes $message }
                 $object.Props['code'] = [long]0
                 Set-PhpThrowablePrivateProp $object 'string' ([AllPhp.ByteValues.PhpBytes]::Empty)
                 Set-PhpThrowablePrivateProp $object 'previous' $null
@@ -19857,15 +19953,19 @@ class stdClass {}
             return (To-PhpText $value)
         }
         function Add-PhpReferenceIdentity($list, $value) {
+            if ($list -is [Collections.Generic.HashSet[int]]) {
+                return $list.Add([System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($value))
+            }
             foreach($seen in $list){if([object]::ReferenceEquals($seen,$value)){return $false}}
             [void]$list.Add($value);return $true
         }
         function Add-PhpReferenceStore($context, $store, $globals=$null, $statics=$null) {
-            if($null-eq$store -or -not(Add-PhpReferenceIdentity $context.Stores $store)){return}
+            if($null-eq$store -or $store.Count -eq 0 -or -not(Add-PhpReferenceIdentity $context.Stores $store)){return}
             foreach($key in $store.Keys) {
                 if($null-ne$globals -and $globals.Contains($key)){continue}
                 if($null-ne$statics -and $statics.Contains($key)){continue}
-                $context.Pending.Push($store[$key])
+                $sv = $store[$key]
+                if ($null -ne $sv -and $sv -is [pscustomobject]) { $context.Pending.Push($sv) }
             }
         }
         function Get-PhpReferenceOwnerCount($context, $cell) {
@@ -19878,10 +19978,10 @@ class stdClass {}
             return [pscustomobject]@{
                 Cells=[Collections.Generic.List[object]]::new()
                 Counts=[Collections.Generic.List[long]]::new()
-                ExpandedCells=[Collections.Generic.List[object]]::new()
-                Arrays=[Collections.Generic.List[object]]::new()
-                Objects=[Collections.Generic.List[object]]::new()
-                Stores=[Collections.Generic.List[object]]::new()
+                ExpandedCells=[Collections.Generic.HashSet[int]]::new()
+                Arrays=[Collections.Generic.HashSet[int]]::new()
+                Objects=[Collections.Generic.HashSet[int]]::new()
+                Stores=[Collections.Generic.HashSet[int]]::new()
                 Pending=[Collections.Generic.Stack[object]]::new()
                 DumpArrays=[Collections.Generic.List[object]]::new()
                 ObjectHandleCounts=[Collections.Generic.Dictionary[int,long]]::new()
@@ -19936,10 +20036,10 @@ class stdClass {}
             $context=[pscustomobject]@{
                 Cells=[Collections.Generic.List[object]]::new()
                 Counts=[Collections.Generic.List[long]]::new()
-                ExpandedCells=[Collections.Generic.List[object]]::new()
-                Arrays=[Collections.Generic.List[object]]::new()
-                Objects=[Collections.Generic.List[object]]::new()
-                Stores=[Collections.Generic.List[object]]::new()
+                ExpandedCells=[Collections.Generic.HashSet[int]]::new()
+                Arrays=[Collections.Generic.HashSet[int]]::new()
+                Objects=[Collections.Generic.HashSet[int]]::new()
+                Stores=[Collections.Generic.HashSet[int]]::new()
                 Pending=[Collections.Generic.Stack[object]]::new()
                 DumpArrays=[Collections.Generic.List[object]]::new()
                 ObjectHandleCounts=[Collections.Generic.Dictionary[int,long]]::new()
@@ -19951,29 +20051,29 @@ class stdClass {}
                 Add-PhpReferenceStore $context $frame.Vars $frame.Globals $frame.Statics
             }
             foreach($definition in $state.Classes.Values) {
-                if($definition.PSObject.Properties['StaticValues']){Add-PhpReferenceStore $context $definition.StaticValues}
+                if($definition.PSObject.Properties['StaticValues'] -and $null -ne $definition.StaticValues -and $definition.StaticValues.Count -gt 0){Add-PhpReferenceStore $context $definition.StaticValues}
                 if($definition.PSObject.Properties['Enum'] -and [bool]$definition.Enum -and $definition.PSObject.Properties['EnumCases']){
                     foreach($ec in @($definition.EnumCases)){$context.Pending.Push($ec)}
                 }
             }
-            foreach($root in $state.ReferenceTemporaryRoots){$context.Pending.Push($root)}
-            foreach($root in $additionalRoots){$context.Pending.Push($root)}
+            foreach($root in $state.ReferenceTemporaryRoots){ if ($null -ne $root -and $root -is [pscustomobject]) { $context.Pending.Push($root) } }
+            foreach($root in $additionalRoots){ if ($null -ne $root -and $root -is [pscustomobject]) { $context.Pending.Push($root) } }
             while($context.Pending.Count-gt0) {
                 $value=$context.Pending.Pop()
-                if($null-eq$value){continue}
+                if($null-eq$value -or $value -isnot [pscustomobject]){continue}
                 if(Is-PhpRefCell $value) {
                     $found=$false
                     for($i=0;$i-lt$context.Cells.Count;$i++) {
                         if([object]::ReferenceEquals($context.Cells[$i],$value)){$context.Counts[$i]++;$found=$true;break}
                     }
                     if(-not$found){[void]$context.Cells.Add($value);[void]$context.Counts.Add([long]1)}
-                    if(Add-PhpReferenceIdentity $context.ExpandedCells $value){$context.Pending.Push($value.Value)}
+                    if(Add-PhpReferenceIdentity $context.ExpandedCells $value){ if ($null -ne $value.Value -and $value.Value -is [pscustomobject]) { $context.Pending.Push($value.Value) } }
                     continue
                 }
                 if(Is-PhpArray $value) {
                     if(-not$value.PSObject.Properties['ReferenceBacking']){throw 'ALL PHP: missing logical array backing metadata'}
                     if(Add-PhpReferenceIdentity $context.Arrays $value.ReferenceBacking) {
-                        foreach($key in $value.Items.Keys){$context.Pending.Push($value.Items[$key])}
+                        foreach($elem in $value.Items.Values){ if ($null -ne $elem -and $elem -is [pscustomobject]) { $context.Pending.Push($elem) } }
                     }
                     continue
                 }
@@ -20175,6 +20275,19 @@ class stdClass {}
                 }
                 return
             }
+            $hasRefCellItem = $false
+            foreach ($rv in $array.Items.Values) {
+                if (Is-PhpRefCell $rv) { $hasRefCellItem = $true; break }
+            }
+            if (-not $hasRefCellItem) {
+                $array.ReferenceCellsKnownAbsent = $true
+                $array.ReferenceBacking = [object]::new()
+                if ($rekeyTracked) {
+                    [void]$state.TrackedArrays.Remove($oldBackingHid)
+                    $state.TrackedArrays[[System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($array.ReferenceBacking)] = $array
+                }
+                return
+            }
             $context=New-PhpReferenceContext @($array)
             $array.ReferenceCellsKnownAbsent=$true
             foreach($key in @($array.Items.Keys)) {
@@ -20237,7 +20350,8 @@ class stdClass {}
         }
         function Is-PhpObject($value) {
             return ($null -ne $value -and $value.PSObject.Properties['PhpType'] -and
-                $value.PhpType -ceq 'object')
+                $value.PhpType -ceq 'object' -and
+                -not ($value.PSObject.Properties['IsPhpResource'] -and [bool]$value.IsPhpResource))
         }
         function Copy-PhpValue($value, [int]$depth = 0) {
             if (-not ($value -is [pscustomobject])) {
@@ -20245,6 +20359,9 @@ class stdClass {}
                 return $value
             }
             if (-not (Is-PhpArray $value)) { return (ConvertTo-PhpOwnedValue $value) }
+            if ($null -ne $state -and $state.ContainsKey('KeyEvalTargetArray') -and $null -ne $state['KeyEvalTargetArray'] -and [object]::ReferenceEquals($value, $state['KeyEvalTargetArray'])) {
+                $state['KeyEvalTargetCaptured'] = $true
+            }
             if ($depth -ge 64) {
                 throw 'ALL PHP: Array nesting exceeds supported copy depth (64)'
             }
@@ -20486,21 +20603,35 @@ class stdClass {}
                     $array=Invoke-PhpExpr $node.Base
                 }
                 if (Is-PhpStringValue $array) {
-                    if ($null -ne $node.Key) {
-                        $strKeyVal = Invoke-PhpExpr $node.Key
-                        if (Is-PhpRefCell $strKeyVal) { $strKeyVal = $strKeyVal.Value }
-                        if ((Is-PhpStringValue $strKeyVal) -and $null -eq (ConvertFrom-PhpNumericString $strKeyVal $false)) {
-                            Write-PhpDiagnostic 2 ('Illegal string offset "' + (Get-PhpHostText $strKeyVal) + '"')
-                        }
+                    if ($null -eq $node.Key) {
+                        Throw-PhpError 'Error' '[] operator not supported for strings'
                     }
+                    [void](ConvertTo-PhpStringOffset (Invoke-PhpExpr $node.Key))
                     Throw-PhpError 'Error' 'Cannot create references to/from string offsets'
                 }
+                $lvalContainerType = 'array'
                 if ((Is-PhpObject $array) -and $state.PreludeLoaded -and (Test-PhpInstanceOf $array.Class 'ArrayAccess')) {
                     if ($array.Class -ieq 'WeakMap' -and $null -eq $node.Key) {
                         Throw-PhpError 'Error' 'Cannot append to WeakMap'
                     }
-                    $aaKey = if ($null -eq $node.Key) { $null } else { Invoke-PhpExpr $node.Key }
+                    $isArrayObjRef = (Test-PhpInstanceOf $array.Class 'ArrayObject')
                     $ogMethod = Find-OptionalPhpMethod $array.Class 'offsetGet'
+                    if ($isArrayObjRef -and $null -ne $node.Key -and ($null -eq $ogMethod -or $ogMethod.Owner -ieq 'ArrayObject')) {
+                        $lvalContainerType = Format-PhpClassDisplayName $array.Class
+                        $array = $array.ArrayData
+                    } else {
+                    if ($null -eq $node.Key -and $isArrayObjRef) {
+                        Write-PhpDiagnostic 8 ('Indirect modification of overloaded element of ' + (Format-PhpClassDisplayName $array.Class) + ' has no effect')
+                        if ($null -eq $ogMethod -or $ogMethod.Owner -ieq 'ArrayObject') {
+                            return [pscustomobject]@{ Store=@{ v = $null }; Key='v'; IsArrayAccessObj=$true; ArrayAccessClass=$array.Class }
+                        }
+                        if ($ogMethod.Params.Count -gt 0 -and -not $ogMethod.Params[0].Variadic -and $null -eq $ogMethod.Params[0].Default) {
+                            Throw-PhpError 'ArgumentCountError' ((Format-PhpClassDisplayName $ogMethod.Owner) + '::' + $ogMethod.Name + '(): Argument #1 ($' + $ogMethod.Params[0].Name + ') not passed')
+                        }
+                        $aaVal = Invoke-PhpMethod $array 'offsetGet' @()
+                        return [pscustomobject]@{ Store=@{ v = (Copy-PhpValue $aaVal) }; Key='v'; IsArrayAccessObj=$true; ArrayAccessClass=$array.Class }
+                    }
+                    $aaKey = if ($null -eq $node.Key) { $null } else { Invoke-PhpExpr $node.Key }
                     if ($null -ne $ogMethod -and $ogMethod.PSObject.Properties['ReturnByRef'] -and [bool]$ogMethod.ReturnByRef) {
                         if ($array.Class -ieq 'WeakMap') {
                             $prevAutoViv = ($state.ContainsKey('WeakMapAutoVivify') -and [bool]$state['WeakMapAutoVivify'])
@@ -20526,6 +20657,7 @@ class stdClass {}
                         Write-PhpDiagnostic 8 ('Indirect modification of overloaded element of ' + (Format-PhpClassDisplayName $array.Class) + ' has no effect')
                     }
                     return [pscustomobject]@{ Store=@{ v = (Copy-PhpValue $aaVal) }; Key='v'; IsArrayAccessObj=$true; ArrayAccessClass=$array.Class }
+                    }
                 }
                 if (Is-PhpObject $array) {
                     Throw-PhpError 'Error' ('Cannot use object of type ' + (Format-PhpClassDisplayName $array.Class) + ' as array') 'ALL PHP: Reference index requires array'
@@ -20538,7 +20670,7 @@ class stdClass {}
                 if ($null -eq $node.Key) {
                     $key=Allocate-PhpAppendKey $array
                 } else {
-                    $key=To-PhpKey (Invoke-PhpExpr $node.Key)
+                    $key=To-PhpKey (Invoke-PhpExpr $node.Key) $false $lvalContainerType
                     if ($key.IsInteger) {
                         $numeric=[long]$key.IntegerValue
                         Update-PhpNextIndex $array $numeric
@@ -21984,34 +22116,42 @@ class stdClass {}
             if (Is-PhpArray $value) { return ($value.Items.Count -gt 0) }
             return $true
         }
-        function To-PhpKey($value) {
+        function To-PhpKey($value, [bool]$ForUnset=$false, [string]$ContainerType='array') {
+            if ($value -is [AllPhp.ByteValues.PhpKey]) { return $value }
             if (Is-PhpRefCell $value) { $value=$value.Value }
             if ($value -is [bool]) {
                 if ($value) { return (New-PhpIntegerKey 1) }
                 return (New-PhpIntegerKey 0)
             }
             if ($null -eq $value) {
-                if ($isCli -and $state.QuietDepth -eq 0 -and -not $state.ParsingInternalPrelude) {
+                if (-not $ForUnset -and $isCli -and $state.QuietDepth -eq 0 -and -not $state.ParsingInternalPrelude) {
                     Write-PhpDiagnostic 8192 'Using null as an array offset is deprecated, use an empty string instead'
                 }
                 return [AllPhp.ByteValues.PhpKey]::FromString([AllPhp.ByteValues.PhpBytes]::Empty)
             }
             if ($value -is [long] -or $value -is [int]) { return (New-PhpIntegerKey ([long]$value)) }
             if ($value -is [double]) {
-                if (($isCli -or $PhpDiagnostics) -and -not $state.ParsingInternalPrelude -and
-                    -not [double]::IsNaN($value) -and -not [double]::IsInfinity($value) -and
+                if ([double]::IsNaN($value) -or [double]::IsInfinity($value) -or
+                    $value -ge 9223372036854775808.0 -or $value -lt -9223372036854775808.0) {
+                    if (($isCli -or $PhpDiagnostics) -and -not $state.ParsingInternalPrelude) {
+                        Write-PhpDiagnostic 2 ('The float ' + (Format-PhpFloat $value 0) + ' is not representable as an int, cast occurred')
+                    }
+                } elseif (($isCli -or $PhpDiagnostics) -and -not $state.ParsingInternalPrelude -and
                     [Math]::Truncate($value) -ne $value) {
                     Write-PhpDiagnostic 8192 ('Implicit conversion from float ' + (Format-PhpFloat $value 0) + ' to int loses precision')
                 }
                 return (New-PhpIntegerKey (To-PhpInt $value))
             }
             if (Is-PhpStringValue $value) { return [AllPhp.ByteValues.PhpKey]::FromString((To-PhpBytes $value)) }
-            if ((Is-PhpObject $value) -and $value.PSObject.Properties['IsPhpResource'] -and [bool]$value.IsPhpResource) {
+            if ($null -ne $value -and $value -is [pscustomobject] -and (($value.PSObject.Properties['IsPhpResource'] -and [bool]$value.IsPhpResource) -or ($value.PSObject.Properties['PhpType'] -and $value.PhpType -ceq 'resource'))) {
                 $rid = if ($value.PSObject.Properties['ResourceId']) { [long]$value.ResourceId } else { [long]$value.Id }
                 Write-PhpDiagnostic 2 ('Resource ID#' + $rid + ' used as offset, casting to integer (' + $rid + ')')
                 return (New-PhpIntegerKey $rid)
             }
-            Throw-PhpError 'TypeError' ('Cannot access offset of type ' + (Get-PhpBuiltinTypeName $value) + ' on array') 'ALL PHP: Unsupported array key type'
+            if ($ForUnset) {
+                Throw-PhpError 'TypeError' ('Cannot unset offset of type ' + (Get-PhpBuiltinTypeName $value) + ' on ' + $ContainerType) 'ALL PHP: Unsupported array key type'
+            }
+            Throw-PhpError 'TypeError' ('Cannot access offset of type ' + (Get-PhpBuiltinTypeName $value) + ' on ' + $ContainerType) 'ALL PHP: Unsupported array key type'
         }
         function Set-PhpArrayItem($array, $key, $value, [bool]$append) {
             if (-not (Is-PhpArray $array)) {
@@ -22030,7 +22170,19 @@ class stdClass {}
             if ($append) {
                 $keyString = Allocate-PhpAppendKey $array
             } else {
-                $keyString = To-PhpKey $key
+                $prevKeyEvalTarget = if ($state.ContainsKey('KeyEvalTargetArray')) { $state['KeyEvalTargetArray'] } else { $null }
+                $prevKeyEvalCaptured = if ($state.ContainsKey('KeyEvalTargetCaptured')) { [bool]$state['KeyEvalTargetCaptured'] } else { $false }
+                $capturedDuringKeyEval = $false
+                $state['KeyEvalTargetArray'] = $array
+                $state['KeyEvalTargetCaptured'] = $false
+                try {
+                    $keyString = To-PhpKey $key
+                } finally {
+                    $capturedDuringKeyEval = [bool]$state['KeyEvalTargetCaptured']
+                    $state['KeyEvalTargetArray'] = $prevKeyEvalTarget
+                    $state['KeyEvalTargetCaptured'] = $prevKeyEvalCaptured
+                }
+                if ($capturedDuringKeyEval) { return }
                 if ($keyString.IsInteger) {
                     $intKey = [long]$keyString.IntegerValue
                     Update-PhpNextIndex $array $intKey
@@ -22091,7 +22243,7 @@ class stdClass {}
             if (-not (Is-PhpArray $array)) {
                 if ($isCli -or $PhpDiagnostics) {
                     if ($state.QuietDepth -eq 0) {
-                        $tName = if ($null -eq $array) { 'null' } elseif ($array -is [bool]) { if ($array) { 'true' } else { 'false' } } elseif ($array -is [long]) { 'int' } elseif ($array -is [double]) { 'float' } else { 'unknown' }
+                        $tName = if ($null -eq $array) { 'null' } elseif ($array -is [bool]) { if ($array) { 'true' } else { 'false' } } elseif ($array -is [long]) { 'int' } elseif ($array -is [double]) { 'float' } elseif ($array -is [pscustomobject] -and $array.PSObject.Properties['IsPhpResource'] -and [bool]$array.IsPhpResource) { 'resource' } else { 'unknown' }
                         Write-PhpDiagnostic 2 ('Trying to access array offset on ' + $tName)
                     }
                     return $null
@@ -23702,7 +23854,7 @@ class stdClass {}
         # isset/empty container reads are quiet, but offset expressions are normal
         # expressions. Keep that distinction explicit rather than incrementing
         # QuietDepth around a complete dimension expression.
-        function Get-PhpCliQuietPath($node, [bool]$FetchLeafValue = $true) {
+        function Get-PhpCliQuietPath($node, [bool]$FetchLeafValue = $true, [bool]$IsIssetEmptyLeaf = $false) {
             $missing = [pscustomobject]@{ Found=$false; Value=$null; ShortCircuited=$false }
             if ($node.Kind -ceq 'refcell_target') {
                 return [pscustomobject]@{ Found=$true; Value=$node.Cell.Value; ShortCircuited=$false }
@@ -23727,7 +23879,7 @@ class stdClass {}
                     if (Is-PhpRefCell $gVal) { $gVal = $gVal.Value }
                     return [pscustomobject]@{ Found=$true; Value=$gVal; ShortCircuited=$false }
                 }
-                $container = Get-PhpCliQuietPath $node.Base $true
+                $container = Get-PhpCliQuietPath $node.Base $true $false
                 if ($container.ShortCircuited) { return $container }
                 # Evaluate even if a parent variable/offset is absent. Undefined
                 # key variables, user callbacks, throws and exit retain normal
@@ -23738,6 +23890,20 @@ class stdClass {}
                 if (-not $container.Found -or $null -eq $container.Value) { return $missing }
                 if ((Is-PhpObject $container.Value)) {
                     if ($state.PreludeLoaded -and (Test-PhpInstanceOf $container.Value.Class 'ArrayAccess')) {
+                        if (Test-PhpInstanceOf $container.Value.Class 'ArrayObject') {
+                            $oeM = Find-OptionalPhpMethod $container.Value.Class 'offsetExists'
+                            $ogM = Find-OptionalPhpMethod $container.Value.Class 'offsetGet'
+                            if (($null -eq $oeM -or $oeM.Owner -ieq 'ArrayObject') -and ($null -eq $ogM -or $ogM.Owner -ieq 'ArrayObject')) {
+                                if ((Is-PhpArray $key) -or ((Is-PhpObject $key) -and -not ($key.PSObject.Properties['IsPhpResource'] -and [bool]$key.IsPhpResource))) {
+                                    Throw-PhpError 'TypeError' ('Cannot access offset of type ' + (Get-PhpBuiltinTypeName $key) + ' in isset or empty')
+                                }
+                                $ekAo = To-PhpKey $key
+                                if (-not $container.Value.ArrayData.Items.Contains($ekAo)) { return $missing }
+                                $aoVal = $container.Value.ArrayData.Items[$ekAo]
+                                if (Is-PhpRefCell $aoVal) { $aoVal = $aoVal.Value }
+                                return [pscustomobject]@{ Found=$true; Value=$aoVal; ShortCircuited=$false }
+                            }
+                        }
                         $exists = Is-Truthy (Invoke-PhpMethod $container.Value 'offsetExists' @($key))
                         if (-not $exists) { return $missing }
                         $aaVal = if ($FetchLeafValue -or $container.Value.Class -ieq 'WeakMap') { Invoke-PhpMethod $container.Value 'offsetGet' @($key) } else { $true }
@@ -23746,22 +23912,45 @@ class stdClass {}
                     Throw-PhpError 'Error' ('Cannot use object of type ' + $container.Value.Class + ' as array')
                 }
                 if (Is-PhpStringValue $container.Value) {
-                    if ((Is-PhpArray $key) -or (Is-PhpObject $key)) {
-                        return $missing
+                    $isInvalidStrKey = (Is-PhpArray $key) -or (Is-PhpObject $key) -or ($null -ne $key -and $key -is [pscustomobject] -and $key.PSObject.Properties['IsPhpResource'] -and [bool]$key.IsPhpResource)
+                    if ($isInvalidStrKey) {
+                        if ($IsIssetEmptyLeaf) { return $missing }
+                        $sKeyType = if (Is-PhpArray $key) { 'array' } elseif (Is-PhpObject $key) { $key.Class } else { 'resource' }
+                        Throw-PhpError 'TypeError' ('Cannot access offset of type ' + $sKeyType + ' on string')
                     }
                     $strOffset = $null
                     if ($key -is [long]) { $strOffset = $key }
                     elseif ($key -is [bool]) { $strOffset = if ($key) { [long]1 } else { [long]0 } }
                     elseif ($null -eq $key) { $strOffset = [long]0 }
                     elseif ($key -is [double]) {
-                        if (($isCli -or $PhpDiagnostics) -and -not [double]::IsNaN($key) -and -not [double]::IsInfinity($key) -and [Math]::Truncate($key) -ne $key) {
-                            Write-PhpDiagnostic 8192 ('Implicit conversion from float ' + (Format-PhpFloat $key 0) + ' to int loses precision')
+                        if ($IsIssetEmptyLeaf -and ($isCli -or $PhpDiagnostics)) {
+                            if ([double]::IsNaN($key) -or [double]::IsInfinity($key) -or
+                                $key -ge 9223372036854775808.0 -or $key -lt -9223372036854775808.0) {
+                                Write-PhpDiagnostic 2 ('The float ' + (Format-PhpFloat $key 0) + ' is not representable as an int, cast occurred')
+                                Write-PhpDiagnostic 8192 ('Implicit conversion from float ' + (Format-PhpFloat $key 0) + ' to int loses precision')
+                            } elseif ([Math]::Truncate($key) -ne $key) {
+                                Write-PhpDiagnostic 8192 ('Implicit conversion from float ' + (Format-PhpFloat $key 0) + ' to int loses precision')
+                            }
                         }
                         $strOffset = To-PhpInt $key
                     }
                     elseif (Is-PhpStringValue $key) {
                         $parsed = ConvertFrom-PhpNumericString $key $false
-                        if ($parsed -is [long]) { $strOffset = $parsed }
+                        if ($parsed -is [long]) {
+                            $strOffset = $parsed
+                        } elseif (-not $IsIssetEmptyLeaf) {
+                            $lead = ConvertFrom-PhpNumericString $key $true
+                            if ($lead -is [long]) {
+                                if ($state.QuietDepth -eq 0) {
+                                    $bStr = [AllPhp.ByteValues.PhpByteBuilder]::new()
+                                    $bStr.AppendUtf8('Illegal string offset "')
+                                    $bStr.Append((To-PhpBytes $key))
+                                    $bStr.AppendUtf8('"')
+                                    Write-PhpDiagnostic 2 ($bStr.ToPhpBytes())
+                                }
+                                $strOffset = $lead
+                            }
+                        }
                     }
                     if ($null -eq $strOffset) { return $missing }
                     $bytes = To-PhpBytes $container.Value
@@ -23772,7 +23961,8 @@ class stdClass {}
                 if (-not (Is-PhpArray $container.Value)) { return $missing }
                 if ((Is-PhpArray $key) -or ((Is-PhpObject $key) -and -not ($key.PSObject.Properties['IsPhpResource'] -and [bool]$key.IsPhpResource))) {
                     $type = if (Is-PhpArray $key) { 'array' } else { $key.Class }
-                    Throw-PhpError 'TypeError' ('Cannot access offset of type ' + $type + ' in isset or empty')
+                    $where = if ($IsIssetEmptyLeaf) { 'in isset or empty' } else { 'on array' }
+                    Throw-PhpError 'TypeError' ('Cannot access offset of type ' + $type + ' ' + $where)
                 }
                 $encoded = To-PhpKey $key
                 if (-not $container.Value.Items.Contains($encoded)) { return $missing }
@@ -23810,7 +24000,7 @@ class stdClass {}
                 if ($node.Base.Kind -ceq 'variable' -and $node.Base.Name -ceq 'this' -and -not $state.Vars.ContainsKey('this')) {
                     Throw-PhpError 'Error' 'Using $this when not in object context' 'ALL PHP: Using $this when not in object context'
                 }
-                $container = Get-PhpCliQuietPath $node.Base $true
+                $container = Get-PhpCliQuietPath $node.Base $true $false
                 if ($container.ShortCircuited) { return $container }
                 if ($node.NullSafe -and $null -eq $container.Value) {
                     return [pscustomobject]@{ Found=$false; Value=$null; ShortCircuited=$true }
@@ -24379,14 +24569,35 @@ class stdClass {}
                             for ($ci = $indexChain.Count - 1; $ci -ge 0; $ci--) {
                                 $curStep = $indexChain[$ci]
                                 if ($null -eq $curStep.Key -and -not (Is-PhpArray $curVal) -and -not ((Is-PhpObject $curVal) -and $state.PreludeLoaded -and (Test-PhpInstanceOf $curVal.Class 'ArrayAccess'))) {
-                                    Throw-PhpRuntimeFatalError 'Cannot use [] for reading' 'ALL PHP: Cannot read an empty [] index'
+                                    if (Is-PhpStringValue $curVal) { Throw-PhpError 'Error' '[] operator not supported for strings' }
+                                    if (Is-PhpObject $curVal) { Throw-PhpError 'Error' ('Cannot use object of type ' + (Format-PhpClassDisplayName $curVal.Class) + ' as array') }
+                                    Throw-PhpError 'Error' 'Cannot use a scalar value as an array'
                                 }
-                                $stepKey = if ($null -eq $curStep.Key) { $null } else { Invoke-PhpExpr $curStep.Key }
-                                if ((Is-PhpObject $curVal) -and $curVal.Class -in @('ArrayObject','ArrayIterator') -and $curVal.PSObject.Properties['ArrayData']) {
-                                    $curVal = $curVal.ArrayData
-                                }
+                                $stepContainerType = 'array'
+                                $aoMatchedNative = $false
                                 if ((Is-PhpObject $curVal) -and $state.PreludeLoaded -and (Test-PhpInstanceOf $curVal.Class 'ArrayAccess')) {
+                                    $isAoStep = (Test-PhpInstanceOf $curVal.Class 'ArrayObject')
                                     $ogMethod = Find-OptionalPhpMethod $curVal.Class 'offsetGet'
+                                    if ($isAoStep -and $null -ne $curStep.Key -and ($null -eq $ogMethod -or $ogMethod.Owner -ieq 'ArrayObject')) {
+                                        $stepContainerType = Format-PhpClassDisplayName $curVal.Class
+                                        $curVal = $curVal.ArrayData
+                                        $aoMatchedNative = $true
+                                    } else {
+                                    if ($null -eq $curStep.Key -and $isAoStep) {
+                                        Write-PhpDiagnostic 8 ('Indirect modification of overloaded element of ' + (Format-PhpClassDisplayName $curVal.Class) + ' has no effect')
+                                        if ($null -eq $ogMethod -or $ogMethod.Owner -ieq 'ArrayObject') {
+                                            $curVal = New-PhpArray
+                                            continue
+                                        }
+                                        if ($ogMethod.Params.Count -gt 0 -and -not $ogMethod.Params[0].Variadic -and $null -eq $ogMethod.Params[0].Default) {
+                                            Throw-PhpError 'ArgumentCountError' ((Format-PhpClassDisplayName $ogMethod.Owner) + '::' + $ogMethod.Name + '(): Argument #1 ($' + $ogMethod.Params[0].Name + ') not passed')
+                                        }
+                                        $aaNext = Invoke-PhpMethod $curVal 'offsetGet' @()
+                                        if (-not (Is-PhpObject $aaNext)) { $aaNext = if ($null -eq $aaNext) { New-PhpArray } else { Copy-PhpValue $aaNext } }
+                                        $curVal = $aaNext
+                                        continue
+                                    }
+                                    $stepKey = if ($null -eq $curStep.Key) { $null } else { Invoke-PhpExpr $curStep.Key }
                                     if ($null -ne $ogMethod -and $ogMethod.PSObject.Properties['ReturnByRef'] -and [bool]$ogMethod.ReturnByRef) {
                                         $stepCell = Invoke-PhpCallable $ogMethod @($stepKey) $curVal $ogMethod.Owner $null $true
                                         if ($null -eq $stepCell.Value) { $stepCell.Value = New-PhpArray }
@@ -24399,9 +24610,13 @@ class stdClass {}
                                         }
                                         $curVal = $aaNext
                                     }
-                                } elseif (Is-PhpArray $curVal) {
+                                    continue
+                                    }
+                                }
+                                if (Is-PhpArray $curVal) {
+                                    $stepKey = if ($null -eq $curStep.Key) { $null } else { Invoke-PhpExpr $curStep.Key }
                                     Separate-PhpReferenceBacking $curVal
-                                    $tKey = if ($null -eq $stepKey) { Allocate-PhpAppendKey $curVal } else { To-PhpKey $stepKey }
+                                    $tKey = if ($null -eq $curStep.Key) { Allocate-PhpAppendKey $curVal } else { To-PhpKey $stepKey $false $stepContainerType }
                                     if ($tKey.IsInteger) { Update-PhpNextIndex $curVal ([long]$tKey.IntegerValue) }
                                     if (-not $curVal.Items.Contains($tKey)) {
                                         $nextArr = New-PhpArray
@@ -24452,134 +24667,122 @@ class stdClass {}
                           -not ($walkNode.Kind -eq 'variable' -and $walkNode.Name -ceq 'GLOBALS')) {
                     $wName = if ($walkNode.Kind -eq 'variable') { $walkNode.Name } else { Resolve-PhpDynamicVariableName $walkNode }
                     $wSlot = Get-PhpVariableSlot $wName
-                    if ($wSlot.Store.ContainsKey($wSlot.Key)) {
-                        $wRoot = $wSlot.Store[$wSlot.Key]
-                        if (Is-PhpRefCell $wRoot) { $wRoot = $wRoot.Value }
-                        if ($state.PreludeLoaded -and (Is-PhpObject $wRoot) -and (Test-PhpInstanceOf $wRoot.Class 'ArrayAccess')) {
-                            $curVal = $wRoot
-                            for ($ci = $indexChain.Count - 1; $ci -ge 0; $ci--) {
-                                $curStep = $indexChain[$ci]
-                                $stepKey = if ($null -eq $curStep.Key) { $null } else { Invoke-PhpExpr $curStep.Key }
-                                if ((Is-PhpObject $curVal) -and $curVal.Class -in @('ArrayObject','ArrayIterator') -and $curVal.PSObject.Properties['ArrayData']) {
-                                    $curVal = $curVal.ArrayData
-                                }
-                                if ((Is-PhpObject $curVal) -and (Test-PhpInstanceOf $curVal.Class 'ArrayAccess')) {
-                                    if ($curVal.Class -ieq 'WeakMap' -and $null -eq $stepKey) {
-                                        Throw-PhpError 'Error' 'Cannot append to WeakMap'
-                                    }
-                                    $ogMethod = Find-OptionalPhpMethod $curVal.Class 'offsetGet'
-                                    if ($null -ne $ogMethod -and $ogMethod.PSObject.Properties['ReturnByRef'] -and [bool]$ogMethod.ReturnByRef) {
-                                        $prevAutoVivStep = ($state.ContainsKey('WeakMapAutoVivify') -and [bool]$state['WeakMapAutoVivify'])
-                                        if ($curVal.Class -ieq 'WeakMap') { $state['WeakMapAutoVivify'] = $true }
-                                        try {
-                                            $stepCell = Invoke-PhpCallable $ogMethod @($stepKey) $curVal $ogMethod.Owner $null $true
-                                        } finally {
-                                            if ($curVal.Class -ieq 'WeakMap') { $state['WeakMapAutoVivify'] = $prevAutoVivStep }
-                                        }
-                                        if ($null -eq $stepCell.Value) { $stepCell.Value = New-PhpArray }
-                                        $curVal = $stepCell.Value
-                                    } else {
-                                        $aaNext = Invoke-PhpMethod $curVal 'offsetGet' @($stepKey)
-                                        if (-not (Is-PhpObject $aaNext)) {
-                                            Write-PhpDiagnostic 8 ('Indirect modification of overloaded element of ' + (Format-PhpClassDisplayName $curVal.Class) + ' has no effect')
-                                            $aaNext = if ($null -eq $aaNext) { New-PhpArray } else { Copy-PhpValue $aaNext }
-                                        }
-                                        $curVal = $aaNext
-                                    }
-                                } elseif (Is-PhpArray $curVal) {
-                                    Separate-PhpReferenceBacking $curVal
-                                    $tKey = if ($null -eq $stepKey) { Allocate-PhpAppendKey $curVal } else { To-PhpKey $stepKey }
-                                    if ($tKey.IsInteger) { Update-PhpNextIndex $curVal ([long]$tKey.IntegerValue) }
-                                    if (-not $curVal.Items.Contains($tKey)) {
-                                        $nextArr = New-PhpArray
-                                        $curVal.Items[$tKey] = $nextArr
-                                        Add-PhpTraversalEntry $curVal $tKey
-                                        $curVal = $nextArr
-                                    } else {
-                                        $nextItem = $curVal.Items[$tKey]
-                                        if (Is-PhpRefCell $nextItem) {
-                                            if ($null -eq $nextItem.Value) { $nextItem.Value = New-PhpArray }
-                                            $curVal = $nextItem.Value
-                                        } elseif ($null -eq $nextItem) {
-                                            $nextArr = New-PhpArray
-                                            $curVal.Items[$tKey] = $nextArr
-                                            $curVal = $nextArr
-                                        } else {
-                                            $curVal = $nextItem
-                                        }
-                                    }
-                                } else {
-                                    $curVal = Get-PhpArrayItem $curVal $stepKey
-                                }
-                            }
-                            $resolvedIndexBase = $curVal
-                            $hasResolvedIndexBase = $true
-                        } elseif ($op -ceq '=' -and (Is-PhpArray $wRoot)) {
-                            $curVal = $wRoot
-                            for ($ci = $indexChain.Count - 1; $ci -ge 0; $ci--) {
-                                $curStep = $indexChain[$ci]
-                                $stepKey = if ($null -eq $curStep.Key) { $null } else { Invoke-PhpExpr $curStep.Key }
-                                if (Is-PhpArray $curVal) {
-                                    Separate-PhpReferenceBacking $curVal
-                                    $tKey = if ($null -eq $stepKey) { Allocate-PhpAppendKey $curVal } else { To-PhpKey $stepKey }
-                                    if ($tKey.IsInteger) { Update-PhpNextIndex $curVal ([long]$tKey.IntegerValue) }
-                                    if (-not $curVal.Items.Contains($tKey)) {
-                                        $nextArr = New-PhpArray
-                                        $curVal.Items[$tKey] = $nextArr
-                                        Add-PhpTraversalEntry $curVal $tKey
-                                        $curVal = $nextArr
-                                    } else {
-                                        $nextItem = $curVal.Items[$tKey]
-                                        if (Is-PhpRefCell $nextItem) {
-                                            if ($null -eq $nextItem.Value) { $nextItem.Value = New-PhpArray }
-                                            elseif ($nextItem.Value -is [bool] -and -not $nextItem.Value -and ($isCli -or $PhpDiagnostics)) {
-                                                Write-PhpDiagnostic 8192 'Automatic conversion of false to array is deprecated'
-                                                $nextItem.Value = New-PhpArray
-                                            }
-                                            $curVal = $nextItem.Value
-                                        } elseif ($null -eq $nextItem) {
-                                            $nextArr = New-PhpArray
-                                            $curVal.Items[$tKey] = $nextArr
-                                            $curVal = $nextArr
-                                        } elseif ($nextItem -is [bool] -and -not $nextItem -and ($isCli -or $PhpDiagnostics)) {
-                                            Write-PhpDiagnostic 8192 'Automatic conversion of false to array is deprecated'
-                                            $nextArr = New-PhpArray
-                                            $curVal.Items[$tKey] = $nextArr
-                                            $curVal = $nextArr
-                                        } else {
-                                            $curVal = $nextItem
-                                        }
-                                    }
-                                } elseif ((Is-PhpObject $curVal) -and $state.PreludeLoaded -and (Test-PhpInstanceOf $curVal.Class 'ArrayAccess')) {
-                                    if ($curVal.Class -ieq 'WeakMap' -and $null -eq $stepKey) {
-                                        Throw-PhpError 'Error' 'Cannot append to WeakMap'
-                                    }
-                                    $ogMethod = Find-OptionalPhpMethod $curVal.Class 'offsetGet'
-                                    if ($null -ne $ogMethod -and $ogMethod.PSObject.Properties['ReturnByRef'] -and [bool]$ogMethod.ReturnByRef) {
-                                        $prevAutoVivStep = ($state.ContainsKey('WeakMapAutoVivify') -and [bool]$state['WeakMapAutoVivify'])
-                                        if ($curVal.Class -ieq 'WeakMap') { $state['WeakMapAutoVivify'] = $true }
-                                        try {
-                                            $stepCell = Invoke-PhpCallable $ogMethod @($stepKey) $curVal $ogMethod.Owner $null $true
-                                        } finally {
-                                            if ($curVal.Class -ieq 'WeakMap') { $state['WeakMapAutoVivify'] = $prevAutoVivStep }
-                                        }
-                                        if ($null -eq $stepCell.Value) { $stepCell.Value = New-PhpArray }
-                                        $curVal = $stepCell.Value
-                                    } else {
-                                        $aaNext = Invoke-PhpMethod $curVal 'offsetGet' @($stepKey)
-                                        if (-not (Is-PhpObject $aaNext)) {
-                                            Write-PhpDiagnostic 8 ('Indirect modification of overloaded element of ' + (Format-PhpClassDisplayName $curVal.Class) + ' has no effect')
-                                            $aaNext = if ($null -eq $aaNext) { New-PhpArray } else { Copy-PhpValue $aaNext }
-                                        }
-                                        $curVal = $aaNext
-                                    }
-                                } else {
-                                    $curVal = Get-PhpArrayItem $curVal $stepKey
-                                }
-                            }
-                            $resolvedIndexBase = $curVal
-                            $hasResolvedIndexBase = $true
+                    $wRootPresent = $wSlot.Store.ContainsKey($wSlot.Key)
+                    $wRootRaw = if ($wRootPresent) { $wSlot.Store[$wSlot.Key] } else { $null }
+                    $wRoot = if ($wRootPresent -and (Is-PhpRefCell $wRootRaw)) { $wRootRaw.Value } else { $wRootRaw }
+                    if ($null -eq $wRoot -or ($wRoot -is [bool] -and -not $wRoot)) {
+                        if ($wRoot -is [bool]) { Write-PhpDiagnostic 8192 'Automatic conversion of false to array is deprecated' }
+                        $wAuto = New-PhpArray
+                        if ($wRootPresent -and (Is-PhpRefCell $wRootRaw)) { Set-PhpRefCellValue $wRootRaw $wAuto }
+                        else { $wSlot.Store[$wSlot.Key] = $wAuto }
+                        $wRoot = $wAuto
+                    } elseif (Is-PhpStringValue $wRoot) {
+                        $outerStrStep = $indexChain[$indexChain.Count - 1]
+                        if ($null -eq $outerStrStep.Key) {
+                            Throw-PhpError 'Error' '[] operator not supported for strings'
                         }
+                        [void](ConvertTo-PhpStringOffset (Invoke-PhpExpr $outerStrStep.Key))
+                        Throw-PhpError 'Error' 'Cannot use string offset as an array'
+                    } elseif ((Is-PhpObject $wRoot) -and -not ($state.PreludeLoaded -and (Test-PhpInstanceOf $wRoot.Class 'ArrayAccess'))) {
+                        Throw-PhpError 'Error' ('Cannot use object of type ' + (Format-PhpClassDisplayName $wRoot.Class) + ' as array')
+                    } elseif (-not (Is-PhpArray $wRoot) -and -not (Is-PhpObject $wRoot)) {
+                        Throw-PhpError 'Error' 'Cannot use a scalar value as an array'
+                    }
+                    if ((Is-PhpArray $wRoot) -or ($state.PreludeLoaded -and (Is-PhpObject $wRoot) -and (Test-PhpInstanceOf $wRoot.Class 'ArrayAccess'))) {
+                        $curVal = $wRoot
+                        for ($ci = $indexChain.Count - 1; $ci -ge 0; $ci--) {
+                            $curStep = $indexChain[$ci]
+                            $stepContainerType = 'array'
+                            if ((Is-PhpObject $curVal) -and $state.PreludeLoaded -and (Test-PhpInstanceOf $curVal.Class 'ArrayAccess')) {
+                                if ($curVal.Class -ieq 'WeakMap' -and $null -eq $curStep.Key) {
+                                    Throw-PhpError 'Error' 'Cannot append to WeakMap'
+                                }
+                                $isAoStep = (Test-PhpInstanceOf $curVal.Class 'ArrayObject')
+                                $ogMethod = Find-OptionalPhpMethod $curVal.Class 'offsetGet'
+                                if ($isAoStep -and $null -ne $curStep.Key -and ($null -eq $ogMethod -or $ogMethod.Owner -ieq 'ArrayObject')) {
+                                    $stepContainerType = Format-PhpClassDisplayName $curVal.Class
+                                    $curVal = $curVal.ArrayData
+                                } else {
+                                if ($null -eq $curStep.Key -and $isAoStep) {
+                                    Write-PhpDiagnostic 8 ('Indirect modification of overloaded element of ' + (Format-PhpClassDisplayName $curVal.Class) + ' has no effect')
+                                    if ($null -eq $ogMethod -or $ogMethod.Owner -ieq 'ArrayObject') {
+                                        $curVal = New-PhpArray
+                                        continue
+                                    }
+                                    if ($ogMethod.Params.Count -gt 0 -and -not $ogMethod.Params[0].Variadic -and $null -eq $ogMethod.Params[0].Default) {
+                                        Throw-PhpError 'ArgumentCountError' ((Format-PhpClassDisplayName $ogMethod.Owner) + '::' + $ogMethod.Name + '(): Argument #1 ($' + $ogMethod.Params[0].Name + ') not passed')
+                                    }
+                                    $aaNext = Invoke-PhpMethod $curVal 'offsetGet' @()
+                                    if (-not (Is-PhpObject $aaNext)) { $aaNext = if ($null -eq $aaNext) { New-PhpArray } else { Copy-PhpValue $aaNext } }
+                                    $curVal = $aaNext
+                                    continue
+                                }
+                                $stepKey = if ($null -eq $curStep.Key) { $null } else { Invoke-PhpExpr $curStep.Key }
+                                if ($null -ne $ogMethod -and $ogMethod.PSObject.Properties['ReturnByRef'] -and [bool]$ogMethod.ReturnByRef) {
+                                    $prevAutoVivStep = ($state.ContainsKey('WeakMapAutoVivify') -and [bool]$state['WeakMapAutoVivify'])
+                                    if ($curVal.Class -ieq 'WeakMap') { $state['WeakMapAutoVivify'] = $true }
+                                    try {
+                                        $stepCell = Invoke-PhpCallable $ogMethod @($stepKey) $curVal $ogMethod.Owner $null $true
+                                    } finally {
+                                        if ($curVal.Class -ieq 'WeakMap') { $state['WeakMapAutoVivify'] = $prevAutoVivStep }
+                                    }
+                                    if ($null -eq $stepCell.Value) { $stepCell.Value = New-PhpArray }
+                                    $curVal = $stepCell.Value
+                                } else {
+                                    $aaNext = Invoke-PhpMethod $curVal 'offsetGet' @($stepKey)
+                                    if (-not (Is-PhpObject $aaNext)) {
+                                        Write-PhpDiagnostic 8 ('Indirect modification of overloaded element of ' + (Format-PhpClassDisplayName $curVal.Class) + ' has no effect')
+                                        $aaNext = if ($null -eq $aaNext) { New-PhpArray } else { Copy-PhpValue $aaNext }
+                                    }
+                                    $curVal = $aaNext
+                                }
+                                continue
+                                }
+                            }
+                            if (Is-PhpArray $curVal) {
+                                $stepKey = if ($null -eq $curStep.Key) { $null } else { Invoke-PhpExpr $curStep.Key }
+                                Separate-PhpReferenceBacking $curVal
+                                $tKey = if ($null -eq $curStep.Key) { Allocate-PhpAppendKey $curVal } else { To-PhpKey $stepKey $false $stepContainerType }
+                                if ($tKey.IsInteger) { Update-PhpNextIndex $curVal ([long]$tKey.IntegerValue) }
+                                if (-not $curVal.Items.Contains($tKey)) {
+                                    $nextArr = New-PhpArray
+                                    $curVal.Items[$tKey] = $nextArr
+                                    Add-PhpTraversalEntry $curVal $tKey
+                                    $curVal = $nextArr
+                                } else {
+                                    $nextItem = $curVal.Items[$tKey]
+                                    if (Is-PhpRefCell $nextItem) {
+                                        if ($null -eq $nextItem.Value) { $nextItem.Value = New-PhpArray }
+                                        elseif ($nextItem.Value -is [bool] -and -not $nextItem.Value -and ($isCli -or $PhpDiagnostics)) {
+                                            Write-PhpDiagnostic 8192 'Automatic conversion of false to array is deprecated'
+                                            $nextItem.Value = New-PhpArray
+                                        }
+                                        $curVal = $nextItem.Value
+                                    } elseif ($null -eq $nextItem) {
+                                        $nextArr = New-PhpArray
+                                        $curVal.Items[$tKey] = $nextArr
+                                        $curVal = $nextArr
+                                    } elseif ($nextItem -is [bool] -and -not $nextItem -and ($isCli -or $PhpDiagnostics)) {
+                                        Write-PhpDiagnostic 8192 'Automatic conversion of false to array is deprecated'
+                                        $nextArr = New-PhpArray
+                                        $curVal.Items[$tKey] = $nextArr
+                                        $curVal = $nextArr
+                                    } else {
+                                        $curVal = $nextItem
+                                    }
+                                }
+                            } else {
+                                if ($null -eq $curStep.Key) {
+                                    if (Is-PhpStringValue $curVal) { Throw-PhpError 'Error' '[] operator not supported for strings' }
+                                    if (Is-PhpObject $curVal) { Throw-PhpError 'Error' ('Cannot use object of type ' + (Format-PhpClassDisplayName $curVal.Class) + ' as array') }
+                                    Throw-PhpError 'Error' 'Cannot use a scalar value as an array'
+                                }
+                                $stepKey = Invoke-PhpExpr $curStep.Key
+                                $curVal = Get-PhpArrayItem $curVal $stepKey
+                            }
+                        }
+                        $resolvedIndexBase = $curVal
+                        $hasResolvedIndexBase = $true
                     }
                 }
             }
@@ -24781,6 +24984,8 @@ class stdClass {}
                             $resolvedIndexBase=Invoke-PhpExpr $node.Base;$hasResolvedIndexBase=$true
                         }
                         if (Is-PhpStringValue $resolvedIndexBase) {
+                            if ($null -eq $node.Key) { Throw-PhpError 'Error' '[] operator not supported for strings' }
+                            [void](ConvertTo-PhpStringOffset (Invoke-PhpExpr $node.Key))
                             Throw-PhpError 'Error' 'Cannot use assign-op operators with string offsets'
                         }
                         if ($null -ne $resolvedIndexBase -and -not (Is-PhpArray $resolvedIndexBase) -and -not (Is-PhpObject $resolvedIndexBase) -and -not ($resolvedIndexBase -is [bool] -and -not $resolvedIndexBase)) {
@@ -24806,10 +25011,16 @@ class stdClass {}
                             }
                         } else {
                             $arrKeyVal = Invoke-PhpExpr $node.Key
-                            $preEvaluatedIndexKey = $arrKeyVal; $hasPreEvaluatedIndexKey = $true
                             if ($null -eq $resolvedIndexBase -or ($resolvedIndexBase -is [bool] -and -not $resolvedIndexBase)) {
-                                $previous = Get-PhpArrayItem (New-PhpArray) $arrKeyVal
+                                $resolvedPhpKey = To-PhpKey $arrKeyVal
+                                $preEvaluatedIndexKey = $resolvedPhpKey; $hasPreEvaluatedIndexKey = $true
+                                $previous = Get-PhpArrayItem (New-PhpArray) $resolvedPhpKey
+                            } elseif (Is-PhpArray $resolvedIndexBase) {
+                                $resolvedPhpKey = To-PhpKey $arrKeyVal
+                                $preEvaluatedIndexKey = $resolvedPhpKey; $hasPreEvaluatedIndexKey = $true
+                                $previous = Get-PhpArrayItem $resolvedIndexBase $resolvedPhpKey
                             } else {
+                                $preEvaluatedIndexKey = $arrKeyVal; $hasPreEvaluatedIndexKey = $true
                                 $previous = Get-PhpArrayItem $resolvedIndexBase $arrKeyVal
                             }
                             $handledPrevious = $true
@@ -24939,11 +25150,25 @@ class stdClass {}
                         Write-PhpDiagnostic 8192 'Automatic conversion of false to array is deprecated'
                     }
                     $newArr = New-PhpArray
-                    Set-PhpArrayItem $newArr $key $value $append
+                    $storedArr = $null
                     if ($node.Base.Kind -ceq 'refcell_target') {
                         Set-PhpRefCellValue $node.Base.Cell $newArr
+                        $storedArr = $node.Base.Cell.Value
                     } else {
                         Set-LValue $node.Base $newArr '='
+                        if ($node.Base.Kind -in @('variable','dynamic_variable')) {
+                            $bName = if ($node.Base.Kind -ceq 'variable') { $node.Base.Name } else { Resolve-PhpDynamicVariableName $node.Base }
+                            $bSlot = Get-PhpVariableSlot $bName
+                            if ($bSlot.Store.ContainsKey($bSlot.Key)) {
+                                $bRaw = $bSlot.Store[$bSlot.Key]
+                                $storedArr = if (Is-PhpRefCell $bRaw) { $bRaw.Value } else { $bRaw }
+                            }
+                        } else {
+                            $storedArr = Invoke-PhpExpr $node.Base
+                        }
+                    }
+                    if (Is-PhpArray $storedArr) {
+                        Set-PhpArrayItem $storedArr $key $value $append
                     }
                     return
                 }
@@ -25851,6 +26076,7 @@ class stdClass {}
                 $state.BuiltinCallPolicy=$oldBuiltinPolicy
                 $state.ActiveBuiltinFrame=$oldBuiltinFrameInCall
                 if ($frameMemBytes -gt 0) { Free-PhpMemoryAllocation $frameMemBytes }
+                $hasGcSensitive = ([bool]$state['HasDestructibleTracked'] -or $state.ActiveWeakMaps.Count -gt 0 -or $state.WeakRefSingletons.Count -gt 0)
                 if ($null -ne $frameLocalVars) {
                     $objVarKeys = [System.Collections.Generic.List[string]]::new()
                     $hasDroppedObjectRef = $false
@@ -25866,7 +26092,7 @@ class stdClass {}
                             }
                         }
                     }
-                    if ($callableSucceeded -and $objVarKeys.Count -gt 1 -and $state.TrackedObjects.Count -gt 0 -and $state.TrackedObjects.Count -le 64 -and -not [bool]$state.DestructorsRan) {
+                    if ($callableSucceeded -and $hasGcSensitive -and $objVarKeys.Count -gt 1 -and $state.TrackedObjects.Count -gt 0 -and $state.TrackedObjects.Count -le 64 -and -not [bool]$state.DestructorsRan) {
                         $stepDtorExList = [System.Collections.Generic.List[object]]::new()
                         $savedVarsInStep = $state.Vars
                         $state.Vars = $frameLocalVars
@@ -25896,7 +26122,7 @@ class stdClass {}
                     $frameLocalVars = $null
                 }
                 if ($callableSucceeded -and $state.TrackedObjects.Count -gt 0 -and -not [bool]$state.DestructorsRan) {
-                    $forceFrameReclaim = ($null -ne $objVarKeys -and $objVarKeys.Count -eq 1 -and $hasDroppedObjectRef -and $state.TrackedObjects.Count -le 64)
+                    $forceFrameReclaim = ($hasGcSensitive -and $null -ne $objVarKeys -and $objVarKeys.Count -eq 1 -and $hasDroppedObjectRef -and $state.TrackedObjects.Count -le 64)
                     if ($forceFrameReclaim -or [bool]$state['HasDestructibleTracked'] -or $state.ActiveWeakMaps.Count -gt 0 -or $state.WeakRefSingletons.Count -gt 0 -or [long]$state['ObjAllocCount'] -ne [long]$state['LastAutoReclaimAlloc'] -or [long]$state['LastGcCollected'] -ne 0 -or ([bool]$state.GcEnabled -and [long]$state['GcRootBufferCount'] -ge 10000)) {
                         Reclaim-PhpUnreachableObjects $callableRet $object $false (-not $forceFrameReclaim)
                     }
@@ -26162,6 +26388,11 @@ class stdClass {}
         }
         function Replace-PhpByteSequence($subject, $needle, $replacement) {
             if ($needle.Length-eq0) { return $subject }
+            [string]$sTxt = $null; [string]$nTxt = $null; [string]$rTxt = $null
+            if ($subject.TryDecodeUtf8([ref]$sTxt) -and $needle.TryDecodeUtf8([ref]$nTxt) -and $replacement.TryDecodeUtf8([ref]$rTxt)) {
+                if ($sTxt.IndexOf($nTxt, [StringComparison]::Ordinal) -lt 0) { return $subject }
+                return [AllPhp.ByteValues.PhpBytes]::FromUtf8($sTxt.Replace($nTxt, $rTxt))
+            }
             $builder=[AllPhp.ByteValues.PhpByteBuilder]::new();$start=[long]0
             while($start-le$subject.Length) {
                 $found=Find-PhpBytes $subject $needle $start
@@ -26218,7 +26449,7 @@ class stdClass {}
             $hasDisabled = ($state.ContainsKey('DisabledFunctions') -and $null -ne $state['DisabledFunctions'] -and $state['DisabledFunctions'].Count -gt 0)
             if (-not $hasDisabled -and -not $state.Functions.ContainsKey($name)) {
                 $fnLow = [AllPhp.ValidTextSymbols.Comparers]::LowerAscii($name)
-                if ($fnLow -ceq 'ob_start' -or $fnLow -ceq 'ob_get_clean' -or $fnLow -ceq 'var_dump' -or $fnLow -ceq 'str_replace') {
+                if ($fnLow -ceq 'ob_start' -or $fnLow -ceq 'ob_get_clean' -or $fnLow -ceq 'ob_get_contents' -or $fnLow -ceq 'ob_clean' -or $fnLow -ceq 'var_dump' -or $fnLow -ceq 'str_replace') {
                     $hasNamed = $false
                     for ($ai = 0; $ai -lt $argCnt; $ai++) {
                         $ca = $callArgs[$ai]
@@ -26248,8 +26479,46 @@ class stdClass {}
                                 return $rawOb
                             }
                         }
+                        if ($fnLow -ceq 'ob_get_contents' -and $argCnt -eq 0) {
+                            $state['DiscardPendingCall'] = $false
+                            if (-not $state.ContainsKey('OutputBuffers') -or $state.OutputBuffers.Count -eq 0) { return $false }
+                            return $state.OutputBuffers[$state.OutputBuffers.Count - 1].Builder.ToPhpBytes()
+                        }
+                        if ($fnLow -ceq 'ob_clean' -and $argCnt -eq 0) {
+                            $state['DiscardPendingCall'] = $false
+                            if (-not $state.ContainsKey('OutputBuffers') -or $state.OutputBuffers.Count -eq 0) { return $false }
+                            $obCur = $state.OutputBuffers[$state.OutputBuffers.Count - 1]
+                            $curBytes = $obCur.Builder.ToPhpBytes()
+                            if ($state.MemoryLimitBytes -ge 0 -and $curBytes.Length -gt 0) { Free-PhpMemoryAllocation $curBytes.Length }
+                            $obCur.Builder = [AllPhp.ByteValues.PhpByteBuilder]::new()
+                            return $true
+                        }
                         if ($fnLow -ceq 'var_dump' -and $argCnt -ge 1) {
                             $state['DiscardPendingCall'] = $false
+                            if ($argCnt -eq 1) {
+                                $v0 = $callArgs[0]
+                                if ($null -eq $v0) {
+                                    Write-PhpBytes ([AllPhp.ByteValues.PhpBytes]::FromUtf8("NULL`n"))
+                                    return $null
+                                }
+                                if ($v0 -is [bool]) {
+                                    Write-PhpBytes ([AllPhp.ByteValues.PhpBytes]::FromUtf8($(if ($v0) { "bool(true)`n" } else { "bool(false)`n" })))
+                                    return $null
+                                }
+                                if ($v0 -is [long]) {
+                                    Write-PhpBytes ([AllPhp.ByteValues.PhpBytes]::FromUtf8("int($v0)`n"))
+                                    return $null
+                                }
+                                if ($v0 -is [AllPhp.ByteValues.PhpBytes] -or $v0 -is [string]) {
+                                    $vb = if ($v0 -is [AllPhp.ByteValues.PhpBytes]) { $v0 } else { [AllPhp.ByteValues.PhpBytes]::FromUtf8($v0) }
+                                    $db = [AllPhp.ByteValues.PhpByteBuilder]::new()
+                                    $db.AppendUtf8('string(' + $vb.Length + ') "')
+                                    $db.Append($vb)
+                                    $db.AppendUtf8("`"`n")
+                                    Write-PhpBytes ($db.ToPhpBytes())
+                                    return $null
+                                }
+                            }
                             if ($null -eq $callPolicy) { $callPolicy = Get-PhpDirectCallPolicy }
                             $previousBuiltinPolicy = $state.BuiltinCallPolicy
                             $state.BuiltinCallPolicy = $callPolicy
@@ -29030,10 +29299,12 @@ class stdClass {}
                     Assert-PhpStringBuiltinArity 'preg_quote' $callArgs 1 2
                     $str = To-PhpText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'preg_quote' 1 'str')
                     $delim = if ($callArgs.Count -eq 2 -and $null -ne $callArgs[1]) { To-PhpText $callArgs[1] } else { '' }
-                    $special = '.\+*?[^]$(){}=!<>|:-#' + $delim
+                    $delimChar = if ($delim.Length -gt 0) { [string]$delim[0] } else { '' }
+                    $special = '.\+*?[^]$(){}=!<>|:-#' + $delimChar
                     $sb = [Text.StringBuilder]::new()
                     foreach ($ch in $str.ToCharArray()) {
-                        if ($special.IndexOf($ch) -ge 0) { [void]$sb.Append('') }
+                        if ($ch -eq [char]0) { [void]$sb.Append('\000'); continue }
+                        if ($special.IndexOf($ch) -ge 0) { [void]$sb.Append([char]92) }
                         [void]$sb.Append($ch)
                     }
                     return (To-PhpBytes $sb.ToString())
@@ -29128,7 +29399,17 @@ class stdClass {}
                     if ($mods.Contains('m')) { $opts = $opts -bor [Text.RegularExpressions.RegexOptions]::Multiline }
                     if ($mods.Contains('s')) { $opts = $opts -bor [Text.RegularExpressions.RegexOptions]::Singleline }
                     if ($mods.Contains('x')) { $opts = $opts -bor [Text.RegularExpressions.RegexOptions]::IgnorePatternWhitespace }
-                    $rxObj = [regex]::new($innerPat, $opts)
+                    if (-not $state.ContainsKey('PregRegexCache')) {
+                        $state['PregRegexCache'] = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                    }
+                    $rxCache = $state['PregRegexCache']
+                    $rxCacheKey = ([int]$opts).ToString() + '|' + $innerPat
+                    $rxObj = $null
+                    if (-not $rxCache.TryGetValue($rxCacheKey, [ref]$rxObj)) {
+                        $rxObj = [regex]::new($innerPat, $opts)
+                        if ($rxCache.Count -ge 256) { $rxCache.Clear() }
+                        $rxCache[$rxCacheKey] = $rxObj
+                    }
                     if ($pFn -ceq 'preg_match') {
                         $subj = To-PhpText $callArgs[1]
                         $m = $rxObj.Match($subj)
@@ -30648,6 +30929,47 @@ class stdClass {}
                         }
                     }
                     return $out
+                }
+                'strtr' {
+                    if ($callArgs.Count -lt 2 -or $callArgs.Count -gt 3) {
+                        Throw-PhpError 'ArgumentCountError' ('strtr() expects between 2 and 3 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    $srcBytes = ConvertTo-PhpBuiltinBytes $callArgs[0] 'strtr' 1 'string'
+                    if ($callArgs.Count -eq 2) {
+                        $pairsArg = $callArgs[1]; if (Is-PhpRefCell $pairsArg) { $pairsArg = $pairsArg.Value }
+                        if (-not (Is-PhpArray $pairsArg)) {
+                            Throw-PhpError 'TypeError' ('strtr(): Argument #2 ($from) must be of type array, ' + (Get-PhpBuiltinTypeName $pairsArg) + ' given')
+                        }
+                        if ($srcBytes.Length -eq 0 -or $pairsArg.Items.Count -eq 0) { return $srcBytes }
+                        $srcStr = Get-PhpHostText $srcBytes
+                        $pairMap = [System.Collections.Generic.Dictionary[string,string]]::new([System.StringComparer]::Ordinal)
+                        foreach ($pk in $pairsArg.Items.Keys) {
+                            $kStr = Get-PhpKeyHostText $pk
+                            if ($kStr.Length -eq 0) { continue }
+                            $pv = $pairsArg.Items[$pk]; if (Is-PhpRefCell $pv) { $pv = $pv.Value }
+                            $pairMap[$kStr] = Get-PhpHostText (To-PhpBytes $pv)
+                        }
+                        if ($pairMap.Count -eq 0) { return $srcBytes }
+                        $sortedKeys = [string[]]@($pairMap.Keys | Sort-Object -Property Length -Descending)
+                        $altParts = [string[]]::new($sortedKeys.Count)
+                        for ($ki = 0; $ki -lt $sortedKeys.Count; $ki++) {
+                            $altParts[$ki] = [regex]::Escape($sortedKeys[$ki])
+                        }
+                        $trRx = [regex]::new(($altParts -join '|'), [System.Text.RegularExpressions.RegexOptions]::CultureInvariant)
+                        $trEval = [System.Text.RegularExpressions.MatchEvaluator]{ param($m) $pairMap[$m.Value] }
+                        return (To-PhpBytes ($trRx.Replace($srcStr, $trEval)))
+                    }
+                    $fromB = ConvertTo-PhpBuiltinBytes $callArgs[1] 'strtr' 2 'from'
+                    $toB = ConvertTo-PhpBuiltinBytes $callArgs[2] 'strtr' 3 'to'
+                    $mapLen = [Math]::Min($fromB.Length, $toB.Length)
+                    if ($srcBytes.Length -eq 0 -or $mapLen -eq 0) { return $srcBytes }
+                    $bMap = [byte[]]::new(256)
+                    for ($bi = 0; $bi -lt 256; $bi++) { $bMap[$bi] = [byte]$bi }
+                    $fArr = $fromB.ToArray(); $tArr = $toB.ToArray()
+                    for ($mi = 0; $mi -lt $mapLen; $mi++) { $bMap[$fArr[$mi]] = $tArr[$mi] }
+                    $rawSrc = $srcBytes.ToArray()
+                    for ($si = 0; $si -lt $rawSrc.Length; $si++) { $rawSrc[$si] = $bMap[$rawSrc[$si]] }
+                    return ([AllPhp.ByteValues.PhpBytes]::FromBytes($rawSrc))
                 }
                 'substr_replace' {
                     Assert-PhpStringBuiltinArity 'substr_replace' $callArgs 3 4
@@ -32241,6 +32563,36 @@ class stdClass {}
             }
             if ($original.PSObject.Properties['DtOffset']) {
                 $copy | Add-Member -NotePropertyName DtOffset -NotePropertyValue $original.DtOffset -Force
+            }
+            if ($original.PSObject.Properties['ArrayData']) {
+                $clonedArrData = if ($null -ne $original.ArrayData) { Copy-PhpValue $original.ArrayData } else { $null }
+                $copy.PSObject.Properties.Add([System.Management.Automation.PSNoteProperty]::new('ArrayData', $clonedArrData))
+                if ($original.PSObject.Properties['ArrayKeys']) {
+                    $clonedKeys = if ($null -ne $clonedArrData -and $null -ne $clonedArrData.Items) { @($clonedArrData.Items.Keys) } else { @() }
+                    $copy.PSObject.Properties.Add([System.Management.Automation.PSNoteProperty]::new('ArrayKeys', $clonedKeys))
+                }
+                if ($original.PSObject.Properties['ArrayCursor']) {
+                    $copy.PSObject.Properties.Add([System.Management.Automation.PSNoteProperty]::new('ArrayCursor', [int]$original.ArrayCursor))
+                }
+            }
+            if ($original.PSObject.Properties['AoFlags']) {
+                $copy.PSObject.Properties.Add([System.Management.Automation.PSNoteProperty]::new('AoFlags', [long]$original.AoFlags))
+            }
+            if ($original.PSObject.Properties['IteratorClass']) {
+                $copy.PSObject.Properties.Add([System.Management.Automation.PSNoteProperty]::new('IteratorClass', [string]$original.IteratorClass))
+            }
+            if ($original.PSObject.Properties['StorageEntries'] -and $null -ne $original.StorageEntries) {
+                $clonedStorage = [System.Collections.Generic.List[object]]::new()
+                foreach ($se in $original.StorageEntries) {
+                    [void]$clonedStorage.Add([pscustomobject]@{ Obj = $se.Obj; Info = (Copy-PhpValue $se.Info) })
+                }
+                $copy.PSObject.Properties.Add([System.Management.Automation.PSNoteProperty]::new('StorageEntries', $clonedStorage))
+                if ($original.PSObject.Properties['StorageCursor']) {
+                    $copy.PSObject.Properties.Add([System.Management.Automation.PSNoteProperty]::new('StorageCursor', [int]$original.StorageCursor))
+                }
+            }
+            if ($original.PSObject.Properties['InnerIterator']) {
+                $copy.PSObject.Properties.Add([System.Management.Automation.PSNoteProperty]::new('InnerIterator', $original.InnerIterator))
             }
             if (-not $state.ParsingInternalPrelude) { [void]$state.TrackedObjects.Add($copy) }
             $cloneRoot = $state.ReferenceTemporaryRoots.Count
@@ -34774,6 +35126,9 @@ class stdClass {}
                 'refcell_target' { return $node.Cell.Value }
                 'array' {
                     $array = New-PhpArray
+                    $arrBuildRoot = $state.ReferenceTemporaryRoots.Count
+                    [void]$state.ReferenceTemporaryRoots.Add($array)
+                    try {
                     foreach ($entry in $node.Entries) {
                         if ($entry.PSObject.Properties['Skipped'] -and $entry.Skipped) {
                             throw 'ALL PHP: Cannot use empty array elements in arrays'
@@ -34846,6 +35201,9 @@ class stdClass {}
                         }
                     }
                     return $array
+                    } finally {
+                        Remove-PhpReferenceTemporaryRoots $arrBuildRoot
+                    }
                 }
                 'call' {
                     $oldCallLine = $state.Line
@@ -34864,7 +35222,7 @@ class stdClass {}
                             $found = $true
                             $value = $null
                             if ($arg.Kind -in @('index','property','static_property')) {
-                                $quiet = Get-PhpCliQuietPath $arg ($node.Name -ceq 'empty')
+                                $quiet = Get-PhpCliQuietPath $arg ($node.Name -ceq 'empty') $true
                                 $found = $quiet.Found
                                 $value = $quiet.Value
                             } else {
@@ -35049,7 +35407,8 @@ class stdClass {}
                                         $unsetStepDone = $true
                                         break
                                     }
-                                    if ($array -is [bool] -or $array -is [long] -or $array -is [double]) {
+                                    if ($array -is [bool] -or $array -is [long] -or $array -is [double] -or
+                                        ($array -is [pscustomobject] -and $array.PSObject.Properties['IsPhpResource'] -and [bool]$array.IsPhpResource)) {
                                         Throw-PhpError 'Error' 'Cannot unset offset in a non-array variable'
                                     }
                                     if (Is-PhpStringValue $array) {
@@ -35058,9 +35417,19 @@ class stdClass {}
                                         if ($isFinalUnset) {
                                             Throw-PhpError 'Error' 'Cannot unset string offsets'
                                         }
-                                        $isValidStrOff = ($strUnsetKey -is [long] -or $strUnsetKey -is [double] -or $strUnsetKey -is [bool] -or $null -eq $strUnsetKey -or ((Is-PhpStringValue $strUnsetKey) -and (Get-PhpHostText $strUnsetKey) -cmatch '^(?:0|-?[1-9][0-9]*)$'))
-                                        if ($isValidStrOff) {
+                                        if ($strUnsetKey -is [long]) {
                                             Throw-PhpError 'Error' 'Cannot use string offset as an array'
+                                        }
+                                        if ($strUnsetKey -is [double] -or $strUnsetKey -is [bool] -or $null -eq $strUnsetKey) {
+                                            if ($state.QuietDepth -eq 0) { Write-PhpDiagnostic 2 'String offset cast occurred' }
+                                            Throw-PhpError 'Error' 'Cannot use string offset as an array'
+                                        }
+                                        if (Is-PhpStringValue $strUnsetKey) {
+                                            $wholeStrOff = ConvertFrom-PhpNumericString $strUnsetKey $false
+                                            if ($wholeStrOff -is [long] -or ($null -eq $wholeStrOff -and (ConvertFrom-PhpNumericString $strUnsetKey $true) -is [long])) {
+                                                Throw-PhpError 'Error' 'Cannot use string offset as an array'
+                                            }
+                                            Throw-PhpError 'Error' 'Cannot unset string offsets'
                                         }
                                         Throw-PhpError 'Error' 'Cannot unset string offsets'
                                     }
@@ -35076,14 +35445,23 @@ class stdClass {}
                                         }
                                         if (-not (Is-PhpArray $array)) { throw 'ALL PHP: unset index requires array' }
                                         if ($null -eq $stepNode.Key) { throw 'ALL PHP: unset requires array key' }
-                                        $key = To-PhpKey (Invoke-PhpExpr $stepNode.Key)
+                                        $key = To-PhpKey (Invoke-PhpExpr $stepNode.Key) $true
                                         if ($array.Items.Contains($key)) { Separate-PhpReferenceBacking $array; Remove-PhpTraversalEntry $array $key; $array.Items.Remove($key) }
                                     } else {
                                         if ($null -eq $stepNode.Key) { Throw-PhpRuntimeFatalError 'Cannot use [] for reading' 'ALL PHP: Cannot read an empty [] index' }
                                         $stepKey = Invoke-PhpExpr $stepNode.Key
                                         if ((Is-PhpObject $array) -and $state.PreludeLoaded -and (Test-PhpInstanceOf $array.Class 'ArrayAccess')) {
                                             $ogU = Find-OptionalPhpMethod $array.Class 'offsetGet'
-                                            if ($null -ne $ogU -and $ogU.PSObject.Properties['ReturnByRef'] -and [bool]$ogU.ReturnByRef) {
+                                            if ((Test-PhpInstanceOf $array.Class 'ArrayObject') -and ($null -eq $ogU -or $ogU.Owner -ieq 'ArrayObject')) {
+                                                if ((Is-PhpArray $stepKey) -or ((Is-PhpObject $stepKey) -and -not ($stepKey.PSObject.Properties['IsPhpResource'] -and [bool]$stepKey.IsPhpResource))) {
+                                                    Write-PhpDiagnostic 8 ('Indirect modification of overloaded element of ' + (Format-PhpClassDisplayName $array.Class) + ' has no effect')
+                                                    Throw-PhpError 'TypeError' ('Cannot unset offset of type ' + (Get-PhpBuiltinTypeName $stepKey) + ' on ' + (Format-PhpClassDisplayName $array.Class))
+                                                }
+                                                $tStepKeyAo = To-PhpKey $stepKey
+                                                if (-not $array.ArrayData.Items.Contains($tStepKeyAo)) { $unsetStepDone = $true; break }
+                                                $array = $array.ArrayData.Items[$tStepKeyAo]
+                                                if (Is-PhpRefCell $array) { $array = $array.Value }
+                                            } elseif ($null -ne $ogU -and $ogU.PSObject.Properties['ReturnByRef'] -and [bool]$ogU.ReturnByRef) {
                                                 $uCell = Invoke-PhpCallable $ogU @($stepKey) $array $ogU.Owner $null $true
                                                 $array = $uCell.Value
                                             } else {
