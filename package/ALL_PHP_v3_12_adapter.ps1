@@ -1073,6 +1073,10 @@ namespace AllPhp.FiberRuntime
                 }
                 throw 'ALL PHP: Array to string conversion is not supported'
             }
+            if ($null -ne $value -and $value -is [pscustomobject] -and $value.PSObject.Properties['IsPhpResource'] -and [bool]$value.IsPhpResource) {
+                $rBytesId = if ($value.PSObject.Properties['ResourceId'] -and [long]$value.ResourceId -gt 0) { [long]$value.ResourceId } elseif ($value.PSObject.Properties['Id']) { [long]$value.Id } else { [long]0 }
+                return [AllPhp.ByteValues.PhpBytes]::FromUtf8(('Resource id #' + $rBytesId))
+            }
             if (Is-PhpObject $value) {
                 $magic=Find-OptionalPhpMethod $value.Class '__toString'
                 if ($null -ne $magic) {
@@ -3491,6 +3495,7 @@ namespace AllPhp.FiberRuntime
                 'cast' {
                     $argTxt = Format-PhpAstExpression $node.Arg $indent
                     if ((Get-PhpAstExportPriority $node.Arg) -lt 19) { $argTxt = '(' + $argTxt + ')' }
+                    if ([string]$node.Type -ceq 'void') { return ('(void)' + $argTxt) }
                     return ('(' + [string]$node.Type + ') ' + $argTxt)
                 }
                 'silence' {
@@ -3873,6 +3878,7 @@ namespace AllPhp.FiberRuntime
                 'is_callable' { @((New-PhpBuiltinSigParam 'value'), (New-PhpBuiltinSigParam 'syntax_only' $true $false $false $true $false), (New-PhpBuiltinSigParam 'callable_name' $true $true $false $true $null)) }
                 'count' { @((New-PhpBuiltinSigParam 'value'), (New-PhpBuiltinSigParam 'mode' $true $false $false $true ([long]0))) }
                 'random_int' { @((New-PhpBuiltinSigParam 'min'), (New-PhpBuiltinSigParam 'max')) }
+                'random_bytes' { @((New-PhpBuiltinSigParam 'length')) }
                 'array_map' { @((New-PhpBuiltinSigParam 'callback'), (New-PhpBuiltinSigParam 'array'), (New-PhpBuiltinSigParam 'arrays' $true $false $true)) }
                 'array_filter' { @((New-PhpBuiltinSigParam 'array'), (New-PhpBuiltinSigParam 'callback' $true $false $false $true $null), (New-PhpBuiltinSigParam 'mode' $true $false $false $true ([long]0))) }
                 'array_slice' { @((New-PhpBuiltinSigParam 'array'), (New-PhpBuiltinSigParam 'offset'), (New-PhpBuiltinSigParam 'length' $true $false $false $true $null), (New-PhpBuiltinSigParam 'preserve_keys' $true $false $false $true $false)) }
@@ -6168,7 +6174,7 @@ namespace AllPhp.FiberRuntime
                 'pow','sqrt','floor','ceil','is_nan','is_infinite','is_finite','strval',
                 'sizeof','is_scalar','is_object','is_callable','is_iterable','is_countable','get_debug_type','settype',
                 'min','max','round','exp','log','log10','sin','cos','tan','pi','deg2rad','rad2deg','hypot',
-                'rand','mt_rand','random_int','srand','mt_srand',
+                'rand','mt_rand','random_int','random_bytes','srand','mt_srand',
                 'md5','sha1','crc32','hash','levenshtein','soundex','str_rot13','str_shuffle',
                 'sprintf','printf','vsprintf','number_format','ord','chr','hex2bin','nl2br',
                 'urlencode','urldecode','rawurlencode','rawurldecode','htmlspecialchars','htmlentities','htmlspecialchars_decode',
@@ -9668,17 +9674,36 @@ namespace AllPhp.FiberRuntime
                 return [pscustomobject]@{ Kind='unary'; Op=$token; Arg=$arg }
             }
             if ($token -ceq '(' -and ($state.Pos + 2) -lt $state.Tokens.Count -and
-                $state.Tokens[$state.Pos + 2] -ceq ')' -and
-                (ConvertTo-PhpAsciiLower $state.Tokens[$state.Pos + 1]) -eq 'unset') {
-                Throw-PhpStrictCompileError 'The (unset) cast is no longer supported' ([long]$state.TokenLines[$state.Pos])
-            }
-            if ($token -ceq '(' -and ($state.Pos + 2) -lt $state.Tokens.Count -and
-                $state.Tokens[$state.Pos + 2] -ceq ')' -and
-                (ConvertTo-PhpAsciiLower $state.Tokens[$state.Pos + 1]) -in @('int','integer','float','double','string','binary','bool','boolean','void','array','object')) {
-                [void](Next-Token)
-                $castType = (ConvertTo-PhpAsciiLower (Next-Token))
-                [void](Next-Token)
-                return [pscustomobject]@{ Kind='cast'; Type=$castType; Arg=(Read-Unary) }
+                $state.Tokens[$state.Pos + 2] -ceq ')') {
+                $candCast = ConvertTo-PhpAsciiLower $state.Tokens[$state.Pos + 1]
+                $castLine = [long]$state.TokenLines[$state.Pos]
+                if ($candCast -ceq 'unset') {
+                    Throw-PhpStrictCompileError 'The (unset) cast is no longer supported' $castLine
+                }
+                if ($candCast -ceq 'real') {
+                    Throw-PhpLiteralParseError 'The (real) cast has been removed, use (float) instead' $castLine
+                }
+                if ($candCast -ceq 'void') {
+                    Throw-PhpLiteralParseError 'syntax error, unexpected token "(void)"' $castLine
+                }
+                if ($candCast -in @('int','integer','float','double','string','binary','bool','boolean','array','object')) {
+                    [void](Next-Token)
+                    $castType = (ConvertTo-PhpAsciiLower (Next-Token))
+                    [void](Next-Token)
+                    if (($isCli -or $PhpDiagnostics) -and -not $state.ParsingInternalPrelude) {
+                        $depCastMsg = switch ($castType) {
+                            'integer' { 'Non-canonical cast (integer) is deprecated, use the (int) cast instead' }
+                            'boolean' { 'Non-canonical cast (boolean) is deprecated, use the (bool) cast instead' }
+                            'double'  { 'Non-canonical cast (double) is deprecated, use the (float) cast instead' }
+                            'binary'  { 'Non-canonical cast (binary) is deprecated, use the (string) cast instead' }
+                            default { $null }
+                        }
+                        if ($null -ne $depCastMsg) {
+                            [void]$state.LiteralWarnings.Add([pscustomobject]@{ Level=[long]8192; Message=$depCastMsg; Line=$castLine })
+                        }
+                    }
+                    return [pscustomobject]@{ Kind='cast'; Type=$castType; Arg=(Read-Unary) }
+                }
             }
             if (Test-PhpNameEqual $token 'print') {
                 [void](Next-Token)
@@ -9996,10 +10021,22 @@ namespace AllPhp.FiberRuntime
         }
         # A deliberately bounded for-header parser: variable, array, or property
         # assignment; postfix ++ / --; comma-separated mutations.
+        function Read-PhpVoidOrExpr {
+            $t0 = Peek-Token
+            if ($t0 -ceq '(' -and ($state.Pos + 2) -lt $state.Tokens.Count -and
+                $state.Tokens[$state.Pos + 2] -ceq ')' -and
+                (ConvertTo-PhpAsciiLower $state.Tokens[$state.Pos + 1]) -ceq 'void') {
+                [void](Next-Token)
+                [void](Next-Token)
+                [void](Next-Token)
+                return [pscustomobject]@{ Kind='cast'; Type='void'; Arg=(Read-Expr 1) }
+            }
+            return (Read-Expr 1)
+        }
         function Read-ForMutations([string]$endToken) {
             $nodes = [System.Collections.Generic.List[object]]::new()
             while ((Peek-Token) -cne $endToken) {
-                $exprNode = Read-Expr 1
+                $exprNode = Read-PhpVoidOrExpr
                 if ($exprNode.Kind -eq 'assign_expr') {
                     [void]$nodes.Add([pscustomobject]@{
                         Kind='assign'; Target=$exprNode.Target; Op=$exprNode.Op; Value=$exprNode.Value
@@ -10780,7 +10817,26 @@ namespace AllPhp.FiberRuntime
                 Expect-Token '('
                 $init = Read-ForMutations ';'
                 $condition = $null
-                if ((Peek-Token) -cne ';') { $condition = Read-Expr 1 }
+                $condPre = [System.Collections.Generic.List[object]]::new()
+                if ((Peek-Token) -cne ';') {
+                    while ($true) {
+                        $cItem = Read-PhpVoidOrExpr
+                        if ((Peek-Token) -ceq ',') {
+                            [void](Next-Token)
+                            if ($cItem.Kind -eq 'assign_expr') {
+                                [void]$condPre.Add([pscustomobject]@{ Kind='assign'; Target=$cItem.Target; Op=$cItem.Op; Value=$cItem.Value })
+                            } else {
+                                [void]$condPre.Add([pscustomobject]@{ Kind='exprstmt'; Expr=$cItem })
+                            }
+                            continue
+                        }
+                        if ($cItem.Kind -ceq 'cast' -and [string]$cItem.Type -ceq 'void') {
+                            Throw-PhpLiteralParseError 'syntax error, unexpected token ";", expecting ","' ([long]$state.TokenLines[$state.Pos])
+                        }
+                        $condition = $cItem
+                        break
+                    }
+                }
                 Expect-Token ';'
                 $update = Read-ForMutations ')'
                 if ((Peek-Token) -ceq ':') {
@@ -10792,7 +10848,7 @@ namespace AllPhp.FiberRuntime
                     $body = Read-Statement
                 }
                 return [pscustomobject]@{
-                    Kind='for'; Init=@($init); Test=$condition; Update=@($update); Body=$body
+                    Kind='for'; Init=@($init); TestPre=@($condPre.ToArray()); Test=$condition; Update=@($update); Body=$body
                 }
             }
             if ((Test-PhpNameEqual $token 'do')) {
@@ -11074,7 +11130,7 @@ namespace AllPhp.FiberRuntime
                 [void](Next-Token)
                 return [pscustomobject]@{ Kind='label'; Name=$lblName; Line=$lblLine }
             }
-            $expr=Read-Expr 1
+            $expr=Read-PhpVoidOrExpr
             if ($expr.Kind -ceq 'class_name') {
                 # Diagnose invalid syntax before the legacy bare-constant guard.
                 # The existing structured parser reports the actual next token.
@@ -21719,8 +21775,18 @@ class stdClass {}
             return ([double]$a / [double]$b)
         }
         function ConvertTo-PhpModOperandInt($val) {
+            if (Is-PhpRefCell $val) { $val = $val.Value }
+            $fromString = Is-PhpStringValue $val
             $num = To-Number $val
             if ($num -is [double]) {
+                if ($fromString) {
+                    $isNonRep = ([double]::IsNaN($num) -or [double]::IsInfinity($num) -or
+                        $num -ge 9223372036854775808.0 -or $num -lt -9223372036854775808.0)
+                    if (($isCli -or $PhpDiagnostics) -and ($isNonRep -or [Math]::Truncate($num) -ne $num)) {
+                        Write-PhpDiagnostic 8192 ('Implicit conversion from float-string "' + (Get-PhpHostText (To-PhpBytes $val)) + '" to int loses precision')
+                    }
+                    return (To-PhpInt $num)
+                }
                 if ([double]::IsNaN($num) -or [double]::IsInfinity($num) -or
                     $num -ge 9223372036854775808.0 -or $num -lt -9223372036854775808.0) {
                     if ($isCli -or $PhpDiagnostics) {
@@ -21796,15 +21862,21 @@ class stdClass {}
                 { $_ -in @('int', 'integer') } {
                     if ($null -eq $value) { return [long]0 }
                     if ($value -is [bool]) { if ($value) { return [long]1 }; return [long]0 }
-                    if (Is-PhpNum $value) { return (To-PhpInt $value) }
+                    if ($value -is [long]) { return $value }
+                    if ($value -is [double]) {
+                        if (($isCli -or $PhpDiagnostics) -and
+                            ([double]::IsNaN($value) -or [double]::IsInfinity($value) -or
+                             $value -ge 9223372036854775808.0 -or $value -lt -9223372036854775808.0)) {
+                            Write-PhpDiagnostic 2 ('The float ' + (Format-PhpFloat $value 0) + ' is not representable as an int, cast occurred')
+                        }
+                        return (To-PhpInt $value)
+                    }
                     if ((Is-PhpStringValue $value)) {
                         $parsed = ConvertFrom-PhpNumericString $value $true
                         if ($null -eq $parsed) { return [long]0 }
-                        if ($parsed -is [double] -and
-                            $phpLeadingNumericRx.Match((Get-PhpNumericView $value)).Groups[1].Value.IndexOfAny([char[]]'.eE') -lt 0) {
-                            # integer syntax too large for 64 bits saturates, like strtol()
-                            if ($parsed -lt 0) { return [long]::MinValue }
-                            return [long]::MaxValue
+                        if ($parsed -is [double]) {
+                            if ($parsed -ge 9223372036854775808.0) { return [long]::MaxValue }
+                            if ($parsed -lt -9223372036854775808.0) { return [long]::MinValue }
                         }
                         return (To-PhpInt $parsed)
                     }
@@ -21841,8 +21913,16 @@ class stdClass {}
                     return [double]1
                 }
                 'void' { return $null }
-                { $_ -in @('string', 'binary') } { return (To-PhpBytes $value) }
+                { $_ -in @('string', 'binary') } {
+                    if (($isCli -or $PhpDiagnostics) -and $value -is [double] -and [double]::IsNaN($value)) {
+                        Write-PhpDiagnostic 2 'unexpected NAN value was coerced to string'
+                    }
+                    return (To-PhpBytes $value)
+                }
                 'array' {
+                    if (($isCli -or $PhpDiagnostics) -and $value -is [double] -and [double]::IsNaN($value)) {
+                        Write-PhpDiagnostic 2 'unexpected NAN value was coerced to array'
+                    }
                     if ($null -eq $value) { return (New-PhpArray) }
                     if (Is-PhpArray $value) { return (Copy-PhpValue $value) }
                     if (Is-PhpObject $value) {
@@ -21884,6 +21964,9 @@ class stdClass {}
                     return $sArr
                 }
                 'object' {
+                    if (($isCli -or $PhpDiagnostics) -and $value -is [double] -and [double]::IsNaN($value)) {
+                        Write-PhpDiagnostic 2 'unexpected NAN value was coerced to object'
+                    }
                     if (Is-PhpObject $value) { return $value }
                     $std = New-PhpStdObject
                     if ($null -eq $value) { return $std }
@@ -21896,7 +21979,12 @@ class stdClass {}
                     $std.Props['scalar'] = Copy-PhpValue $value
                     return $std
                 }
-                default { return [bool](Is-Truthy $value) }
+                default {
+                    if (($isCli -or $PhpDiagnostics) -and $value -is [double] -and [double]::IsNaN($value)) {
+                        Write-PhpDiagnostic 2 'unexpected NAN value was coerced to bool'
+                    }
+                    return [bool](Is-Truthy $value)
+                }
             }
         }
         function Format-PhpVarDump($value, [string]$pad) {
@@ -21997,6 +22085,13 @@ class stdClass {}
                 return $false
             }
             return $false
+        }
+        function Assert-PhpBinaryNumericOperands($left, $right, [string]$op) {
+            if (Is-PhpRefCell $left) { $left = $left.Value }
+            if (Is-PhpRefCell $right) { $right = $right.Value }
+            if (($isCli -or $PhpDiagnostics) -and (-not (Test-PhpCanConvertToNumber $left) -or -not (Test-PhpCanConvertToNumber $right))) {
+                Throw-PhpError 'TypeError' ('Unsupported operand types: ' + (Get-PhpBuiltinTypeName $left) + ' ' + $op + ' ' + (Get-PhpBuiltinTypeName $right)) 'ALL PHP: Unsupported numeric operand'
+            }
         }
         function Convert-PhpBinaryNumericOperands($left, $right, [string]$op) {
             if (Is-PhpRefCell $left) { $left = $left.Value }
@@ -22453,7 +22548,14 @@ class stdClass {}
                     default { return ($a -ge $b) }
                 }
             }
-            if ((Test-PhpNan $a) -or (Test-PhpNan $b)) { return $false }
+            $aNan = Test-PhpNan $a; $bNan = Test-PhpNan $b
+            if ($aNan -or $bNan) {
+                $other = if ($aNan -and -not $bNan) { $b } elseif ($bNan -and -not $aNan) { $a } else { $null }
+                if ($aNan -and $bNan) { return $false }
+                if (Is-PhpRefCell $other) { $other = $other.Value }
+                $otherIsSpecial = ($null -eq $other) -or ($other -is [bool]) -or (Is-PhpArray $other) -or (Is-PhpObject $other) -or ($null -ne $other -and $other.PSObject.Properties['PhpType'] -and $other.PhpType -in @('closure','first_class_callable'))
+                if (-not $otherIsSpecial) { return $false }
+            }
             $c = Compare-Values $a $b
             if ($c -eq [int]::MaxValue) { return $false }
             switch ($op) {
@@ -22617,12 +22719,24 @@ class stdClass {}
                 }
                 if ($value -is [double]) {
                     if ($hasInt -and -not [double]::IsNaN($value) -and -not [double]::IsInfinity($value) -and
-                        [Math]::Truncate($value) -eq $value -and
                         $value -ge -9223372036854775808.0 -and $value -lt 9223372036854775808.0) {
+                        if (($isCli -or $PhpDiagnostics) -and [Math]::Truncate($value) -ne $value) {
+                            Write-PhpDiagnostic 8192 ('Implicit conversion from float ' + (Format-PhpFloat $value 0) + ' to int loses precision')
+                        }
                         return (To-PhpInt $value)
                     }
-                    if ($hasString) { return (To-PhpBytes $value) }
-                    if ($hasBool) { return (Is-Truthy $value) }
+                    if ($hasString) {
+                        if (($isCli -or $PhpDiagnostics) -and [double]::IsNaN($value)) {
+                            Write-PhpDiagnostic 2 'unexpected NAN value was coerced to string'
+                        }
+                        return (To-PhpBytes $value)
+                    }
+                    if ($hasBool) {
+                        if (($isCli -or $PhpDiagnostics) -and [double]::IsNaN($value)) {
+                            Write-PhpDiagnostic 2 'unexpected NAN value was coerced to bool'
+                        }
+                        return (Is-Truthy $value)
+                    }
                 } elseif ($value -is [long]) {
                     if ($hasString) { return (To-PhpBytes $value) }
                     if ($hasBool) { return (Is-Truthy $value) }
@@ -22648,11 +22762,17 @@ class stdClass {}
                     'string' {
                         if ((Is-PhpNum $value) -or $value -is [bool] -or
                             ((Is-PhpObject $value)-and$null-ne(Find-OptionalPhpMethod $value.Class '__toString'))) {
+                            if (($isCli -or $PhpDiagnostics) -and $value -is [double] -and [double]::IsNaN($value)) {
+                                Write-PhpDiagnostic 2 'unexpected NAN value was coerced to string'
+                            }
                             return (To-PhpBytes $value)
                         }
                     }
                     'bool' {
                         if ((Is-PhpNum $value) -or (Is-PhpStringValue $value)) {
+                            if (($isCli -or $PhpDiagnostics) -and $value -is [double] -and [double]::IsNaN($value)) {
+                                Write-PhpDiagnostic 2 'unexpected NAN value was coerced to bool'
+                            }
                             return (Is-Truthy $value)
                         }
                     }
@@ -22662,12 +22782,24 @@ class stdClass {}
                             return [long]0
                         }
                         if ($value -is [double] -and -not [double]::IsNaN($value) -and
-                            -not [double]::IsInfinity($value)) {
+                            -not [double]::IsInfinity($value) -and
+                            $value -ge -9223372036854775808.0 -and $value -lt 9223372036854775808.0) {
+                            if (($isCli -or $PhpDiagnostics) -and [Math]::Truncate($value) -ne $value) {
+                                Write-PhpDiagnostic 8192 ('Implicit conversion from float ' + (Format-PhpFloat $value 0) + ' to int loses precision')
+                            }
                             return (To-PhpInt $value)
                         }
                         if ((Is-PhpStringValue $value)) {
                             $parsed = ConvertFrom-PhpNumericString $value $false
-                            if ($null -ne $parsed) { return (To-PhpInt $parsed) }
+                            if ($parsed -is [long]) { return $parsed }
+                            if ($parsed -is [double] -and -not [double]::IsNaN($parsed) -and
+                                -not [double]::IsInfinity($parsed) -and
+                                $parsed -ge -9223372036854775808.0 -and $parsed -lt 9223372036854775808.0) {
+                                if (($isCli -or $PhpDiagnostics) -and [Math]::Truncate($parsed) -ne $parsed) {
+                                    Write-PhpDiagnostic 8192 ('Implicit conversion from float-string "' + (Get-PhpHostText (To-PhpBytes $value)) + '" to int loses precision')
+                                }
+                                return (To-PhpInt $parsed)
+                            }
                         }
                     }
                     'float' {
@@ -23965,6 +24097,11 @@ class stdClass {}
                     Throw-PhpError 'TypeError' ('Cannot access offset of type ' + $type + ' ' + $where)
                 }
                 $encoded = To-PhpKey $key
+                if ($node.Base.Kind -in @('variable','dynamic_variable') -and ($key -is [double] -or $null -eq $key)) {
+                    $recheck = Get-PhpCliQuietPath $node.Base $true $false
+                    if (-not $recheck.Found -or -not (Is-PhpArray $recheck.Value)) { return $missing }
+                    $container = $recheck
+                }
                 if (-not $container.Value.Items.Contains($encoded)) { return $missing }
                 $value = $container.Value.Items[$encoded]
                 if (Is-PhpRefCell $value) { $value=$value.Value }
@@ -25056,21 +25193,21 @@ class stdClass {}
                     }
                     '*=' { $nums = Convert-PhpBinaryNumericOperands $previous $value '*'; $value = Php-Mul $nums[0] $nums[1] }
                     '/=' { $nums = Convert-PhpBinaryNumericOperands $previous $value '/'; $value = Php-Div $nums[0] $nums[1] }
-                    '%=' { $nums = Convert-PhpBinaryNumericOperands $previous $value '%'; $value = Php-Mod $nums[0] $nums[1] }
+                    '%=' { Assert-PhpBinaryNumericOperands $previous $value '%'; $value = Php-Mod $previous $value }
                     '&=' {
                         if ((Is-PhpStringValue $previous) -and (Is-PhpStringValue $value)) { $value=(To-PhpBytes $previous).Bitwise((To-PhpBytes $value),[char]'&') }
-                        else { $nums = Convert-PhpBinaryNumericOperands $previous $value '&'; $value = [long]((ConvertTo-PhpModOperandInt $nums[0]) -band (ConvertTo-PhpModOperandInt $nums[1])) }
+                        else { Assert-PhpBinaryNumericOperands $previous $value '&'; $value = [long]((ConvertTo-PhpModOperandInt $previous) -band (ConvertTo-PhpModOperandInt $value)) }
                     }
                     '|=' {
                         if ((Is-PhpStringValue $previous) -and (Is-PhpStringValue $value)) { $value=(To-PhpBytes $previous).Bitwise((To-PhpBytes $value),[char]'|') }
-                        else { $nums = Convert-PhpBinaryNumericOperands $previous $value '|'; $value = [long]((ConvertTo-PhpModOperandInt $nums[0]) -bor (ConvertTo-PhpModOperandInt $nums[1])) }
+                        else { Assert-PhpBinaryNumericOperands $previous $value '|'; $value = [long]((ConvertTo-PhpModOperandInt $previous) -bor (ConvertTo-PhpModOperandInt $value)) }
                     }
                     '^=' {
                         if ((Is-PhpStringValue $previous) -and (Is-PhpStringValue $value)) { $value=(To-PhpBytes $previous).Bitwise((To-PhpBytes $value),[char]'^') }
-                        else { $nums = Convert-PhpBinaryNumericOperands $previous $value '^'; $value = [long]((ConvertTo-PhpModOperandInt $nums[0]) -bxor (ConvertTo-PhpModOperandInt $nums[1])) }
+                        else { Assert-PhpBinaryNumericOperands $previous $value '^'; $value = [long]((ConvertTo-PhpModOperandInt $previous) -bxor (ConvertTo-PhpModOperandInt $value)) }
                     }
-                    '<<=' { $nums = Convert-PhpBinaryNumericOperands $previous $value '<<'; $value = Php-Shift $nums[0] $nums[1] $true }
-                    '>>=' { $nums = Convert-PhpBinaryNumericOperands $previous $value '>>'; $value = Php-Shift $nums[0] $nums[1] $false }
+                    '<<=' { Assert-PhpBinaryNumericOperands $previous $value '<<'; $value = Php-Shift $previous $value $true }
+                    '>>=' { Assert-PhpBinaryNumericOperands $previous $value '>>'; $value = Php-Shift $previous $value $false }
                     '**=' { $nums = Convert-PhpBinaryNumericOperands $previous $value '**'; $value = Php-Pow $nums[0] $nums[1] }
                 }
                 if ($null -ne $AssignmentResult) {
@@ -28070,6 +28207,23 @@ class stdClass {}
                         $rng.Dispose()
                     }
                 }
+                'random_bytes' {
+                    if ($callArgs.Count -ne 1) {
+                        Throw-PhpError 'ArgumentCountError' ('random_bytes() expects exactly 1 argument, ' + $callArgs.Count + ' given')
+                    }
+                    $rbLen = ConvertTo-PhpBuiltinInteger $callArgs[0] 'random_bytes' 1 'length'
+                    if ($rbLen -lt 1) {
+                        Throw-PhpError 'ValueError' 'random_bytes(): Argument #1 ($length) must be greater than 0'
+                    }
+                    $rbBuf = [byte[]]::new([int]$rbLen)
+                    $rbRng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+                    try {
+                        $rbRng.GetBytes($rbBuf)
+                    } finally {
+                        $rbRng.Dispose()
+                    }
+                    return [AllPhp.ByteValues.PhpBytes]::FromBytes($rbBuf)
+                }
                 'md5' {
                     Assert-PhpStringBuiltinArity 'md5' $callArgs 1 2
                     $bytes = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'md5' 1 'string').ToArray()
@@ -30840,6 +30994,7 @@ class stdClass {}
                     }
                     $tName = (To-PhpText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'settype' 2 'type')).ToLowerInvariant()
                     $cur = $cell.Value
+                    $isNanCur = ($cur -is [double] -and [double]::IsNaN($cur))
                     $newTypedVal = $null
                     switch ($tName) {
                         { $_ -in @('boolean','bool') } { $newTypedVal = Convert-PhpCast $cur 'bool' }
@@ -30847,38 +31002,32 @@ class stdClass {}
                         { $_ -in @('float','double') } { $newTypedVal = Convert-PhpCast $cur 'float' }
                         'string' { $newTypedVal = Convert-PhpCast $cur 'string' }
                         'array' {
-                            if ($null -eq $cur) { $newTypedVal = New-PhpArray }
-                            elseif (Is-PhpArray $cur) { $newTypedVal = $cur }
-                            elseif (Is-PhpObject $cur) {
+                            if ($isNanCur) {
+                                if ($isCli -or $PhpDiagnostics) { Write-PhpDiagnostic 2 'unexpected NAN value was coerced to array' }
+                                $fresh = $cell.Value
                                 $a = New-PhpArray
-                                foreach ($e in (Get-PhpObjectDumpEntries $cur)) {
-                                    if ($e.Present -and $e.Suffix.Length -eq 0) {
-                                        Set-PhpArrayItem $a $e.Name $e.Value $false
-                                    }
-                                }
+                                Set-PhpArrayItem $a ([long]0) (Copy-PhpValue $fresh) $false
                                 $newTypedVal = $a
                             } else {
-                                $a = New-PhpArray
-                                Set-PhpArrayItem $a $null $cur $true
-                                $newTypedVal = $a
+                                $newTypedVal = Convert-PhpCast $cur 'array'
                             }
                         }
                         'object' {
-                            if (Is-PhpObject $cur) { $newTypedVal = $cur }
-                            elseif ($null -eq $cur) { $newTypedVal = New-PhpStdObject }
-                            elseif (Is-PhpArray $cur) {
+                            if ($isNanCur) {
+                                if ($isCli -or $PhpDiagnostics) { Write-PhpDiagnostic 2 'unexpected NAN value was coerced to object' }
+                                $fresh = $cell.Value
                                 $o = New-PhpStdObject
-                                foreach ($k in $cur.Items.Keys) {
-                                    $o.Props[(Get-PhpKeyHostText $k)] = Copy-PhpValue $cur.Items[$k]
-                                }
+                                $o.Props['scalar'] = Copy-PhpValue $fresh
                                 $newTypedVal = $o
                             } else {
-                                $o = New-PhpStdObject
-                                $o.Props['scalar'] = Copy-PhpValue $cur
-                                $newTypedVal = $o
+                                $newTypedVal = Convert-PhpCast $cur 'object'
                             }
                         }
-                        'null' { $newTypedVal = $null }
+                        'null' {
+                            if ($isNanCur -and ($isCli -or $PhpDiagnostics)) { Write-PhpDiagnostic 2 'unexpected NAN value was coerced to null' }
+                            $newTypedVal = $null
+                        }
+                        'resource' { Throw-PhpError 'ValueError' 'Cannot convert to resource type' }
                         default { Throw-PhpError 'ValueError' 'settype(): Argument #2 ($type) must be a valid type' }
                     }
                     Set-PhpRefCellValue $cell $newTypedVal $false
@@ -35251,8 +35400,13 @@ class stdClass {}
                                 } else { Resolve-PhpDynamicVariableName $arg }
                                 $removedVal = $null
                                 if ($state.GlobalBindings.Contains($varName)) {
-                                    if ($state.Globals.ContainsKey($varName)) { $removedVal = $state.Globals[$varName] }
-                                    [void]$state.Globals.Remove($varName)
+                                    if ($state.CallDepth -gt 0) {
+                                        [void]$state.GlobalBindings.Remove($varName)
+                                        [void]$state.Vars.Remove($varName)
+                                    } else {
+                                        if ($state.Globals.ContainsKey($varName)) { $removedVal = $state.Globals[$varName] }
+                                        [void]$state.Globals.Remove($varName)
+                                    }
                                 } elseif ($state.StaticBindings.Contains($varName)) {
                                     $callableScope = if ([string]::IsNullOrEmpty($state.CurrentCallable)) { '{main}' } else { $state.CurrentCallable }
                                     $sKey = $callableScope + '|' + $varName
@@ -35668,6 +35822,27 @@ class stdClass {}
                                 $state['DiscardPendingCall'] = $false
                             }
                         }
+                    }
+                    if ($callbackName -ceq 'array_key_exists' -and -not $state.Functions.ContainsKey($callName) -and $node.Args.Count -eq 2 -and
+                        $node.Args[0].Kind -notin @('named_argument','spread_argument') -and
+                        $node.Args[1].Kind -in @('variable','dynamic_variable')) {
+                        $akeKeyVal = Invoke-PhpExpr $node.Args[0]
+                        $akeArrVal = Invoke-PhpExpr $node.Args[1]
+                        if (-not (Is-PhpArray $akeArrVal)) {
+                            Throw-PhpError 'TypeError' ('array_key_exists(): Argument #2 ($array) must be of type array, ' + (Get-PhpBuiltinTypeName $akeArrVal) + ' given')
+                        }
+                        if ($null -eq $akeKeyVal) {
+                            Write-PhpDiagnostic 8192 'Using null as the key parameter for array_key_exists() is deprecated, use an empty string instead'
+                            $akeKey = To-PhpKey ''
+                        } else {
+                            $akeKey = To-PhpKey $akeKeyVal
+                        }
+                        if ($akeKeyVal -is [double] -or $null -eq $akeKeyVal) {
+                            $akeRecheck = Get-PhpCliQuietPath $node.Args[1] $true $false
+                            if (-not $akeRecheck.Found -or -not (Is-PhpArray $akeRecheck.Value)) { return $false }
+                            $akeArrVal = $akeRecheck.Value
+                        }
+                        return $akeArrVal.Items.Contains($akeKey)
                     }
                     if ($state.Functions.ContainsKey($callName)) {
                         $args=Evaluate-PhpUserArguments $node.Args $state.Functions[$callName]
@@ -36107,7 +36282,7 @@ class stdClass {}
                         '-' { $nums = Convert-PhpBinaryNumericOperands $a $b '-'; return (Php-Sub $nums[0] $nums[1]) }
                         '*' { $nums = Convert-PhpBinaryNumericOperands $a $b '*'; return (Php-Mul $nums[0] $nums[1]) }
                         '/' { $nums = Convert-PhpBinaryNumericOperands $a $b '/'; return (Php-Div $nums[0] $nums[1]) }
-                        '%' { $nums = Convert-PhpBinaryNumericOperands $a $b '%'; return (Php-Mod $nums[0] $nums[1]) }
+                        '%' { Assert-PhpBinaryNumericOperands $a $b '%'; return (Php-Mod $a $b) }
                         '==' { return (Php-Equal $a $b $false) }
                         '!=' { return (-not (Php-Equal $a $b $false)) }
                         '<>' { return (-not (Php-Equal $a $b $false)) }
@@ -36118,22 +36293,22 @@ class stdClass {}
                         '>' { return (Test-PhpRelation $a $b '>') }
                         '>=' { return (Test-PhpRelation $a $b '>=') }
                         '<=>' { $spCmp = Compare-Values $a $b; if ($spCmp -eq [int]::MaxValue) { return [long]1 }; return [long]$spCmp }
-                        '<<' { $nums = Convert-PhpBinaryNumericOperands $a $b '<<'; return (Php-Shift $nums[0] $nums[1] $true) }
-                        '>>' { $nums = Convert-PhpBinaryNumericOperands $a $b '>>'; return (Php-Shift $nums[0] $nums[1] $false) }
+                        '<<' { Assert-PhpBinaryNumericOperands $a $b '<<'; return (Php-Shift $a $b $true) }
+                        '>>' { Assert-PhpBinaryNumericOperands $a $b '>>'; return (Php-Shift $a $b $false) }
                         '&' {
                             if ((Is-PhpStringValue $a) -and (Is-PhpStringValue $b)) { return (To-PhpBytes $a).Bitwise((To-PhpBytes $b),[char]'&') }
-                            $nums = Convert-PhpBinaryNumericOperands $a $b '&'
-                            return [long]((ConvertTo-PhpModOperandInt $nums[0]) -band (ConvertTo-PhpModOperandInt $nums[1]))
+                            Assert-PhpBinaryNumericOperands $a $b '&'
+                            return [long]((ConvertTo-PhpModOperandInt $a) -band (ConvertTo-PhpModOperandInt $b))
                         }
                         '|' {
                             if ((Is-PhpStringValue $a) -and (Is-PhpStringValue $b)) { return (To-PhpBytes $a).Bitwise((To-PhpBytes $b),[char]'|') }
-                            $nums = Convert-PhpBinaryNumericOperands $a $b '|'
-                            return [long]((ConvertTo-PhpModOperandInt $nums[0]) -bor (ConvertTo-PhpModOperandInt $nums[1]))
+                            Assert-PhpBinaryNumericOperands $a $b '|'
+                            return [long]((ConvertTo-PhpModOperandInt $a) -bor (ConvertTo-PhpModOperandInt $b))
                         }
                         '^' {
                             if ((Is-PhpStringValue $a) -and (Is-PhpStringValue $b)) { return (To-PhpBytes $a).Bitwise((To-PhpBytes $b),[char]'^') }
-                            $nums = Convert-PhpBinaryNumericOperands $a $b '^'
-                            return [long]((ConvertTo-PhpModOperandInt $nums[0]) -bxor (ConvertTo-PhpModOperandInt $nums[1]))
+                            Assert-PhpBinaryNumericOperands $a $b '^'
+                            return [long]((ConvertTo-PhpModOperandInt $a) -bxor (ConvertTo-PhpModOperandInt $b))
                         }
                         'instanceof' {
                             if (-not (Is-PhpStringValue $b) -and -not (Is-PhpObject $b)) { throw 'ALL PHP: instanceof class name required' }
@@ -37278,6 +37453,7 @@ class stdClass {}
                 'for' {
                     foreach ($mutation in $node.Init) { Invoke-PhpStatement $mutation }
                     if ([long]$state['TickInterval'] -eq 0 -and
+                        (-not $node.PSObject.Properties['TestPre'] -or $null -eq $node.TestPre -or @($node.TestPre).Count -eq 0) -and
                         $null -ne $node.Test -and $node.Test.Kind -ceq 'binary' -and ($node.Test.Op -ceq '<' -or $node.Test.Op -ceq '<=') -and
                         $node.Test.Left.Kind -ceq 'variable' -and $node.Test.Right.Kind -ceq 'literal' -and ($node.Test.Right.Value -is [long])) {
                         $updArr = if ($null -ne $node.Update) { @($node.Update) } else { @() }
@@ -37344,6 +37520,7 @@ class stdClass {}
                          }
                      }
                     if ([long]$state['TickInterval'] -eq 0 -and
+                        (-not $node.PSObject.Properties['TestPre'] -or $null -eq $node.TestPre -or @($node.TestPre).Count -eq 0) -and
                         -not $state.Functions.ContainsKey('assert') -and
                         -not ($state.ContainsKey('DisabledFunctions') -and $state['DisabledFunctions'].Contains('assert')) -and
                         $null -ne $node.Test -and $node.Test.Kind -ceq 'binary' -and ($node.Test.Op -ceq '<' -or $node.Test.Op -ceq '<=') -and
@@ -37395,6 +37572,19 @@ class stdClass {}
                     $state.Flow.LoopDepth++
                     try {
                         while (-not $state.Flow.Returned -and $null -eq $state.Flow['GotoLabel']) {
+                            if ($node.PSObject.Properties['TestPre'] -and $null -ne $node.TestPre) {
+                                foreach ($preCond in $node.TestPre) {
+                                    Invoke-PhpStatement $preCond
+                                    if ($state.Flow.Returned -or $null -ne $state.Flow['GotoLabel'] -or $null -ne $state.Flow.LoopControl) { break }
+                                }
+                                if ($state.Flow.Returned -or $null -ne $state.Flow['GotoLabel']) { break }
+                                if ($null -ne $state.Flow.LoopControl) {
+                                    $remLv = if ($state.Flow.ContainsKey('LoopLevels')) { [long]$state.Flow['LoopLevels'] } else { [long]1 }
+                                    if ($remLv -gt 1) { $state.Flow['LoopLevels'] = $remLv - 1; break }
+                                    $lcAct = $state.Flow.LoopControl; $state.Flow.LoopControl = $null; $state.Flow['LoopLevels'] = [long]0
+                                    if ($lcAct -ceq 'break') { break }
+                                }
+                            }
                             if ($null -ne $node.Test -and
                                 -not (Is-Truthy (Invoke-PhpExpr $node.Test))) { break }
                             Invoke-PhpStatement $node.Body
