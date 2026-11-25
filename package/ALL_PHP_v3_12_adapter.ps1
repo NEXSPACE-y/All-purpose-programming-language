@@ -5998,7 +5998,7 @@ namespace AllPhp.FiberRuntime
 
 
         # Predefined constants. PHP_EOL is CRLF because the compatibility target is PHP on Windows.
-        if ($null -eq $script:ALLPhpConstantsCacheV6) {
+        if ($null -eq $script:ALLPhpConstantsCacheV7) {
             $cachedConstants = [System.Collections.Generic.Dictionary[string,object]]::new(
                 [AllPhp.ValidTextSymbols.Comparers]::Constant)
             $cachedConstants['PHP_EOL'] = "`r`n"
@@ -6107,20 +6107,24 @@ namespace AllPhp.FiberRuntime
             $cachedConstants['INI_SCANNER_NORMAL'] = [long]0
             $cachedConstants['INI_SCANNER_RAW'] = [long]1
             $cachedConstants['INI_SCANNER_TYPED'] = [long]2
+            $cachedConstants['INI_USER'] = [long]1
+            $cachedConstants['INI_PERDIR'] = [long]2
+            $cachedConstants['INI_SYSTEM'] = [long]4
+            $cachedConstants['INI_ALL'] = [long]7
             $cachedConstants['ASSERT_ACTIVE'] = [long]1
             $cachedConstants['ASSERT_CALLBACK'] = [long]2
             $cachedConstants['ASSERT_BAIL'] = [long]3
             $cachedConstants['ASSERT_WARNING'] = [long]4
             $cachedConstants['ASSERT_QUIET_EVAL'] = [long]5
             $cachedConstants['ASSERT_EXCEPTION'] = [long]6
-            $script:ALLPhpConstantsCacheV6 = $cachedConstants
+            $script:ALLPhpConstantsCacheV7 = $cachedConstants
         }
-        $phpConstants = $script:ALLPhpConstantsCacheV6
+        $phpConstants = $script:ALLPhpConstantsCacheV7
 
         # Names backed by the builtin dispatcher below. Unlike declarations collected while
         # parsing, these functions exist before execution, even if a call raises an exception.
-        if (($isCli -and $null -eq $script:ALLPhpBuiltinNamesCliV17) -or
-            (-not $isCli -and $null -eq $script:ALLPhpBuiltinNamesNonCliV17)) {
+        if (($isCli -and $null -eq $script:ALLPhpBuiltinNamesCliV18) -or
+            (-not $isCli -and $null -eq $script:ALLPhpBuiltinNamesNonCliV18)) {
             $builtNames = [System.Collections.Generic.HashSet[string]]::new([AllPhp.ValidTextSymbols.Comparers]::Ascii)
             foreach ($builtinName in @(
                 'get_included_files','get_required_files','get_include_path','set_include_path',
@@ -6163,18 +6167,18 @@ namespace AllPhp.FiberRuntime
                 'class_exists','interface_exists','trait_exists','enum_exists','class_alias','class_implements','class_parents','method_exists','property_exists',
                 'is_a','is_subclass_of','get_parent_class','get_class_methods','get_class_vars','get_object_vars','get_mangled_object_vars','spl_object_id','spl_object_hash',
                 'spl_autoload_register','spl_autoload_unregister','spl_autoload_functions','spl_autoload_call','spl_autoload','spl_autoload_extensions',
-                'var_export','serialize','unserialize','func_num_args','func_get_args','func_get_arg',
+                'basename','var_export','serialize','unserialize','func_num_args','func_get_args','func_get_arg',
                 'all_eval','all_call','__all_inline_exec'
             )) { [void]$builtNames.Add($builtinName) }
             if ($isCli) {
                 [void]$builtNames.Add('exit')
                 [void]$builtNames.Add('die')
-                $script:ALLPhpBuiltinNamesCliV17 = $builtNames
+                $script:ALLPhpBuiltinNamesCliV18 = $builtNames
             } else {
-                $script:ALLPhpBuiltinNamesNonCliV17 = $builtNames
+                $script:ALLPhpBuiltinNamesNonCliV18 = $builtNames
             }
         }
-        if ($isCli) { $phpBuiltinNames = $script:ALLPhpBuiltinNamesCliV17 } else { $phpBuiltinNames = $script:ALLPhpBuiltinNamesNonCliV17 }
+        if ($isCli) { $phpBuiltinNames = $script:ALLPhpBuiltinNamesCliV18 } else { $phpBuiltinNames = $script:ALLPhpBuiltinNamesNonCliV18 }
 
         if ($null -eq $script:ALLPhpNullsafeSentinel) {
             $script:ALLPhpNullsafeSentinel = [pscustomobject]@{ PhpType='nullsafe_short_circuit' }
@@ -6196,9 +6200,9 @@ namespace AllPhp.FiberRuntime
             return $null
         }
         # Tokenize before parsing. Unknown characters produce an error, never disappear.
-        $pattern = '(?:[ \t\r\n]+|//[^\r\n]*|\#\[|\#(?!\[)[^\r\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''|`(?:\\.|[^`\\])*`|\${2,}[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff]*|\$[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff]*|\$(?=\$|\{)|0[xX][0-9a-fA-F]+(?:_[0-9a-fA-F]+)*|0[bB][01]+(?:_[01]+)*|0[oO][0-7]+(?:_[0-7]+)*|(?:(?:[0-9]+(?:_[0-9]+)*\.(?:[0-9]+(?:_[0-9]+)*)?|\.[0-9]+(?:_[0-9]+)*)(?:[eE][+-]?[0-9]+(?:_[0-9]+)*)?|[0-9]+(?:_[0-9]+)*(?:[eE][+-]?[0-9]+(?:_[0-9]+)*)?)|\\?[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff]*(?:\\[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff]*)*\\?|<=>|<>|\|>|::|\.\.\.|<<=|>>=|<<|>>|===|!==|==|!=|<=|>=|&&|\|\||=>|->|\*\*=|\*\*|\?\?=|\?\?|\?->|\+\+|--|\*=|/=|%=|&=|\|=|\^=|\+=|-=|\.=|[+\-*/%.=<>!?:;{},()\[\]&|^~@])'
-        if ($null -eq $script:ALLPhpTokenRxV8) { $script:ALLPhpTokenRxV8 = [regex]::new('\G' + $pattern) }
-        $rx = $script:ALLPhpTokenRxV8
+        $pattern = '(?:[ \t\r\n]+|//[^\r\n]*|\#\[|\#(?!\[)[^\r\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''|`(?:\\.|[^`\\])*`|\${2,}[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff]*|\$[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff]*|\$(?=\$|\{)|0[xX][0-9a-fA-F]+(?:_[0-9a-fA-F]+)*|0[bB][01]+(?:_[01]+)*|0[oO][0-7]+(?:_[0-7]+)*|(?:(?:[0-9]+(?:_[0-9]+)*\.(?:[0-9]+(?:_[0-9]+)*)?|\.[0-9]+(?:_[0-9]+)*)(?:[eE][+-]?[0-9]+(?:_[0-9]+)*)?|[0-9]+(?:_[0-9]+)*(?:[eE][+-]?[0-9]+(?:_[0-9]+)*)?)|\\?[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff]*(?:\\[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff]*)*\\?|<=>|<>|\|>|::|\.\.\.|<<=|>>=|<<|>>|===|!==|==|!=|<=|>=|&&|\|\||=>|->|\*\*=|\*\*|\?\?=|\?\?|\?->|\+\+|--|\*=|/=|%=|&=|\|=|\^=|\+=|-=|\.=|[+\-*/%.=<>!?:;{},()\[\]&|^~@\\])'
+        if ($null -eq $script:ALLPhpTokenRxV9) { $script:ALLPhpTokenRxV9 = [regex]::new('\G' + $pattern) }
+        $rx = $script:ALLPhpTokenRxV9
         $phpLiteralUtf8 = [Text.UTF8Encoding]::new($false,$true)
         function Throw-PhpLiteralParseError([string]$message,[long]$line) {
             $state.SourceCompileDiagnostic=[pscustomobject]@{Type='ParseError';Reason='string_literal';Message=$message;SourcePath=$state.ScriptName;Line=$line}
@@ -6408,11 +6412,11 @@ namespace AllPhp.FiberRuntime
                 $openRx = [regex]::new($openPattern, [Text.RegularExpressions.RegexOptions]::IgnoreCase)
                 # A close tag ends a line comment, but not a quoted string or
                 # block comment. Those stay whole tokens under the existing rx.
-                if ($null -eq $script:ALLPhpFileTokenRxV8) {
+                if ($null -eq $script:ALLPhpFileTokenRxV9) {
                     $filePattern = $pattern.Replace('//[^\r\n]*','//(?:(?!\?>)[^\r\n])*').Replace('\#(?!\[)[^\r\n]*','\#(?:(?!\?>)(?!\[)[^\r\n])*')
-                    $script:ALLPhpFileTokenRxV8 = [regex]::new('\G' + $filePattern)
+                    $script:ALLPhpFileTokenRxV9 = [regex]::new('\G' + $filePattern)
                 }
-                $tokenRx = $script:ALLPhpFileTokenRxV8
+                $tokenRx = $script:ALLPhpFileTokenRxV9
             }
             $initialOffset = 0
             if ($FileMode -and -not $StartsInPhp -and $text.StartsWith('#!')) {
@@ -6600,6 +6604,12 @@ namespace AllPhp.FiberRuntime
             foreach ($pass in 1, 2) {
                 $seenNamespace = $false
                 $ns = ''
+                $nsStyle = ''
+                $seenTopCodeBeforeNs = $false
+                $inBracketedNs = $false
+                $inDeclareHeader = $false
+                $declareParenDepth = 0
+                $expectDeclareSemi = $false
                 $depth = 0
                 $classStack = [System.Collections.Generic.Stack[int]]::new()
                 $nsStack = [System.Collections.Generic.Stack[int]]::new()
@@ -6614,6 +6624,7 @@ namespace AllPhp.FiberRuntime
                 $useConst = [System.Collections.Generic.Dictionary[string,string]]::new([System.StringComparer]::Ordinal)
                 $nsDeclConsts = [System.Collections.Generic.HashSet[string]]::new([AllPhp.ValidTextSymbols.Comparers]::Constant)
                 $nsDeclFuncs = [System.Collections.Generic.HashSet[string]]::new([AllPhp.ValidTextSymbols.Comparers]::Ascii)
+                $nsDeclClasses = [System.Collections.Generic.HashSet[string]]::new([AllPhp.ValidTextSymbols.Comparers]::Ascii)
                 $prefix = { param($name) if ($ns.Length -gt 0) { return ($ns + '\' + $name) }; return $name }
                 $qualify = {
                     param($name)   # shared rules for names that are not unqualified
@@ -6659,6 +6670,19 @@ namespace AllPhp.FiberRuntime
                     $atMember = ($inClass -and $depth -eq $classStack.Peek())
                     $emit = $t
                     $fallback = $null
+                    $wasInDeclare = ($inDeclareHeader -or $declareParenDepth -gt 0 -or $expectDeclareSemi)
+                    if ($inDeclareHeader -and $t -ceq '(') {
+                        $inDeclareHeader = $false
+                        $declareParenDepth = 1
+                    } elseif ($declareParenDepth -gt 0) {
+                        if ($t -ceq '(') { $declareParenDepth++ }
+                        elseif ($t -ceq ')') {
+                            $declareParenDepth--
+                            if ($declareParenDepth -eq 0) { $expectDeclareSemi = $true }
+                        }
+                    } elseif ($expectDeclareSemi) {
+                        $expectDeclareSemi = $false
+                    }
                     if ($t -ceq '#[') {
                         $attrDepth++
                         $expectAttrName = $true
@@ -6683,7 +6707,8 @@ namespace AllPhp.FiberRuntime
                             [void]$nsStack.Pop()
                             if ($nsLineStack.Count -gt 0) { [void]$nsLineStack.Pop() }
                             $ns = ''
-                            $useClass.Clear(); $useFunc.Clear(); $useConst.Clear(); $nsDeclConsts.Clear(); $nsDeclFuncs.Clear()
+                            $inBracketedNs = $false
+                            $useClass.Clear(); $useFunc.Clear(); $useConst.Clear(); $nsDeclConsts.Clear(); $nsDeclFuncs.Clear(); $nsDeclClasses.Clear()
                             continue
                         }
                         if ($inClass -and $depth -eq $classStack.Peek()) { [void]$classStack.Pop() }
@@ -6698,29 +6723,90 @@ namespace AllPhp.FiberRuntime
                         $plainName = ($prev -ieq 'const' -or $prev -ieq 'function' -or $prev -ieq 'as' -or
                             $prev -ieq 'case' -or ($inClass -and ($next -ieq 'as' -or $next -ieq 'insteadof')))
                         $startsStatement = ($prev -ceq '' -or $prev -ceq ';' -or $prev -ceq '{' -or $prev -ceq '}' -or $state.InlineHtml.ContainsKey($prev))
-                        if (-not $isMember -and -not $plainName -and $startsStatement -and
+                        if ($wasInDeclare) {
+                        } elseif (-not $isMember -and -not $plainName -and $startsStatement -and
+                            $lower -ceq 'declare' -and $next -ceq '(' -and $depth -eq 0 -and $nsStack.Count -eq 0) {
+                            $inDeclareHeader = $true
+                        } elseif (-not $isMember -and -not $plainName -and $startsStatement -and
                             $lower -ceq 'namespace' -and $next -cne '(') {
                             # namespace A\B;   namespace A\B { ... }   namespace { ... }
-                            if (-not $seenNamespace -and $i -gt 0 -and $state.InlineHtml.ContainsKey($tokens[0])) {
+                            $j = $i + 1
+                            $name = ''
+                            $nameLine = [long]$lines[$i]
+                            if ($j -lt $total -and $tokens[$j] -cne '{' -and $tokens[$j] -cne ';') {
+                                $name = $tokens[$j]
+                                $nameLine = [long]$lines[$j]
+                                $j++
+                            }
+                            if ($name -ieq 'namespace') {
+                                $message = "Cannot use '" + $name + "' as namespace name"
+                                $state.SourceCompileDiagnostic=[pscustomobject]@{Type='CompileError';Reason='namespace_name_namespace';Message=$message;SourcePath=$state.ScriptName;Line=[long]$lines[$i];NoFatalBacktrace=$true}
+                                if ($isCli) {
+                                    $CliContext['CompileError'] = [pscustomobject]@{
+                                        Type='CompileError'; Reason='namespace_name_namespace'; Message=$message
+                                        SourcePath=$state.ScriptName; Line=[long]$lines[$i]; NoFatalBacktrace=$true
+                                    }
+                                }
+                                throw ('ALL PHP: ' + $message)
+                            }
+                            if ($name.StartsWith('namespace\', [System.StringComparison]::OrdinalIgnoreCase)) {
+                                Throw-PhpLiteralParseError ('syntax error, unexpected namespace-relative name "' + $name + '", expecting "{"') $nameLine
+                            }
+                            $isBracketed = ($j -lt $total -and $tokens[$j] -ceq '{')
+                            if (($nsStyle -ceq 'bracketed' -and -not $isBracketed) -or ($nsStyle -ceq 'unbracketed' -and $isBracketed)) {
+                                $message = 'Cannot mix bracketed namespace declarations with unbracketed namespace declarations'
+                                $state.SourceCompileDiagnostic=[pscustomobject]@{Type='CompileError';Reason='namespace_mix';Message=$message;SourcePath=$state.ScriptName;Line=[long]$lines[$i];NoFatalBacktrace=$true}
+                                if ($isCli) {
+                                    $CliContext['CompileError'] = [pscustomobject]@{
+                                        Type='CompileError'; Reason='namespace_mix'; Message=$message
+                                        SourcePath=$state.ScriptName; Line=[long]$lines[$i]; NoFatalBacktrace=$true
+                                    }
+                                }
+                                throw ('ALL PHP: ' + $message)
+                            }
+                            if ($inBracketedNs) {
+                                $message = 'Namespace declarations cannot be nested'
+                                $state.SourceCompileDiagnostic=[pscustomobject]@{Type='CompileError';Reason='namespace_nested';Message=$message;SourcePath=$state.ScriptName;Line=[long]$lines[$i];NoFatalBacktrace=$true}
+                                if ($isCli) {
+                                    $CliContext['CompileError'] = [pscustomobject]@{
+                                        Type='CompileError'; Reason='namespace_nested'; Message=$message
+                                        SourcePath=$state.ScriptName; Line=[long]$lines[$i]; NoFatalBacktrace=$true
+                                    }
+                                }
+                                throw ('ALL PHP: ' + $message)
+                            }
+                            if (-not $seenNamespace -and ($seenTopCodeBeforeNs -or ($i -gt 0 -and $state.InlineHtml.ContainsKey($tokens[0])))) {
                                 $message = 'Namespace declaration statement has to be the very first statement or after any declare call in the script'
-                                $state.SourceCompileDiagnostic=[pscustomobject]@{Type='CompileError';Reason='namespace_after_inline_html';Message=$message;SourcePath=$state.ScriptName;Line=[long]$lines[$i]}
+                                $state.SourceCompileDiagnostic=[pscustomobject]@{Type='CompileError';Reason='namespace_after_inline_html';Message=$message;SourcePath=$state.ScriptName;Line=[long]$lines[$i];NoFatalBacktrace=$true}
                                 if ($isCli) {
                                     $CliContext['CompileError'] = [pscustomobject]@{
                                         Type='CompileError'; Reason='namespace_after_inline_html'; Message=$message
-                                        SourcePath=$state.ScriptName; Line=[long]$lines[$i]
+                                        SourcePath=$state.ScriptName; Line=[long]$lines[$i]; NoFatalBacktrace=$true
                                     }
                                 }
                                 throw ('ALL PHP: '+$message)
                             }
                             $seenNamespace = $true
-                            $j = $i + 1
-                            $name = ''
-                            if ($j -lt $total -and $tokens[$j] -cne '{' -and $tokens[$j] -cne ';') { $name = $tokens[$j]; $j++ }
+                            $nsStyle = if ($isBracketed) { 'bracketed' } else { 'unbracketed' }
+                            $inBracketedNs = $isBracketed
                             $ns = $name.TrimStart('\')
-                            $useClass.Clear(); $useFunc.Clear(); $useConst.Clear(); $nsDeclConsts.Clear(); $nsDeclFuncs.Clear()
-                            if ($j -lt $total -and $tokens[$j] -ceq '{') { $nsStack.Push($depth); $nsLineStack.Push([long]$lines[$j]) }
+                            $useClass.Clear(); $useFunc.Clear(); $useConst.Clear(); $nsDeclConsts.Clear(); $nsDeclFuncs.Clear(); $nsDeclClasses.Clear()
+                            if ($isBracketed) { $nsStack.Push($depth); $nsLineStack.Push([long]$lines[$j]) }
                             $i = $j
                             continue
+                        } elseif (-not $wasInDeclare -and $depth -eq 0 -and $nsStack.Count -eq 0) {
+                            if ($nsStyle -ceq 'bracketed' -and -not $inBracketedNs) {
+                                $message = 'No code may exist outside of namespace {}'
+                                $state.SourceCompileDiagnostic=[pscustomobject]@{Type='CompileError';Reason='code_outside_namespace';Message=$message;SourcePath=$state.ScriptName;Line=[long]$lines[$i];NoFatalBacktrace=$true}
+                                if ($isCli) {
+                                    $CliContext['CompileError'] = [pscustomobject]@{
+                                        Type='CompileError'; Reason='code_outside_namespace'; Message=$message
+                                        SourcePath=$state.ScriptName; Line=[long]$lines[$i]; NoFatalBacktrace=$true
+                                    }
+                                }
+                                throw ('ALL PHP: ' + $message)
+                            }
+                            if (-not $seenNamespace) { $seenTopCodeBeforeNs = $true }
                         }
                         if (-not $isMember -and -not $plainName -and $startsStatement -and
                             $lower -ceq 'use' -and -not $inClass -and $next -cne '(') {
@@ -6769,15 +6855,64 @@ namespace AllPhp.FiberRuntime
                                     }
                                     $inGroup = $false; $group = ''; $justSawComma = $false; $j++; continue
                                 }
+                                if ($item -ceq '{') {
+                                    $errMsg = if ($inGroup) { 'syntax error, unexpected token "{", expecting "}"' } else { 'syntax error, unexpected token "{"' }
+                                    $errLn = [long]$lines[$j]
+                                    if ($isCli) { $CliContext['CompileError'] = [pscustomobject]@{ Type='ParseError'; Reason='group_use_syntax'; Message=$errMsg; SourcePath=$state.ScriptName; Line=$errLn } }
+                                    if (-not $isCli) { $state.SourceCompileDiagnostic = [pscustomobject]@{ Type='ParseError'; Reason='group_use_syntax'; Message=$errMsg; SourcePath=$state.ScriptName; Line=$errLn } }
+                                    throw ('ALL PHP: ' + $errMsg)
+                                }
                                 $itemKind = $kind
-                                if ($item -ieq 'function' -and $group.Length -gt 0) { $itemKind = 'function'; $j++; $item = $tokens[$j] }
-                                elseif ($item -ieq 'const' -and $group.Length -gt 0) { $itemKind = 'const'; $j++; $item = $tokens[$j] }
+                                if ($item -ieq 'function' -or $item -ieq 'const') {
+                                    if ($inGroup) {
+                                        if ($isUnmixedGroup) {
+                                            $errMsg = 'syntax error, unexpected token "' + (ConvertTo-PhpAsciiLower $item) + '", expecting "}"'
+                                            $errLn = [long]$lines[$j]
+                                            if ($isCli) { $CliContext['CompileError'] = [pscustomobject]@{ Type='ParseError'; Reason='group_use_syntax'; Message=$errMsg; SourcePath=$state.ScriptName; Line=$errLn } }
+                                            if (-not $isCli) { $state.SourceCompileDiagnostic = [pscustomobject]@{ Type='ParseError'; Reason='group_use_syntax'; Message=$errMsg; SourcePath=$state.ScriptName; Line=$errLn } }
+                                            throw ('ALL PHP: ' + $errMsg)
+                                        }
+                                        if ($group.Length -gt 0) {
+                                            $itemKind = ConvertTo-PhpAsciiLower $item
+                                            $j++
+                                            $item = $tokens[$j]
+                                        }
+                                    }
+                                }
+                                if (-not $inGroup -and $j + 2 -lt $total -and $tokens[$j + 1] -ceq '\' -and $tokens[$j + 2] -ceq '{') {
+                                    $group = $item.TrimStart('\')
+                                    if (-not $group.EndsWith('\')) { $group += '\' }
+                                    $inGroup = $true; $groupItemCount = 0; $justSawComma = $false
+                                    $j += 3
+                                    continue
+                                }
                                 if ($j + 1 -lt $total -and $tokens[$j + 1] -ceq '{') {
+                                    if ($inGroup) {
+                                        $errMsg = 'syntax error, unexpected token "{", expecting "}"'
+                                        $errLn = [long]$lines[$j + 1]
+                                        if ($isCli) { $CliContext['CompileError'] = [pscustomobject]@{ Type='ParseError'; Reason='group_use_syntax'; Message=$errMsg; SourcePath=$state.ScriptName; Line=$errLn } }
+                                        if (-not $isCli) { $state.SourceCompileDiagnostic = [pscustomobject]@{ Type='ParseError'; Reason='group_use_syntax'; Message=$errMsg; SourcePath=$state.ScriptName; Line=$errLn } }
+                                        throw ('ALL PHP: ' + $errMsg)
+                                    }
                                     $group = $item.TrimStart('\')
                                     if (-not $group.EndsWith('\')) { $group += '\' }
                                     $inGroup = $true; $groupItemCount = 0; $justSawComma = $false
                                     $j += 2
                                     continue
+                                }
+                                if ($inGroup -and $j + 2 -lt $total -and $tokens[$j + 1] -ceq '\' -and $tokens[$j + 2] -ceq '{') {
+                                    $errMsg = 'syntax error, unexpected token "{", expecting "}"'
+                                    $errLn = [long]$lines[$j + 2]
+                                    if ($isCli) { $CliContext['CompileError'] = [pscustomobject]@{ Type='ParseError'; Reason='group_use_syntax'; Message=$errMsg; SourcePath=$state.ScriptName; Line=$errLn } }
+                                    if (-not $isCli) { $state.SourceCompileDiagnostic = [pscustomobject]@{ Type='ParseError'; Reason='group_use_syntax'; Message=$errMsg; SourcePath=$state.ScriptName; Line=$errLn } }
+                                    throw ('ALL PHP: ' + $errMsg)
+                                }
+                                if ($inGroup -and $item.StartsWith('\')) {
+                                    $errMsg = 'syntax error, unexpected fully qualified name "' + $item + '", ' + $groupExpectIdent
+                                    $errLn = [long]$lines[$j]
+                                    if ($isCli) { $CliContext['CompileError'] = [pscustomobject]@{ Type='ParseError'; Reason='group_use_syntax'; Message=$errMsg; SourcePath=$state.ScriptName; Line=$errLn } }
+                                    if (-not $isCli) { $state.SourceCompileDiagnostic = [pscustomobject]@{ Type='ParseError'; Reason='group_use_syntax'; Message=$errMsg; SourcePath=$state.ScriptName; Line=$errLn } }
+                                    throw ('ALL PHP: ' + $errMsg)
                                 }
                                 $itemLine = [long]$lines[$j]
                                 $target = $group + $item.TrimStart('\')
@@ -6787,7 +6922,7 @@ namespace AllPhp.FiberRuntime
                                 if ($j + 1 -lt $total -and $tokens[$j] -ieq 'as') { $alias = $tokens[$j + 1]; $j += 2; $hasAlias = $true }
                                 $imports = if ($itemKind -eq 'function') { $useFunc }
                                     elseif ($itemKind -eq 'const') { $useConst } else { $useClass }
-                                $isDupImport = $imports.ContainsKey($alias) -or ($itemKind -eq 'const' -and $nsDeclConsts.Contains($alias)) -or ($itemKind -eq 'function' -and $nsDeclFuncs.Contains($alias))
+                                $isDupImport = $imports.ContainsKey($alias) -or ($itemKind -eq 'const' -and $nsDeclConsts.Contains($alias)) -or ($itemKind -eq 'function' -and $nsDeclFuncs.Contains($alias)) -or ($itemKind -eq 'class' -and $nsDeclClasses.Contains($alias))
                                 if ($isDupImport) {
                                     $label = if ($itemKind -eq 'class') { '' } else { $itemKind + ' ' }
                                     $message = 'Cannot use ' + $label + $target + ' as ' + $alias +
@@ -6796,10 +6931,10 @@ namespace AllPhp.FiberRuntime
                                         $CliContext['CompileError'] = [pscustomobject]@{
                                             Type='CompileError'; Reason='duplicate_import'; ImportKind=$itemKind
                                             Target=$target; Alias=$alias; Message=$message
-                                            SourcePath=$state.ScriptName; Line=$importLine
+                                            SourcePath=$state.ScriptName; Line=$importLine; NoFatalBacktrace=$true
                                         }
                                     }
-                                    if(-not$isCli){$state.SourceCompileDiagnostic=[pscustomobject]@{Type='CompileError';Reason='duplicate_import';Message=$message;SourcePath=$state.ScriptName;Line=$importLine}}
+                                    if(-not$isCli){$state.SourceCompileDiagnostic=[pscustomobject]@{Type='CompileError';Reason='duplicate_import';Message=$message;SourcePath=$state.ScriptName;Line=$importLine;NoFatalBacktrace=$true}}
                                     throw ('ALL PHP: ' + $message)
                                 }
                                 if ($pass -eq 2 -and [string]::IsNullOrEmpty($ns) -and -not $inGroup -and -not $hasAlias -and -not $target.Contains('\')) {
@@ -6857,6 +6992,7 @@ namespace AllPhp.FiberRuntime
                                 if(-not$isCli){$state.SourceCompileDiagnostic=[pscustomobject]@{Type='CompileError';Reason='duplicate_import';Message=$message;SourcePath=$state.ScriptName;Line=[long]$lines[$i]}}
                                 throw ('ALL PHP: ' + $message)
                             }
+                            [void]$nsDeclClasses.Add($t)
                             $emit = & $prefix $t
                         } elseif ($prev -ieq 'function' -or ($prev -ceq '&' -and $i -gt 1 -and $tokens[$i - 2] -ieq 'function')) {
                             if (-not $inClass) {
@@ -6879,6 +7015,17 @@ namespace AllPhp.FiberRuntime
                             }
                         } elseif ($prev -ieq 'const') {
                             if (-not $inClass) {
+                                if ($t -ieq 'null' -or $t -ieq 'true' -or $t -ieq 'false') {
+                                    $message = "Cannot redeclare constant '" + $t + "'"
+                                    if ($isCli) {
+                                        $CliContext['CompileError'] = [pscustomobject]@{
+                                            Type='CompileError'; Reason='redeclare_const'; Message=$message
+                                            SourcePath=$state.ScriptName; Line=[long]$lines[$i]; NoFatalBacktrace=$true
+                                        }
+                                    }
+                                    if(-not$isCli){$state.SourceCompileDiagnostic=[pscustomobject]@{Type='CompileError';Reason='redeclare_const';Message=$message;SourcePath=$state.ScriptName;Line=[long]$lines[$i];NoFatalBacktrace=$true}}
+                                    throw ('ALL PHP: ' + $message)
+                                }
                                 if ($useConst.ContainsKey($t)) {
                                     $declFullName = & $prefix $t
                                     $message = 'Cannot declare const ' + $declFullName + ' because the name is already in use'
@@ -6990,6 +7137,20 @@ namespace AllPhp.FiberRuntime
                                 }
                             }
                         }
+                    } elseif (-not $wasInDeclare -and $t -cne '(EOF)' -and $depth -eq 0 -and $nsStack.Count -eq 0 -and
+                              -not ($state.InlineHtml.ContainsKey($t) -and $state.InlineHtml[$t].Trim().Length -eq 0)) {
+                        if ($nsStyle -ceq 'bracketed' -and -not $inBracketedNs) {
+                            $message = 'No code may exist outside of namespace {}'
+                            $state.SourceCompileDiagnostic=[pscustomobject]@{Type='CompileError';Reason='code_outside_namespace';Message=$message;SourcePath=$state.ScriptName;Line=[long]$lines[$i];NoFatalBacktrace=$true}
+                            if ($isCli) {
+                                $CliContext['CompileError'] = [pscustomobject]@{
+                                    Type='CompileError'; Reason='code_outside_namespace'; Message=$message
+                                    SourcePath=$state.ScriptName; Line=[long]$lines[$i]; NoFatalBacktrace=$true
+                                }
+                            }
+                            throw ('ALL PHP: ' + $message)
+                        }
+                        if (-not $seenNamespace) { $seenTopCodeBeforeNs = $true }
                     }
                     if ($pass -eq 2) {
                         if ($null -ne $fallback) { $outFallbacks[$outTokens.Count] = $fallback }
@@ -7057,7 +7218,7 @@ namespace AllPhp.FiberRuntime
                     $compileSignal.Data['AllPhpCompileError'] = $info
                     throw $compileSignal
                 }
-                if ($isCli -and $expected -ceq ';' -and $unexpected -in @('->','?->','[','(')) {
+                if ($isCli -and $expected -ceq ';' -and $unexpected -in @('->','?->','[','(','\')) {
                     Throw-PhpLiteralParseError ('syntax error, unexpected token "' + $unexpected + '"') ([long]$state.TokenLines[$state.Pos])
                 }
                 if ($isCli -and $expected -ceq ')' -and $unexpected -cne '(EOF)') {
@@ -12051,9 +12212,11 @@ namespace AllPhp.FiberRuntime
                     Write-PhpBytes (To-PhpBytes ('Parse error: ' + $compileError.Message + ' in ' +
                         $compileError.SourcePath + ' on line ' + $compileError.Line + "`n")) $true
                 } else {
-                    Write-PhpBytes (To-PhpBytes ('Fatal error: ' + $compileError.Message + ' in ' +
-                        $compileError.SourcePath + ' on line ' + $compileError.Line +
-                        "`nStack trace:`n#0 {main}`n")) $true
+                    $nsErrText = 'Fatal error: ' + $compileError.Message + ' in ' + $compileError.SourcePath + ' on line ' + $compileError.Line + "`n"
+                    if (-not ($compileError.PSObject.Properties['NoFatalBacktrace'] -and [bool]$compileError.NoFatalBacktrace) -and (Test-PhpFatalBacktraceEnabled)) {
+                        $nsErrText += "Stack trace:`n#0 {main}`n"
+                    }
+                    Write-PhpBytes (To-PhpBytes $nsErrText) $true
                 }
                 $CliContext['ExitCode'] = [long]255
                 $CliContext['Terminated'] = $true
@@ -12975,7 +13138,7 @@ class SplFixedArray implements Iterator, ArrayAccess, Countable, JsonSerializabl
 #[AllowDynamicProperties]
 class stdClass {}
 '@
-        if ($null -eq $script:ALLPhpPreludeTriggersV17) {
+        if ($null -eq $script:ALLPhpPreludeTriggersV18) {
             $triggers = [System.Collections.Generic.HashSet[string]]::new(
                 [AllPhp.ValidTextSymbols.Comparers]::Ascii)
             foreach ($word in @('try','catch','throw','Throwable','Stringable','Exception','Error','ErrorException',
@@ -12983,12 +13146,51 @@ class stdClass {}
                 'DomainException','InvalidArgumentException','LengthException','OutOfRangeException',
                 'OutOfBoundsException','OverflowException','RangeException','UnderflowException',
                 'UnexpectedValueException','JsonException','TypeError','ArgumentCountError','ValueError',
-                'ArithmeticError','DivisionByZeroError','AssertionError','UnhandledMatchError','Traversable','Iterator','EmptyIterator','OuterIterator','RecursiveIterator','IteratorAggregate','Countable','JsonSerializable','ArrayAccess','Serializable','__PHP_Incomplete_Class','Attribute','AllowDynamicProperties','Deprecated','NoDiscard','ReturnTypeWillChange','SensitiveParameter','SensitiveParameterValue','WeakReference','WeakMap','WeakMapIterator','Random\Engine','Random\Engine\Secure','Random\Engine\Xoshiro256StarStar','Random\IntervalBoundary','Generator','Fiber','FiberError','ReflectionException','ReflectionType','ReflectionNamedType','ReflectionUnionType','ReflectionIntersectionType','ReflectionAttribute','ReflectionParameter','ReflectionProperty','ReflectionFunction','ReflectionMethod','ReflectionClass','ReflectionObject','ReflectionConstant','ReflectionClassConstant','UnitEnum','BackedEnum','PropertyHookType','RoundingMode','ReflectionEnum','ReflectionEnumUnitCase','ReflectionEnumBackedCase','SplObjectStorage','ArrayIterator','ArrayObject','IteratorIterator','FilterIterator','CallbackFilterIterator','RegexIterator','RecursiveArrayIterator','RecursiveIteratorIterator','SplDoublyLinkedList','SplStack','SplFixedArray','Closure','DateTimeInterface','DateInterval','DateTimeZone','DateTime','DateTimeImmutable','Uri\UriComparisonMode','Uri\UriError','Uri\UriException','Uri\InvalidUriException','Uri\Rfc3986\Uri','Uri\WhatWg\UrlValidationErrorType','Uri\WhatWg\UrlValidationError','Uri\WhatWg\InvalidUrlException','Uri\WhatWg\Url','yield')) {
+                'ArithmeticError','DivisionByZeroError','AssertionError','UnhandledMatchError','Traversable','Iterator','EmptyIterator','OuterIterator','RecursiveIterator','IteratorAggregate','Countable','JsonSerializable','ArrayAccess','Serializable','__PHP_Incomplete_Class','Attribute','AllowDynamicProperties','Deprecated','NoDiscard','ReturnTypeWillChange','SensitiveParameter','SensitiveParameterValue','WeakReference','WeakMap','WeakMapIterator','Random\Engine','Random\Engine\Secure','Random\Engine\Xoshiro256StarStar','Random\IntervalBoundary','Generator','Fiber','FiberError','ReflectionException','ReflectionType','ReflectionNamedType','ReflectionUnionType','ReflectionIntersectionType','ReflectionAttribute','ReflectionParameter','ReflectionProperty','ReflectionFunction','ReflectionMethod','ReflectionClass','ReflectionObject','ReflectionConstant','ReflectionClassConstant','UnitEnum','BackedEnum','PropertyHookType','RoundingMode','ReflectionEnum','ReflectionEnumUnitCase','ReflectionEnumBackedCase','SplObjectStorage','ArrayIterator','ArrayObject','IteratorIterator','FilterIterator','CallbackFilterIterator','RegexIterator','RecursiveArrayIterator','RecursiveIteratorIterator','SplDoublyLinkedList','SplStack','SplFixedArray','SplObserver','SplSubject','Closure','DateTimeInterface','DateInterval','DateTimeZone','DateTime','DateTimeImmutable','Uri\UriComparisonMode','Uri\UriError','Uri\UriException','Uri\InvalidUriException','Uri\Rfc3986\Uri','Uri\WhatWg\UrlValidationErrorType','Uri\WhatWg\UrlValidationError','Uri\WhatWg\InvalidUrlException','Uri\WhatWg\Url','yield')) {
                 [void]$triggers.Add($word)
             }
-            $script:ALLPhpPreludeTriggersV17 = $triggers
+            $script:ALLPhpPreludeTriggersV18 = $triggers
         }
-        $phpPreludeTriggers = $script:ALLPhpPreludeTriggersV17
+        $phpPreludeTriggers = $script:ALLPhpPreludeTriggersV18
+        function Ensure-PhpSplObserverInterfaces {
+            $newIfaceMethod = {
+                param([string]$ownerName, [string]$mName, $mParams)
+                return [pscustomobject]@{
+                    Kind='functiondef'; Name=$mName; Owner=$ownerName; Visibility='public'; Static=$false
+                    Abstract=$true; Final=$false; ReturnByRef=$false; ReturnType='void'
+                    Params=$mParams; Body=$null; Expr=$null; StrictSourceUnit=$null; DefinitionLine=0
+                    Attributes=@(); IsGenerator=$false
+                }
+            }
+            $newParam = {
+                param([string]$pName, [string]$tName)
+                return [pscustomobject]@{
+                    Name=$pName; Default=$null; Variadic=$false; DefinitionLine=0; CompilerPosition=0
+                    ByRef=$false; TypeName=$tName; Promoted=$false; Visibility=''; SetVisibility=''
+                    Readonly=$false; Final=$false; Attributes=@()
+                }
+            }
+            if (-not $state.Interfaces.ContainsKey('SplObserver')) {
+                $mDict = [System.Collections.Generic.Dictionary[string,object]]::new([AllPhp.ValidTextSymbols.Comparers]::Ascii)
+                $mDict['update'] = & $newIfaceMethod 'SplObserver' 'update' @((& $newParam 'subject' 'SplSubject'))
+                $state.Interfaces['SplObserver'] = [pscustomobject]@{
+                    Name='SplObserver'; Parents=@(); Methods=$mDict; Properties=@()
+                    Constants=[System.Collections.Generic.Dictionary[string,object]]::new([AllPhp.ValidTextSymbols.Comparers]::Constant)
+                    Attributes=@(); IsInternalPrelude=$true
+                }
+            }
+            if (-not $state.Interfaces.ContainsKey('SplSubject')) {
+                $mDict = [System.Collections.Generic.Dictionary[string,object]]::new([AllPhp.ValidTextSymbols.Comparers]::Ascii)
+                $mDict['attach'] = & $newIfaceMethod 'SplSubject' 'attach' @((& $newParam 'observer' 'SplObserver'))
+                $mDict['detach'] = & $newIfaceMethod 'SplSubject' 'detach' @((& $newParam 'observer' 'SplObserver'))
+                $mDict['notify'] = & $newIfaceMethod 'SplSubject' 'notify' @()
+                $state.Interfaces['SplSubject'] = [pscustomobject]@{
+                    Name='SplSubject'; Parents=@(); Methods=$mDict; Properties=@()
+                    Constants=[System.Collections.Generic.Dictionary[string,object]]::new([AllPhp.ValidTextSymbols.Comparers]::Constant)
+                    Attributes=@(); IsInternalPrelude=$true
+                }
+            }
+        }
         function Ensure-PhpPrelude {
             if ($state.PreludeLoaded) { return }
             $state.PreludeLoaded = $true
@@ -13019,6 +13221,7 @@ class stdClass {}
                         }
                     }
                 }
+                Ensure-PhpSplObserverInterfaces
                 return
             }
             $convertPreludePhpBytes = {
@@ -13178,6 +13381,7 @@ class stdClass {}
             }
             $script:ALLPhpPreludeClassesCacheV17 = $clsCache
             $script:ALLPhpPreludeInterfacesCacheV17 = $ifaceCache
+            Ensure-PhpSplObserverInterfaces
         }
         # ---- Phase 8-4: PHP 8.4 Lazy Objects Runtime ----
         function Test-PhpPropertyIsVirtual($prop) {
@@ -14686,7 +14890,7 @@ class stdClass {}
             $ssp.SetVariable('phpTwo63', $phpTwo63)
             $ssp.SetVariable('phpNumericStringRx', $phpNumericStringRx)
             $ssp.SetVariable('phpLeadingNumericRx', $phpLeadingNumericRx)
-            foreach ($svName in @('ALLPhpConstantsCacheV6','ALLPhpFileTokenRxV8','ALLPhpTokenRxV8','ALLPhpNameRxV3','ALLPhpReservedNamesV3','ALLPhpBuiltinNamesCliV17','ALLPhpBuiltinNamesNonCliV17','ALLPhpPreludeAstPrivateThrowableSourceLoaderV17','ALLPhpPreludeClassesCacheV17','ALLPhpPreludeInterfacesCacheV17','ALLPhpPreludeTriggersV17','ALLPhpNullsafeSentinel','gotoScopeNextId','LastSubtypeMissingClass','unserPos')) {
+            foreach ($svName in @('ALLPhpConstantsCacheV7','ALLPhpFileTokenRxV9','ALLPhpTokenRxV9','ALLPhpNameRxV3','ALLPhpReservedNamesV3','ALLPhpBuiltinNamesCliV18','ALLPhpBuiltinNamesNonCliV18','ALLPhpPreludeAstPrivateThrowableSourceLoaderV17','ALLPhpPreludeClassesCacheV17','ALLPhpPreludeInterfacesCacheV17','ALLPhpPreludeTriggersV18','ALLPhpNullsafeSentinel','gotoScopeNextId','LastSubtypeMissingClass','unserPos')) {
                 $svVal = Get-Variable -Scope Script -Name $svName -ValueOnly -ErrorAction SilentlyContinue
                 if ($null -ne $svVal) { $ssp.SetVariable($svName, $svVal) }
             }
@@ -27166,7 +27370,7 @@ class stdClass {}
                 }
                 'function_exists' {
                     if ($callArgs.Count -ne 1) { throw 'ALL PHP: function_exists() requires one argument' }
-                    $functionName = To-PhpText $callArgs[0]
+                    $functionName = (To-PhpText $callArgs[0]).TrimStart('\')
                     return ($state.Functions.ContainsKey($functionName) -or ($isCli -and $functionName -ine '__all_throwable_string' -and $phpBuiltinNames.Contains($functionName)) -or (Test-PhpNativeFunction $functionName))
                 }
                 { $_ -in @('call_user_func','forward_static_call') } {
@@ -31308,6 +31512,23 @@ class stdClass {}
                     }
                     return (To-PhpBytes $curPath)
                 }
+                'basename' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 2) {
+                        Throw-PhpError 'ArgumentCountError' ('basename() expects between 1 and 2 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    $bPath = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'basename' 1 'path')
+                    $bSuffix = if ($callArgs.Count -ge 2) { Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'basename' 2 'suffix') } else { '' }
+                    if ($bPath.Length -eq 0) { return [AllPhp.ByteValues.PhpBytes]::Empty }
+                    if ($bPath -cmatch '^[A-Za-z]:[\\/]*$') { return [AllPhp.ByteValues.PhpBytes]::Empty }
+                    $trimmedB = $bPath.TrimEnd([char[]]@('\','/'))
+                    if ($trimmedB.Length -eq 0) { return [AllPhp.ByteValues.PhpBytes]::Empty }
+                    $lastSepB = $trimmedB.LastIndexOfAny([char[]]@('\','/'))
+                    $basePart = if ($lastSepB -ge 0) { $trimmedB.Substring($lastSepB + 1) } elseif ($trimmedB -cmatch '^[A-Za-z]:') { $trimmedB.Substring(2) } else { $trimmedB }
+                    if ($bSuffix.Length -gt 0 -and $basePart.EndsWith($bSuffix, [System.StringComparison]::Ordinal)) {
+                        $basePart = $basePart.Substring(0, $basePart.Length - $bSuffix.Length)
+                    }
+                    return (To-PhpBytes $basePart)
+                }
                 'fseek' {
                     if ($callArgs.Count -lt 2 -or $callArgs.Count -gt 3) {
                         Throw-PhpError 'ArgumentCountError' ('fseek() expects between 2 and 3 arguments, ' + $callArgs.Count + ' given')
@@ -31535,7 +31756,7 @@ class stdClass {}
                     }
                     $openHlRx = [regex]::new($openHlPattern, [Text.RegularExpressions.RegexOptions]::IgnoreCase)
                     $hdrHlRx = [regex]::new('\G<<<[ \t]*(?:''(?<nowdoc>[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff]*)''|"(?<quoted>[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff]*)"|(?<bare>[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff]*))\n')
-                    $hlTokenRx = if ($null -ne $script:ALLPhpFileTokenRxV8) { $script:ALLPhpFileTokenRxV8 } else { $script:ALLPhpTokenRxV8 }
+                    $hlTokenRx = if ($null -ne $script:ALLPhpFileTokenRxV9) { $script:ALLPhpFileTokenRxV9 } else { $script:ALLPhpTokenRxV9 }
                     $hlInPhp = $false
                     for ($hi = 0; $hi -lt $hlNorm.Length;) {
                         if (-not $hlInPhp) {
@@ -34366,8 +34587,8 @@ class stdClass {}
                             Set-PhpArrayItem $array $key $cell ($null -eq $entry.Key)
                             continue
                         }
-                        $value = Invoke-PhpExpr $entry.Value
                         if ($entry.Spread) {
+                            $value = Invoke-PhpExpr $entry.Value
                             if ($state.ContainsKey('InConstExpr') -and [bool]$state['InConstExpr'] -and -not (Is-PhpArray $value)) {
                                 Throw-PhpError 'Error' 'Only arrays can be unpacked in constant expression'
                             }
@@ -34418,9 +34639,11 @@ class stdClass {}
                             continue
                         }
                         if ($null -eq $entry.Key) {
+                            $value = Invoke-PhpExpr $entry.Value
                             Set-PhpArrayItem $array $null $value $true
                         } else {
                             $key = Invoke-PhpExpr $entry.Key
+                            $value = Invoke-PhpExpr $entry.Value
                             Set-PhpArrayItem $array $key $value $false
                         }
                     }
