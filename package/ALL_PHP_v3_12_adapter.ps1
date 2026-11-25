@@ -5876,7 +5876,7 @@ namespace AllPhp.FiberRuntime
                 'zend_version','php_sapi_name','debug_backtrace','debug_print_backtrace','set_time_limit','register_shutdown_function','register_tick_function','unregister_tick_function',
                 'memory_get_usage','memory_get_peak_usage','gc_collect_cycles','gc_enable','gc_disable','gc_enabled','gc_status',
                 'date_default_timezone_set','date_default_timezone_get','time','mktime','gmmktime','date','gmdate','microtime','hrtime','strtotime','date_diff','checkdate','setlocale','localeconv',
-                'fopen','fclose','file_get_contents','file_put_contents','php_strip_whitespace','unlink','getenv','stream_wrapper_register','stream_wrapper_unregister',
+                'fopen','fclose','file_get_contents','file_put_contents','file','php_strip_whitespace','unlink','getenv','stream_wrapper_register','stream_wrapper_unregister',
                 'highlight_string','show_source','highlight_file',
                 'compact','extract','iterator_to_array','iterator_count',
                 'preg_match','preg_match_all','preg_replace','preg_replace_callback','preg_split','preg_quote',
@@ -10191,6 +10191,18 @@ namespace AllPhp.FiberRuntime
                 }
             }
             if ((Test-PhpNameEqual $token 'foreach')) {
+                $testListHasEmpty = $null
+                $testListHasEmpty = {
+                    param($dNode)
+                    if ($null -eq $dNode -or -not $dNode.PSObject.Properties['Kind'] -or $dNode.Kind -cne 'array') { return $false }
+                    $nonSkipCount = 0
+                    foreach ($ent in @($dNode.Entries)) {
+                        if ($ent.PSObject.Properties['Skipped'] -and [bool]$ent.Skipped) { continue }
+                        $nonSkipCount++
+                        if ($null -ne $ent.Value -and (& $testListHasEmpty $ent.Value)) { return $true }
+                    }
+                    return ($nonSkipCount -eq 0)
+                }
                 [void](Next-Token)
                 Expect-Token '('
                 $iter = Read-Expr 1
@@ -10211,6 +10223,12 @@ namespace AllPhp.FiberRuntime
                         Throw-PhpStrictCompileError 'Cannot assign reference to non referencable value' $foreachTargetLine 'ALL PHP: Destructuring foreach value cannot be by reference'
                     }
                     $valueTarget = Read-Primary
+                    if ((Peek-Token) -ceq '=>') {
+                        Throw-PhpStrictCompileError 'Cannot use list as key element' $foreachTargetLine
+                    }
+                    if (& $testListHasEmpty $valueTarget) {
+                        Throw-PhpStrictCompileError 'Cannot use empty list' $foreachTargetLine
+                    }
                     if (Test-PhpNodeOrDestructContainsNullsafeChain $valueTarget) {
                         Throw-PhpStrictCompileError "Can't use nullsafe operator in write context" $foreachTargetLine
                     }
@@ -10224,9 +10242,16 @@ namespace AllPhp.FiberRuntime
                         if (Test-PhpContainsNullsafeChain $firstNode) {
                             Throw-PhpStrictCompileError "Can't use nullsafe operator in write context" $foreachFirstLine
                         }
-                        if ($firstNode.Kind -ceq 'variable') { $keyName = [string]$firstNode.Name }
-                        elseif ($firstNode.Kind -in @('dynamic_variable','index','property','static_property')) { $keyTarget = $firstNode }
-                        else { throw 'ALL PHP: Expected foreach variable' }
+                        if ($firstNode.Kind -ceq 'variable') {
+                            if ($firstNode.Name -ceq 'this') {
+                                Throw-PhpStrictCompileError 'Cannot re-assign $this' $foreachFirstLine 'ALL PHP: Cannot re-assign $this'
+                            }
+                            $keyName = [string]$firstNode.Name
+                        } elseif ($firstNode.Kind -in @('dynamic_variable','index','property','static_property')) {
+                            $keyTarget = $firstNode
+                        } else {
+                            throw 'ALL PHP: Expected foreach variable'
+                        }
                         [void](Next-Token)
                         if ((Peek-Token) -ceq '&') {
                             [void](Next-Token)
@@ -10238,6 +10263,9 @@ namespace AllPhp.FiberRuntime
                                 Throw-PhpStrictCompileError 'Cannot assign reference to non referencable value' $foreachSecondLine 'ALL PHP: Destructuring foreach value cannot be by reference'
                             }
                             $valueTarget = Read-Primary
+                            if (& $testListHasEmpty $valueTarget) {
+                                Throw-PhpStrictCompileError 'Cannot use empty list' $foreachSecondLine
+                            }
                             if (Test-PhpNodeOrDestructContainsNullsafeChain $valueTarget) {
                                 Throw-PhpStrictCompileError "Can't use nullsafe operator in write context" $foreachSecondLine
                             }
@@ -10246,16 +10274,24 @@ namespace AllPhp.FiberRuntime
                             if (Test-PhpContainsNullsafeChain $secondNode) {
                                 Throw-PhpStrictCompileError "Can't use nullsafe operator in write context" $foreachSecondLine
                             }
-                            if ($secondNode.Kind -ceq 'variable') { $valueName = [string]$secondNode.Name }
-                            elseif ($secondNode.Kind -in @('dynamic_variable','index','property','static_property')) { $valueTarget = $secondNode }
+                            if ($secondNode.Kind -ceq 'variable') {
+                                if ($secondNode.Name -ceq 'this') {
+                                    Throw-PhpStrictCompileError 'Cannot re-assign $this' $foreachSecondLine 'ALL PHP: Cannot re-assign $this'
+                                }
+                                $valueName = [string]$secondNode.Name
+                            } elseif ($secondNode.Kind -in @('dynamic_variable','index','property','static_property')) { $valueTarget = $secondNode }
                             else { throw 'ALL PHP: Expected foreach value variable' }
                         }
                     } else {
                         if (Test-PhpContainsNullsafeChain $firstNode) {
                             Throw-PhpStrictCompileError "Can't use nullsafe operator in write context" $foreachFirstLine
                         }
-                        if ($firstNode.Kind -ceq 'variable') { $valueName = [string]$firstNode.Name }
-                        elseif ($firstNode.Kind -in @('dynamic_variable','index','property','static_property')) { $valueTarget = $firstNode }
+                        if ($firstNode.Kind -ceq 'variable') {
+                            if ($firstNode.Name -ceq 'this') {
+                                Throw-PhpStrictCompileError 'Cannot re-assign $this' $foreachFirstLine 'ALL PHP: Cannot re-assign $this'
+                            }
+                            $valueName = [string]$firstNode.Name
+                        } elseif ($firstNode.Kind -in @('dynamic_variable','index','property','static_property')) { $valueTarget = $firstNode }
                         else { throw 'ALL PHP: Expected foreach variable' }
                     }
                 }
@@ -18996,6 +19032,13 @@ class stdClass {}
             }
             return $cell
         }
+        function Get-PhpRefCellCount($refCtx, $cell) {
+            if ($null -eq $refCtx -or -not (Is-PhpRefCell $cell)) { return [long]0 }
+            for ($ri = 0; $ri -lt $refCtx.Cells.Count; $ri++) {
+                if ([object]::ReferenceEquals($refCtx.Cells[$ri], $cell)) { return [long]$refCtx.Counts[$ri] }
+            }
+            return [long]0
+        }
         function New-PhpLiveIterator($array) {
             $cursor=[pscustomobject]@{
                 Primary=[pscustomobject]@{Storage=$array.TraversalStorage;Position=0}
@@ -19402,7 +19445,16 @@ class stdClass {}
                 } else {
                     $array=Invoke-PhpExpr $node.Base
                 }
-                if (Is-PhpStringValue $array) { Throw-PhpError 'Error' 'Cannot create references to/from string offsets' }
+                if (Is-PhpStringValue $array) {
+                    if ($null -ne $node.Key) {
+                        $strKeyVal = Invoke-PhpExpr $node.Key
+                        if (Is-PhpRefCell $strKeyVal) { $strKeyVal = $strKeyVal.Value }
+                        if ((Is-PhpStringValue $strKeyVal) -and $null -eq (ConvertFrom-PhpNumericString $strKeyVal $false)) {
+                            Write-PhpDiagnostic 2 ('Illegal string offset "' + (Get-PhpHostText $strKeyVal) + '"')
+                        }
+                    }
+                    Throw-PhpError 'Error' 'Cannot create references to/from string offsets'
+                }
                 if ((Is-PhpObject $array) -and $state.PreludeLoaded -and (Test-PhpInstanceOf $array.Class 'ArrayAccess')) {
                     if ($array.Class -ieq 'WeakMap' -and $null -eq $node.Key) {
                         Throw-PhpError 'Error' 'Cannot append to WeakMap'
@@ -25293,10 +25345,15 @@ class stdClass {}
                     $preserve = $false
                     if ($callArgs.Count -eq 2) { $preserve = Is-Truthy $callArgs[1] }
                     $out = New-PhpArray
-                    $keys = @($callArgs[0].Items.Keys)
+                    $srcArr = $callArgs[0]
+                    $refCtx = if (-not [bool]$srcArr.ReferenceCellsKnownAbsent) { New-PhpReferenceContext @() } else { $null }
+                    $keys = @($srcArr.Items.Keys)
                     for ($i=$keys.Count - 1; $i -ge 0; $i--) {
                         $k = $keys[$i]
-                        $v = $callArgs[0].Items[$k]
+                        $v = $srcArr.Items[$k]
+                        if (Is-PhpRefCell $v) {
+                            if ((Get-PhpRefCellCount $refCtx $v) -le 1) { $v = Copy-PhpValue $v.Value }
+                        }
                         if (-not $preserve -and $k.IsInteger) {
                             Set-PhpArrayItem $out $null $v $true
                         } else {
@@ -25426,8 +25483,14 @@ class stdClass {}
                         throw 'ALL PHP: array_values() requires one array argument'
                     }
                     $output = New-PhpArray
-                    foreach ($key in $callArgs[0].Items.Keys) {
-                        Set-PhpArrayItem $output $null $callArgs[0].Items[$key] $true
+                    $srcArr = $callArgs[0]
+                    $refCtx = if (-not [bool]$srcArr.ReferenceCellsKnownAbsent) { New-PhpReferenceContext @() } else { $null }
+                    foreach ($key in $srcArr.Items.Keys) {
+                        $v = $srcArr.Items[$key]
+                        if (Is-PhpRefCell $v) {
+                            if ((Get-PhpRefCellCount $refCtx $v) -le 1) { $v = Copy-PhpValue $v.Value }
+                        }
+                        Set-PhpArrayItem $output $null $v $true
                     }
                     return $output
                 }
@@ -27314,8 +27377,9 @@ class stdClass {}
                     Separate-PhpReferenceBacking $arr
                     $entries = [System.Collections.Generic.List[object]]::new()
                     foreach ($k in @($arr.Items.Keys)) {
-                        $v = $arr.Items[$k]; if (Is-PhpRefCell $v) { $v = $v.Value }
-                        [void]$entries.Add([pscustomobject]@{ Key = $k; KeyVal = (Get-PhpKeyValue $k); Val = $v })
+                        $rawItem = $arr.Items[$k]
+                        $v = if (Is-PhpRefCell $rawItem) { $rawItem.Value } else { $rawItem }
+                        [void]$entries.Add([pscustomobject]@{ Key = $k; KeyVal = (Get-PhpKeyValue $k); Val = $v; Raw = $rawItem })
                     }
                     $cb = if ($sortFn.StartsWith('u')) { $callArgs[1] } else { $null }
                     $n = $entries.Count
@@ -27348,12 +27412,14 @@ class stdClass {}
                     $preserveKeys = ($sortFn -in @('asort','arsort','ksort','krsort','uasort','uksort'))
                     $replacement = New-PhpArray
                     foreach ($e in $entries) {
-                        if ($preserveKeys) { Set-PhpArrayItem $replacement $e.KeyVal $e.Val $false }
-                        else { Set-PhpArrayItem $replacement $null $e.Val $true }
+                        if ($preserveKeys) { Set-PhpArrayItem $replacement $e.KeyVal $e.Raw $false }
+                        else { Set-PhpArrayItem $replacement $null $e.Raw $true }
                     }
                     $arr.Items = $replacement.Items
                     $arr.NextIndex = $replacement.NextIndex
-                    $arr.TraversalStorage = $replacement.TraversalStorage
+                    $arr.TraversalStorage.Entries = $replacement.TraversalStorage.Entries
+                    $arr.TraversalStorage.Live = $replacement.TraversalStorage.Live
+                    $arr.ReferenceCellsKnownAbsent = $replacement.ReferenceCellsKnownAbsent
                     return $true
                 }
                 'array_multisort' {
@@ -27477,9 +27543,30 @@ class stdClass {}
                         if ($k.IsInteger) { Set-PhpArrayItem $kept $null $v $true }
                         else { Set-PhpArrayItem $kept (Get-PhpKeyValue $k) $v $false }
                     }
+                    $oldStorage = $arr.TraversalStorage
+                    $repCount = $repItems.Count
+                    foreach ($cursor in $state.ForeachIterators) {
+                        foreach ($binding in (@($cursor.Primary) + @($cursor.Copies.ToArray()))) {
+                            if (-not [object]::ReferenceEquals($binding.Storage, $oldStorage)) { continue }
+                            $liveNextPos = 0
+                            $lim = [Math]::Min($binding.Position, $oldStorage.Entries.Count)
+                            for ($ei = 0; $ei -lt $lim; $ei++) {
+                                if ($oldStorage.Entries[$ei].Live) { $liveNextPos++ }
+                            }
+                            if ($liveNextPos -le $offset) {
+                                $binding.Position = $liveNextPos
+                            } elseif ($liveNextPos -ge ($offset + $len)) {
+                                $binding.Position = ($liveNextPos - $len) + $repCount
+                            } else {
+                                $binding.Position = $offset + $repCount
+                            }
+                        }
+                    }
                     $arr.Items = $kept.Items
                     $arr.NextIndex = $kept.NextIndex
-                    $arr.TraversalStorage = $kept.TraversalStorage
+                    $arr.TraversalStorage.Entries = $kept.TraversalStorage.Entries
+                    $arr.TraversalStorage.Live = $kept.TraversalStorage.Live
+                    $arr.ReferenceCellsKnownAbsent = $kept.ReferenceCellsKnownAbsent
                     return $removed
                 }
                 'compact' {
@@ -28209,8 +28296,9 @@ class stdClass {}
                     [void](Initialize-PhpLazyObject $obj)
                     $realObj = Resolve-PhpRealObject $obj
                     $out = New-PhpArray
+                    $seenGovNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
                     foreach ($entry in (Get-PhpObjectHookedEntries $realObj $true)) {
-                        if (-not $entry.Present) { continue }
+                        if (-not $entry.Present -or -not $seenGovNames.Add([string]$entry.Name)) { continue }
                         Set-PhpArrayItem $out $entry.Name $entry.Value $false
                     }
                     return $out
@@ -30073,6 +30161,43 @@ class stdClass {}
                         return $false
                     }
                     return ([AllPhp.ByteValues.PhpBytes]::FromBytes([IO.File]::ReadAllBytes($resolved)))
+                }
+                'file' {
+                    Assert-PhpStringBuiltinArity 'file' $callArgs 1 3
+                    $fileText = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'file' 1 'filename')
+                    if ([string]::IsNullOrEmpty($fileText) -or $fileText.IndexOf([char]0) -ge 0) {
+                        Write-PhpDiagnostic 2 ('file(' + $fileText + '): Failed to open stream: No such file or directory')
+                        return $false
+                    }
+                    $resolved = Resolve-PhpFilesystemPath $fileText $false
+                    if (-not (Test-Path -LiteralPath $resolved -PathType Leaf)) {
+                        Write-PhpDiagnostic 2 ('file(' + $fileText + '): Failed to open stream: No such file or directory')
+                        return $false
+                    }
+                    $flags = if ($callArgs.Count -ge 2) { ConvertTo-PhpBuiltinInteger $callArgs[1] 'file' 2 'flags' } else { [long]0 }
+                    $ignoreNl = (($flags -band 2) -ne 0)
+                    $skipEmpty = (($flags -band 4) -ne 0)
+                    $rawBytes = [IO.File]::ReadAllBytes($resolved)
+                    $outArr = New-PhpArray
+                    $pos = 0
+                    while ($pos -lt $rawBytes.Length) {
+                        $nl = [Array]::IndexOf($rawBytes, [byte]10, $pos)
+                        $endPos = if ($nl -ge 0) { $nl + 1 } else { $rawBytes.Length }
+                        $lineLen = $endPos - $pos
+                        if ($ignoreNl) {
+                            if ($lineLen -gt 0 -and $rawBytes[$pos + $lineLen - 1] -eq 10) {
+                                $lineLen--
+                                if ($lineLen -gt 0 -and $rawBytes[$pos + $lineLen - 1] -eq 13) { $lineLen-- }
+                            }
+                        }
+                        if (-not ($skipEmpty -and $lineLen -eq 0)) {
+                            $seg = [byte[]]::new($lineLen)
+                            if ($lineLen -gt 0) { [Array]::Copy($rawBytes, $pos, $seg, 0, $lineLen) }
+                            Set-PhpArrayItem $outArr $null ([AllPhp.ByteValues.PhpBytes]::FromBytes($seg)) $true
+                        }
+                        $pos = $endPos
+                    }
+                    return $outArr
                 }
                 'php_strip_whitespace' {
                     Assert-PhpStringBuiltinArity 'php_strip_whitespace' $callArgs 1 1
@@ -35110,6 +35235,9 @@ class stdClass {}
                         } elseif ($node.Iter.Kind -ceq 'array') {
                             $iterVal = Invoke-PhpExpr $node.Iter
                             $walkCell = [pscustomobject]@{ PhpType='refcell'; Value=$iterVal }
+                        } elseif ($node.Iter.Kind -in @('call','method','static_method','invoke')) {
+                            $walkCell = Invoke-PhpReferenceCall $node.Iter $null '' $true
+                            $iterVal = $walkCell.Value
                         } else {
                             $iterVal = Invoke-PhpExpr $node.Iter
                         }
@@ -35220,10 +35348,16 @@ class stdClass {}
                                     }
                                 }
                                 foreach ($dk in @($realIterObj.Props.Keys)) {
-                                    if (-not $seenIterDecl.Add([string]$dk)) { continue }
+                                    $dkStr = [string]$dk
+                                    $dispDk = $dkStr
+                                    if ($realIterObj.Class -ceq 'stdClass' -and $dkStr.Length -ge 3 -and $dkStr[0] -ceq [char]0) {
+                                        $nul2 = $dkStr.IndexOf([char]0, 1)
+                                        if ($nul2 -gt 1) { $dispDk = $dkStr.Substring($nul2 + 1) }
+                                    }
+                                    if (-not $seenIterDecl.Add($dkStr)) { continue }
                                     [void]$curEntries.Add([pscustomobject]@{
-                                        Name=[string]$dk; Visibility='public'; Owner=''; Present=$true; IsHooked=$false; HookDecl=$null
-                                        Storage=$realIterObj.Props; StorageKey=[string]$dk
+                                        Name=$dispDk; Visibility='public'; Owner=''; Present=$true; IsHooked=$false; HookDecl=$null
+                                        Storage=$realIterObj.Props; StorageKey=$dkStr
                                     })
                                 }
                                 $nextPe = $null
@@ -35338,7 +35472,7 @@ class stdClass {}
                         return
                     }
                     if($node.ByReference){
-                        if($node.Iter.Kind-notin@('variable','dynamic_variable','index','property','static_property','array')){
+                        if($node.Iter.Kind-notin@('variable','dynamic_variable','index','property','static_property','array','call','method','static_method','invoke')){
                             throw 'ALL PHP: By-reference foreach requires a writable array'
                         }
                         $walk=$walkCell.Value
