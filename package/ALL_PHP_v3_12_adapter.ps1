@@ -1965,7 +1965,25 @@ namespace AllPhp.FiberRuntime
                         if ($null -ne $clsDef.StaticValues -and $clsDef.StaticValues.Count -gt 0) {
                             foreach ($v in $clsDef.StaticValues.Values) { if ($null -ne $v -and $v -is [pscustomobject]) { $rootStack.Push($v) } }
                         }
+                        if ($null -ne $clsDef.Constants -and $clsDef.Constants.Count -gt 0) {
+                            foreach ($ce in $clsDef.Constants.Values) {
+                                if ($null -ne $ce -and $ce.PSObject.Properties['Evaluated'] -and [bool]$ce.Evaluated -and $null -ne $ce.Value -and $ce.Value -is [pscustomobject]) {
+                                    $rootStack.Push($ce.Value)
+                                }
+                            }
+                        }
                     }
+                    foreach ($ifaceDef in $state.Interfaces.Values) {
+                        if ($null -ne $ifaceDef.Constants -and $ifaceDef.Constants.Count -gt 0) {
+                            foreach ($ce in $ifaceDef.Constants.Values) {
+                                if ($null -ne $ce -and $ce.PSObject.Properties['Evaluated'] -and [bool]$ce.Evaluated -and $null -ne $ce.Value -and $ce.Value -is [pscustomobject]) {
+                                    $rootStack.Push($ce.Value)
+                                }
+                            }
+                        }
+                    }
+                    foreach ($cv in $state.Constants.Values) { if ($null -ne $cv -and $cv -is [pscustomobject]) { $rootStack.Push($cv) } }
+                    foreach ($al in $state.Autoloaders) { if ($null -ne $al -and $al -is [pscustomobject]) { $rootStack.Push($al) } }
                     foreach ($th in $state.ThrownObjects.Values) { $rootStack.Push($th) }
                     if ($null -ne $state.ErrorHandler -and $state.ErrorHandler -is [pscustomobject]) { $rootStack.Push($state.ErrorHandler) }
                     foreach ($eh in $state.ErrorHandlerStack) { if ($null -ne $eh -and $eh -is [pscustomobject]) { $rootStack.Push($eh) } }
@@ -2183,7 +2201,25 @@ namespace AllPhp.FiberRuntime
                     if ($null -ne $clsDef.StaticValues -and $clsDef.StaticValues.Count -gt 0) {
                         foreach ($v in $clsDef.StaticValues.Values) { if ($null -ne $v -and $v -is [pscustomobject]) { $stack.Push($v) } }
                     }
+                    if ($null -ne $clsDef.Constants -and $clsDef.Constants.Count -gt 0) {
+                        foreach ($ce in $clsDef.Constants.Values) {
+                            if ($null -ne $ce -and $ce.PSObject.Properties['Evaluated'] -and [bool]$ce.Evaluated -and $null -ne $ce.Value -and $ce.Value -is [pscustomobject]) {
+                                $stack.Push($ce.Value)
+                            }
+                        }
+                    }
                 }
+                foreach ($ifaceDef in $state.Interfaces.Values) {
+                    if ($null -ne $ifaceDef.Constants -and $ifaceDef.Constants.Count -gt 0) {
+                        foreach ($ce in $ifaceDef.Constants.Values) {
+                            if ($null -ne $ce -and $ce.PSObject.Properties['Evaluated'] -and [bool]$ce.Evaluated -and $null -ne $ce.Value -and $ce.Value -is [pscustomobject]) {
+                                $stack.Push($ce.Value)
+                            }
+                        }
+                    }
+                }
+                foreach ($cv in $state.Constants.Values) { if ($null -ne $cv -and $cv -is [pscustomobject]) { $stack.Push($cv) } }
+                foreach ($al in $state.Autoloaders) { if ($null -ne $al -and $al -is [pscustomobject]) { $stack.Push($al) } }
                 foreach ($th in $state.ThrownObjects.Values) { $stack.Push($th) }
                 if ($null -ne $state.ErrorHandler -and $state.ErrorHandler -is [pscustomobject]) { $stack.Push($state.ErrorHandler) }
                 foreach ($eh in $state.ErrorHandlerStack) { if ($null -ne $eh -and $eh -is [pscustomobject]) { $stack.Push($eh) } }
@@ -4068,6 +4104,12 @@ namespace AllPhp.FiberRuntime
                     $builder.Append((Format-PhpBytesDump $paramArr ($pad+'  ') $referenceContext $includeRefcount))
                 }
                 $builder.AppendUtf8($pad+"}`n")
+                return $builder.ToPhpBytes()
+            }
+            if ($null -ne $value -and $value -is [pscustomobject] -and (($value.PSObject.Properties['PhpType'] -and $value.PhpType -ceq 'resource') -or ($value.PSObject.Properties['IsPhpResource'] -and [bool]$value.IsPhpResource))) {
+                $resId = if ($value.PSObject.Properties['ResourceId'] -and [long]$value.ResourceId -gt 0) { [long]$value.ResourceId } elseif ($value.PSObject.Properties['Id']) { [long]$value.Id } else { [long]0 }
+                $resType = if ($value.PSObject.Properties['Class'] -and -not [string]::IsNullOrEmpty([string]$value.Class)) { [string]$value.Class } else { 'Unknown' }
+                $builder.AppendUtf8($pad+$referenceMark+'resource('+$resId+') of type ('+$resType+")`n")
                 return $builder.ToPhpBytes()
             }
             if (Is-PhpObject $value) {
@@ -5998,6 +6040,9 @@ namespace AllPhp.FiberRuntime
             $cachedConstants['DIRECTORY_SEPARATOR'] = '\'
             $cachedConstants['PATH_SEPARATOR'] = ';'
             $cachedConstants['PHP_SAPI'] = 'cli'
+            $cachedConstants['SEEK_SET'] = [long]0
+            $cachedConstants['SEEK_CUR'] = [long]1
+            $cachedConstants['SEEK_END'] = [long]2
             $cachedConstants['STR_PAD_RIGHT'] = [long]1
             $cachedConstants['STR_PAD_LEFT'] = [long]0
             $cachedConstants['STR_PAD_BOTH'] = [long]2
@@ -6111,7 +6156,7 @@ namespace AllPhp.FiberRuntime
                 'zend_version','php_sapi_name','debug_backtrace','debug_print_backtrace','set_time_limit','register_shutdown_function','register_tick_function','unregister_tick_function',
                 'memory_get_usage','memory_get_peak_usage','gc_collect_cycles','gc_enable','gc_disable','gc_enabled','gc_status',
                 'date_default_timezone_set','date_default_timezone_get','time','mktime','gmmktime','date','gmdate','microtime','hrtime','strtotime','date_diff','checkdate','setlocale','localeconv',
-                'fopen','fclose','file_get_contents','file_put_contents','file','php_strip_whitespace','unlink','getenv','stream_wrapper_register','stream_wrapper_unregister',
+                'fopen','fclose','fseek','fread','dirname','file_get_contents','file_put_contents','file','php_strip_whitespace','unlink','getenv','stream_wrapper_register','stream_wrapper_unregister',
                 'highlight_string','show_source','highlight_file',
                 'compact','extract','iterator_to_array','iterator_count',
                 'preg_match','preg_match_all','preg_replace','preg_replace_callback','preg_split','preg_quote',
@@ -6375,6 +6420,8 @@ namespace AllPhp.FiberRuntime
                 if ($firstNewline.Success) { $initialOffset=$firstNewline.Index+$firstNewline.Length;$line=2 }
                 else { $initialOffset=$text.Length }
             }
+            $tokBraceStack = [System.Collections.Generic.Stack[bool]]::new()
+            $tokNonNsBraceDepth = 0
             for ($offset = $initialOffset; $offset -lt $text.Length;) {
                 if ($FileMode -and -not $insidePhp) {
                     $opening = $openRx.Match($text,$offset)
@@ -6448,12 +6495,67 @@ namespace AllPhp.FiberRuntime
                     if ($token -cmatch '^0[0-9_]*[89][0-9_]*$') {
                         Throw-PhpLiteralParseError 'Invalid numeric literal' $line
                     }
+                    if ($token -ieq '__halt_compiler' -and ($tokens.Count -eq 0 -or $tokens[$tokens.Count - 1] -cnotin @('->','?->','::','function','const'))) {
+                        if ($tokNonNsBraceDepth -gt 0) {
+                            Throw-PhpStrictCompileError '__HALT_COMPILER() can only be used from the outermost scope' $line '' $true
+                        }
+                        $hPos = $offset + $token.Length
+                        $skipWsCom = {
+                            param([int]$p)
+                            while ($p -lt $text.Length) {
+                                $ch = $text[$p]
+                                if ($ch -eq ' ' -or $ch -eq "`t" -or $ch -eq "`r" -or $ch -eq "`n") { $p++; continue }
+                                if ($p + 1 -lt $text.Length -and $text[$p] -ceq '/' -and $text[$p + 1] -ceq '/') {
+                                    $p += 2
+                                    while ($p -lt $text.Length -and $text[$p] -ne "`r" -and $text[$p] -ne "`n") { $p++ }
+                                    continue
+                                }
+                                if ($ch -ceq '#' -and -not ($p + 1 -lt $text.Length -and $text[$p + 1] -ceq '[')) {
+                                    $p++
+                                    while ($p -lt $text.Length -and $text[$p] -ne "`r" -and $text[$p] -ne "`n") { $p++ }
+                                    continue
+                                }
+                                if ($p + 1 -lt $text.Length -and $text[$p] -ceq '/' -and $text[$p + 1] -ceq '*') {
+                                    $endC = $text.IndexOf('*/', $p + 2, [StringComparison]::Ordinal)
+                                    $p = if ($endC -ge 0) { $endC + 2 } else { $text.Length }
+                                    continue
+                                }
+                                break
+                            }
+                            return $p
+                        }
+                        $p1 = & $skipWsCom $hPos
+                        if ($p1 -lt $text.Length -and $text[$p1] -ceq '(') {
+                            $p2 = & $skipWsCom ($p1 + 1)
+                            if ($p2 -lt $text.Length -and $text[$p2] -ceq ')') {
+                                $p3 = & $skipWsCom ($p2 + 1)
+                                if ($p3 -lt $text.Length -and $text[$p3] -ceq ';') {
+                                    $haltEnd = $p3 + 1
+                                    if ($null -ne $state) {
+                                        $state['LastCompiledHaltOffset'] = [long][System.Text.Encoding]::UTF8.GetByteCount($text.Substring(0, $haltEnd))
+                                    }
+                                    break
+                                }
+                            }
+                        }
+                    }
                     if ($null -ne $pendingDocComment -and $null -ne $state -and $state.ContainsKey('TokenDocs') -and [object]::ReferenceEquals($tokens, $state.Tokens)) {
                         $state.TokenDocs[$tokens.Count] = $pendingDocComment
                         $pendingDocComment = $null
                     }
                     [void]$tokens.Add($token)
                     [void]$lines.Add($line)
+                    if ($token -ceq '{') {
+                        $k = $tokens.Count - 2
+                        while ($k -ge 0 -and ($tokens[$k] -ceq '\' -or ($tokens[$k] -cmatch '^[A-Za-z_\\][A-Za-z_0-9\\]*$' -and $tokens[$k] -ine 'namespace'))) {
+                            $k--
+                        }
+                        $isNsBrace = ($k -ge 0 -and $tokens[$k] -ieq 'namespace' -and ($k -eq 0 -or $tokens[$k - 1] -cin @(';','}')))
+                        $tokBraceStack.Push($isNsBrace)
+                        if (-not $isNsBrace) { $tokNonNsBraceDepth++ }
+                    } elseif ($token -ceq '}' -and $tokBraceStack.Count -gt 0) {
+                        if (-not $tokBraceStack.Pop()) { $tokNonNsBraceDepth-- }
+                    }
                 }
                 if ($FileMode) { $line += [regex]::Matches($token,"`r`n|`r|`n").Count }
                 elseif ($token.IndexOf([char]10) -ge 0) { $line += ($token.Split([char]10).Count - 1) }
@@ -10654,6 +10756,9 @@ namespace AllPhp.FiberRuntime
             if ((Test-PhpNameEqual $token 'const') -and $state.Pos + 2 -lt $state.Tokens.Count -and
                 $state.Tokens[$state.Pos + 1] -cmatch '^[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff\\]*$' -and
                 $state.Tokens[$state.Pos + 2] -ceq '=') {
+                if ($state.ContainsKey('ParserFunctionDepth') -and [long]$state['ParserFunctionDepth'] -gt 0) {
+                    Throw-PhpLiteralParseError 'syntax error, unexpected token "const"' ([long]$state.TokenLines[$state.Pos])
+                }
                 [void](Next-Token)
                 $decls = [System.Collections.Generic.List[object]]::new()
                 while ($true) {
@@ -11125,6 +11230,8 @@ namespace AllPhp.FiberRuntime
             $oldFnParseHookProp = $state.ParseHookPropName
             $oldFnParseHookKind = $state.ParseHookKind
             $oldFnParseReturnByRef = ($state.ContainsKey('ParseReturnByRef') -and [bool]$state['ParseReturnByRef'])
+            $oldFnParseDepth = if ($state.ContainsKey('ParserFunctionDepth')) { [long]$state['ParserFunctionDepth'] } else { [long]0 }
+            $state['ParserFunctionDepth'] = $oldFnParseDepth + 1
             $state.ParseHookPropName = ''
             $state.ParseHookKind = ''
             try {
@@ -11197,6 +11304,7 @@ namespace AllPhp.FiberRuntime
                 InAssertArg=($state.ContainsKey('InAssertArgDepth') -and [long]$state['InAssertArgDepth'] -gt 0)
             }
             } finally {
+                $state['ParserFunctionDepth'] = $oldFnParseDepth
                 $state.ParseHookPropName = $oldFnParseHookProp
                 $state.ParseHookKind = $oldFnParseHookKind
                 $state['ParseReturnByRef'] = $oldFnParseReturnByRef
@@ -11456,7 +11564,7 @@ namespace AllPhp.FiberRuntime
                 # catchable merely because a CompileError class exists.
                 if($isCli) {
                     $errLineText = 'Fatal error: '+$info.Message+' in '+$info.SourcePath+' on line '+$info.Line+"`n"
-                    if (Test-PhpFatalBacktraceEnabled) {
+                    if ((Test-PhpFatalBacktraceEnabled) -and -not ($info.PSObject.Properties['NoFatalBacktrace'] -and [bool]$info.NoFatalBacktrace)) {
                         $btText = if ($info.PSObject.Properties['StackTrace'] -and -not [string]::IsNullOrEmpty([string]$info.StackTrace)) { [string]$info.StackTrace } else { '#0 {main}' }
                         $errLineText += "Stack trace:`n"+$btText+"`n"
                     }
@@ -11690,6 +11798,8 @@ namespace AllPhp.FiberRuntime
         function Compile-PhpSourceUnit([string]$sourceText,[string]$sourceMode='legacy') {
             # Compile only. Root and nested callers choose their own failure boundary.
             $state.SourceCompileDiagnostic=$null
+            $state['LastCompiledHaltOffset'] = $null
+            $state['ParserFunctionDepth'] = [long]0
             try {
                 if($sourceMode-in@('body','file','stdin')) {
                     ConvertTo-PhpTokens $sourceText $state.Tokens $state.TokenLines $true ($sourceMode-ceq'body')
@@ -11739,6 +11849,7 @@ namespace AllPhp.FiberRuntime
                 StrictDirectivePrefix=$state.StrictDirectivePrefix
                 CompiledStrictTypes=$state.CompiledStrictTypes
                 ParsingInternalPrelude=$state.ParsingInternalPrelude
+                CompilerHaltOffset=$state['LastCompiledHaltOffset']
             }
             $state.SourceUnitArtifacts[$state.ActiveSourceUnit]=$artifacts
             return [pscustomobject]@{
@@ -11921,7 +12032,14 @@ namespace AllPhp.FiberRuntime
                 try {throw $rootCompilation.ErrorRecord} catch {
             if (-not $isCli -or -not ($CliContext.Keys -contains 'CompileError')) { throw }
             $literalError=$CliContext['CompileError']
-            Write-PhpBytes (To-PhpBytes ('Parse error: '+$literalError.Message+' in '+$literalError.SourcePath+' on line '+$literalError.Line+"`n")) $true
+            $litErrPrefix = if ($literalError.PSObject.Properties['Type'] -and $literalError.Type -ceq 'CompileError') { 'Fatal error: ' } else { 'Parse error: ' }
+            $litErrText = $litErrPrefix + $literalError.Message + ' in ' + $literalError.SourcePath + ' on line ' + $literalError.Line + "`n"
+            if ($literalError.PSObject.Properties['Type'] -and $literalError.Type -ceq 'CompileError' -and
+                -not ($literalError.PSObject.Properties['NoFatalBacktrace'] -and [bool]$literalError.NoFatalBacktrace) -and
+                (Test-PhpFatalBacktraceEnabled)) {
+                $litErrText += "Stack trace:`n#0 {main}`n"
+            }
+            Write-PhpBytes (To-PhpBytes $litErrText) $true
             $CliContext['ExitCode']=[long]255;$CliContext['Terminated']=$true;$CliContext['TerminationReason']='compile_error'
             return
                 }
@@ -14090,7 +14208,7 @@ class stdClass {}
             }
             Throw-PhpError 'TypeError' ($caller + '(): Argument #1 ($array) must be of type array|object, ' + (Get-PhpBuiltinTypeName $src) + ' given')
         }
-        function Build-PhpReflectionAttributes($attrNodes, $filterName = $null, [long]$flags = 0, [string]$scopeClass = '', [string]$targetKind = '') {
+        function Build-PhpReflectionAttributes($attrNodes, $filterName = $null, [long]$flags = 0, [string]$scopeClass = '', [string]$targetKind = '', [string]$propName = '') {
             Ensure-PhpPrelude
             $out = New-PhpArray
             if ($null -eq $attrNodes) { return $out }
@@ -14117,6 +14235,7 @@ class stdClass {}
                     AttrNode = $attr
                     ScopeClass = $scopeClass
                     TargetKind = $targetKind
+                    PropertyName = $propName
                 }
                 if (-not $state.ParsingInternalPrelude) { [void]$state.TrackedObjects.Add($refAttr) }
                 Set-PhpArrayItem $out $null $refAttr $true
@@ -14161,6 +14280,7 @@ class stdClass {}
                 IsGenerator = ($hook.PSObject.Properties['IsGenerator'] -and [bool]$hook.IsGenerator)
                 IsPropertyHook = $true
                 HookKind = $hookKind
+                PropertyHookName = [string]$prop.Name
             }
             $rm = [pscustomobject]@{
                 PhpType = 'object'
@@ -15210,9 +15330,13 @@ class stdClass {}
                 'ReflectionAttribute::getArguments' {
                     $arr = New-PhpArray
                     $oldAttrScope = $state.ClassContext
+                    $oldAttrProp = $state.CurrentPropertyName
                     $prevAttrConst = ($state.ContainsKey('InConstExpr') -and [bool]$state['InConstExpr'])
                     if ($self.PSObject.Properties['ScopeClass'] -and -not [string]::IsNullOrEmpty([string]$self.ScopeClass)) {
                         $state.ClassContext = [string]$self.ScopeClass
+                    }
+                    if ($self.PSObject.Properties['PropertyName'] -and -not [string]::IsNullOrEmpty([string]$self.PropertyName)) {
+                        $state.CurrentPropertyName = [string]$self.PropertyName
                     }
                     $state['InConstExpr'] = $true
                     try {
@@ -15225,6 +15349,7 @@ class stdClass {}
                         }
                     } finally {
                         $state.ClassContext = $oldAttrScope
+                        $state.CurrentPropertyName = $oldAttrProp
                         $state['InConstExpr'] = $prevAttrConst
                     }
                     return $arr
@@ -15277,9 +15402,13 @@ class stdClass {}
                         }
                     }
                     $oldAttrScope = $state.ClassContext
+                    $oldAttrNewProp = $state.CurrentPropertyName
                     $prevAttrNewConst = ($state.ContainsKey('InConstExpr') -and [bool]$state['InConstExpr'])
                     if ($self.PSObject.Properties['ScopeClass'] -and -not [string]::IsNullOrEmpty([string]$self.ScopeClass)) {
                         $state.ClassContext = [string]$self.ScopeClass
+                    }
+                    if ($self.PSObject.Properties['PropertyName'] -and -not [string]::IsNullOrEmpty([string]$self.PropertyName)) {
+                        $state.CurrentPropertyName = [string]$self.PropertyName
                     }
                     $state['InConstExpr'] = $true
                     try {
@@ -15290,6 +15419,7 @@ class stdClass {}
                         }))
                     } finally {
                         $state.ClassContext = $oldAttrScope
+                        $state.CurrentPropertyName = $oldAttrNewProp
                         $state['InConstExpr'] = $prevAttrNewConst
                     }
                 }
@@ -16278,11 +16408,12 @@ class stdClass {}
                     $out = New-PhpArray
                     $pos = [long]0
                     $mScope = if ($self.TargetDef.PSObject.Properties['Owner']) { [string]$self.TargetDef.Owner } else { '' }
+                    $mPropName = if ($self.TargetDef.PSObject.Properties['PropertyHookName']) { [string]$self.TargetDef.PropertyHookName } else { '' }
                     foreach ($p in @($self.TargetDef.Params)) {
                         $rp = [pscustomobject]@{
                             PhpType='object'; Id=(New-PhpObjectId); Class='ReflectionParameter'
                             Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
-                            ParamDef=$p; Position=$pos; ScopeClass=$mScope
+                            ParamDef=$p; Position=$pos; ScopeClass=$mScope; PropertyName=$mPropName
                         }
                         $rp.Props['name'] = To-PhpBytes ([string]$p.Name)
                         Set-PhpArrayItem $out $null $rp $true
@@ -16297,7 +16428,8 @@ class stdClass {}
                     $filter = if ($evalArgs.Count -ge 3) { $evalArgs[2] } else { $null }
                     $flags = if ($evalArgs.Count -ge 4) { [long]$evalArgs[3] } else { [long]0 }
                     $mScope = if ($self.TargetDef.PSObject.Properties['Owner']) { [string]$self.TargetDef.Owner } else { '' }
-                    return (Build-PhpReflectionAttributes $attrs $filter $flags $mScope 'method')
+                    $mPropName = if ($self.TargetDef.PSObject.Properties['PropertyHookName']) { [string]$self.TargetDef.PropertyHookName } else { '' }
+                    return (Build-PhpReflectionAttributes $attrs $filter $flags $mScope 'method' $mPropName)
                 }
                 'ReflectionMethod::invoke' {
                     $targetObj = $evalArgs[2]
@@ -16680,7 +16812,8 @@ class stdClass {}
                     $filter = if ($evalArgs.Count -ge 3) { $evalArgs[2] } else { $null }
                     $flags = if ($evalArgs.Count -ge 4) { [long]$evalArgs[3] } else { [long]0 }
                     $pScope = if ($self.TargetProp.PSObject.Properties['Owner']) { [string]$self.TargetProp.Owner } else { '' }
-                    return (Build-PhpReflectionAttributes $attrs $filter $flags $pScope 'property')
+                    $pPropName = if ($self.TargetProp.PSObject.Properties['Name']) { [string]$self.TargetProp.Name } else { '' }
+                    return (Build-PhpReflectionAttributes $attrs $filter $flags $pScope 'property' $pPropName)
                 }
                 'ReflectionParameter::__construct' {
                     $fnArg = $evalArgs[2]
@@ -16768,7 +16901,8 @@ class stdClass {}
                     $filter = if ($evalArgs.Count -ge 3) { $evalArgs[2] } else { $null }
                     $flags = if ($evalArgs.Count -ge 4) { [long]$evalArgs[3] } else { [long]0 }
                     $paramScope = if ($self.PSObject.Properties['ScopeClass']) { [string]$self.ScopeClass } else { '' }
-                    return (Build-PhpReflectionAttributes $attrs $filter $flags $paramScope 'parameter')
+                    $paramPropName = if ($self.PSObject.Properties['PropertyName']) { [string]$self.PropertyName } else { '' }
+                    return (Build-PhpReflectionAttributes $attrs $filter $flags $paramScope 'parameter' $paramPropName)
                 }
                 'ReflectionClassConstant::__construct' {
                     $first = $evalArgs[2]
@@ -21227,6 +21361,8 @@ class stdClass {}
                     if ($isCli -or $PhpDiagnostics) {
                         Write-PhpDiagnostic 2 ('The float ' + (Format-PhpFloat $num 0) + ' is not representable as an int, cast occurred')
                     }
+                } elseif (($isCli -or $PhpDiagnostics) -and [Math]::Truncate($num) -ne $num) {
+                    Write-PhpDiagnostic 8192 ('Implicit conversion from float ' + (Format-PhpFloat $num 0) + ' to int loses precision')
                 }
                 return (To-PhpInt $num)
             }
@@ -21430,6 +21566,11 @@ class stdClass {}
             }
             if ($null -ne $value -and $value.PSObject.Properties['PhpType'] -and $value.PhpType -in @('closure','first_class_callable')) {
                 return (Get-PhpHostText (Format-PhpBytesDump $value $pad))
+            }
+            if ($null -ne $value -and $value -is [pscustomobject] -and (($value.PSObject.Properties['PhpType'] -and $value.PhpType -ceq 'resource') -or ($value.PSObject.Properties['IsPhpResource'] -and [bool]$value.IsPhpResource))) {
+                $resId = if ($value.PSObject.Properties['ResourceId'] -and [long]$value.ResourceId -gt 0) { [long]$value.ResourceId } elseif ($value.PSObject.Properties['Id']) { [long]$value.Id } else { [long]0 }
+                $resType = if ($value.PSObject.Properties['Class'] -and -not [string]::IsNullOrEmpty([string]$value.Class)) { [string]$value.Class } else { 'Unknown' }
+                return ($pad + 'resource(' + $resId + ') of type (' + $resType + ")`n")
             }
             if (Is-PhpObject $value) {
                 if ($value.Class -in @('WeakReference','WeakMap') -or ($value.Class -ieq 'Generator' -and $value.PSObject.Properties['GeneratorState'] -and $null -ne $value.GeneratorState)) {
@@ -23028,13 +23169,34 @@ class stdClass {}
                         $val = $null
                         if ($null -ne $prop.Default) {
                             $prevPropConst = ($state.ContainsKey('InConstExpr') -and [bool]$state['InConstExpr'])
-                            $propConstFrame = [pscustomobject]@{ Name='[constant expression]'; Line=$state.Line; SourcePath=$state.ScriptName; Args=@(); IsInternalCallback=$false }
-                            [void]$state.CallStack.Add($propConstFrame)
+                            $oldInitProp = $state.CurrentPropertyName
+                            $state.CurrentPropertyName = [string]$prop.Name
                             $state['InConstExpr'] = $true
-                            try { $val = Invoke-PhpExpr $prop.Default }
-                            finally {
+                            try {
+                                $val = Invoke-PhpExpr $prop.Default
+                            } catch {
+                                if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpGeneratorYield $_)) { throw }
+                                $propThrown = Get-PhpThrown $_
+                                if ($null -ne $propThrown) {
+                                    $oldTraceArr = Get-PhpThrowablePrivateProp $propThrown 'trace'
+                                    $newTraceArr = New-PhpArray
+                                    $ceEntry = New-PhpArray
+                                    Set-PhpArrayItem $ceEntry 'file' (To-PhpBytes ([string]$state.ScriptName)) $false
+                                    Set-PhpArrayItem $ceEntry 'line' ([long]$state.Line) $false
+                                    Set-PhpArrayItem $ceEntry 'function' (To-PhpBytes '[constant expression]') $false
+                                    Set-PhpArrayItem $ceEntry 'args' (New-PhpArray) $false
+                                    Set-PhpArrayItem $newTraceArr $null $ceEntry $true
+                                    if (Is-PhpArray $oldTraceArr) {
+                                        foreach ($otk in $oldTraceArr.Items.Keys) {
+                                            Set-PhpArrayItem $newTraceArr $null $oldTraceArr.Items[$otk] $true
+                                        }
+                                    }
+                                    Set-PhpThrowablePrivateProp $propThrown 'trace' $newTraceArr
+                                }
+                                throw
+                            } finally {
                                 $state['InConstExpr'] = $prevPropConst
-                                if ($state.CallStack.Count -gt 0) { $state.CallStack.RemoveAt($state.CallStack.Count - 1) }
+                                $state.CurrentPropertyName = $oldInitProp
                             }
                         }
                         $converted = if ($strictTyped) {
@@ -26583,12 +26745,17 @@ class stdClass {}
                     return $true
                 }
                 'define' {
-                    if ($callArgs.Count -ne 2) { throw 'ALL PHP: define() requires two arguments' }
-                    $constName = To-PhpText $callArgs[0]
+                    if ($callArgs.Count -ne 2) {
+                        Throw-PhpError 'ArgumentCountError' ('define() expects exactly 2 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    $constName = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'define' 1 'constant_name')
+                    if ($constName.Length -gt 1 -and $constName.StartsWith('\')) { $constName = $constName.Substring(1) }
                     if ($constName.Contains('::')) {
                         Throw-PhpError 'ValueError' 'define(): Argument #1 ($constant_name) cannot be a class constant'
                     }
-                    if ($state.Constants.ContainsKey($constName) -or $phpConstants.ContainsKey($constName)) {
+                    if ($constName -ieq 'true' -or $constName -ieq 'false' -or $constName -ieq 'null' -or
+                        $constName -ceq '__COMPILER_HALT_OFFSET__' -or
+                        $state.Constants.ContainsKey($constName) -or $phpConstants.ContainsKey($constName)) {
                         Write-PhpDiagnostic 2 ('Constant ' + $constName + ' already defined, this will be an error in PHP 9')
                         return $false
                     }
@@ -26597,14 +26764,29 @@ class stdClass {}
                 }
                 'defined' {
                     if ($callArgs.Count -ne 1) { Assert-PhpStringBuiltinArity 'defined' $callArgs 1 1 }
-                    $constName = To-PhpText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'defined' 1 'constant_name')
+                    $constName = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'defined' 1 'constant_name')
+                    if ($constName.Length -gt 1 -and $constName.StartsWith('\')) { $constName = $constName.Substring(1) }
                     if ($constName.Contains('::')) { return (Resolve-PhpClassConstantBySpec $constName $true) }
+                    if ($constName -ceq '__COMPILER_HALT_OFFSET__') {
+                        return ($null -ne $state.ActiveSourceUnit -and
+                            $state.SourceUnitArtifacts.ContainsKey($state.ActiveSourceUnit) -and
+                            $null -ne $state.SourceUnitArtifacts[$state.ActiveSourceUnit].CompilerHaltOffset)
+                    }
                     return ($state.Constants.ContainsKey($constName) -or $phpConstants.ContainsKey($constName))
                 }
                 'constant' {
-                    if ($callArgs.Count -ne 1) { throw 'ALL PHP: constant() requires one argument' }
-                    $constName = To-PhpText $callArgs[0]
+                    if ($callArgs.Count -ne 1) {
+                        Throw-PhpError 'ArgumentCountError' ('constant() expects exactly 1 argument, ' + $callArgs.Count + ' given')
+                    }
+                    $constName = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'constant' 1 'name')
+                    if ($constName.Length -gt 1 -and $constName.StartsWith('\')) { $constName = $constName.Substring(1) }
                     if ($constName.Contains('::')) { return (Resolve-PhpClassConstantBySpec $constName $false) }
+                    if ($constName -ceq '__COMPILER_HALT_OFFSET__' -and
+                        $null -ne $state.ActiveSourceUnit -and
+                        $state.SourceUnitArtifacts.ContainsKey($state.ActiveSourceUnit) -and
+                        $null -ne $state.SourceUnitArtifacts[$state.ActiveSourceUnit].CompilerHaltOffset) {
+                        return [long]$state.SourceUnitArtifacts[$state.ActiveSourceUnit].CompilerHaltOffset
+                    }
                     if ($state.Constants.ContainsKey($constName)) { return (ConvertTo-PhpOwnedValue $state.Constants[$constName]) }
                     if ($phpConstants.ContainsKey($constName)) { return (ConvertTo-PhpOwnedValue $phpConstants[$constName]) }
                     Throw-PhpError 'Error' ('Undefined constant "' + $constName + '"')
@@ -31062,7 +31244,7 @@ class stdClass {}
                         return [pscustomobject]@{
                             PhpType='object'; Id=(New-PhpObjectId); Class='stream'
                             Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
-                            StreamPath=$fileText; IsPhpResource=$true
+                            StreamPath=$fileText; IsPhpResource=$true; StreamPos=[long]0
                         }
                     }
                     if ([string]::IsNullOrEmpty($fileText) -or $fileText.IndexOf([char]0) -ge 0 -or $fileText -match '^[A-Za-z][A-Za-z0-9+.-]*://') {
@@ -31079,12 +31261,114 @@ class stdClass {}
                     return [pscustomobject]@{
                         PhpType='object'; Id=(New-PhpObjectId); Class='stream'
                         Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
-                        StreamPath=$resolved; IsPhpResource=$true
+                        StreamPath=$resolved; IsPhpResource=$true; StreamPos=[long]0
                     }
                 }
                 'fclose' {
                     Assert-PhpStringBuiltinArity 'fclose' $callArgs 1 1
                     return $true
+                }
+                'dirname' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 2) {
+                        Throw-PhpError 'ArgumentCountError' ('dirname() expects between 1 and 2 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    $curPath = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'dirname' 1 'path')
+                    $levels = if ($callArgs.Count -ge 2) { ConvertTo-PhpBuiltinInteger $callArgs[1] 'dirname' 2 'levels' } else { [long]1 }
+                    if ($levels -lt 1) {
+                        Throw-PhpError 'ValueError' 'dirname(): Argument #2 ($levels) must be greater than or equal to 1'
+                    }
+                    for ($li = [long]0; $li -lt $levels; $li++) {
+                        if ($curPath.Length -eq 0) { break }
+                        if ($curPath -cmatch '^[A-Za-z]:([\\/]*)$') {
+                            $curPath = if ($Matches[1].Length -gt 0) { $curPath.Substring(0, 2) + [string]$Matches[1][0] } else { $curPath.Substring(0, 2) }
+                            continue
+                        }
+                        if ($curPath -cmatch '^[\\/]+$') {
+                            $curPath = [string]$curPath[0]
+                            continue
+                        }
+                        $trimmed = $curPath.TrimEnd([char[]]@('\','/'))
+                        if ($trimmed.Length -eq 0) {
+                            $curPath = [string]$curPath[0]
+                            continue
+                        }
+                        $lastSep = $trimmed.LastIndexOfAny([char[]]@('\','/'))
+                        if ($lastSep -lt 0) {
+                            if ($trimmed -cmatch '^[A-Za-z]:') { $curPath = $trimmed.Substring(0, 2) }
+                            else { $curPath = '.' }
+                        } elseif ($lastSep -eq 0) {
+                            $curPath = [string]$trimmed[0]
+                        } elseif ($lastSep -eq 2 -and $trimmed[1] -eq ':') {
+                            $curPath = $trimmed.Substring(0, 3)
+                        } else {
+                            $curPath = $trimmed.Substring(0, $lastSep).TrimEnd([char[]]@('\','/'))
+                            if ($curPath.Length -eq 0) { $curPath = [string]$trimmed[0] }
+                            elseif ($curPath.Length -eq 2 -and $curPath[1] -eq ':') { $curPath += [string]$trimmed[$lastSep] }
+                        }
+                    }
+                    return (To-PhpBytes $curPath)
+                }
+                'fseek' {
+                    if ($callArgs.Count -lt 2 -or $callArgs.Count -gt 3) {
+                        Throw-PhpError 'ArgumentCountError' ('fseek() expects between 2 and 3 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    $stream = $callArgs[0]; if (Is-PhpRefCell $stream) { $stream = $stream.Value }
+                    if ($null -eq $stream -or -not ($stream -is [pscustomobject] -and $stream.PSObject.Properties['IsPhpResource'] -and [bool]$stream.IsPhpResource)) {
+                        Throw-PhpError 'TypeError' ('fseek(): Argument #1 ($stream) must be of type resource, ' + (Get-PhpBuiltinTypeName $stream) + ' given')
+                    }
+                    $offset = ConvertTo-PhpBuiltinInteger $callArgs[1] 'fseek' 2 'offset'
+                    $whence = if ($callArgs.Count -ge 3) { ConvertTo-PhpBuiltinInteger $callArgs[2] 'fseek' 3 'whence' } else { [long]0 }
+                    $sPath = if ($stream.PSObject.Properties['StreamPath']) { [string]$stream.StreamPath } else { '' }
+                    $sLen = [long]0
+                    if ($sPath -cmatch '^data:([^,]*),(.*)$') {
+                        $dMeta = $Matches[1]; $dBody = $Matches[2]
+                        if ($dMeta -match ';base64') { $sLen = [long][Convert]::FromBase64String($dBody).Length }
+                        else { $sLen = [long][Text.Encoding]::UTF8.GetByteCount([Uri]::UnescapeDataString($dBody)) }
+                    } elseif (-not [string]::IsNullOrEmpty($sPath) -and [IO.File]::Exists($sPath)) {
+                        $sLen = [IO.FileInfo]::new($sPath).Length
+                    }
+                    $curPos = if ($stream.PSObject.Properties['StreamPos']) { [long]$stream.StreamPos } else { [long]0 }
+                    $newPos = switch ($whence) {
+                        0 { $offset }
+                        1 { $curPos + $offset }
+                        2 { $sLen + $offset }
+                        default { [long]-1 }
+                    }
+                    if ($newPos -lt 0) { return [long]-1 }
+                    if ($stream.PSObject.Properties['StreamPos']) { $stream.StreamPos = $newPos }
+                    else { $stream | Add-Member -NotePropertyName StreamPos -NotePropertyValue $newPos -Force }
+                    return [long]0
+                }
+                'fread' {
+                    if ($callArgs.Count -ne 2) {
+                        Throw-PhpError 'ArgumentCountError' ('fread() expects exactly 2 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    $stream = $callArgs[0]; if (Is-PhpRefCell $stream) { $stream = $stream.Value }
+                    if ($null -eq $stream -or -not ($stream -is [pscustomobject] -and $stream.PSObject.Properties['IsPhpResource'] -and [bool]$stream.IsPhpResource)) {
+                        Throw-PhpError 'TypeError' ('fread(): Argument #1 ($stream) must be of type resource, ' + (Get-PhpBuiltinTypeName $stream) + ' given')
+                    }
+                    $readLen = ConvertTo-PhpBuiltinInteger $callArgs[1] 'fread' 2 'length'
+                    if ($readLen -le 0) {
+                        Throw-PhpError 'ValueError' 'fread(): Argument #2 ($length) must be greater than 0'
+                    }
+                    $sPath = if ($stream.PSObject.Properties['StreamPath']) { [string]$stream.StreamPath } else { '' }
+                    $rawStreamBytes = [byte[]]@()
+                    if ($sPath -cmatch '^data:([^,]*),(.*)$') {
+                        $dMeta = $Matches[1]; $dBody = $Matches[2]
+                        if ($dMeta -match ';base64') { $rawStreamBytes = [Convert]::FromBase64String($dBody) }
+                        else { $rawStreamBytes = [Text.Encoding]::UTF8.GetBytes([Uri]::UnescapeDataString($dBody)) }
+                    } elseif (-not [string]::IsNullOrEmpty($sPath) -and [IO.File]::Exists($sPath)) {
+                        $rawStreamBytes = [IO.File]::ReadAllBytes($sPath)
+                    }
+                    $curPos = if ($stream.PSObject.Properties['StreamPos']) { [long]$stream.StreamPos } else { [long]0 }
+                    $avail = [Math]::Max([long]0, [long]$rawStreamBytes.Length - $curPos)
+                    $take = [int][Math]::Min($readLen, $avail)
+                    if ($take -le 0) { return [AllPhp.ByteValues.PhpBytes]::Empty }
+                    $slice = [byte[]]::new($take)
+                    [Array]::Copy($rawStreamBytes, [int]$curPos, $slice, 0, $take)
+                    if ($stream.PSObject.Properties['StreamPos']) { $stream.StreamPos = $curPos + $take }
+                    else { $stream | Add-Member -NotePropertyName StreamPos -NotePropertyValue ($curPos + $take) -Force }
+                    return ([AllPhp.ByteValues.PhpBytes]::FromBytes($slice))
                 }
                 'file_put_contents' {
                     Assert-PhpStringBuiltinArity 'file_put_contents' $callArgs 2 4
@@ -31844,17 +32128,24 @@ class stdClass {}
                 if ((Is-PhpObject $cOwned) -and $cOwned.PSObject.Properties['EnumCase']) { Ensure-PhpEnumCaseId $cOwned }
                 return $cOwned
             }
-            if ($entry.PSObject.Properties['Evaluating'] -and [bool]$entry.Evaluating) {
-                $selfRefName = if ($entry.PSObject.Properties['ActiveChildRef'] -and -not [string]::IsNullOrEmpty([string]$entry.ActiveChildRef)) {
-                    [string]$entry.ActiveChildRef
-                } elseif (-not [string]::IsNullOrEmpty($refLabel)) {
-                    $refLabel
-                } else {
-                    (Format-PhpClassDisplayName ([string]$entry.Owner)) + '::' + $constName
+            $curAlDepth = if ($state.ContainsKey('AutoloadInProgress') -and $null -ne $state.AutoloadInProgress) { [int]$state.AutoloadInProgress.Count } else { 0 }
+            $prevEvalFlag = ($entry.PSObject.Properties['Evaluating'] -and [bool]$entry.Evaluating)
+            $prevEvalAlDepth = if ($entry.PSObject.Properties['EvaluatingAutoloadDepth']) { [int]$entry.EvaluatingAutoloadDepth } else { 0 }
+            if ($prevEvalFlag) {
+                if ($curAlDepth -le $prevEvalAlDepth) {
+                    $selfRefName = if ($entry.PSObject.Properties['ActiveChildRef'] -and -not [string]::IsNullOrEmpty([string]$entry.ActiveChildRef)) {
+                        [string]$entry.ActiveChildRef
+                    } elseif (-not [string]::IsNullOrEmpty($refLabel)) {
+                        $refLabel
+                    } else {
+                        (Format-PhpClassDisplayName ([string]$entry.Owner)) + '::' + $constName
+                    }
+                    Throw-PhpError 'Error' ('Cannot declare self-referencing constant ' + $selfRefName)
                 }
-                Throw-PhpError 'Error' ('Cannot declare self-referencing constant ' + $selfRefName)
             }
+            $prevActiveChildRef = if ($entry.PSObject.Properties['ActiveChildRef']) { $entry.ActiveChildRef } else { $null }
             $entry.Evaluating = $true
+            $entry | Add-Member -NotePropertyName EvaluatingAutoloadDepth -NotePropertyValue $curAlDepth -Force
             $prevConstEntry = $parentConst
             $state['ActiveConstEntry'] = $entry
             $prevCtx = $state.ClassContext
@@ -31889,8 +32180,9 @@ class stdClass {}
                 if ((Is-PhpObject $cOwned) -and $cOwned.PSObject.Properties['EnumCase']) { Ensure-PhpEnumCaseId $cOwned }
                 return $cOwned
             } finally {
-                $entry.Evaluating = $false
-                $entry | Add-Member -NotePropertyName ActiveChildRef -NotePropertyValue $null -Force
+                $entry.Evaluating = $prevEvalFlag
+                $entry | Add-Member -NotePropertyName EvaluatingAutoloadDepth -NotePropertyValue $prevEvalAlDepth -Force
+                $entry | Add-Member -NotePropertyName ActiveChildRef -NotePropertyValue $prevActiveChildRef -Force
                 $state['ActiveConstEntry'] = $prevConstEntry
                 if ($pushConstFrame -and $state.CallStack.Count -gt 0) { $state.CallStack.RemoveAt($state.CallStack.Count - 1) }
                 $state.ScriptName = $prevConstScript
@@ -31996,7 +32288,8 @@ class stdClass {}
             } else {
                 Throw-PhpError 'Error' ('Class "' + $className + '" not found') "ALL PHP: Undefined class '$className'"
             }
-            Throw-PhpError 'Error' ('Undefined constant ' + (Format-PhpClassDisplayName $className) + '::' + $constName) "ALL PHP: Undefined class constant '$constName'"
+            $errRefName = if ($refLabel -cmatch '^(?i)(self|parent|static)::') { $Matches[1].ToLowerInvariant() + '::' + $constName } else { (Format-PhpClassDisplayName $className) + '::' + $constName }
+            Throw-PhpError 'Error' ('Undefined constant ' + $errRefName) "ALL PHP: Undefined class constant '$constName'"
         }
         function Resolve-PhpFunctionNodeName($node) {
             if (-not $node.PSObject.Properties['Fallback'] -or $null -eq $node.Fallback) {
@@ -32021,6 +32314,11 @@ class stdClass {}
             if ($null -ne $node.ResolvedName) { return $node.ResolvedName }
             if ($state.Constants.ContainsKey($node.Name) -or $phpConstants.ContainsKey($node.Name)) {
                 $node.ResolvedName = $node.Name
+            } elseif ($node.Fallback -ceq '__COMPILER_HALT_OFFSET__' -and
+                $null -ne $state.ActiveSourceUnit -and
+                $state.SourceUnitArtifacts.ContainsKey($state.ActiveSourceUnit) -and
+                $null -ne $state.SourceUnitArtifacts[$state.ActiveSourceUnit].CompilerHaltOffset) {
+                $node.ResolvedName = $node.Fallback
             } elseif ($state.Constants.ContainsKey($node.Fallback) -or $phpConstants.ContainsKey($node.Fallback)) {
                 $node.ResolvedName = $node.Fallback
             } else { return $node.Name }
@@ -32588,8 +32886,14 @@ class stdClass {}
                     Throw-PhpStrictCompileError ('Readonly property ' + (Format-PhpClassDisplayName $node.Name) + '::$' + $prop.Name + ' cannot have default value') $pErrLine 'ALL PHP: readonly property cannot have a default value'
                 }
                 if (-not $isLazyCliProps -and $null -ne $prop.Default) {
-                    $defaultValue=Invoke-PhpExpr $prop.Default
-                    Assert-PhpPropertyDefault $defaultValue ([string]$prop.TypeName) $prop.Name
+                    $oldRegProp = $state.CurrentPropertyName
+                    $state.CurrentPropertyName = [string]$prop.Name
+                    try {
+                        $defaultValue=Invoke-PhpExpr $prop.Default
+                        Assert-PhpPropertyDefault $defaultValue ([string]$prop.TypeName) $prop.Name
+                    } finally {
+                        $state.CurrentPropertyName = $oldRegProp
+                    }
                 }
             }
             $statics=[System.Collections.Generic.Dictionary[string,object]]::new(
@@ -32602,7 +32906,12 @@ class stdClass {}
                             continue
                         }
                         $default=$null
-                        if ($null -ne $prop.Default) { $default=Invoke-PhpExpr $prop.Default }
+                        if ($null -ne $prop.Default) {
+                            $oldStProp = $state.CurrentPropertyName
+                            $state.CurrentPropertyName = [string]$prop.Name
+                            try { $default=Invoke-PhpExpr $prop.Default }
+                            finally { $state.CurrentPropertyName = $oldStProp }
+                        }
                         $statics[$prop.Name]=Copy-PhpValue (Convert-PhpTypedValue $default ([string]$prop.TypeName) ('property ' + $prop.Name) $true (New-PhpPropertyTypedContext $prop))
                     }
                 }
@@ -32677,6 +32986,32 @@ class stdClass {}
             }
             if (-not $state.ParsingInternalPrelude -and $node.Interfaces.Count -gt 0) {
                 $seenIfConsts = [System.Collections.Generic.Dictionary[string,string]]::new([System.StringComparer]::Ordinal)
+                if ($null -ne $node.Parent -and $state.Classes.ContainsKey($node.Parent)) {
+                    $pChainC = Get-PhpClassChain $node.Parent
+                    foreach ($pClsC in $pChainC) {
+                        foreach ($pKey in $pClsC.Constants.Keys) {
+                            $pEntry = $pClsC.Constants[$pKey]
+                            if ($pEntry.Visibility -ceq 'private') { continue }
+                            if (-not $seenIfConsts.ContainsKey($pKey)) {
+                                $pOwn = if ($pEntry.PSObject.Properties['Owner'] -and -not [string]::IsNullOrEmpty([string]$pEntry.Owner)) { [string]$pEntry.Owner } else { [string]$pClsC.Name }
+                                $seenIfConsts[$pKey] = $pOwn
+                            }
+                        }
+                    }
+                    foreach ($pClsC in $pChainC) {
+                        foreach ($pIfN in $pClsC.Interfaces) {
+                            foreach ($pIfObj in (Get-PhpInterfaceChain $pIfN)) {
+                                foreach ($cKey in $pIfObj.Constants.Keys) {
+                                    if (-not $seenIfConsts.ContainsKey($cKey)) {
+                                        $cEntry = $pIfObj.Constants[$cKey]
+                                        $cOwner = if ($cEntry.PSObject.Properties['Owner'] -and -not [string]::IsNullOrEmpty([string]$cEntry.Owner)) { [string]$cEntry.Owner } else { [string]$pIfObj.Name }
+                                        $seenIfConsts[$cKey] = $cOwner
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 foreach ($ifN in $node.Interfaces) {
                     foreach ($ifObj in (Get-PhpInterfaceChain $ifN)) {
                         foreach ($cKey in $ifObj.Constants.Keys) {
@@ -32684,8 +33019,11 @@ class stdClass {}
                             $cEntry = $ifObj.Constants[$cKey]
                             $cOwner = if ($cEntry.PSObject.Properties['Owner'] -and -not [string]::IsNullOrEmpty([string]$cEntry.Owner)) { [string]$cEntry.Owner } else { [string]$ifObj.Name }
                             if ($seenIfConsts.ContainsKey($cKey)) {
-                                if ($seenIfConsts[$cKey] -ine $cOwner) {
-                                    Throw-PhpStrictCompileError ('Class ' + (Format-PhpClassDisplayName $node.Name) + ' inherits both ' + (Format-PhpClassDisplayName $seenIfConsts[$cKey]) + '::' + $cKey + ' and ' + (Format-PhpClassDisplayName $cOwner) + '::' + $cKey + ', which is ambiguous') $clsErrLine
+                                if (-not (Test-PhpNameEqual $seenIfConsts[$cKey] $cOwner)) {
+                                    $parentAlreadyImpl = ($null -ne $node.Parent -and $state.Classes.ContainsKey($node.Parent) -and (Test-PhpImplements $node.Parent ([string]$ifObj.Name)))
+                                    if (-not $parentAlreadyImpl) {
+                                        Throw-PhpStrictCompileError ('Class ' + (Format-PhpClassDisplayName $node.Name) + ' inherits both ' + (Format-PhpClassDisplayName $seenIfConsts[$cKey]) + '::' + $cKey + ' and ' + (Format-PhpClassDisplayName $cOwner) + '::' + $cKey + ', which is ambiguous') $clsErrLine
+                                    }
                                 }
                             } else {
                                 $seenIfConsts[$cKey] = $cOwner
@@ -33257,6 +33595,12 @@ class stdClass {}
                     if ($chgCnLine) { $state.Line = [long]$node.Line }
                     try {
                         $constantName = Resolve-PhpConstantNodeName $node
+                        if ($constantName -ceq '__COMPILER_HALT_OFFSET__' -and
+                            $null -ne $state.ActiveSourceUnit -and
+                            $state.SourceUnitArtifacts.ContainsKey($state.ActiveSourceUnit) -and
+                            $null -ne $state.SourceUnitArtifacts[$state.ActiveSourceUnit].CompilerHaltOffset) {
+                            return [long]$state.SourceUnitArtifacts[$state.ActiveSourceUnit].CompilerHaltOffset
+                        }
                         if ($state.Constants.ContainsKey($constantName)) { return (ConvertTo-PhpOwnedValue $state.Constants[$constantName]) }
                         if ($phpConstants.ContainsKey($constantName)) { return (ConvertTo-PhpOwnedValue $phpConstants[$constantName]) }
                         if ($isCli -or $PhpDiagnostics) {
@@ -33611,7 +33955,16 @@ class stdClass {}
                         $prevCcNsD = [int]$state['NullsafeChainDepth']
                         $state['NullsafeChainDepth'] = 0
                         try {
-                            $cConstName = Resolve-PhpMemberNodeName $node
+                            if ($node.PSObject.Properties['NameExpr'] -and $null -ne $node.NameExpr) {
+                                $rawCcName = Invoke-PhpExpr $node.NameExpr
+                                if (Is-PhpRefCell $rawCcName) { $rawCcName = $rawCcName.Value }
+                                if (-not (Is-PhpStringValue $rawCcName)) {
+                                    Throw-PhpError 'Error' ('Cannot use value of type ' + (Get-PhpBuiltinTypeName $rawCcName) + ' as class constant name')
+                                }
+                                $cConstName = To-PhpText $rawCcName
+                            } else {
+                                $cConstName = [string]$node.Name
+                            }
                             if ($null -ne $node.Base -and $node.Base.Kind -cne 'class_name' -and (Test-PhpNameEqual $cConstName 'class')) {
                                 if (Is-PhpObject $ccBaseVal) { return (To-PhpBytes ([string]$ccBaseVal.Class)) }
                                 if (Is-PhpStringValue $ccBaseVal) { return (To-PhpBytes ((Get-PhpHostText $ccBaseVal).TrimStart('\'))) }
@@ -35755,6 +36108,25 @@ class stdClass {}
                                 TypeName=$(if ($const.PSObject.Properties['TypeName']) { [string]$const.TypeName } else { '' })
                                 Attributes=$(if ($const.PSObject.Properties['Attributes']) { $const.Attributes } else { @() })
                                 DocComment=$ifDocStr
+                            }
+                        }
+                    }
+                    if (-not $state.ParsingInternalPrelude -and $node.Parents.Count -gt 0) {
+                        $seenIfaceConsts = [System.Collections.Generic.Dictionary[string,string]]::new([System.StringComparer]::Ordinal)
+                        foreach ($pIfName in $node.Parents) {
+                            foreach ($pIfObj in (Get-PhpInterfaceChain $pIfName)) {
+                                foreach ($cKey in $pIfObj.Constants.Keys) {
+                                    if ($constants.ContainsKey($cKey)) { continue }
+                                    $cEntry = $pIfObj.Constants[$cKey]
+                                    $cOwner = if ($cEntry.PSObject.Properties['Owner'] -and -not [string]::IsNullOrEmpty([string]$cEntry.Owner)) { [string]$cEntry.Owner } else { [string]$pIfObj.Name }
+                                    if ($seenIfaceConsts.ContainsKey($cKey)) {
+                                        if (-not (Test-PhpNameEqual $seenIfaceConsts[$cKey] $cOwner)) {
+                                            Throw-PhpStrictCompileError ('Interface ' + (Format-PhpClassDisplayName $node.Name) + ' inherits both ' + (Format-PhpClassDisplayName $seenIfaceConsts[$cKey]) + '::' + $cKey + ' and ' + (Format-PhpClassDisplayName $cOwner) + '::' + $cKey + ', which is ambiguous') $ifErrLine
+                                        }
+                                    } else {
+                                        $seenIfaceConsts[$cKey] = $cOwner
+                                    }
+                                }
                             }
                         }
                     }
