@@ -6191,6 +6191,12 @@ namespace AllPhp.FiberRuntime
                 }
                 $match = $tokenRx.Match($text, $offset)
                 if (-not $match.Success -or $match.Index -ne $offset) {
+                    if ($text[$offset] -ceq '$') {
+                        [void]$tokens.Add('$')
+                        [void]$lines.Add($line)
+                        $offset++
+                        continue
+                    }
                     $badCode = [int]$text[$offset]
                     if ($badCode -lt 0x20 -or $badCode -eq 0x7F) {
                         Throw-PhpLiteralParseError ('syntax error, unexpected character 0x' + $badCode.ToString('X2')) $line
@@ -6260,6 +6266,7 @@ namespace AllPhp.FiberRuntime
                 $depth = 0
                 $classStack = [System.Collections.Generic.Stack[int]]::new()
                 $nsStack = [System.Collections.Generic.Stack[int]]::new()
+                $nsLineStack = [System.Collections.Generic.Stack[long]]::new()
                 $pendingClass = $false
                 $classList = $false
                 $attrDepth = 0
@@ -6337,6 +6344,7 @@ namespace AllPhp.FiberRuntime
                     } elseif ($t -ceq '}') {
                         if ($nsStack.Count -gt 0 -and $depth -eq $nsStack.Peek()) {
                             [void]$nsStack.Pop()
+                            if ($nsLineStack.Count -gt 0) { [void]$nsLineStack.Pop() }
                             $ns = ''
                             $useClass.Clear(); $useFunc.Clear(); $useConst.Clear(); $nsDeclConsts.Clear(); $nsDeclFuncs.Clear()
                             continue
@@ -6373,7 +6381,7 @@ namespace AllPhp.FiberRuntime
                             if ($j -lt $total -and $tokens[$j] -cne '{' -and $tokens[$j] -cne ';') { $name = $tokens[$j]; $j++ }
                             $ns = $name.TrimStart('\')
                             $useClass.Clear(); $useFunc.Clear(); $useConst.Clear(); $nsDeclConsts.Clear(); $nsDeclFuncs.Clear()
-                            if ($j -lt $total -and $tokens[$j] -ceq '{') { $nsStack.Push($depth) }
+                            if ($j -lt $total -and $tokens[$j] -ceq '{') { $nsStack.Push($depth); $nsLineStack.Push([long]$lines[$j]) }
                             $i = $j
                             continue
                         }
@@ -6489,6 +6497,7 @@ namespace AllPhp.FiberRuntime
                         } elseif ($next -ceq '::') {
                             $resolved = & $resolveClass $t
                             if ($i + 2 -lt $total -and $tokens[$i + 2] -ieq 'class' -and
+                                ($i + 3 -ge $total -or $tokens[$i + 3] -cne '(') -and
                                 (-not $phpReservedNames.Contains($t) -or $lower -ceq 'enum')) {
                                 $emit = "'" + $resolved.Replace('\', '\\') + "'"
                                 if ($pass -eq 2) { [void]$outTokens.Add($emit); [void]$outLines.Add($lines[$i]) }
@@ -6657,6 +6666,11 @@ namespace AllPhp.FiberRuntime
                         [void]$outTokens.Add($emit); [void]$outLines.Add($lines[$i])
                     }
                 }
+                if ($isCli -and $pass -eq 2 -and $nsStack.Count -gt 0) {
+                    $unclosedNsLine = if ($nsLineStack.Count -gt 0) { $nsLineStack.Peek() } else { [long]$lines[0] }
+                    $eofNsLine = if ($total -gt 0) { [long]$lines[$total - 1] } else { $unclosedNsLine }
+                    Throw-PhpLiteralParseError ("Unclosed '{' on line " + $unclosedNsLine) $eofNsLine
+                }
             }
             return [pscustomobject]@{ Tokens=$outTokens; Lines=$outLines; Fallbacks=$outFallbacks; LeadingSlash=$outLeadingSlash; Docs=$outDocs; SourceNames=$outSourceNames }
         }
@@ -6673,6 +6687,9 @@ namespace AllPhp.FiberRuntime
                 $unexpected = Peek-Token
                 if ($isCli -and $expected -ceq ';' -and $unexpected.StartsWith([string][char]29 + 'DOC:')) {
                     Throw-PhpLiteralParseError 'syntax error, unexpected token "<<<"' ([long]$state.TokenLines[$state.Pos])
+                }
+                if ($isCli -and $expected -ceq '{' -and $unexpected.Contains('\')) {
+                    Throw-PhpLiteralParseError ('syntax error, unexpected namespaced name "' + $unexpected + '", expecting "{"') ([long]$state.TokenLines[$state.Pos])
                 }
                 if ($isCli -and $expected -ceq ';' -and $unexpected.Length -ge 2 -and
                     ($unexpected.StartsWith("'") -or $unexpected.StartsWith('"'))) {
@@ -6866,6 +6883,12 @@ namespace AllPhp.FiberRuntime
                         default {$recognized=$false}
                     }
                     if($recognized){$i++;continue}
+                    if($next -ceq '{'){
+                        [void]$output.Add([byte]92)
+                        [void]$output.Add([byte]123)
+                        $i++
+                        continue
+                    }
                     [void]$output.Add([byte]92);continue
                 }
                 if ($ch -ceq '{' -and $i+1 -lt $body.Length -and $body[$i+1] -ceq '$') {
@@ -6873,7 +6896,7 @@ namespace AllPhp.FiberRuntime
                     if ($ValidateOnly -and $i -gt $braceInterpEnd -and $cb -gt $i) {
                         $brInner = $body.Substring($i+1, $cb - ($i+1))
                         $brLine = $LineBase + [regex]::Matches($body.Substring(0, $i), "`r`n|`r|`n").Count
-                        if ($brInner.Contains('"') -or $brInner.Contains('<<<') -or $brInner.Contains('${')) {
+                        if ($brInner.Contains('"') -or $brInner.Contains('<<<') -or $brInner.Contains('${') -or $brInner.Contains('{')) {
                             $savedTokens = $state.Tokens; $savedTokenLines = $state.TokenLines; $savedPos = $state.Pos; $savedFallbacks = $state.NamespaceFallbacks; $savedLine = $state.Line
                             try {
                                 $bToks = [System.Collections.Generic.List[string]]::new()
@@ -6885,6 +6908,9 @@ namespace AllPhp.FiberRuntime
                                 $state.NamespaceFallbacks = [System.Collections.Generic.Dictionary[int,string]]::new()
                                 $state.Line = $brLine
                                 [void](Read-Expr 1)
+                                if ($isCli -and (Peek-Token) -ceq '{') {
+                                    Throw-PhpLiteralParseError 'syntax error, unexpected token "{", expecting "->" or "?->" or "["' $brLine
+                                }
                             } finally {
                                 $state.Tokens = $savedTokens; $state.TokenLines = $savedTokenLines; $state.Pos = $savedPos; $state.NamespaceFallbacks = $savedFallbacks; $state.Line = $savedLine
                             }
@@ -7429,6 +7455,9 @@ namespace AllPhp.FiberRuntime
         }
         function Read-Array([string]$close) {
             $entries = [System.Collections.Generic.List[object]]::new()
+            $prevArrayLitDepth = if ($state.ContainsKey('InArrayLiteralDepth')) { [int]$state['InArrayLiteralDepth'] } else { 0 }
+            $state['InArrayLiteralDepth'] = $prevArrayLitDepth + 1
+            try {
             if ((Peek-Token) -cne $close) {
                 while ($true) {
                     if ((Peek-Token) -ceq ',') {
@@ -7476,6 +7505,9 @@ namespace AllPhp.FiberRuntime
             }
             Expect-Token $close
             return [pscustomobject]@{ Kind='array'; Entries=$entries.ToArray() }
+            } finally {
+                $state['InArrayLiteralDepth'] = $prevArrayLitDepth
+            }
         }
         function Test-PhpDoubleStringHasInterpolation([string]$raw, [bool]$isBody) {
             $s = if ($isBody) { $raw } else {
@@ -8044,6 +8076,9 @@ namespace AllPhp.FiberRuntime
                         if ($constName -cnotmatch '^[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff\\]*$') {
                             throw 'ALL PHP: Expected class constant name'
                         }
+                        if (Test-PhpNameEqual $constName 'class') {
+                            Throw-PhpStrictCompileError "A class constant must not be called 'class'; it is reserved for class name fetching" $eachConstLine
+                        }
                         if ($isFinalMethod -and $visibility -ceq 'private') {
                             Throw-PhpStrictCompileError ('Private constant ' + (Format-PhpClassDisplayName $name) + '::' + $constName + ' cannot be final as it is not visible to other classes') $eachConstLine
                         }
@@ -8284,6 +8319,11 @@ namespace AllPhp.FiberRuntime
             }
             if ($token -ceq '$') {
                 [void](Next-Token)
+                $nextAfterDollar = Peek-Token
+                if ($isCli -and ($nextAfterDollar.StartsWith('"') -or $nextAfterDollar.StartsWith("'"))) {
+                    $qStrKind = if ($nextAfterDollar.StartsWith('"')) { 'double-quoted string ' + $nextAfterDollar } else { 'single-quoted string ' + $nextAfterDollar }
+                    Throw-PhpLiteralParseError ('syntax error, unexpected ' + $qStrKind + ', expecting variable or "{" or "$"') ([long]$state.TokenLines[$state.Pos])
+                }
                 if ((Peek-Token) -ceq '{') {
                     [void](Next-Token)
                     $nameExpression=Read-Expr 1
@@ -8631,6 +8671,13 @@ namespace AllPhp.FiberRuntime
                 $identTokPos = $state.Pos
                 $identSourceName = if ($state.ContainsKey('NamespaceSourceNames') -and $null -ne $state['NamespaceSourceNames'] -and $state['NamespaceSourceNames'].ContainsKey($identTokPos)) { [string]$state['NamespaceSourceNames'][$identTokPos] } else { $null }
                 [void](Next-Token)
+                if ($isCli -and -not $token.Contains('\')) {
+                    $kwLow = ConvertTo-PhpAsciiLower $token
+                    if ($kwLow -in @('abstract','as','break','case','catch','class','const','continue','declare','default','do','echo','else','elseif','enddeclare','endfor','endforeach','endif','endswitch','endwhile','extends','final','finally','for','foreach','global','goto','if','implements','insteadof','interface','namespace','private','protected','public','return','switch','trait','try','use','var','while')) {
+                        $expSuffix = if ($state.ContainsKey('InArrayLiteralDepth') -and [int]$state['InArrayLiteralDepth'] -gt 0) { ', expecting "]"' } else { '' }
+                        Throw-PhpLiteralParseError ('syntax error, unexpected token "' + $kwLow + '"' + $expSuffix) $callKeywordLine
+                    }
+                }
                 if ((Test-PhpNameEqual $token 'clone') -and (Peek-Token) -ceq '(') {
                     if (Take-PhpFirstClassCallableArgs) {
                         return [pscustomobject]@{
@@ -9593,6 +9640,9 @@ namespace AllPhp.FiberRuntime
                         if ($constName -cnotmatch '^[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff\\]*$') {
                             throw 'ALL PHP: Expected interface constant name'
                         }
+                        if (Test-PhpNameEqual $constName 'class') {
+                            Throw-PhpStrictCompileError "A class constant must not be called 'class'; it is reserved for class name fetching" $ifConstLine
+                        }
                         if ($ifVis -cne 'public') {
                             Throw-PhpStrictCompileError ('Access type for interface constant ' + (Format-PhpClassDisplayName $name) + '::' + $constName + ' must be public') $ifConstLine 'ALL PHP: Invalid interface constant visibility'
                         }
@@ -9815,6 +9865,9 @@ namespace AllPhp.FiberRuntime
                             if ($constName -cnotmatch '^[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff\\]*$') {
                                 throw 'ALL PHP: Expected enum constant name'
                             }
+                            if (Test-PhpNameEqual $constName 'class') {
+                                Throw-PhpStrictCompileError "A class constant must not be called 'class'; it is reserved for class name fetching" $eachConstLine
+                            }
                             Expect-Token '='
                             $constValue=Read-PhpConstExpr
                             Assert-PhpConstantExpression $constValue $eachConstLine $false
@@ -9861,7 +9914,9 @@ namespace AllPhp.FiberRuntime
                     Interfaces=$enumInterfaces.ToArray(); Attributes=$stmtAttributes; Line=$enumLine
                 }
             }
-            if ((Test-PhpNameIn $token @('abstract','final','readonly','class','trait'))) {
+            if ((Test-PhpNameIn $token @('abstract','final','class','trait')) -or
+                ((Test-PhpNameEqual $token 'readonly') -and ($state.Pos + 1 -lt $state.Tokens.Count) -and
+                 $state.Tokens[$state.Pos + 1] -cnotin @('(', '::', '->', '?->', ';', ',', ')', ']', '='))) {
                 $clsDeclLine = [long]$state.TokenLines[$state.Pos]
                 $isAbstract=$false
                 $isFinal=$false
@@ -10224,9 +10279,15 @@ namespace AllPhp.FiberRuntime
                 [void](Next-Token)
                 $decls = [System.Collections.Generic.List[object]]::new()
                 while ($true) {
+                    $constDeclNameLine = [long]$state.TokenLines[$state.Pos]
                     $constName = Next-Token
                     if ($constName -cnotmatch '^[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff\\]*$') {
                         throw "ALL PHP: Expected constant name, got '$constName'"
+                    }
+                    $constShortLow = ConvertTo-PhpAsciiLower (($constName -split '\\')[-1])
+                    if ($isCli -and $constShortLow -in @('abstract','and','array','as','break','callable','case','catch','class','clone','const','continue','declare','default','do','echo','else','elseif','empty','enddeclare','endfor','endforeach','endif','endswitch','endwhile','eval','exit','die','extends','final','finally','fn','for','foreach','function','global','goto','if','implements','include','include_once','instanceof','insteadof','interface','isset','list','match','namespace','new','or','print','private','protected','public','require','require_once','return','static','switch','throw','trait','try','unset','use','var','while','xor','yield')) {
+                        $tokDispC = if ($constShortLow -ceq 'die') { 'exit' } else { $constShortLow }
+                        Throw-PhpLiteralParseError ('syntax error, unexpected token "' + $tokDispC + '", expecting identifier') $constDeclNameLine
                     }
                     $constValLine = [long]$state.TokenLines[$state.Pos]
                     Expect-Token '='
@@ -10235,6 +10296,9 @@ namespace AllPhp.FiberRuntime
                     [void]$decls.Add([pscustomobject]@{ Name=$constName; Value=$constValExpr })
                     if ((Peek-Token) -cne ',') { break }
                     [void](Next-Token)
+                }
+                if ($isCli -and (Peek-Token) -ceq '{') {
+                    Throw-PhpLiteralParseError 'syntax error, unexpected token "{", expecting "," or ";"' ([long]$state.TokenLines[$state.Pos])
                 }
                 Expect-Token ';'
                 return [pscustomobject]@{ Kind='constdecl'; Decls=$decls.ToArray() }
@@ -10693,9 +10757,17 @@ namespace AllPhp.FiberRuntime
                 $returnByRef=$true
             }
             $state['ParseReturnByRef'] = $returnByRef
+            $fnNameLine = [long]$state.TokenLines[$state.Pos]
             $name = Next-Token
             if ($name -cnotmatch '^[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff\\]*$') {
                 throw 'ALL PHP: Expected function name'
+            }
+            if ($isCli -and $classOwner.Length -eq 0 -and $interfaceOwner.Length -eq 0 -and -not $state.ParsingInternalPrelude) {
+                $fnShortLow = ConvertTo-PhpAsciiLower (($name -split '\\')[-1])
+                if ($fnShortLow -in @('abstract','and','array','as','break','callable','case','catch','class','clone','const','continue','declare','default','do','echo','else','elseif','empty','enddeclare','endfor','endforeach','endif','endswitch','endwhile','eval','exit','die','extends','final','finally','fn','for','foreach','function','global','goto','if','implements','include','include_once','instanceof','insteadof','interface','isset','list','match','namespace','new','or','print','private','protected','public','require','require_once','return','static','switch','throw','trait','try','unset','use','var','while','xor','yield')) {
+                    $tokDispF = if ($fnShortLow -ceq 'die') { 'exit' } else { $fnShortLow }
+                    Throw-PhpLiteralParseError ('syntax error, unexpected token "' + $tokDispF + '", expecting "("') $fnNameLine
+                }
             }
             $parameters = Read-Parameters $allowPromotion
             foreach ($p in $parameters) {
@@ -21363,11 +21435,10 @@ class stdClass {}
                 [AllPhp.ValidTextSymbols.Comparers]::Ascii)
             $resultProperties=[System.Collections.Generic.List[object]]::new()
             $resultConstants=[System.Collections.Generic.List[object]]::new()
+            $allClassTraits = @($declaration.Traits)
+            $excluded=[System.Collections.Generic.HashSet[string]]::new(
+                [AllPhp.ValidTextSymbols.Comparers]::Ascii)
             foreach ($use in $declaration.TraitUses) {
-                $selected=[System.Collections.Generic.Dictionary[string,object]]::new(
-                    [AllPhp.ValidTextSymbols.Comparers]::Ascii)
-                $excluded=[System.Collections.Generic.HashSet[string]]::new(
-                    [AllPhp.ValidTextSymbols.Comparers]::Ascii)
                 foreach ($traitName in $use.Names) {
                     if (-not $state.Traits.ContainsKey($traitName)) {
                         throw "ALL PHP: Undefined trait '$traitName'"
@@ -21375,7 +21446,7 @@ class stdClass {}
                 }
                 foreach ($rule in $use.Adaptations) {
                     if ($rule.Kind -ne 'insteadof') { continue }
-                    if ((-not (Test-PhpNameIn $rule.Trait $use.Names))) {
+                    if ((-not (Test-PhpNameIn $rule.Trait $use.Names)) -and (-not (Test-PhpNameIn $rule.Trait $allClassTraits))) {
                         throw 'ALL PHP: Trait selection names a trait not used in this group'
                     }
                     $winner=$state.Traits[$rule.Trait]
@@ -21384,12 +21455,16 @@ class stdClass {}
                         throw "ALL PHP: Trait method '$($rule.Method)' not defined"
                     }
                     foreach ($loserName in $rule.Excluded) {
-                        if ((-not (Test-PhpNameIn $loserName $use.Names)) -or (Test-PhpNameEqual $loserName $rule.Trait)) {
+                        if ((-not (Test-PhpNameIn $loserName $allClassTraits)) -or (Test-PhpNameEqual $loserName $rule.Trait)) {
                             throw 'ALL PHP: Invalid insteadof trait selection'
                         }
                         [void]$excluded.Add(($rule.Method + '|' + $loserName))
                     }
                 }
+            }
+            foreach ($use in $declaration.TraitUses) {
+                $selected=[System.Collections.Generic.Dictionary[string,object]]::new(
+                    [AllPhp.ValidTextSymbols.Comparers]::Ascii)
                 $aliasOrigins = [System.Collections.Generic.Dictionary[string,string]]::new([AllPhp.ValidTextSymbols.Comparers]::Ascii)
                 foreach ($rule in $use.Adaptations) {
                     if ($rule.Kind -ne 'alias') { continue }
