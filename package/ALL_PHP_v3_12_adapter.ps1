@@ -4106,6 +4106,22 @@ namespace AllPhp.FiberRuntime
                         }
                         $builder.AppendUtf8($pad+"}`n");return $builder.ToPhpBytes()
                     }
+                    if ($value.Class -ieq 'Generator' -and $value.PSObject.Properties['GeneratorState'] -and $null -ne $value.GeneratorState) {
+                        $gs = $value.GeneratorState
+                        if (-not [bool]$gs.Finished) {
+                            $genFnName = if ($gs.Owner.Length -gt 0) {
+                                (Format-PhpClassDisplayName $gs.Owner) + '::' + [string]$gs.Definition.Name
+                            } elseif ($null -ne $gs.Closure) {
+                                Get-PhpClosureDisplayName $gs.Closure $gs.Definition
+                            } else {
+                                [string]$gs.Definition.Name
+                            }
+                            $builder.AppendUtf8($pad+$referenceMark+'object(Generator)#'+$id+' (1)'+$objOpen+"`n")
+                            $builder.AppendUtf8($pad+'  ["function"]=>'+"`n")
+                            $builder.Append((Format-PhpBytesDump (To-PhpBytes $genFnName) ($pad+'  ') $referenceContext $includeRefcount))
+                            $builder.AppendUtf8($pad+"}`n");return $builder.ToPhpBytes()
+                        }
+                    }
                     $debugMagic=Find-OptionalPhpMethod $value.Class '__debugInfo'
                     if ($null -ne $debugMagic) {
                         $debugArr=Invoke-PhpMethod $value '__debugInfo' @()
@@ -4703,7 +4719,7 @@ namespace AllPhp.FiberRuntime
                 if($returned.Expr.Kind-ceq'literal'-and$null-eq$returned.Expr.Value){$message+=' (did you mean "return;" instead of "return null;"?)'}
                 Throw-PhpStrictCompileError $message ([long]$returned.Line) 'ALL PHP: void function cannot return a value'
             }
-            if($returnType-cne'void'-and$null-eq$returned.Expr) {
+            if($returnType-cne'void'-and$null-eq$returned.Expr -and -not ($definition.PSObject.Properties['IsGenerator'] -and [bool]$definition.IsGenerator)) {
                 $message='A '+$kind+' with return type must return a value'
                 if($returnType.StartsWith('?')-or$returnType.Split([char]'|')-contains'null'-or$returnType-ceq'mixed'){$message+=' (did you mean "return null;" instead of "return;"?)'}
                 Throw-PhpStrictCompileError $message ([long]$returned.Line)
@@ -4904,10 +4920,145 @@ namespace AllPhp.FiberRuntime
             Assert-PhpStaticScopeUnique $roots
             Assert-PhpContinueTargetingSwitch $roots ([Collections.Generic.List[string]]::new())
             Assert-PhpGlobalsRestrictions $nodes
+            Assert-PhpMagicMethodReturnTypes $nodes
+            Assert-PhpGeneratorReturnTypes $nodes
+            Assert-PhpGlobalFunctionScopeTypes $nodes
             Validate-PhpGotoInRoots $roots
             $unit=New-PhpSourceUnit ([bool]$state.CompiledStrictTypes) $state.ScriptName
             foreach($node in $nodes){if(-not$node.PSObject.Properties['StrictSourceUnit']){$node|Add-Member -NotePropertyName StrictSourceUnit -NotePropertyValue $unit}}
             $state.ActiveSourceUnit=$unit
+        }
+        function Assert-PhpMagicMethodReturnTypes($nodes) {
+            if ($state.ParsingInternalPrelude) { return }
+            foreach ($tNode in $nodes) {
+                if ($null -eq $tNode -or $tNode -isnot [pscustomobject] -or -not $tNode.PSObject.Properties['Kind']) { continue }
+                if ($tNode.Kind -notin @('classdef','traitdef','enumdef','interfacedef')) { continue }
+                $ownerDisp = Format-PhpClassDisplayName ([string]$tNode.Name)
+                foreach ($m in @($tNode.Methods)) {
+                    if ($null -eq $m -or -not $m.PSObject.Properties['ReturnType'] -or [string]::IsNullOrEmpty([string]$m.ReturnType)) { continue }
+                    $mLow = ConvertTo-PhpAsciiLower ([string]$m.Name)
+                    $retRaw = ([string]$m.ReturnType).Trim()
+                    $retLow = ConvertTo-PhpAsciiLower $retRaw
+                    $mLine = if ($m.PSObject.Properties['DefinitionLine'] -and $null -ne $m.DefinitionLine) { [long]$m.DefinitionLine } else { [long]1 }
+                    if ($retLow -ceq 'never' -and $mLow -notin @('__construct','__destruct')) { continue }
+                    switch ($mLow) {
+                        { $_ -in @('__construct','__destruct') } {
+                            Throw-PhpStrictCompileError ('Method ' + $ownerDisp + '::' + $m.Name + '() cannot declare a return type') $mLine
+                        }
+                        { $_ -in @('__clone','__set','__unset','__unserialize','__wakeup') } {
+                            if ($retLow -cne 'void') {
+                                Throw-PhpStrictCompileError ($ownerDisp + '::' + $m.Name + '(): Return type must be void when declared') $mLine
+                            }
+                        }
+                        '__isset' {
+                            if ($retLow -notin @('bool','boolean','true','false')) {
+                                Throw-PhpStrictCompileError ($ownerDisp + '::' + $m.Name + '(): Return type must be bool when declared') $mLine
+                            }
+                        }
+                        '__tostring' {
+                            if ($retLow -cne 'string') {
+                                Throw-PhpStrictCompileError ($ownerDisp + '::' + $m.Name + '(): Return type must be string when declared') $mLine
+                            }
+                        }
+                        '__debuginfo' {
+                            if ($retLow -notin @('array','?array','array|null','null|array','null')) {
+                                Throw-PhpStrictCompileError ($ownerDisp + '::' + $m.Name + '(): Return type must be ?array when declared') $mLine
+                            }
+                        }
+                        { $_ -in @('__serialize','__sleep') } {
+                            if ($retLow -cne 'array') {
+                                Throw-PhpStrictCompileError ($ownerDisp + '::' + $m.Name + '(): Return type must be array when declared') $mLine
+                            }
+                        }
+                        '__set_state' {
+                            $badObjRet = $false
+                            if ($retRaw.StartsWith('?')) { $badObjRet = $true }
+                            if (-not $badObjRet) {
+                                foreach ($arm in $retLow.Split([char]'|')) {
+                                    $a = $arm.Trim().Trim('(',')').TrimStart([char]92)
+                                    if ($a.Contains('&')) {
+                                        foreach ($sub in $a.Split([char]'&')) {
+                                            $sa = $sub.Trim().Trim('(',')').TrimStart([char]92)
+                                            if ($sa -in @('int','integer','float','double','string','bool','boolean','true','false','array','null','void','never','mixed','callable','iterable')) { $badObjRet = $true; break }
+                                        }
+                                    } elseif ($a -in @('int','integer','float','double','string','bool','boolean','true','false','array','null','void','never','mixed','callable','iterable')) {
+                                        $badObjRet = $true
+                                    }
+                                    if ($badObjRet) { break }
+                                }
+                            }
+                            if ($badObjRet) {
+                                Throw-PhpStrictCompileError ($ownerDisp + '::' + $m.Name + '(): Return type must be object when declared') $mLine
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        function Assert-PhpGeneratorReturnTypes($nodes) {
+            if ($state.ParsingInternalPrelude) { return }
+            $genSupertypes = @('generator','iterator','traversable','iterable','object','mixed')
+            foreach ($fnNode in $nodes) {
+                if ($null -eq $fnNode -or $fnNode -isnot [pscustomobject] -or -not $fnNode.PSObject.Properties['Kind']) { continue }
+                if ($fnNode.Kind -notin @('functiondef','closure')) { continue }
+                if (-not ($fnNode.PSObject.Properties['IsGenerator'] -and [bool]$fnNode.IsGenerator)) { continue }
+                if (-not ($fnNode.PSObject.Properties['ReturnType']) -or [string]::IsNullOrEmpty([string]$fnNode.ReturnType)) { continue }
+                $rStr = ([string]$fnNode.ReturnType).Trim()
+                $bodyR = if ($rStr.StartsWith('?')) { $rStr.Substring(1) } else { $rStr }
+                $okSuper = $false
+                foreach ($arm in $bodyR.Split([char]'|')) {
+                    $aTrim = $arm.Trim()
+                    if ($aTrim.StartsWith('(') -and $aTrim.EndsWith(')')) { $aTrim = $aTrim.Substring(1, $aTrim.Length - 2).Trim() }
+                    $allPartsOk = $true
+                    foreach ($sub in $aTrim.Split([char]'&')) {
+                        $sLow = ConvertTo-PhpAsciiLower ($sub.Trim().Trim('(',')').TrimStart([char]92))
+                        if ($sLow -notin $genSupertypes) { $allPartsOk = $false; break }
+                    }
+                    if ($allPartsOk) { $okSuper = $true; break }
+                }
+                if (-not $okSuper) {
+                    $fnLine = if ($fnNode.PSObject.Properties['DefinitionLine'] -and $null -ne $fnNode.DefinitionLine) { [long]$fnNode.DefinitionLine } else { [long]1 }
+                    Throw-PhpStrictCompileError ('Generator return type must be a supertype of Generator, ' + (Get-PhpDeclaredTypeDisplay $rStr) + ' given') $fnLine
+                }
+            }
+        }
+        function Assert-PhpGlobalFunctionScopeTypes($nodes) {
+            if ($state.ParsingInternalPrelude) { return }
+            $classMethodIds = [System.Collections.Generic.HashSet[int]]::new()
+            foreach ($tNode in $nodes) {
+                if ($null -eq $tNode -or $tNode -isnot [pscustomobject] -or -not $tNode.PSObject.Properties['Kind']) { continue }
+                if ($tNode.Kind -in @('classdef','traitdef','enumdef','interfacedef')) {
+                    foreach ($m in @($tNode.Methods)) {
+                        if ($null -ne $m) { [void]$classMethodIds.Add([System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($m)) }
+                    }
+                }
+            }
+            foreach ($fnNode in $nodes) {
+                if ($null -eq $fnNode -or $fnNode -isnot [pscustomobject] -or -not $fnNode.PSObject.Properties['Kind']) { continue }
+                if ($fnNode.Kind -cne 'functiondef') { continue }
+                if ($classMethodIds.Contains([System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($fnNode))) { continue }
+                $checkTypes = [System.Collections.Generic.List[object]]::new()
+                $fnLine = if ($fnNode.PSObject.Properties['DefinitionLine'] -and $null -ne $fnNode.DefinitionLine) { [long]$fnNode.DefinitionLine } else { [long]1 }
+                foreach ($p in @($fnNode.Params)) {
+                    if ($null -ne $p -and $p.PSObject.Properties['TypeName'] -and -not [string]::IsNullOrEmpty([string]$p.TypeName)) {
+                        $pLn = if ($p.PSObject.Properties['DefinitionLine'] -and $null -ne $p.DefinitionLine) { [long]$p.DefinitionLine } else { $fnLine }
+                        [void]$checkTypes.Add([pscustomobject]@{ TypeText=[string]$p.TypeName; Line=$pLn })
+                    }
+                }
+                if ($fnNode.PSObject.Properties['ReturnType'] -and -not [string]::IsNullOrEmpty([string]$fnNode.ReturnType)) {
+                    [void]$checkTypes.Add([pscustomobject]@{ TypeText=[string]$fnNode.ReturnType; Line=$fnLine })
+                }
+                foreach ($ct in $checkTypes) {
+                    foreach ($tok in ($ct.TypeText -split '[\?\s\|&\(\)]+')) {
+                        $tLow = ConvertTo-PhpAsciiLower ($tok.TrimStart([char]92))
+                        if ($tLow -ceq 'self') {
+                            Throw-PhpStrictCompileError 'Cannot use "self" when no class scope is active' $ct.Line
+                        } elseif ($tLow -ceq 'parent') {
+                            Throw-PhpStrictCompileError 'Cannot use "parent" when no class scope is active' $ct.Line
+                        }
+                    }
+                }
+            }
         }
         function Assert-PhpGlobalsDestructNode($arrNode, [long]$line) {
             if ($null -eq $arrNode -or -not $arrNode.PSObject.Properties['Kind']) { return }
@@ -5068,7 +5219,7 @@ namespace AllPhp.FiberRuntime
                         if($returned.Expr.Kind-ceq'literal'-and$null-eq$returned.Expr.Value){$message+=' (did you mean "return;" instead of "return null;"?)'}
                         Throw-PhpStrictCompileError $message ([long]$returned.Line)
                     }
-                    if($returnType-cne'void'-and$null-eq$returned.Expr) {
+                    if($returnType-cne'void'-and$null-eq$returned.Expr -and -not ($node.PSObject.Properties['IsGenerator'] -and [bool]$node.IsGenerator)) {
                         $message='A '+$declarationKind+' with return type must return a value'
                         if($returnType.StartsWith('?')-or$returnType.Split([char]'|')-contains'null'-or$returnType-ceq'mixed'){$message+=' (did you mean "return null;" instead of "return;"?)'}
                         Throw-PhpStrictCompileError $message ([long]$returned.Line)
@@ -5082,7 +5233,14 @@ namespace AllPhp.FiberRuntime
             if([string]::IsNullOrEmpty($name)-or$name-ceq'(closure)') {
                 $unit=Get-PhpDefinitionUnit $definition;$line=1
                 if($definition.PSObject.Properties['DefinitionLine']){$line=$definition.DefinitionLine}
-                return ('{closure:'+$unit.SourcePath+':'+$line+'}')
+                $cLabel = '{closure:'+$unit.SourcePath+':'+$line+'}'
+                if ($null -ne $state.ActiveClosureStack -and $state.ActiveClosureStack.Count -gt 0) {
+                    $curClos = $state.ActiveClosureStack[$state.ActiveClosureStack.Count - 1]
+                    if ($null -ne $curClos -and $curClos.PSObject.Properties['ClassContext'] -and -not [string]::IsNullOrEmpty([string]$curClos.ClassContext)) {
+                        return ((Format-PhpClassDisplayName ([string]$curClos.ClassContext)) + '::' + $cLabel)
+                    }
+                }
+                return $cLabel
             }
             if($definition.PSObject.Properties['TypedDisplayName']){
                 $td=[string]$definition.TypedDisplayName
@@ -10983,6 +11141,7 @@ namespace AllPhp.FiberRuntime
                 $returnType=Read-PhpTypeAnnotation
             }
             $body=$null
+            $fnEndLine=$phpStrictDefinitionLine
             if ($declarationOnly) {
                 if ($classOwner.Length -gt 0 -and $methodVisibility -eq 'private') {
                     Throw-PhpStrictCompileError ('Abstract function ' + (Format-PhpClassDisplayName $classOwner) + '::' + $name + '() cannot be declared private') $phpStrictDefinitionLine 'ALL PHP: Abstract methods cannot be private'
@@ -10994,18 +11153,20 @@ namespace AllPhp.FiberRuntime
                     Throw-PhpStrictCompileError ('Abstract function ' + (Format-PhpClassDisplayName $classOwner) + '::' + $name + '() cannot contain body') $phpStrictDefinitionLine 'ALL PHP: Abstract methods cannot contain body'
                 }
                 Expect-Token ';'
+                $fnEndLine = if ($state.Pos - 1 -ge 0 -and $state.Pos - 1 -lt $state.TokenLines.Count) { [long]$state.TokenLines[$state.Pos - 1] } else { $phpStrictDefinitionLine }
             } else {
                 if ((Peek-Token) -ceq ';' -and $classOwner.Length -gt 0) {
                     Throw-PhpStrictCompileError ('Non-abstract method ' + (Format-PhpClassDisplayName $classOwner) + '::' + $name + '() must contain body') $phpStrictDefinitionLine
                 }
                 if ((Peek-Token) -cne '{') { throw 'ALL PHP: Function body must be a block' }
                 $body = Read-Statement
+                $fnEndLine = if ($state.Pos - 1 -ge 0 -and $state.Pos - 1 -lt $state.TokenLines.Count) { [long]$state.TokenLines[$state.Pos - 1] } else { $phpStrictDefinitionLine }
             }
             return [pscustomobject]@{
                 Kind='functiondef'; Name=$name; Params=@($parameters); Body=$body
                 Visibility='public'; Static=$false; Owner=$null
                 Abstract=$declarationOnly; Final=$false
-                ReturnByRef=$returnByRef; ReturnType=$returnType; DefinitionLine=$phpStrictDefinitionLine; SourcePath=([string]$state.ScriptName); CompilerPosition=$compilerDefinitionPosition; CompilerEndPosition=([long]$state.Pos-1); ReturnTypePosition=$compilerReturnTypePosition
+                ReturnByRef=$returnByRef; ReturnType=$returnType; DefinitionLine=$phpStrictDefinitionLine; EndLine=$fnEndLine; SourcePath=([string]$state.ScriptName); CompilerPosition=$compilerDefinitionPosition; CompilerEndPosition=([long]$state.Pos-1); ReturnTypePosition=$compilerReturnTypePosition
                 Attributes=@(); IsGenerator=(Test-PhpContainsYield $body)
                 InAssertArg=($state.ContainsKey('InAssertArgDepth') -and [long]$state['InAssertArgDepth'] -gt 0)
             }
@@ -12104,6 +12265,14 @@ class ArrayIterator implements Iterator, ArrayAccess, Countable {
     public function append(mixed $value): void { __all_internal_dispatch('ArrayContainer::append', $this, $value); }
     public function seek(int $offset): void { __all_internal_dispatch('ArrayIterator::seek', $this, $offset); }
     public function getFlags(): int { return __all_internal_dispatch('ArrayContainer::getFlags', $this); }
+    public function __debugInfo(): array { return __all_internal_dispatch('ArrayIterator::__debugInfo', $this); }
+}
+class EmptyIterator implements Iterator {
+    public function current(): never { throw new BadMethodCallException('Accessing the value of an EmptyIterator'); }
+    public function next(): void {}
+    public function key(): never { throw new BadMethodCallException('Accessing the key of an EmptyIterator'); }
+    public function valid(): bool { return false; }
+    public function rewind(): void {}
 }
 class ArrayObject implements IteratorAggregate, ArrayAccess, Countable {
     public const STD_PROP_LIST = 1;
@@ -12626,7 +12795,7 @@ class stdClass {}
                 'DomainException','InvalidArgumentException','LengthException','OutOfRangeException',
                 'OutOfBoundsException','OverflowException','RangeException','UnderflowException',
                 'UnexpectedValueException','JsonException','TypeError','ArgumentCountError','ValueError',
-                'ArithmeticError','DivisionByZeroError','AssertionError','UnhandledMatchError','Traversable','Iterator','OuterIterator','RecursiveIterator','IteratorAggregate','Countable','JsonSerializable','ArrayAccess','Serializable','__PHP_Incomplete_Class','Attribute','AllowDynamicProperties','Deprecated','NoDiscard','ReturnTypeWillChange','SensitiveParameter','SensitiveParameterValue','WeakReference','WeakMap','WeakMapIterator','Random\Engine','Random\Engine\Secure','Random\Engine\Xoshiro256StarStar','Random\IntervalBoundary','Generator','Fiber','FiberError','ReflectionException','ReflectionType','ReflectionNamedType','ReflectionUnionType','ReflectionIntersectionType','ReflectionAttribute','ReflectionParameter','ReflectionProperty','ReflectionFunction','ReflectionMethod','ReflectionClass','ReflectionObject','ReflectionConstant','ReflectionClassConstant','UnitEnum','BackedEnum','PropertyHookType','RoundingMode','ReflectionEnum','ReflectionEnumUnitCase','ReflectionEnumBackedCase','SplObjectStorage','ArrayIterator','ArrayObject','IteratorIterator','FilterIterator','CallbackFilterIterator','RegexIterator','RecursiveArrayIterator','RecursiveIteratorIterator','SplDoublyLinkedList','SplStack','SplFixedArray','Closure','DateTimeInterface','DateInterval','DateTimeZone','DateTime','DateTimeImmutable','Uri\UriComparisonMode','Uri\UriError','Uri\UriException','Uri\InvalidUriException','Uri\Rfc3986\Uri','Uri\WhatWg\UrlValidationErrorType','Uri\WhatWg\UrlValidationError','Uri\WhatWg\InvalidUrlException','Uri\WhatWg\Url','yield')) {
+                'ArithmeticError','DivisionByZeroError','AssertionError','UnhandledMatchError','Traversable','Iterator','EmptyIterator','OuterIterator','RecursiveIterator','IteratorAggregate','Countable','JsonSerializable','ArrayAccess','Serializable','__PHP_Incomplete_Class','Attribute','AllowDynamicProperties','Deprecated','NoDiscard','ReturnTypeWillChange','SensitiveParameter','SensitiveParameterValue','WeakReference','WeakMap','WeakMapIterator','Random\Engine','Random\Engine\Secure','Random\Engine\Xoshiro256StarStar','Random\IntervalBoundary','Generator','Fiber','FiberError','ReflectionException','ReflectionType','ReflectionNamedType','ReflectionUnionType','ReflectionIntersectionType','ReflectionAttribute','ReflectionParameter','ReflectionProperty','ReflectionFunction','ReflectionMethod','ReflectionClass','ReflectionObject','ReflectionConstant','ReflectionClassConstant','UnitEnum','BackedEnum','PropertyHookType','RoundingMode','ReflectionEnum','ReflectionEnumUnitCase','ReflectionEnumBackedCase','SplObjectStorage','ArrayIterator','ArrayObject','IteratorIterator','FilterIterator','CallbackFilterIterator','RegexIterator','RecursiveArrayIterator','RecursiveIteratorIterator','SplDoublyLinkedList','SplStack','SplFixedArray','Closure','DateTimeInterface','DateInterval','DateTimeZone','DateTime','DateTimeImmutable','Uri\UriComparisonMode','Uri\UriError','Uri\UriException','Uri\InvalidUriException','Uri\Rfc3986\Uri','Uri\WhatWg\UrlValidationErrorType','Uri\WhatWg\UrlValidationError','Uri\WhatWg\InvalidUrlException','Uri\WhatWg\Url','yield')) {
                 [void]$triggers.Add($word)
             }
             $script:ALLPhpPreludeTriggersV17 = $triggers
@@ -15773,7 +15942,8 @@ class stdClass {}
                         if (-not $mInt -and $im.PSObject.Properties['DefinitionLine'] -and [long]$im.DefinitionLine -gt 0) {
                             $mSrc = if ($null -ne $clsMeta -and $clsMeta.PSObject.Properties['SourcePath'] -and -not [string]::IsNullOrEmpty([string]$clsMeta.SourcePath)) { [string]$clsMeta.SourcePath } else { [string]$state.ScriptName }
                             $mLn = [long]$im.DefinitionLine
-                            [void]$sbRc.Append("      @@ " + $mSrc + " " + $mLn + " - " + $mLn + "`n")
+                            $mEndLn = if ($im.PSObject.Properties['EndLine'] -and [long]$im.EndLine -ge $mLn) { [long]$im.EndLine } else { $mLn }
+                            [void]$sbRc.Append("      @@ " + $mSrc + " " + $mLn + " - " + $mEndLn + "`n")
                         }
                         $mps = @($im.Params)
                         if ($mps.Count -gt 0) {
@@ -15792,6 +15962,9 @@ class stdClass {}
                                 [void]$sbRc.Append("        Parameter #" + $pi + " [ " + $reqStr + " " + $tStr + $refStr + $varStr + '$' + [string]$mp.Name + $defStr + " ]`n")
                             }
                             [void]$sbRc.Append("      }`n")
+                        }
+                        if ($im.PSObject.Properties['ReturnType'] -and -not [string]::IsNullOrEmpty([string]$im.ReturnType)) {
+                            [void]$sbRc.Append("      - Return [ " + (Get-PhpDeclaredTypeDisplay ([string]$im.ReturnType)) + " ]`n")
                         }
                         [void]$sbRc.Append("    }`n")
                     }
@@ -17232,6 +17405,15 @@ class stdClass {}
                     Set-PhpArrayItem $dbg (To-PhpBytes $privStorageKey) $self.ArrayData $false
                     return $dbg
                 }
+                'ArrayIterator::__debugInfo' {
+                    $dbgAi = New-PhpArray
+                    foreach ($pk in $self.Props.Keys) {
+                        Set-PhpArrayItem $dbgAi $pk (Copy-PhpValue $self.Props[$pk]) $false
+                    }
+                    $privAiStorageKey = ([string][char]0) + 'ArrayIterator' + ([string][char]0) + 'storage'
+                    Set-PhpArrayItem $dbgAi (To-PhpBytes $privAiStorageKey) $self.ArrayData $false
+                    return $dbgAi
+                }
                 'ArrayContainer::offsetExists' {
                     $k = $evalArgs[2]
                     if ($null -eq $k) { return $false }
@@ -18148,6 +18330,10 @@ class stdClass {}
             if ($null -ne $value -and $value.PSObject.Properties['PhpType'] -and
                 $value.PhpType -ceq 'named_argument') {
                 return ([string]$value.Name + ': ' + (Format-PhpTraceArgument $value.Value))
+            }
+            if ($null -ne $value -and $value.PSObject.Properties['PhpType'] -and
+                $value.PhpType -ceq 'refargument') {
+                $value = $value.Cell
             }
             if (Is-PhpRefCell $value) { $value = $value.Value }
             if ($null -eq $value) { return 'NULL' }
@@ -21001,7 +21187,7 @@ class stdClass {}
                 return (Get-PhpHostText (Format-PhpBytesDump $value $pad))
             }
             if (Is-PhpObject $value) {
-                if ($value.Class -in @('WeakReference','WeakMap')) {
+                if ($value.Class -in @('WeakReference','WeakMap') -or ($value.Class -ieq 'Generator' -and $value.PSObject.Properties['GeneratorState'] -and $null -ne $value.GeneratorState)) {
                     return (Get-PhpHostText (Format-PhpBytesDump $value $pad))
                 }
                 $dispClass = Format-PhpClassDisplayName ([string]$value.Class)
@@ -22183,6 +22369,8 @@ class stdClass {}
                 } elseif ($pl -ceq 'parent') {
                     if ($owner.Length -gt 0 -and $state.Classes.ContainsKey($owner) -and $null -ne $state.Classes[$owner].Parent) {
                         [void]$atoms.Add([string]$state.Classes[$owner].Parent)
+                    } elseif ($owner.Length -gt 0 -and $state.ContainsKey('RegisteringClass') -and $null -ne $state['RegisteringClass'] -and (Test-PhpNameEqual $owner ([string]$state['RegisteringClass'].Name)) -and $null -ne $state['RegisteringClass'].Parent) {
+                        [void]$atoms.Add([string]$state['RegisteringClass'].Parent)
                     } else {
                         [void]$atoms.Add('parent')
                     }
@@ -24454,7 +24642,18 @@ class stdClass {}
                 if ($null -ne $object) { $frameName = $dispFrameOwner + '->' + $definition.Name }
                 else { $frameName = $dispFrameOwner + '::' + $definition.Name }
             }
-            if ($null -ne $closure -or $frameName.Length -eq 0 -or $frameName -ceq '(closure)') { $frameName = $closureDispName }
+            if ($null -ne $closure) {
+                if ($null -ne $closure.BoundThis -and (Is-PhpObject $closure.BoundThis)) {
+                    $cScope = if (-not [string]::IsNullOrEmpty([string]$closure.ClassContext)) { [string]$closure.ClassContext } else { [string]$closure.BoundThis.Class }
+                    $frameName = (Format-PhpClassDisplayName $cScope) + '->' + $closureDispName
+                } elseif (-not [string]::IsNullOrEmpty([string]$closure.ClassContext)) {
+                    $frameName = (Format-PhpClassDisplayName ([string]$closure.ClassContext)) + '::' + $closureDispName
+                } else {
+                    $frameName = $closureDispName
+                }
+            } elseif ($frameName.Length -eq 0 -or $frameName -ceq '(closure)') {
+                $frameName = $closureDispName
+            }
             $frameArgs = @()
             if ($null -ne $callArgs) { $frameArgs = @($callArgs) }
             $isInternalCbFrame = [bool]$state.NextCallbackInternalFrame
@@ -24830,7 +25029,8 @@ class stdClass {}
                         throw 'ALL PHP: void function cannot return a value'
                     }
                     if ($returnType -eq 'never') {
-                        Throw-PhpError 'TypeError' ((Get-PhpTypedDisplayName $definition)+'(): never-returning function must not implicitly return') 'ALL PHP: never function returned a value'
+                        $neverKind = if ($owner.Length -gt 0) { 'method' } else { 'function' }
+                        Throw-PhpError 'TypeError' ((Get-PhpTypedDisplayName $definition)+'(): never-returning '+$neverKind+' must not implicitly return') 'ALL PHP: never function returned a value'
                     }
                     $typedExprVal = Convert-PhpTypedValue $result $returnType 'return value' ([bool]$definitionUnit.StrictTypes) (New-PhpTypedContext $definition 'return')
                     if ($referenceContext) {
@@ -24851,57 +25051,89 @@ class stdClass {}
                 }
                 Invoke-PhpStatement $definition.Body
                 if ($returnType -eq 'never') {
-                    Throw-PhpError 'TypeError' ((Get-PhpTypedDisplayName $definition)+'(): never-returning function must not implicitly return') 'ALL PHP: never function returned'
+                    $neverKind = if ($owner.Length -gt 0) { 'method' } else { 'function' }
+                    Throw-PhpError 'TypeError' ((Get-PhpTypedDisplayName $definition)+'(): never-returning '+$neverKind+' must not implicitly return') 'ALL PHP: never function returned'
                 }
                 if ($returnType -eq 'void' -and $state.Flow.ReturnedWithExpr) {
                     throw 'ALL PHP: void function cannot return a value'
                 }
-                if (-not [string]::IsNullOrEmpty($returnType) -and $returnType -ine 'void' -and -not $state.Flow.ReturnedWithExpr) {
-                    $dispRetType = Get-PhpDeclaredTypeDisplay $returnType
-                    Throw-PhpError 'TypeError' ((Get-PhpTypedDisplayName $definition)+'(): Return value must be of type '+$dispRetType+', none returned') 'ALL PHP: Function did not return a value'
-                }
-                if ($referenceContext) {
-                    if (-not $functionReturnsByRef) {
-                        if (-not $deferNonRefNotice) {
-                            $state.Line = $oldLine
-                            Write-PhpDiagnostic 8 $nonRefNotice
-                        }
-                        $typedVal = if (-not [string]::IsNullOrEmpty($returnType)) {
-                            Convert-PhpTypedValue $state.Flow.Value $returnType 'return value' ([bool]$definitionUnit.StrictTypes) (New-PhpTypedContext $definition 'return')
-                        } else {
-                            $state.Flow.Value
-                        }
-                        $callableRet = [pscustomobject]@{
-                            PhpType='refcell'; Value=(Copy-PhpValue $typedVal)
-                            PendingNonRefNotice=$(if ($deferNonRefNotice) { $nonRefNotice } else { '' })
-                        }
-                        $callableSucceeded = $true
-                        return $callableRet
+                try {
+                    if (-not [string]::IsNullOrEmpty($returnType) -and $returnType -ine 'void' -and -not $state.Flow.ReturnedWithExpr) {
+                        $dispRetType = Get-PhpDeclaredTypeDisplay $returnType
+                        Throw-PhpError 'TypeError' ((Get-PhpTypedDisplayName $definition)+'(): Return value must be of type '+$dispRetType+', none returned') 'ALL PHP: Function did not return a value'
                     }
-                    if (-not (Is-PhpRefCell $state.Flow.RefCell)) {
-                        if ($isCli -or $PhpDiagnostics) {
-                            Write-PhpDiagnostic 8 'Only variable references should be returned by reference'
-                            $callableRet = [pscustomobject]@{ PhpType='refcell'; Value=$null }
+                    if ($referenceContext) {
+                        if (-not $functionReturnsByRef) {
+                            if (-not $deferNonRefNotice) {
+                                $state.Line = $oldLine
+                                Write-PhpDiagnostic 8 $nonRefNotice
+                            }
+                            $typedVal = if (-not [string]::IsNullOrEmpty($returnType)) {
+                                Convert-PhpTypedValue $state.Flow.Value $returnType 'return value' ([bool]$definitionUnit.StrictTypes) (New-PhpTypedContext $definition 'return')
+                            } else {
+                                $state.Flow.Value
+                            }
+                            $callableRet = [pscustomobject]@{
+                                PhpType='refcell'; Value=(Copy-PhpValue $typedVal)
+                                PendingNonRefNotice=$(if ($deferNonRefNotice) { $nonRefNotice } else { '' })
+                            }
                             $callableSucceeded = $true
                             return $callableRet
                         }
-                        throw 'ALL PHP: Function did not return a reference'
+                        if (-not (Is-PhpRefCell $state.Flow.RefCell)) {
+                            if ($isCli -or $PhpDiagnostics) {
+                                Write-PhpDiagnostic 8 'Only variable references should be returned by reference'
+                                $callableRet = [pscustomobject]@{ PhpType='refcell'; Value=$null }
+                                $callableSucceeded = $true
+                                return $callableRet
+                            }
+                            throw 'ALL PHP: Function did not return a reference'
+                        }
+                        if (-not [string]::IsNullOrEmpty($returnType)) {
+                            $state.Flow.RefCell.Value=Convert-PhpTypedValue $state.Flow.RefCell.Value $returnType 'return value' ([bool]$definitionUnit.StrictTypes) (New-PhpTypedContext $definition 'return')
+                        }
+                        if ($state.Flow.RefCell.PSObject.Properties['PendingNonRefNotice'] -and -not [string]::IsNullOrEmpty([string]$state.Flow.RefCell.PendingNonRefNotice)) {
+                            $prevNrLine = $state.Line
+                            if ($state.Flow.RefCell.PSObject.Properties['PendingNonRefNoticeLine'] -and $null -ne $state.Flow.RefCell.PendingNonRefNoticeLine) {
+                                $state.Line = [long]$state.Flow.RefCell.PendingNonRefNoticeLine
+                            }
+                            try { Write-PhpDiagnostic 8 ([string]$state.Flow.RefCell.PendingNonRefNotice) } finally { $state.Line = $prevNrLine }
+                            $state.Flow.RefCell.PendingNonRefNotice = ''
+                        }
+                        $callableRet = $state.Flow.RefCell
+                        $callableSucceeded = $true
+                        return $callableRet
                     }
-                    if (-not [string]::IsNullOrEmpty($returnType)) {
-                        $state.Flow.RefCell.Value=Convert-PhpTypedValue $state.Flow.RefCell.Value $returnType 'return value' ([bool]$definitionUnit.StrictTypes) (New-PhpTypedContext $definition 'return')
+                    $retRawVal = if ($functionReturnsByRef -and (Is-PhpRefCell $state.Flow.RefCell)) { $state.Flow.RefCell.Value } else { $state.Flow.Value }
+                    $callableRet = if (-not [string]::IsNullOrEmpty($returnType)) {
+                        Convert-PhpTypedValue $retRawVal $returnType 'return value' ([bool]$definitionUnit.StrictTypes) (New-PhpTypedContext $definition 'return')
+                    } else {
+                        $retRawVal
                     }
-                    $callableRet = $state.Flow.RefCell
+                    if ($functionReturnsByRef -and (Is-PhpRefCell $state.Flow.RefCell)) {
+                        if (-not [string]::IsNullOrEmpty($returnType)) {
+                            $state.Flow.RefCell.Value = $callableRet
+                        }
+                        if ($state.Flow.RefCell.PSObject.Properties['PendingNonRefNotice'] -and -not [string]::IsNullOrEmpty([string]$state.Flow.RefCell.PendingNonRefNotice)) {
+                            $prevNrLine2 = $state.Line
+                            if ($state.Flow.RefCell.PSObject.Properties['PendingNonRefNoticeLine'] -and $null -ne $state.Flow.RefCell.PendingNonRefNoticeLine) {
+                                $state.Line = [long]$state.Flow.RefCell.PendingNonRefNoticeLine
+                            }
+                            try { Write-PhpDiagnostic 8 ([string]$state.Flow.RefCell.PendingNonRefNotice) } finally { $state.Line = $prevNrLine2 }
+                            $state.Flow.RefCell.PendingNonRefNotice = ''
+                        }
+                    }
                     $callableSucceeded = $true
                     return $callableRet
+                } catch {
+                    if (-not ($isCli -and (Test-PhpCliExit $_)) -and -not (Test-PhpGeneratorYield $_) -and -not (Test-PhpFiberForceClose $_) -and -not (Test-PhpGeneratorForceClose $_)) {
+                        $rtEx = Get-PhpThrown $_
+                        if ($null -ne $rtEx -and $state.Flow.ContainsKey('OverriddenPendingException') -and $null -ne $state.Flow['OverriddenPendingException']) {
+                            Link-PhpExceptionPrevious $rtEx $state.Flow['OverriddenPendingException']
+                        }
+                    }
+                    throw
                 }
-                $retRawVal = if ($functionReturnsByRef -and (Is-PhpRefCell $state.Flow.RefCell)) { $state.Flow.RefCell.Value } else { $state.Flow.Value }
-                $callableRet = if (-not [string]::IsNullOrEmpty($returnType)) {
-                    Convert-PhpTypedValue $retRawVal $returnType 'return value' ([bool]$definitionUnit.StrictTypes) (New-PhpTypedContext $definition 'return')
-                } else {
-                    $retRawVal
-                }
-                $callableSucceeded = $true
-                return $callableRet
             } catch {
                 $caughtErrInCall = $_
                 throw
@@ -34748,8 +34980,19 @@ class stdClass {}
                             Link-PhpExceptionPrevious $replacement $original
                             throw
                         }
-                        if ($flow.Returned -or $null -ne $flow.LoopControl -or $null -ne $flow['GotoLabel']) { $pending = $null; $pendingThrown = $null }
-                        else { foreach ($name in @($saved.Keys)) { $flow[$name] = $saved[$name] } }
+                        if ($flow.Returned -or $null -ne $flow.LoopControl -or $null -ne $flow['GotoLabel']) {
+                            if ($flow.Returned) {
+                                $ovEx = if ($null -ne $pendingThrown) { $pendingThrown } elseif ($null -ne $pending) { Get-PhpThrown $pending } else { $null }
+                                if ($null -ne $ovEx) {
+                                    if ($flow.ContainsKey('OverriddenPendingException') -and $null -ne $flow['OverriddenPendingException']) {
+                                        Link-PhpExceptionPrevious $ovEx $flow['OverriddenPendingException']
+                                    }
+                                    $flow['OverriddenPendingException'] = $ovEx
+                                }
+                            }
+                            if ($null -ne $pending) { Remove-PhpCaughtThrown $pending }
+                            $pending = $null; $pendingThrown = $null
+                        } else { foreach ($name in @($saved.Keys)) { $flow[$name] = $saved[$name] } }
                     }
                     if ($null -ne $pending) { throw $pending }
                     if ($null -ne $pendingThrown) { Throw-PhpObject $pendingThrown }
@@ -35245,8 +35488,7 @@ class stdClass {}
                                 $dispRetVal = Invoke-PhpInternalDispatch $node.Expr.Args
                                 $cell = if (Is-PhpRefCell $dispRetVal) { $dispRetVal } else { [pscustomobject]@{ PhpType='refcell'; Value=(Copy-PhpValue $dispRetVal) } }
                             } elseif ($isCli -or $PhpDiagnostics) {
-                                Write-PhpDiagnostic 8 'Only variable references should be returned by reference'
-                                $cell=[pscustomobject]@{ PhpType='refcell'; Value=(Copy-PhpValue (Invoke-PhpExpr $node.Expr)) }
+                                $cell=[pscustomobject]@{ PhpType='refcell'; Value=(Copy-PhpValue (Invoke-PhpExpr $node.Expr)); PendingNonRefNotice='Only variable references should be returned by reference'; PendingNonRefNoticeLine=$state.Line }
                             } else {
                                 throw 'ALL PHP: Reference return requires a writable value'
                             }
