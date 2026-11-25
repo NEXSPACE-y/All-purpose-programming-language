@@ -1077,6 +1077,9 @@ namespace AllPhp.FiberRuntime
                 $rBytesId = if ($value.PSObject.Properties['ResourceId'] -and [long]$value.ResourceId -gt 0) { [long]$value.ResourceId } elseif ($value.PSObject.Properties['Id']) { [long]$value.Id } else { [long]0 }
                 return [AllPhp.ByteValues.PhpBytes]::FromUtf8(('Resource id #' + $rBytesId))
             }
+            if ($null -ne $value -and $value -is [pscustomobject] -and $value.PSObject.Properties['PhpType'] -and $value.PhpType -in @('closure','first_class_callable')) {
+                Throw-PhpError 'Error' 'Object of class Closure could not be converted to string' 'ALL PHP: Object to string conversion is not supported'
+            }
             if (Is-PhpObject $value) {
                 $magic=Find-OptionalPhpMethod $value.Class '__toString'
                 if ($null -ne $magic) {
@@ -3443,6 +3446,18 @@ namespace AllPhp.FiberRuntime
                     return ('[' + [string]::Join(', ', $items.ToArray()) + ']')
                 }
                 'closure' {
+                    if ($state.ContainsKey('AstExportInReflectionAttribute') -and [bool]$state['AstExportInReflectionAttribute']) {
+                        $clLn = if ($node.PSObject.Properties['DefinitionLine'] -and $null -ne $node.DefinitionLine) { [long]$node.DefinitionLine } else { [long]0 }
+                        $expTgt = if ($state.ContainsKey('AstExportTargetCallable')) { [string]$state['AstExportTargetCallable'] } else { '' }
+                        $clScope = if ($expTgt.Length -gt 0 -and $expTgt -cne '{main}') {
+                            if ($expTgt.StartsWith('{closure:', [System.StringComparison]::Ordinal) -or $expTgt.EndsWith('()', [System.StringComparison]::Ordinal)) { $expTgt } else { $expTgt + '()' }
+                        } elseif ($node.PSObject.Properties['SourcePath'] -and -not [string]::IsNullOrEmpty([string]$node.SourcePath)) {
+                            [string]$node.SourcePath
+                        } else {
+                            [string]$state.ScriptName
+                        }
+                        return ('Closure({closure:' + $clScope + ':' + $clLn + '})')
+                    }
                     $pParts = [System.Collections.Generic.List[string]]::new()
                     foreach ($p in @($node.Params)) {
                         $ps = ''
@@ -3853,10 +3868,10 @@ namespace AllPhp.FiberRuntime
             }
             return $obj
         }
-        function New-PhpBuiltinSigParam([string]$pName, [bool]$optional = $false, [bool]$byRef = $false, [bool]$variadic = $false, [bool]$hasKnownDefault = $true, $defaultValue = $null) {
+        function New-PhpBuiltinSigParam([string]$pName, [bool]$optional = $false, [bool]$byRef = $false, [bool]$variadic = $false, [bool]$hasKnownDefault = $true, $defaultValue = $null, [string]$typeName = '') {
             return [pscustomobject]@{
                 Name=$pName; Default=$null; Optional=$optional; ByRef=$byRef; Variadic=$variadic
-                TypeName=''; HasKnownDefault=$hasKnownDefault; DefaultValue=$defaultValue
+                TypeName=$typeName; HasKnownDefault=$hasKnownDefault; DefaultValue=$defaultValue
             }
         }
         function Get-PhpBuiltinSignatureDef([string]$fnName) {
@@ -3864,7 +3879,9 @@ namespace AllPhp.FiberRuntime
             $acceptsNamedVariadic = $true
             $ps = switch ($low) {
                 'strrev' { @((New-PhpBuiltinSigParam 'string')) }
-                'strlen' { @((New-PhpBuiltinSigParam 'string')) }
+                'strlen' { @((New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string')) }
+                'sin' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'float')) }
+                'iterator_to_array' { @((New-PhpBuiltinSigParam 'iterator' $false $false $false $true $null 'Traversable|array'), (New-PhpBuiltinSigParam 'preserve_keys' $true $false $false $true $true 'bool')) }
                 'assert' { @((New-PhpBuiltinSigParam 'assertion'), (New-PhpBuiltinSigParam 'description' $true $false $false $true $null)) }
                 'var_dump' { @((New-PhpBuiltinSigParam 'value'), (New-PhpBuiltinSigParam 'values' $true $false $true)) }
                 'substr' { @((New-PhpBuiltinSigParam 'string'), (New-PhpBuiltinSigParam 'offset'), (New-PhpBuiltinSigParam 'length' $true $false $false $true $null)) }
@@ -4002,6 +4019,66 @@ namespace AllPhp.FiberRuntime
             if ($fcc.Mode -ceq 'static') { return (Find-OptionalPhpMethod ([string]$fcc.Class) ([string]$fcc.Name)) }
             return $null
         }
+        function Get-PhpClosureStaticVarDecls($definition) {
+            $declsOut = [System.Collections.Generic.List[object]]::new()
+            if ($null -eq $definition -or -not $definition.PSObject.Properties['Body'] -or $null -eq $definition.Body) { return $declsOut }
+            $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+            $stack = [System.Collections.Generic.Stack[object]]::new()
+            $stack.Push($definition.Body)
+            while ($stack.Count -gt 0) {
+                $cur = $stack.Pop()
+                if ($null -eq $cur) { continue }
+                if ($cur -is [System.Collections.IEnumerable] -and -not ($cur -is [string]) -and -not ($cur -is [pscustomobject])) {
+                    $items = @($cur)
+                    for ($i = $items.Count - 1; $i -ge 0; $i--) { $stack.Push($items[$i]) }
+                    continue
+                }
+                if ($cur -isnot [pscustomobject] -or -not $cur.PSObject.Properties['Kind']) { continue }
+                $k = [string]$cur.Kind
+                if ($k -in @('closure','functiondef','class','interface','trait','enum')) { continue }
+                if ($k -ceq 'staticdecl') {
+                    if ($cur.PSObject.Properties['Decls'] -and $null -ne $cur.Decls) {
+                        foreach ($sv in @($cur.Decls)) {
+                            if ($null -ne $sv -and $sv.PSObject.Properties['Name'] -and $seen.Add([string]$sv.Name)) {
+                                $svInit = if ($sv.PSObject.Properties['Init']) { $sv.Init } else { $null }
+                                [void]$declsOut.Add([pscustomobject]@{ Name=[string]$sv.Name; Init=$svInit })
+                            }
+                        }
+                    }
+                    continue
+                }
+                foreach ($prop in $cur.PSObject.Properties) {
+                    if ($prop.Name -in @('Kind','Line','DefinitionLine','SourcePath','Name','Op','Type','Attributes','StrictSourceUnit')) { continue }
+                    $pv = $prop.Value
+                    if ($null -ne $pv -and ($pv -is [pscustomobject] -or ($pv -is [System.Collections.IEnumerable] -and -not ($pv -is [string])))) {
+                        $stack.Push($pv)
+                    }
+                }
+            }
+            return $declsOut
+        }
+        function Get-PhpClosureStaticVarNames($definition) {
+            $names = [System.Collections.Generic.List[string]]::new()
+            foreach ($sd in (Get-PhpClosureStaticVarDecls $definition)) {
+                [void]$names.Add([string]$sd.Name)
+            }
+            return $names
+        }
+        function Evaluate-PhpClosureStaticInitialValue($initNode) {
+            if ($null -eq $initNode) { return $null }
+            $prevInC = ($state.ContainsKey('InConstExpr') -and [bool]$state['InConstExpr'])
+            $prevQD = $state.QuietDepth
+            $state['InConstExpr'] = $true
+            $state.QuietDepth++
+            try {
+                return (Copy-PhpValue (Invoke-PhpExpr $initNode))
+            } catch {
+                return $null
+            } finally {
+                $state.QuietDepth = $prevQD
+                $state['InConstExpr'] = $prevInC
+            }
+        }
         function Format-PhpBytesDump($value, [string]$pad, $referenceContext=$null, [bool]$includeRefcount=$false) {
             $builder=[AllPhp.ByteValues.PhpByteBuilder]::new()
             $referenceMark=''
@@ -4045,15 +4122,26 @@ namespace AllPhp.FiberRuntime
                 } finally {$referenceContext.DumpArrays.RemoveAt($referenceContext.DumpArrays.Count-1)}
             }
             if ($null -ne $value -and $value.PSObject.Properties['PhpType'] -and $value.PhpType -ceq 'closure') {
+                if ($null -eq $referenceContext) { $referenceContext = if (-not $includeRefcount -and -not (Test-PhpValuesContainRefCell @($value))) { New-PhpEmptyReferenceContext } else { New-PhpReferenceContext @($value) } }
+                foreach ($seen in $state.DumpStack) {
+                    if ([object]::ReferenceEquals($seen, $value)) {
+                        $builder.AppendUtf8($pad + "*RECURSION*`n")
+                        return $builder.ToPhpBytes()
+                    }
+                }
+                [void]$state.DumpStack.Add($value)
+                try {
                 $cid = if ($value.PSObject.Properties['Id']) { $value.Id } else { 0 }
                 $cDef = $value.Definition
                 $cName = Get-PhpClosureDisplayName $value $cDef
                 $cFile = if ($null -ne $cDef -and $cDef.PSObject.Properties['SourcePath'] -and -not [string]::IsNullOrEmpty([string]$cDef.SourcePath)) { [string]$cDef.SourcePath } else { [string]$state.ScriptName }
                 $cLine = if ($null -ne $cDef -and $cDef.PSObject.Properties['DefinitionLine'] -and $null -ne $cDef.DefinitionLine) { [long]$cDef.DefinitionLine } else { [long]0 }
                 $cStaticArr = New-PhpArray
+                $seenStaticNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
                 $hasCStatic = $false
                 if ($null -ne $value.Captures -and $value.Captures.Count -gt 0) {
                     foreach ($ck in $value.Captures.Keys) {
+                        [void]$seenStaticNames.Add([string]$ck)
                         Set-PhpArrayItem $cStaticArr ([string]$ck) $value.Captures[$ck] $false
                         $hasCStatic = $true
                     }
@@ -4062,7 +4150,15 @@ namespace AllPhp.FiberRuntime
                 foreach ($fsKey in $state.FunctionStatics.Keys) {
                     if ($fsKey.StartsWith($cStaticPrefix, [System.StringComparison]::Ordinal)) {
                         $svName = $fsKey.Substring($cStaticPrefix.Length)
+                        [void]$seenStaticNames.Add($svName)
                         Set-PhpArrayItem $cStaticArr $svName $state.FunctionStatics[$fsKey] $false
+                        $hasCStatic = $true
+                    }
+                }
+                foreach ($astSvDecl in (Get-PhpClosureStaticVarDecls $cDef)) {
+                    if ($seenStaticNames.Add([string]$astSvDecl.Name)) {
+                        $initStaticVal = if ($null -ne $astSvDecl.Init) { Evaluate-PhpClosureStaticInitialValue $astSvDecl.Init } else { $null }
+                        Set-PhpArrayItem $cStaticArr ([string]$astSvDecl.Name) $initStaticVal $false
                         $hasCStatic = $true
                     }
                 }
@@ -4089,7 +4185,7 @@ namespace AllPhp.FiberRuntime
                 if ($hasCParams) {
                     $cParamArr = New-PhpArray
                     foreach ($cp in $cParamsList) {
-                        $cpReq = ($null -eq $cp.Default -or ($cp.PSObject.Properties['DefaultIgnoredBeforeRequired'] -and [bool]$cp.DefaultIgnoredBeforeRequired))
+                        $cpReq = (-not ($cp.PSObject.Properties['Variadic'] -and [bool]$cp.Variadic) -and ($null -eq $cp.Default -or ($cp.PSObject.Properties['DefaultIgnoredBeforeRequired'] -and [bool]$cp.DefaultIgnoredBeforeRequired)))
                         $cpLbl = if ($cpReq) { '<required>' } else { '<optional>' }
                         Set-PhpArrayItem $cParamArr ('$' + [string]$cp.Name) (To-PhpBytes $cpLbl) $false
                     }
@@ -4098,8 +4194,17 @@ namespace AllPhp.FiberRuntime
                 }
                 $builder.AppendUtf8($pad+"}`n")
                 return $builder.ToPhpBytes()
+                } finally { $state.DumpStack.RemoveAt($state.DumpStack.Count - 1) }
             }
             if ($null -ne $value -and $value.PSObject.Properties['PhpType'] -and $value.PhpType -ceq 'first_class_callable') {
+                foreach ($seen in $state.DumpStack) {
+                    if ([object]::ReferenceEquals($seen, $value)) {
+                        $builder.AppendUtf8($pad + "*RECURSION*`n")
+                        return $builder.ToPhpBytes()
+                    }
+                }
+                [void]$state.DumpStack.Add($value)
+                try {
                 $cid = if ($value.PSObject.Properties['Id']) { $value.Id } else { 0 }
                 $fnDisp = if ($value.Mode -ceq 'function') {
                     [string]$value.Name
@@ -4111,13 +4216,45 @@ namespace AllPhp.FiberRuntime
                     (Format-PhpClassDisplayName $ownCls) + '::' + [string]$value.Name
                 }
                 $fccDef = Get-PhpFccSignatureDef $value
+                $fccStaticArr = New-PhpArray
+                $seenFccStatic = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+                $hasFccStatic = $false
+                $fccStaticScope = if ($value.Mode -ceq 'function') {
+                    if ($null -ne $fccDef -and $fccDef.PSObject.Properties['Name'] -and -not [string]::IsNullOrEmpty([string]$fccDef.Name)) { [string]$fccDef.Name } else { [string]$value.Name }
+                } else {
+                    $sOwn = if ($null -ne $fccDef -and $fccDef.PSObject.Properties['Owner'] -and -not [string]::IsNullOrEmpty([string]$fccDef.Owner)) { [string]$fccDef.Owner } elseif ($value.Mode -ceq 'static') { [string]$value.Class } else { [string]$value.BoundThis.Class }
+                    $sMeth = if ($null -ne $fccDef -and $fccDef.PSObject.Properties['Name']) { [string]$fccDef.Name } else { [string]$value.Name }
+                    $sOwn + '::' + $sMeth
+                }
+                $fccStaticPrefix = $fccStaticScope + '|'
+                foreach ($fsKey in $state.FunctionStatics.Keys) {
+                    if ($fsKey.StartsWith($fccStaticPrefix, [System.StringComparison]::Ordinal)) {
+                        $svName = $fsKey.Substring($fccStaticPrefix.Length)
+                        [void]$seenFccStatic.Add($svName)
+                        Set-PhpArrayItem $fccStaticArr $svName $state.FunctionStatics[$fsKey] $false
+                        $hasFccStatic = $true
+                    }
+                }
+                if ($null -ne $fccDef) {
+                    foreach ($astFccSv in (Get-PhpClosureStaticVarDecls $fccDef)) {
+                        if ($seenFccStatic.Add([string]$astFccSv.Name)) {
+                            $initFccVal = if ($null -ne $astFccSv.Init) { Evaluate-PhpClosureStaticInitialValue $astFccSv.Init } else { $null }
+                            Set-PhpArrayItem $fccStaticArr ([string]$astFccSv.Name) $initFccVal $false
+                            $hasFccStatic = $true
+                        }
+                    }
+                }
                 $paramList = if ($null -ne $fccDef) { @($fccDef.Params) } else { @() }
                 $hasThisField = ($value.Mode -ceq 'method' -and $value.PSObject.Properties['BoundThis'] -and $null -ne $value.BoundThis)
-                $fieldCount = 1 + $(if ($hasThisField) { 1 } else { 0 }) + $(if ($paramList.Count -gt 0) { 1 } else { 0 })
+                $fieldCount = 1 + $(if ($hasFccStatic) { 1 } else { 0 }) + $(if ($hasThisField) { 1 } else { 0 }) + $(if ($paramList.Count -gt 0) { 1 } else { 0 })
                 $objOpen = if ($includeRefcount) { ' refcount(2){' } else { ' {' }
                 $builder.AppendUtf8($pad+$referenceMark+'object(Closure)#'+$cid+' ('+$fieldCount+')'+$objOpen+"`n")
                 $builder.AppendUtf8($pad+'  ["function"]=>'+"`n")
                 $builder.Append((Format-PhpBytesDump (To-PhpBytes $fnDisp) ($pad+'  ') $referenceContext $includeRefcount))
+                if ($hasFccStatic) {
+                    $builder.AppendUtf8($pad+'  ["static"]=>'+"`n")
+                    $builder.Append((Format-PhpBytesDump $fccStaticArr ($pad+'  ') $referenceContext $includeRefcount))
+                }
                 if ($hasThisField) {
                     $builder.AppendUtf8($pad+'  ["this"]=>'+"`n")
                     $builder.Append((Format-PhpBytesDump $value.BoundThis ($pad+'  ') $referenceContext $includeRefcount))
@@ -4134,6 +4271,7 @@ namespace AllPhp.FiberRuntime
                 }
                 $builder.AppendUtf8($pad+"}`n")
                 return $builder.ToPhpBytes()
+                } finally { $state.DumpStack.RemoveAt($state.DumpStack.Count - 1) }
             }
             if ($null -ne $value -and $value -is [pscustomobject] -and (($value.PSObject.Properties['PhpType'] -and $value.PhpType -ceq 'resource') -or ($value.PSObject.Properties['IsPhpResource'] -and [bool]$value.IsPhpResource))) {
                 $resId = if ($value.PSObject.Properties['ResourceId'] -and [long]$value.ResourceId -gt 0) { [long]$value.ResourceId } elseif ($value.PSObject.Properties['Id']) { [long]$value.Id } else { [long]0 }
@@ -4316,6 +4454,144 @@ namespace AllPhp.FiberRuntime
                     $builder.AppendUtf8("`n")
                 }
                 $builder.AppendUtf8($pad+")`n");return $builder.ToPhpBytes()
+            }
+            if ($null -ne $value -and $value.PSObject.Properties['PhpType'] -and $value.PhpType -ceq 'closure') {
+                foreach ($seen in $state.DumpStack) {
+                    if ([object]::ReferenceEquals($seen, $value)) { return [AllPhp.ByteValues.PhpBytes]::FromUtf8('*RECURSION*') }
+                }
+                [void]$state.DumpStack.Add($value)
+                try {
+                    $cDef = $value.Definition
+                    $cName = Get-PhpClosureDisplayName $value $cDef
+                    $cFile = if ($null -ne $cDef -and $cDef.PSObject.Properties['SourcePath'] -and -not [string]::IsNullOrEmpty([string]$cDef.SourcePath)) { [string]$cDef.SourcePath } else { [string]$state.ScriptName }
+                    $cLine = if ($null -ne $cDef -and $cDef.PSObject.Properties['DefinitionLine'] -and $null -ne $cDef.DefinitionLine) { [long]$cDef.DefinitionLine } else { [long]0 }
+                    $cStaticArr = New-PhpArray
+                    $seenStaticNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+                    $hasCStatic = $false
+                    if ($null -ne $value.Captures -and $value.Captures.Count -gt 0) {
+                        foreach ($ck in $value.Captures.Keys) {
+                            [void]$seenStaticNames.Add([string]$ck)
+                            Set-PhpArrayItem $cStaticArr ([string]$ck) $value.Captures[$ck] $false
+                            $hasCStatic = $true
+                        }
+                    }
+                    $cStaticPrefix = $cName + '|'
+                    foreach ($fsKey in $state.FunctionStatics.Keys) {
+                        if ($fsKey.StartsWith($cStaticPrefix, [System.StringComparison]::Ordinal)) {
+                            $svName = $fsKey.Substring($cStaticPrefix.Length)
+                            [void]$seenStaticNames.Add($svName)
+                            Set-PhpArrayItem $cStaticArr $svName $state.FunctionStatics[$fsKey] $false
+                            $hasCStatic = $true
+                        }
+                    }
+                    foreach ($astSvDecl in (Get-PhpClosureStaticVarDecls $cDef)) {
+                        if ($seenStaticNames.Add([string]$astSvDecl.Name)) {
+                            $initStaticVal = if ($null -ne $astSvDecl.Init) { Evaluate-PhpClosureStaticInitialValue $astSvDecl.Init } else { $null }
+                            Set-PhpArrayItem $cStaticArr ([string]$astSvDecl.Name) $initStaticVal $false
+                            $hasCStatic = $true
+                        }
+                    }
+                    $builder.AppendUtf8("Closure Object`n" + $pad + "(`n")
+                    $builder.AppendUtf8($pad + '    [name] => ' + $cName + "`n")
+                    $builder.AppendUtf8($pad + '    [file] => ' + $cFile + "`n")
+                    $builder.AppendUtf8($pad + '    [line] => ' + $cLine.ToString([Globalization.CultureInfo]::InvariantCulture) + "`n")
+                    if ($hasCStatic) {
+                        $builder.AppendUtf8($pad + '    [static] => ')
+                        $builder.Append((Format-PhpBytesPrintR $cStaticArr ($indent + 8)))
+                        $builder.AppendUtf8("`n")
+                    }
+                    if ($null -ne $value.BoundThis) {
+                        $builder.AppendUtf8($pad + '    [this] => ')
+                        $builder.Append((Format-PhpBytesPrintR $value.BoundThis ($indent + 8)))
+                        $builder.AppendUtf8("`n")
+                    }
+                    $cParamsList = if ($null -ne $cDef -and $cDef.PSObject.Properties['Params']) { @($cDef.Params) } else { @() }
+                    if ($cParamsList.Count -gt 0) {
+                        $cParamArr = New-PhpArray
+                        foreach ($cp in $cParamsList) {
+                            $cpReq = (-not ($cp.PSObject.Properties['Variadic'] -and [bool]$cp.Variadic) -and ($null -eq $cp.Default -or ($cp.PSObject.Properties['DefaultIgnoredBeforeRequired'] -and [bool]$cp.DefaultIgnoredBeforeRequired)))
+                            $cpLbl = if ($cpReq) { '<required>' } else { '<optional>' }
+                            Set-PhpArrayItem $cParamArr ('$' + [string]$cp.Name) (To-PhpBytes $cpLbl) $false
+                        }
+                        $builder.AppendUtf8($pad + '    [parameter] => ')
+                        $builder.Append((Format-PhpBytesPrintR $cParamArr ($indent + 8)))
+                        $builder.AppendUtf8("`n")
+                    }
+                    $builder.AppendUtf8($pad + ")`n")
+                    return $builder.ToPhpBytes()
+                } finally { $state.DumpStack.RemoveAt($state.DumpStack.Count - 1) }
+            }
+            if ($null -ne $value -and $value.PSObject.Properties['PhpType'] -and $value.PhpType -ceq 'first_class_callable') {
+                foreach ($seen in $state.DumpStack) {
+                    if ([object]::ReferenceEquals($seen, $value)) { return [AllPhp.ByteValues.PhpBytes]::FromUtf8('*RECURSION*') }
+                }
+                [void]$state.DumpStack.Add($value)
+                try {
+                    $fnDisp = if ($value.Mode -ceq 'function') {
+                        [string]$value.Name
+                    } elseif ($value.Mode -ceq 'static') {
+                        $ownStCls = if ($value.PSObject.Properties['MethodDef'] -and $null -ne $value.MethodDef) { [string]$value.MethodDef.Owner } else { [string]$value.Class }
+                        (Format-PhpClassDisplayName $ownStCls) + '::' + [string]$value.Name
+                    } else {
+                        $ownCls = if ($value.PSObject.Properties['MethodDef'] -and $null -ne $value.MethodDef) { [string]$value.MethodDef.Owner } else { [string]$value.BoundThis.Class }
+                        (Format-PhpClassDisplayName $ownCls) + '::' + [string]$value.Name
+                    }
+                    $fccDef = Get-PhpFccSignatureDef $value
+                    $fccStaticArr = New-PhpArray
+                    $seenFccStatic = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+                    $hasFccStatic = $false
+                    $fccStaticScope = if ($value.Mode -ceq 'function') {
+                        if ($null -ne $fccDef -and $fccDef.PSObject.Properties['Name'] -and -not [string]::IsNullOrEmpty([string]$fccDef.Name)) { [string]$fccDef.Name } else { [string]$value.Name }
+                    } else {
+                        $sOwn = if ($null -ne $fccDef -and $fccDef.PSObject.Properties['Owner'] -and -not [string]::IsNullOrEmpty([string]$fccDef.Owner)) { [string]$fccDef.Owner } elseif ($value.Mode -ceq 'static') { [string]$value.Class } else { [string]$value.BoundThis.Class }
+                        $sMeth = if ($null -ne $fccDef -and $fccDef.PSObject.Properties['Name']) { [string]$fccDef.Name } else { [string]$value.Name }
+                        $sOwn + '::' + $sMeth
+                    }
+                    $fccStaticPrefix = $fccStaticScope + '|'
+                    foreach ($fsKey in $state.FunctionStatics.Keys) {
+                        if ($fsKey.StartsWith($fccStaticPrefix, [System.StringComparison]::Ordinal)) {
+                            $svName = $fsKey.Substring($fccStaticPrefix.Length)
+                            [void]$seenFccStatic.Add($svName)
+                            Set-PhpArrayItem $fccStaticArr $svName $state.FunctionStatics[$fsKey] $false
+                            $hasFccStatic = $true
+                        }
+                    }
+                    if ($null -ne $fccDef) {
+                        foreach ($astFccSv in (Get-PhpClosureStaticVarDecls $fccDef)) {
+                            if ($seenFccStatic.Add([string]$astFccSv.Name)) {
+                                $initFccVal = if ($null -ne $astFccSv.Init) { Evaluate-PhpClosureStaticInitialValue $astFccSv.Init } else { $null }
+                                Set-PhpArrayItem $fccStaticArr ([string]$astFccSv.Name) $initFccVal $false
+                                $hasFccStatic = $true
+                            }
+                        }
+                    }
+                    $builder.AppendUtf8("Closure Object`n" + $pad + "(`n")
+                    $builder.AppendUtf8($pad + '    [function] => ' + $fnDisp + "`n")
+                    if ($hasFccStatic) {
+                        $builder.AppendUtf8($pad + '    [static] => ')
+                        $builder.Append((Format-PhpBytesPrintR $fccStaticArr ($indent + 8)))
+                        $builder.AppendUtf8("`n")
+                    }
+                    if ($value.Mode -ceq 'method' -and $value.PSObject.Properties['BoundThis'] -and $null -ne $value.BoundThis) {
+                        $builder.AppendUtf8($pad + '    [this] => ')
+                        $builder.Append((Format-PhpBytesPrintR $value.BoundThis ($indent + 8)))
+                        $builder.AppendUtf8("`n")
+                    }
+                    $paramList = if ($null -ne $fccDef) { @($fccDef.Params) } else { @() }
+                    if ($paramList.Count -gt 0) {
+                        $paramArr = New-PhpArray
+                        foreach ($pp in $paramList) {
+                            $isReq = ($null -eq $pp.Default -and -not ($pp.PSObject.Properties['Optional'] -and [bool]$pp.Optional) -and -not ($pp.PSObject.Properties['Variadic'] -and [bool]$pp.Variadic))
+                            $pLabel = if ($isReq) { '<required>' } else { '<optional>' }
+                            Set-PhpArrayItem $paramArr ('$' + [string]$pp.Name) (To-PhpBytes $pLabel) $false
+                        }
+                        $builder.AppendUtf8($pad + '    [parameter] => ')
+                        $builder.Append((Format-PhpBytesPrintR $paramArr ($indent + 8)))
+                        $builder.AppendUtf8("`n")
+                    }
+                    $builder.AppendUtf8($pad + ")`n")
+                    return $builder.ToPhpBytes()
+                } finally { $state.DumpStack.RemoveAt($state.DumpStack.Count - 1) }
             }
             if(Is-PhpObject $value) {
                 foreach($seen in $state.DumpStack) {
@@ -8144,6 +8420,18 @@ namespace AllPhp.FiberRuntime
                     }
                 }
                 'first_class_function' { }
+                'closure' {
+                    $clErrLine = if ($expr.PSObject.Properties['DefinitionLine'] -and $null -ne $expr.DefinitionLine) { [long]$expr.DefinitionLine } else { $errLine }
+                    if ($expr.PSObject.Properties['Arrow'] -and [bool]$expr.Arrow) {
+                        Throw-PhpStrictCompileError 'Arrow functions are not supported in constant expressions' $clErrLine
+                    }
+                    if (-not ($expr.PSObject.Properties['Static'] -and [bool]$expr.Static)) {
+                        Throw-PhpStrictCompileError 'Closures in constant expressions must be static' $clErrLine
+                    }
+                    if ($expr.PSObject.Properties['Captures'] -and $null -ne $expr.Captures -and @($expr.Captures).Count -gt 0) {
+                        Throw-PhpStrictCompileError 'Cannot use(...) variables in constant expression' $clErrLine
+                    }
+                }
                 'first_class_method' { Throw-PhpStrictCompileError 'Constant expression contains invalid operations' $errLine 'ALL PHP: Instance method FCC in constant expression' }
                 'first_class_static' {
                     if ($null -eq $expr.Base -or $expr.Base.Kind -cne 'class_name' -or $null -ne $expr.NameExpr) {
@@ -8729,7 +9017,8 @@ namespace AllPhp.FiberRuntime
                             $defaultExpr = $null
                             if ((Peek-Token) -ceq '=') {
                                 [void](Next-Token)
-                                $defaultExpr = Read-Expr 1
+                                $defaultExpr = Read-PhpConstExpr
+                                Assert-PhpConstantExpression $defaultExpr $phpStrictPropertyLine $false
                             }
                             if ($isReadOnly -and $null -ne $defaultExpr) {
                                 throw 'ALL PHP: readonly property cannot have a default value'
@@ -8990,9 +9279,11 @@ namespace AllPhp.FiberRuntime
                 $oldClParseHookProp = $state.ParseHookPropName
                 $oldClParseHookKind = $state.ParseHookKind
                 $oldClParseReturnByRef = ($state.ContainsKey('ParseReturnByRef') -and [bool]$state['ParseReturnByRef'])
+                $oldClParseConstDepth = if ($state.ContainsKey('InConstExprParseDepth')) { [int]$state['InConstExprParseDepth'] } else { 0 }
                 $state.ParseHookPropName = ''
                 $state.ParseHookKind = ''
                 $state['ParseReturnByRef'] = [bool]$returnByRef
+                $state['InConstExprParseDepth'] = 0
                 try {
                 if ($arrow) {
                     if ((Peek-Token) -ceq ':') {
@@ -9023,8 +9314,22 @@ namespace AllPhp.FiberRuntime
                             if ($name -ceq '$this') {
                                 Throw-PhpStrictCompileError 'Cannot use $this as lexical variable' $capVarLine 'ALL PHP: Cannot use $this as lexical variable'
                             }
+                            if ($name -cin @('$GLOBALS','$_SERVER','$_GET','$_POST','$_FILES','$_COOKIE','$_SESSION','$_REQUEST','$_ENV')) {
+                                Throw-PhpStrictCompileError 'Cannot use auto-global as lexical variable' $capVarLine 'ALL PHP: Cannot use auto-global as lexical variable'
+                            }
+                            $capShortName = $name.Substring(1)
+                            foreach ($pCheck in $params) {
+                                if ($pCheck.Name -ceq $capShortName) {
+                                    Throw-PhpStrictCompileError ('Cannot use lexical variable ' + $name + ' as a parameter name') $capVarLine 'ALL PHP: Cannot use lexical variable as parameter name'
+                                }
+                            }
+                            foreach ($cCheck in $captures) {
+                                if ($cCheck.Name -ceq $capShortName) {
+                                    Throw-PhpStrictCompileError ('Cannot use variable ' + $name + ' twice') $capVarLine 'ALL PHP: Cannot use variable twice'
+                                }
+                            }
                             [void]$captures.Add([pscustomobject]@{
-                                Name=$name.Substring(1); ByRef=$byRef
+                                Name=$capShortName; ByRef=$byRef
                             })
                             if ((Peek-Token) -cne ',') { break }
                             [void](Next-Token)
@@ -9043,6 +9348,7 @@ namespace AllPhp.FiberRuntime
                     $state.ParseHookPropName = $oldClParseHookProp
                     $state.ParseHookKind = $oldClParseHookKind
                     $state['ParseReturnByRef'] = $oldClParseReturnByRef
+                    $state['InConstExprParseDepth'] = $oldClParseConstDepth
                 }
                 Assert-PhpBuiltinAttributeTargets $primaryAttrs 'function'
                 $isClosGen = if ($arrow) { Test-PhpContainsYield $expr } else { Test-PhpContainsYield $body }
@@ -12591,6 +12897,7 @@ class ReflectionParameter {
     public function isPassedByReference() { return __all_internal_dispatch('ReflectionParameter::isPassedByReference', $this); }
     public function isVariadic() { return __all_internal_dispatch('ReflectionParameter::isVariadic', $this); }
     public function isPromoted() { return __all_internal_dispatch('ReflectionParameter::isPromoted', $this); }
+    public function getClass(): ?ReflectionClass { return __all_internal_dispatch('ReflectionParameter::getClass', $this); }
     public function getAttributes($name = null, int $flags = 0) { return __all_internal_dispatch('ReflectionParameter::getAttributes', $this, $name, $flags); }
 }
 class ReflectionProperty {
@@ -12630,6 +12937,10 @@ class ReflectionFunction {
     public string $name = '';
     public function __construct($function) { __all_internal_dispatch('ReflectionFunction::__construct', $this, $function); }
     public function getName() { return $this->name; }
+    public function getShortName(): string { return __all_internal_dispatch('ReflectionFunction::getShortName', $this); }
+    public function getNamespaceName(): string { return __all_internal_dispatch('ReflectionFunction::getNamespaceName', $this); }
+    public function inNamespace(): bool { return __all_internal_dispatch('ReflectionFunction::inNamespace', $this); }
+    public function getClosure(): Closure { return __all_internal_dispatch('ReflectionFunction::getClosure', $this); }
     public function isClosure() { return __all_internal_dispatch('ReflectionFunction::isClosure', $this); }
     public function isGenerator() { return __all_internal_dispatch('ReflectionFunction::isGenerator', $this); }
     public function getNumberOfParameters() { return __all_internal_dispatch('ReflectionFunction::getNumberOfParameters', $this); }
@@ -12665,6 +12976,7 @@ class ReflectionMethod {
     public function hasReturnType() { return __all_internal_dispatch('ReflectionMethod::hasReturnType', $this); }
     public function getReturnType() { return __all_internal_dispatch('ReflectionMethod::getReturnType', $this); }
     public function getAttributes($name = null, int $flags = 0) { return __all_internal_dispatch('ReflectionMethod::getAttributes', $this, $name, $flags); }
+    public function getClosure(?object $object = null): Closure { return __all_internal_dispatch('ReflectionMethod::getClosure', $this, $object); }
     public function invoke($object, ...$args) { return __all_internal_dispatch('ReflectionMethod::invoke', $this, $object, $args); }
     public function invokeArgs($object, array $args) { return __all_internal_dispatch('ReflectionMethod::invoke', $this, $object, $args); }
 }
@@ -14563,7 +14875,7 @@ class stdClass {}
             }
             Throw-PhpError 'TypeError' ($caller + '(): Argument #1 ($array) must be of type array|object, ' + (Get-PhpBuiltinTypeName $src) + ' given')
         }
-        function Build-PhpReflectionAttributes($attrNodes, $filterName = $null, [long]$flags = 0, [string]$scopeClass = '', [string]$targetKind = '', [string]$propName = '') {
+        function Build-PhpReflectionAttributes($attrNodes, $filterName = $null, [long]$flags = 0, [string]$scopeClass = '', [string]$targetKind = '', [string]$propName = '', [string]$targetCallableName = '') {
             Ensure-PhpPrelude
             $out = New-PhpArray
             if ($null -eq $attrNodes) { return $out }
@@ -14591,6 +14903,7 @@ class stdClass {}
                     ScopeClass = $scopeClass
                     TargetKind = $targetKind
                     PropertyName = $propName
+                    TargetCallableName = $targetCallableName
                 }
                 if (-not $state.ParsingInternalPrelude) { [void]$state.TrackedObjects.Add($refAttr) }
                 Set-PhpArrayItem $out $null $refAttr $true
@@ -15663,7 +15976,11 @@ class stdClass {}
                     [void]$sbAttr.Append("Attribute [ " + $aName + " ] {`n")
                     [void]$sbAttr.Append("  - Arguments [" + $aArgs.Count + "] {`n")
                     $prevAttrExp = ($state.ContainsKey('AstExportInAttribute') -and [bool]$state['AstExportInAttribute'])
+                    $prevRefAttrExp = ($state.ContainsKey('AstExportInReflectionAttribute') -and [bool]$state['AstExportInReflectionAttribute'])
+                    $prevAttrTargetCall = if ($state.ContainsKey('AstExportTargetCallable')) { [string]$state['AstExportTargetCallable'] } else { '' }
                     $state['AstExportInAttribute'] = $true
+                    $state['AstExportInReflectionAttribute'] = $true
+                    $state['AstExportTargetCallable'] = if ($self.PSObject.Properties['TargetCallableName']) { [string]$self.TargetCallableName } else { '' }
                     try {
                         for ($ai = 0; $ai -lt $aArgs.Count; $ai++) {
                             $aa = $aArgs[$ai]
@@ -15678,6 +15995,8 @@ class stdClass {}
                         }
                     } finally {
                         $state['AstExportInAttribute'] = $prevAttrExp
+                        $state['AstExportInReflectionAttribute'] = $prevRefAttrExp
+                        $state['AstExportTargetCallable'] = $prevAttrTargetCall
                     }
                     [void]$sbAttr.Append("  }`n}`n")
                     return (To-PhpBytes $sbAttr.ToString())
@@ -15686,6 +16005,7 @@ class stdClass {}
                     $arr = New-PhpArray
                     $oldAttrScope = $state.ClassContext
                     $oldAttrProp = $state.CurrentPropertyName
+                    $oldAttrCallable = $state.CurrentCallable
                     $prevAttrConst = ($state.ContainsKey('InConstExpr') -and [bool]$state['InConstExpr'])
                     if ($self.PSObject.Properties['ScopeClass'] -and -not [string]::IsNullOrEmpty([string]$self.ScopeClass)) {
                         $state.ClassContext = [string]$self.ScopeClass
@@ -15693,6 +16013,7 @@ class stdClass {}
                     if ($self.PSObject.Properties['PropertyName'] -and -not [string]::IsNullOrEmpty([string]$self.PropertyName)) {
                         $state.CurrentPropertyName = [string]$self.PropertyName
                     }
+                    $state.CurrentCallable = if ($self.PSObject.Properties['TargetCallableName']) { [string]$self.TargetCallableName } else { '' }
                     $state['InConstExpr'] = $true
                     try {
                         foreach ($a in @($self.AttrNode.Args)) {
@@ -15705,6 +16026,7 @@ class stdClass {}
                     } finally {
                         $state.ClassContext = $oldAttrScope
                         $state.CurrentPropertyName = $oldAttrProp
+                        $state.CurrentCallable = $oldAttrCallable
                         $state['InConstExpr'] = $prevAttrConst
                     }
                     return $arr
@@ -15758,6 +16080,7 @@ class stdClass {}
                     }
                     $oldAttrScope = $state.ClassContext
                     $oldAttrNewProp = $state.CurrentPropertyName
+                    $oldAttrNewCallable = $state.CurrentCallable
                     $prevAttrNewConst = ($state.ContainsKey('InConstExpr') -and [bool]$state['InConstExpr'])
                     if ($self.PSObject.Properties['ScopeClass'] -and -not [string]::IsNullOrEmpty([string]$self.ScopeClass)) {
                         $state.ClassContext = [string]$self.ScopeClass
@@ -15765,6 +16088,7 @@ class stdClass {}
                     if ($self.PSObject.Properties['PropertyName'] -and -not [string]::IsNullOrEmpty([string]$self.PropertyName)) {
                         $state.CurrentPropertyName = [string]$self.PropertyName
                     }
+                    $state.CurrentCallable = if ($self.PSObject.Properties['TargetCallableName']) { [string]$self.TargetCallableName } else { '' }
                     $state['InConstExpr'] = $true
                     try {
                         return (Invoke-PhpExpr ([pscustomobject]@{
@@ -15775,13 +16099,19 @@ class stdClass {}
                     } finally {
                         $state.ClassContext = $oldAttrScope
                         $state.CurrentPropertyName = $oldAttrNewProp
+                        $state.CurrentCallable = $oldAttrNewCallable
                         $state['InConstExpr'] = $prevAttrNewConst
                     }
                 }
                 'ReflectionClass::__construct' {
                     $target = $evalArgs[2]
                     $className = ''
-                    if (Is-PhpObject $target) {
+                    if ($null -ne $target -and $target -is [pscustomobject] -and $target.PSObject.Properties['PhpType'] -and $target.PhpType -in @('closure','first_class_callable')) {
+                        $className = 'Closure'
+                        if ($self.Class -ieq 'ReflectionObject' -or (Test-PhpInstanceOf $self.Class 'ReflectionObject')) {
+                            $self | Add-Member -NotePropertyName TargetObject -NotePropertyValue $target -Force
+                        }
+                    } elseif (Is-PhpObject $target) {
                         $className = [string]$target.Class
                         if ($self.Class -ieq 'ReflectionObject' -or (Test-PhpInstanceOf $self.Class 'ReflectionObject')) {
                             $self | Add-Member -NotePropertyName TargetObject -NotePropertyValue $target -Force
@@ -16529,7 +16859,7 @@ class stdClass {}
                     if ($null -ne $target -and $target.PSObject.Properties['PhpType'] -and $target.PhpType -ceq 'closure') {
                         $def = $target.Definition
                         $closureObj = $target
-                        $self.Props['name'] = To-PhpBytes '{closure}'
+                        $self.Props['name'] = To-PhpBytes (Get-PhpClosureDisplayName $target $def)
                     } elseif ($null -ne $target -and $target.PSObject.Properties['PhpType'] -and $target.PhpType -ceq 'first_class_callable') {
                         $closureObj = $target
                         $def = Get-PhpFccSignatureDef $target
@@ -16564,6 +16894,38 @@ class stdClass {}
                 'ReflectionFunction::isClosure' {
                     return ($null -ne $self.TargetClosure)
                 }
+                'ReflectionFunction::getShortName' {
+                    if ($null -ne $self.TargetClosure -and $self.TargetClosure.PhpType -ceq 'closure') {
+                        return $self.Props['name']
+                    }
+                    $fnFull = Get-PhpHostText $self.Props['name']
+                    $bsIdx = $fnFull.LastIndexOf('\')
+                    if ($bsIdx -ge 0) { return (To-PhpBytes $fnFull.Substring($bsIdx + 1)) }
+                    return (To-PhpBytes $fnFull)
+                }
+                'ReflectionFunction::getNamespaceName' {
+                    if ($null -ne $self.TargetClosure -and $self.TargetClosure.PhpType -ceq 'closure') {
+                        return (To-PhpBytes '')
+                    }
+                    $fnFull = Get-PhpHostText $self.Props['name']
+                    $bsIdx = $fnFull.LastIndexOf('\')
+                    if ($bsIdx -ge 0) { return (To-PhpBytes $fnFull.Substring(0, $bsIdx)) }
+                    return (To-PhpBytes '')
+                }
+                'ReflectionFunction::inNamespace' {
+                    if ($null -ne $self.TargetClosure -and $self.TargetClosure.PhpType -ceq 'closure') {
+                        return $false
+                    }
+                    $fnFull = Get-PhpHostText $self.Props['name']
+                    return ($fnFull.IndexOf('\') -ge 0)
+                }
+                'ReflectionFunction::getClosure' {
+                    if ($null -ne $self.TargetClosure) { return $self.TargetClosure }
+                    return (Register-PhpTrackedCallable ([pscustomobject]@{
+                        PhpType='first_class_callable'; Id=(New-PhpObjectId); Mode='function'
+                        Name=(Get-PhpHostText $self.Props['name']); ScopeClass=''; CalledClass=''
+                    }))
+                }
                 'ReflectionFunction::isGenerator' {
                     return ($null -ne $self.TargetDef -and [bool]$self.TargetDef.PSObject.Properties['IsGenerator'] -and [bool]$self.TargetDef.IsGenerator)
                 }
@@ -16593,6 +16955,7 @@ class stdClass {}
                             ParamDef=$p; Position=$pos; ScopeClass=$fnScope
                         }
                         $rp.Props['name'] = To-PhpBytes ([string]$p.Name)
+                        if (-not $state.ParsingInternalPrelude) { [void]$state.TrackedObjects.Add($rp) }
                         Set-PhpArrayItem $out $null $rp $true
                         $pos++
                     }
@@ -16609,7 +16972,14 @@ class stdClass {}
                     $filter = if ($evalArgs.Count -ge 3) { $evalArgs[2] } else { $null }
                     $flags = if ($evalArgs.Count -ge 4) { [long]$evalArgs[3] } else { [long]0 }
                     $fnScope = if ($null -ne $self.TargetClosure -and $null -ne $self.TargetClosure.ClassContext) { [string]$self.TargetClosure.ClassContext } else { '' }
-                    return (Build-PhpReflectionAttributes $attrs $filter $flags $fnScope 'function')
+                    $fnCallableNm = if ($null -ne $self.TargetClosure) {
+                        Get-PhpClosureDisplayName $self.TargetClosure $self.TargetDef
+                    } elseif ($null -ne $self.TargetDef -and $self.TargetDef.PSObject.Properties['Name'] -and -not [string]::IsNullOrEmpty([string]$self.TargetDef.Name)) {
+                        [string]$self.TargetDef.Name
+                    } else {
+                        Get-PhpHostText $self.Props['name']
+                    }
+                    return (Build-PhpReflectionAttributes $attrs $filter $flags $fnScope 'function' '' $fnCallableNm)
                 }
                 'ReflectionFunction::getClosureScopeClass' {
                     $tc = $self.TargetClosure
@@ -16706,7 +17076,21 @@ class stdClass {}
                             $methodName = $text.Substring($split + 2)
                         }
                     } else {
-                        if (Is-PhpObject $first) { $className = [string]$first.Class }
+                        if ($null -ne $first -and $first -is [pscustomobject] -and $first.PSObject.Properties['PhpType'] -and $first.PhpType -in @('closure','first_class_callable')) {
+                            if (Is-PhpStringValue $second) { $methodName = Get-PhpHostText $second }
+                            if (Test-PhpNameEqual $methodName '__invoke') {
+                                $cDef = if ($first.PhpType -ceq 'closure') { $first.Definition } else { Get-PhpFccSignatureDef $first }
+                                if ($null -eq $cDef) {
+                                    $cDef = [pscustomobject]@{ Kind='functiondef'; Name='__invoke'; Owner='Closure'; Params=@(); ReturnType=''; ReturnByRef=$false; Attributes=@(); IsInternal=$true }
+                                }
+                                $self.Props['name'] = To-PhpBytes '__invoke'
+                                $self.Props['class'] = To-PhpBytes 'Closure'
+                                $self | Add-Member -NotePropertyName TargetDef -NotePropertyValue $cDef -Force
+                                $self | Add-Member -NotePropertyName TargetClosure -NotePropertyValue $first -Force
+                                return $null
+                            }
+                            $className = 'Closure'
+                        } elseif (Is-PhpObject $first) { $className = [string]$first.Class }
                         elseif (Is-PhpStringValue $first) { $className = (Get-PhpHostText $first).TrimStart('\') }
                         if (Is-PhpStringValue $second) { $methodName = Get-PhpHostText $second }
                     }
@@ -16771,6 +17155,7 @@ class stdClass {}
                             ParamDef=$p; Position=$pos; ScopeClass=$mScope; PropertyName=$mPropName
                         }
                         $rp.Props['name'] = To-PhpBytes ([string]$p.Name)
+                        if (-not $state.ParsingInternalPrelude) { [void]$state.TrackedObjects.Add($rp) }
                         Set-PhpArrayItem $out $null $rp $true
                         $pos++
                     }
@@ -16784,7 +17169,30 @@ class stdClass {}
                     $flags = if ($evalArgs.Count -ge 4) { [long]$evalArgs[3] } else { [long]0 }
                     $mScope = if ($self.TargetDef.PSObject.Properties['Owner']) { [string]$self.TargetDef.Owner } else { '' }
                     $mPropName = if ($self.TargetDef.PSObject.Properties['PropertyHookName']) { [string]$self.TargetDef.PropertyHookName } else { '' }
-                    return (Build-PhpReflectionAttributes $attrs $filter $flags $mScope 'method' $mPropName)
+                    $mCallableNm = if ($mScope.Length -gt 0) { (Format-PhpClassDisplayName $mScope) + '::' + [string]$self.TargetDef.Name } else { [string]$self.TargetDef.Name }
+                    return (Build-PhpReflectionAttributes $attrs $filter $flags $mScope 'method' $mPropName $mCallableNm)
+                }
+                'ReflectionMethod::getClosure' {
+                    if ($self.PSObject.Properties['TargetClosure'] -and $null -ne $self.TargetClosure) {
+                        return $self.TargetClosure
+                    }
+                    $objArg = if ($evalArgs.Count -ge 3) { $evalArgs[2] } else { $null }
+                    $mDef = $self.TargetDef
+                    if ([bool]$mDef.Static) {
+                        return (Register-PhpTrackedCallable ([pscustomobject]@{
+                            PhpType='first_class_callable'; Id=(New-PhpObjectId); Mode='static'
+                            Class=[string]$mDef.Owner; Name=[string]$mDef.Name
+                            ScopeClass=[string]$mDef.Owner; CalledClass=[string]$mDef.Owner; MethodDef=$mDef
+                        }))
+                    }
+                    if ($null -eq $objArg) {
+                        Throw-PhpError 'ValueError' 'ReflectionMethod::getClosure(): Argument #1 ($object) cannot be null for non-static method'
+                    }
+                    return (Register-PhpTrackedCallable ([pscustomobject]@{
+                        PhpType='first_class_callable'; Id=(New-PhpObjectId); Mode='method'
+                        BoundThis=$objArg; Name=[string]$mDef.Name
+                        ScopeClass=[string]$mDef.Owner; CalledClass=[string]$objArg.Class; MethodDef=$mDef
+                    }))
                 }
                 'ReflectionMethod::invoke' {
                     $targetObj = $evalArgs[2]
@@ -17251,6 +17659,31 @@ class stdClass {}
                 'ReflectionParameter::isPassedByReference' { return [bool]$self.ParamDef.ByRef }
                 'ReflectionParameter::isVariadic' { return [bool]$self.ParamDef.Variadic }
                 'ReflectionParameter::isPromoted' { return [bool]$self.ParamDef.Promoted }
+                'ReflectionParameter::getClass' {
+                    Write-PhpDiagnostic 8192 'Method ReflectionParameter::getClass() is deprecated since 8.0, use ReflectionParameter::getType() instead'
+                    $rawT = ([string]$self.ParamDef.TypeName).TrimStart('?')
+                    if ([string]::IsNullOrEmpty($rawT)) { return $null }
+                    $builtinTypes = @('int','float','string','bool','array','object','callable','iterable','mixed','void','never','null','true','false','static')
+                    $partsT = @($rawT.Split([char]'|') | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
+                    $clsCand = $null
+                    foreach ($pt in $partsT) {
+                        if ($pt.Contains('&')) { return $null }
+                        if ($pt.ToLowerInvariant() -notin $builtinTypes) {
+                            if ($null -ne $clsCand) { return $null }
+                            $clsCand = $pt
+                        }
+                    }
+                    if ($null -eq $clsCand) { return $null }
+                    $pLow = $clsCand.ToLowerInvariant()
+                    $resolvedCls = $clsCand.TrimStart('\')
+                    if ($pLow -ceq 'self' -and $self.PSObject.Properties['ScopeClass'] -and -not [string]::IsNullOrEmpty([string]$self.ScopeClass)) {
+                        $resolvedCls = [string]$self.ScopeClass
+                    } elseif ($pLow -ceq 'parent' -and $self.PSObject.Properties['ScopeClass'] -and $state.Classes.ContainsKey([string]$self.ScopeClass)) {
+                        $pOwner = $state.Classes[[string]$self.ScopeClass].Parent
+                        if (-not [string]::IsNullOrEmpty([string]$pOwner)) { $resolvedCls = [string]$pOwner }
+                    }
+                    return (Invoke-PhpExpr ([pscustomobject]@{ Kind='new'; Name='ReflectionClass'; Args=@([pscustomobject]@{ Kind='literal'; Value=(To-PhpBytes $resolvedCls) }) }))
+                }
                 'ReflectionParameter::getAttributes' {
                     $attrs = if ($self.ParamDef.PSObject.Properties['Attributes']) { $self.ParamDef.Attributes } else { @() }
                     $filter = if ($evalArgs.Count -ge 3) { $evalArgs[2] } else { $null }
@@ -19419,6 +19852,9 @@ class stdClass {}
         }
         function Throw-PhpInvalidValueCallable([string]$message, [string]$callbackReason,
             [string]$callbackFunction, [string]$legacyText='ALL PHP: Value is not callable') {
+            if ($callbackFunction -ceq 'Closure::fromCallable') {
+                Throw-PhpError 'TypeError' ('Failed to create closure from callable: ' + $callbackReason) $legacyText
+            }
             if ($callbackFunction.Length -gt 0) {
                 $nullableSuffix = if ($callbackFunction -cin @('set_exception_handler','set_error_handler')) { ' or null' } else { '' }
                 Throw-PhpError 'TypeError' ($callbackFunction+'(): Argument #1 ($callback) must be a valid callback'+$nullableSuffix+', '+$callbackReason) $legacyText
@@ -19520,7 +19956,7 @@ class stdClass {}
             if (Is-PhpBytes $callee) { $callee=Get-PhpHostText $callee }
             if ($null -ne $callee -and $callee.PSObject.Properties['AllPhpValidatedCallable'] -and [bool]$callee.AllPhpValidatedCallable) { return $callee }
             if ($null -ne $callee -and $callee.PSObject.Properties['PhpType'] -and
-                $callee.PhpType -in @('closure','first_class_callable')) { return $callee }
+                $callee.PhpType -in @('closure','first_class_callable','forwarded_callable')) { return $callee }
             if ($callee -is [string]) {
                 $name=$callee
                 if ($name.StartsWith([string][char]92)) { $name=$name.Substring(1) }
@@ -19710,7 +20146,9 @@ class stdClass {}
                     if (Is-PhpRefCell $value) { $cell=$value }
                     elseif ($null -ne $value -and $value.PSObject.Properties['PhpType'] -and $value.PhpType -ceq 'refargument') { $cell=$value.Cell }
                     else {
-                        $displayName = if ($null -ne $callee -and $callee.PSObject.Properties['PhpType'] -and $callee.PhpType -ceq 'closure') {
+                        $displayName = if ($definition.Name -ceq '(closure)' -and (Is-PhpArray $callee)) {
+                            'Closure::__invoke'
+                        } elseif ($null -ne $callee -and $callee.PSObject.Properties['PhpType'] -and $callee.PhpType -ceq 'closure') {
                             Get-PhpClosureDisplayName $callee $definition
                         } else {
                             $dn = [string]$definition.Name
@@ -19802,7 +20240,10 @@ class stdClass {}
                 if ($pair.Count -eq 2 -and $pair[1] -is [string]) {
                     $mPart = [string]$pair[1]
                     if ($null -ne $pair[0] -and $pair[0].PSObject.Properties['PhpType'] -and $pair[0].PhpType -in @('closure','first_class_callable') -and $mPart -ieq '__invoke') {
-                        return (Invoke-PhpValueCallable $pair[0] $values '' $callPolicy $true)
+                        $arrInvStrict = ($null -ne $callPolicy -and [bool]$callPolicy.ArgumentStrict)
+                        $arrInvInternal = ($null -ne $callPolicy -and $callPolicy.PSObject.Properties['InternalFrame'] -and [bool]$callPolicy.InternalFrame)
+                        $arrInvPolicy = New-PhpCallPolicy $arrInvStrict 'InternalCallback' $arrInvInternal
+                        return (Invoke-PhpValueCallable $pair[0] $values '' $arrInvPolicy $true)
                     }
                     $mCol = $mPart.IndexOf('::')
                     if ($mCol -gt 0) {
@@ -19986,6 +20427,134 @@ class stdClass {}
                 [void]$sb.Append($pad + ")`n")
                 return $sb.ToString()
             }
+            if ($null -ne $value -and $value.PSObject.Properties['PhpType'] -and $value.PhpType -ceq 'closure') {
+                foreach ($seenObject in $state.DumpStack) {
+                    if ([object]::ReferenceEquals($seenObject, $value)) { return "*RECURSION*" }
+                }
+                [void]$state.DumpStack.Add($value)
+                try {
+                    $cDef = $value.Definition
+                    $cName = Get-PhpClosureDisplayName $value $cDef
+                    $cFile = if ($null -ne $cDef -and $cDef.PSObject.Properties['SourcePath'] -and -not [string]::IsNullOrEmpty([string]$cDef.SourcePath)) { [string]$cDef.SourcePath } else { [string]$state.ScriptName }
+                    $cLine = if ($null -ne $cDef -and $cDef.PSObject.Properties['DefinitionLine'] -and $null -ne $cDef.DefinitionLine) { [long]$cDef.DefinitionLine } else { [long]0 }
+                    $cStaticArr = New-PhpArray
+                    $seenStaticNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+                    $hasCStatic = $false
+                    if ($null -ne $value.Captures -and $value.Captures.Count -gt 0) {
+                        foreach ($ck in $value.Captures.Keys) {
+                            [void]$seenStaticNames.Add([string]$ck)
+                            Set-PhpArrayItem $cStaticArr ([string]$ck) $value.Captures[$ck] $false
+                            $hasCStatic = $true
+                        }
+                    }
+                    $cStaticPrefix = $cName + '|'
+                    foreach ($fsKey in $state.FunctionStatics.Keys) {
+                        if ($fsKey.StartsWith($cStaticPrefix, [System.StringComparison]::Ordinal)) {
+                            $svName = $fsKey.Substring($cStaticPrefix.Length)
+                            [void]$seenStaticNames.Add($svName)
+                            Set-PhpArrayItem $cStaticArr $svName $state.FunctionStatics[$fsKey] $false
+                            $hasCStatic = $true
+                        }
+                    }
+                    foreach ($astSvDecl in (Get-PhpClosureStaticVarDecls $cDef)) {
+                        if ($seenStaticNames.Add([string]$astSvDecl.Name)) {
+                            $initStaticVal = if ($null -ne $astSvDecl.Init) { Evaluate-PhpClosureStaticInitialValue $astSvDecl.Init } else { $null }
+                            Set-PhpArrayItem $cStaticArr ([string]$astSvDecl.Name) $initStaticVal $false
+                            $hasCStatic = $true
+                        }
+                    }
+                    $sb = [System.Text.StringBuilder]::new()
+                    [void]$sb.Append("Closure Object`n" + $pad + "(`n")
+                    [void]$sb.Append($pad + '    [name] => ' + $cName + "`n")
+                    [void]$sb.Append($pad + '    [file] => ' + $cFile + "`n")
+                    [void]$sb.Append($pad + '    [line] => ' + $cLine.ToString([Globalization.CultureInfo]::InvariantCulture) + "`n")
+                    if ($hasCStatic) {
+                        [void]$sb.Append($pad + '    [static] => ' + (Format-PhpPrintR $cStaticArr ($indent + 8)) + "`n")
+                    }
+                    if ($null -ne $value.BoundThis) {
+                        [void]$sb.Append($pad + '    [this] => ' + (Format-PhpPrintR $value.BoundThis ($indent + 8)) + "`n")
+                    }
+                    $cParamsList = if ($null -ne $cDef -and $cDef.PSObject.Properties['Params']) { @($cDef.Params) } else { @() }
+                    if ($cParamsList.Count -gt 0) {
+                        $cParamArr = New-PhpArray
+                        foreach ($cp in $cParamsList) {
+                            $cpReq = (-not ($cp.PSObject.Properties['Variadic'] -and [bool]$cp.Variadic) -and ($null -eq $cp.Default -or ($cp.PSObject.Properties['DefaultIgnoredBeforeRequired'] -and [bool]$cp.DefaultIgnoredBeforeRequired)))
+                            $cpLbl = if ($cpReq) { '<required>' } else { '<optional>' }
+                            Set-PhpArrayItem $cParamArr ('$' + [string]$cp.Name) (To-PhpBytes $cpLbl) $false
+                        }
+                        [void]$sb.Append($pad + '    [parameter] => ' + (Format-PhpPrintR $cParamArr ($indent + 8)) + "`n")
+                    }
+                    [void]$sb.Append($pad + ")`n")
+                    return $sb.ToString()
+                } finally { $state.DumpStack.RemoveAt($state.DumpStack.Count - 1) }
+            }
+            if ($null -ne $value -and $value.PSObject.Properties['PhpType'] -and $value.PhpType -ceq 'first_class_callable') {
+                foreach ($seenObject in $state.DumpStack) {
+                    if ([object]::ReferenceEquals($seenObject, $value)) { return "*RECURSION*" }
+                }
+                [void]$state.DumpStack.Add($value)
+                try {
+                    $fnDisp = if ($value.Mode -ceq 'function') {
+                        [string]$value.Name
+                    } elseif ($value.Mode -ceq 'static') {
+                        $ownStCls = if ($value.PSObject.Properties['MethodDef'] -and $null -ne $value.MethodDef) { [string]$value.MethodDef.Owner } else { [string]$value.Class }
+                        (Format-PhpClassDisplayName $ownStCls) + '::' + [string]$value.Name
+                    } else {
+                        $ownCls = if ($value.PSObject.Properties['MethodDef'] -and $null -ne $value.MethodDef) { [string]$value.MethodDef.Owner } else { [string]$value.BoundThis.Class }
+                        (Format-PhpClassDisplayName $ownCls) + '::' + [string]$value.Name
+                    }
+                    $fccDef = Get-PhpFccSignatureDef $value
+                    $fccStaticArr = New-PhpArray
+                    $seenFccStatic = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+                    $hasFccStatic = $false
+                    $fccStaticScope = if ($value.Mode -ceq 'function') {
+                        if ($null -ne $fccDef -and $fccDef.PSObject.Properties['Name'] -and -not [string]::IsNullOrEmpty([string]$fccDef.Name)) { [string]$fccDef.Name } else { [string]$value.Name }
+                    } else {
+                        $sOwn = if ($null -ne $fccDef -and $fccDef.PSObject.Properties['Owner'] -and -not [string]::IsNullOrEmpty([string]$fccDef.Owner)) { [string]$fccDef.Owner } elseif ($value.Mode -ceq 'static') { [string]$value.Class } else { [string]$value.BoundThis.Class }
+                        $sMeth = if ($null -ne $fccDef -and $fccDef.PSObject.Properties['Name']) { [string]$fccDef.Name } else { [string]$value.Name }
+                        $sOwn + '::' + $sMeth
+                    }
+                    $fccStaticPrefix = $fccStaticScope + '|'
+                    foreach ($fsKey in $state.FunctionStatics.Keys) {
+                        if ($fsKey.StartsWith($fccStaticPrefix, [System.StringComparison]::Ordinal)) {
+                            $svName = $fsKey.Substring($fccStaticPrefix.Length)
+                            [void]$seenFccStatic.Add($svName)
+                            Set-PhpArrayItem $fccStaticArr $svName $state.FunctionStatics[$fsKey] $false
+                            $hasFccStatic = $true
+                        }
+                    }
+                    if ($null -ne $fccDef) {
+                        foreach ($astFccSv in (Get-PhpClosureStaticVarDecls $fccDef)) {
+                            if ($seenFccStatic.Add([string]$astFccSv.Name)) {
+                                $initFccVal = if ($null -ne $astFccSv.Init) { Evaluate-PhpClosureStaticInitialValue $astFccSv.Init } else { $null }
+                                Set-PhpArrayItem $fccStaticArr ([string]$astFccSv.Name) $initFccVal $false
+                                $hasFccStatic = $true
+                            }
+                        }
+                    }
+                    $sb = [System.Text.StringBuilder]::new()
+                    [void]$sb.Append("Closure Object`n" + $pad + "(`n")
+                    [void]$sb.Append($pad + '    [function] => ' + $fnDisp + "`n")
+                    if ($hasFccStatic) {
+                        [void]$sb.Append($pad + '    [static] => ' + (Format-PhpPrintR $fccStaticArr ($indent + 8)) + "`n")
+                    }
+                    if ($value.Mode -ceq 'method' -and $value.PSObject.Properties['BoundThis'] -and $null -ne $value.BoundThis) {
+                        [void]$sb.Append($pad + '    [this] => ' + (Format-PhpPrintR $value.BoundThis ($indent + 8)) + "`n")
+                    }
+                    $paramList = if ($null -ne $fccDef) { @($fccDef.Params) } else { @() }
+                    if ($paramList.Count -gt 0) {
+                        $paramArr = New-PhpArray
+                        foreach ($pp in $paramList) {
+                            $isReq = ($null -eq $pp.Default -and -not ($pp.PSObject.Properties['Optional'] -and [bool]$pp.Optional) -and -not ($pp.PSObject.Properties['Variadic'] -and [bool]$pp.Variadic))
+                            $pLabel = if ($isReq) { '<required>' } else { '<optional>' }
+                            Set-PhpArrayItem $paramArr ('$' + [string]$pp.Name) (To-PhpBytes $pLabel) $false
+                        }
+                        [void]$sb.Append($pad + '    [parameter] => ' + (Format-PhpPrintR $paramArr ($indent + 8)) + "`n")
+                    }
+                    [void]$sb.Append($pad + ")`n")
+                    return $sb.ToString()
+                } finally { $state.DumpStack.RemoveAt($state.DumpStack.Count - 1) }
+            }
             if (Is-PhpObject $value) {
                 foreach ($seenObject in $state.DumpStack) {
                     if ([object]::ReferenceEquals($seenObject, $value)) { return "*RECURSION*" }
@@ -20084,6 +20653,17 @@ class stdClass {}
                             if ($pv -is [pscustomobject]) { $stack.Push($pv) }
                         }
                     }
+                    continue
+                }
+                if ($cur.PSObject.Properties['PhpType'] -and $cur.PhpType -ceq 'closure') {
+                    $hid = [Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($cur)
+                    if (-not $visited.Add($hid)) { continue }
+                    if ($null -ne $cur.Captures) {
+                        foreach ($cv in $cur.Captures.Values) {
+                            if ($cv -is [pscustomobject]) { $stack.Push($cv) }
+                        }
+                    }
+                    if ($null -ne $cur.BoundThis -and $cur.BoundThis -is [pscustomobject]) { $stack.Push($cur.BoundThis) }
                 }
             }
             return $false
@@ -22486,6 +23066,26 @@ class stdClass {}
                 $bObj = (Is-PhpObject $b) -or ($null -ne $b -and $b.PSObject.Properties['PhpType'] -and $b.PhpType -in @('closure','first_class_callable'))
                 if ($aObj -and $bObj) {
                     if ([object]::ReferenceEquals($a, $b)) { return 0 }
+                    if ($null -ne $a.PSObject.Properties['PhpType'] -and $a.PhpType -ceq 'first_class_callable' -and
+                        $null -ne $b.PSObject.Properties['PhpType'] -and $b.PhpType -ceq 'first_class_callable') {
+                        if ($a.Mode -cne $b.Mode -or -not (Test-PhpNameEqual ([string]$a.Name) ([string]$b.Name))) { return [int]::MaxValue }
+                        $aSc = if ($a.PSObject.Properties['ScopeClass']) { [string]$a.ScopeClass } else { '' }
+                        $bSc = if ($b.PSObject.Properties['ScopeClass']) { [string]$b.ScopeClass } else { '' }
+                        if (-not (Test-PhpNameEqual $aSc $bSc)) { return [int]::MaxValue }
+                        $aCc = if ($a.PSObject.Properties['CalledClass']) { [string]$a.CalledClass } else { '' }
+                        $bCc = if ($b.PSObject.Properties['CalledClass']) { [string]$b.CalledClass } else { '' }
+                        if (-not (Test-PhpNameEqual $aCc $bCc)) { return [int]::MaxValue }
+                        $aThis = if ($a.PSObject.Properties['BoundThis']) { $a.BoundThis } else { $null }
+                        $bThis = if ($b.PSObject.Properties['BoundThis']) { $b.BoundThis } else { $null }
+                        if (-not [object]::ReferenceEquals($aThis, $bThis)) { return [int]::MaxValue }
+                        $aMc = ($a.PSObject.Properties['UseMagicCall'] -and [bool]$a.UseMagicCall)
+                        $bMc = ($b.PSObject.Properties['UseMagicCall'] -and [bool]$b.UseMagicCall)
+                        if ($aMc -ne $bMc) { return [int]::MaxValue }
+                        $aMs = ($a.PSObject.Properties['UseMagicStatic'] -and [bool]$a.UseMagicStatic)
+                        $bMs = ($b.PSObject.Properties['UseMagicStatic'] -and [bool]$b.UseMagicStatic)
+                        if ($aMs -ne $bMs) { return [int]::MaxValue }
+                        return 0
+                    }
                     if (-not (Is-PhpObject $a) -or -not (Is-PhpObject $b)) { return [int]::MaxValue }
                     if ($a.PSObject.Properties['EnumCase'] -or $b.PSObject.Properties['EnumCase']) { return [int]::MaxValue }
                     if (-not (Test-PhpNameEqual $a.Class $b.Class)) { return [int]::MaxValue }
@@ -22611,7 +23211,7 @@ class stdClass {}
                 }
                 'float' { return ($value -is [double]) }
                 'array' { return (Is-PhpArray $value) }
-                'object' { return (Is-PhpObject $value) }
+                'object' { return ((Is-PhpObject $value) -or ($null -ne $value -and $value -is [pscustomobject] -and $value.PSObject.Properties['PhpType'] -and $value.PhpType -in @('closure','first_class_callable'))) }
                 'iterable' {
                     if (Is-PhpArray $value) { return $true }
                     if (Is-PhpObject $value) {
@@ -23877,6 +24477,8 @@ class stdClass {}
             } else {
                 $klass = Resolve-PhpClass ([string]$node.Base.Name)
             }
+            if ($phpPreludeTriggers.Contains($klass)) { Ensure-PhpPrelude }
+            if ($state.Classes.ContainsKey($klass)) { $klass = [string]$state.Classes[$klass].Name }
             $prevSpMemD = [int]$state['NullsafeChainDepth']
             $state['NullsafeChainDepth'] = 0
             try {
@@ -23900,6 +24502,8 @@ class stdClass {}
         }
         function Set-PhpStaticProperty($node, $value) {
             $klass = Resolve-PhpClassNode $node.Base
+            if ($phpPreludeTriggers.Contains($klass)) { Ensure-PhpPrelude }
+            if ($state.Classes.ContainsKey($klass)) { $klass = [string]$state.Classes[$klass].Name }
             $sPropName = Resolve-PhpMemberNodeName $node
             $prop = Find-PhpProperty $klass $sPropName $true
             if ($null -eq $prop) {
@@ -24299,6 +24903,10 @@ class stdClass {}
                 if (-not (Is-PhpObject $base)) {
                     if ($isCli -or $PhpDiagnostics) {
                         $pName = Resolve-PhpMemberNodeName $node
+                        if ($null -ne $base -and $base -is [pscustomobject] -and $base.PSObject.Properties['PhpType'] -and $base.PhpType -in @('closure','first_class_callable')) {
+                            Write-PhpDiagnostic 2 ('Undefined property: Closure::$' + $pName)
+                            return $null
+                        }
                         Write-PhpDiagnostic 2 ('Attempt to read property "' + $pName + '" on ' + (Get-PhpStrictUnionActualType $base))
                         return $null
                     }
@@ -25369,6 +25977,9 @@ class stdClass {}
                 }
                 if (-not (Is-PhpObject $base)) {
                     $pName = Resolve-PhpMemberNodeName $node
+                    if ($null -ne $base -and $base -is [pscustomobject] -and $base.PSObject.Properties['PhpType'] -and $base.PhpType -in @('closure','first_class_callable')) {
+                        Throw-PhpError 'Error' ('Cannot create dynamic property Closure::$' + $pName) 'ALL PHP: Cannot create dynamic property on Closure'
+                    }
                     Throw-PhpError 'Error' ('Attempt to assign property "' + $pName + '" on ' + (Get-PhpStrictUnionActualType $base)) 'ALL PHP: Property assignment requires object'
                 }
                 Assert-PhpNotIncompleteObject $base 'modify a property on'
@@ -25510,6 +26121,9 @@ class stdClass {}
         }
         function Get-PhpClosureDisplayName($closureObj, $definition) {
             if (-not $isCli) { return '{closure}' }
+            if ($null -ne $closureObj -and $closureObj.PSObject.Properties['DisplayName'] -and -not [string]::IsNullOrEmpty([string]$closureObj.DisplayName)) {
+                return [string]$closureObj.DisplayName
+            }
             $src = if ($null -ne $definition -and $definition.PSObject.Properties['SourcePath'] -and -not [string]::IsNullOrEmpty([string]$definition.SourcePath)) {
                 [string]$definition.SourcePath
             } else {
@@ -25521,6 +26135,165 @@ class stdClass {}
                 [long]$state.Line
             }
             return ('{closure:' + $src + ':' + $ln + '}')
+        }
+        function Test-PhpAstUsesThis($definition) {
+            if ($null -eq $definition) { return $false }
+            $stack = [System.Collections.Generic.Stack[object]]::new()
+            if ($definition.PSObject.Properties['Body'] -and $null -ne $definition.Body) { $stack.Push($definition.Body) }
+            if ($definition.PSObject.Properties['Expr'] -and $null -ne $definition.Expr) { $stack.Push($definition.Expr) }
+            while ($stack.Count -gt 0) {
+                $cur = $stack.Pop()
+                if ($null -eq $cur) { continue }
+                if ($cur -is [System.Collections.IEnumerable] -and -not ($cur -is [string]) -and -not ($cur -is [pscustomobject])) {
+                    $items = @($cur)
+                    for ($i = $items.Count - 1; $i -ge 0; $i--) { $stack.Push($items[$i]) }
+                    continue
+                }
+                if ($cur -isnot [pscustomobject] -or -not $cur.PSObject.Properties['Kind']) { continue }
+                $k = [string]$cur.Kind
+                if ($k -in @('class','interface','trait','enum','functiondef')) { continue }
+                if ($k -ceq 'closure' -and $cur.PSObject.Properties['Static'] -and [bool]$cur.Static) { continue }
+                if ($k -ceq 'variable' -and $cur.PSObject.Properties['Name'] -and [string]$cur.Name -ceq 'this') { return $true }
+                foreach ($prop in $cur.PSObject.Properties) {
+                    if ($prop.Name -in @('Kind','Line','DefinitionLine','SourcePath','Name','Op','Type','Attributes','StrictSourceUnit')) { continue }
+                    $pv = $prop.Value
+                    if ($null -ne $pv -and ($pv -is [pscustomobject] -or ($pv -is [System.Collections.IEnumerable] -and -not ($pv -is [string])))) {
+                        $stack.Push($pv)
+                    }
+                }
+            }
+            return $false
+        }
+        function Test-PhpClassIsInternal([string]$clsName) {
+            if ($clsName -ieq 'stdClass') { return $true }
+            if ($state.Classes.ContainsKey($clsName) -and $state.Classes[$clsName].PSObject.Properties['IsInternalPrelude'] -and [bool]$state.Classes[$clsName].IsInternalPrelude) { return $true }
+            return $false
+        }
+        function Invoke-PhpClosureRebind($base, $newThis, [bool]$hasNewScope, $newScopeArg, [string]$callerName) {
+            $thisArgNum = if ($callerName -ceq 'Closure::bind') { 2 } else { 1 }
+            $scopeArgNum = if ($callerName -ceq 'Closure::bind') { 3 } else { 2 }
+            $newThisIsObj = (Is-PhpObject $newThis) -or ($null -ne $newThis -and $newThis -is [pscustomobject] -and $newThis.PSObject.Properties['PhpType'] -and $newThis.PhpType -in @('closure','first_class_callable'))
+            if ($null -ne $newThis -and -not $newThisIsObj) {
+                Throw-PhpError 'TypeError' ($callerName + '(): Argument #' + $thisArgNum + ' ($newThis) must be of type ?object, ' + (Get-PhpBuiltinTypeName $newThis) + ' given')
+            }
+            $keepScope = $false
+            $targetScope = $null
+            if ($hasNewScope) {
+                if ($null -eq $newScopeArg) {
+                    $targetScope = $null
+                } elseif (Is-PhpObject $newScopeArg) {
+                    $targetScope = [string]$newScopeArg.Class
+                } elseif ($null -ne $newScopeArg -and $newScopeArg -is [pscustomobject] -and $newScopeArg.PSObject.Properties['PhpType'] -and $newScopeArg.PhpType -in @('closure','first_class_callable')) {
+                    $targetScope = 'Closure'
+                } elseif (Is-PhpStringValue $newScopeArg) {
+                    $nsText = (Get-PhpHostText $newScopeArg).TrimStart('\')
+                    if ($nsText -ieq 'static') {
+                        $keepScope = $true
+                    } else {
+                        if ($phpPreludeTriggers.Contains($nsText)) { Ensure-PhpPrelude }
+                        if ($nsText -ine 'stdClass' -and -not $state.Classes.ContainsKey($nsText)) {
+                            [void](Invoke-PhpAutoload $nsText)
+                        }
+                        if ($nsText -ine 'stdClass' -and -not $state.Classes.ContainsKey($nsText)) {
+                            Write-PhpDiagnostic 2 ('Class "' + $nsText + '" not found')
+                            return $null
+                        }
+                        $targetScope = if ($nsText -ieq 'stdClass') { 'stdClass' } else { [string]$state.Classes[$nsText].Name }
+                    }
+                } else {
+                    Throw-PhpError 'TypeError' ($callerName + '(): Argument #' + $scopeArgNum + ' ($newScope) must be of type object|string|null, ' + (Get-PhpBuiltinTypeName $newScopeArg) + ' given')
+                }
+            } else {
+                $keepScope = $true
+            }
+            if ($base.PhpType -ceq 'first_class_callable') {
+                if ($base.Mode -ceq 'function') {
+                    if (-not $keepScope -and -not [string]::IsNullOrEmpty([string]$targetScope)) {
+                        if (Test-PhpClassIsInternal ([string]$targetScope)) {
+                            Write-PhpDiagnostic 2 ('Cannot bind closure to scope of internal class ' + $targetScope + ', this will be an error in PHP 9')
+                            return $null
+                        }
+                        Write-PhpDiagnostic 2 'Cannot rebind scope of closure created from function, this will be an error in PHP 9'
+                        return $null
+                    }
+                    $copyFn = [pscustomobject]@{
+                        PhpType='first_class_callable'; Id=(New-PhpObjectId); Mode='function'; Name=$base.Name
+                        ScopeClass=''; CalledClass=''
+                    }
+                    return (Register-PhpTrackedCallable $copyFn)
+                }
+                if ($base.Mode -ceq 'static') {
+                    if ($null -ne $newThis) {
+                        Write-PhpDiagnostic 2 'Cannot bind an instance to a static closure, this will be an error in PHP 9'
+                        return $null
+                    }
+                    $origScope = if ($base.PSObject.Properties['ScopeClass']) { [string]$base.ScopeClass } else { '' }
+                    if (-not $keepScope -and -not (Test-PhpNameEqual ([string]$targetScope) $origScope)) {
+                        Write-PhpDiagnostic 2 'Cannot rebind scope of closure created from method, this will be an error in PHP 9'
+                        return $null
+                    }
+                    $copySt = [pscustomobject]@{
+                        PhpType='first_class_callable'; Id=(New-PhpObjectId); Mode='static'
+                        Class=$base.Class; Name=$base.Name; ScopeClass=$origScope
+                        CalledClass=$(if ($base.PSObject.Properties['CalledClass']) { $base.CalledClass } else { $origScope })
+                        MethodDef=$(if ($base.PSObject.Properties['MethodDef']) { $base.MethodDef } else { $null })
+                        UseMagicStatic=$(if ($base.PSObject.Properties['UseMagicStatic']) { [bool]$base.UseMagicStatic } else { $false })
+                        IsTraitStatic=$(if ($base.PSObject.Properties['IsTraitStatic']) { [bool]$base.IsTraitStatic } else { $false })
+                    }
+                    return (Register-PhpTrackedCallable $copySt)
+                }
+                if ($null -eq $newThis) {
+                    Write-PhpDiagnostic 2 'Cannot unbind $this of method, this will be an error in PHP 9'
+                    return $null
+                }
+                $origScope = if ($base.PSObject.Properties['ScopeClass']) { [string]$base.ScopeClass } else { '' }
+                $isMagic = ($base.PSObject.Properties['UseMagicCall'] -and [bool]$base.UseMagicCall)
+                if (-not $keepScope -and -not $isMagic -and -not (Test-PhpNameEqual ([string]$targetScope) $origScope)) {
+                    Write-PhpDiagnostic 2 'Cannot rebind scope of closure created from method, this will be an error in PHP 9'
+                    return $null
+                }
+                $newThisCls = if (Is-PhpObject $newThis) { [string]$newThis.Class } else { 'Closure' }
+                if ($origScope.Length -gt 0 -and -not $isMagic -and -not (Test-PhpInstanceOf $newThisCls $origScope)) {
+                    Write-PhpDiagnostic 2 ('Cannot bind method ' + (Format-PhpClassDisplayName $origScope) + '::' + [string]$base.Name + '() to object of class ' + (Format-PhpClassDisplayName $newThisCls) + ', this will be an error in PHP 9')
+                    return $null
+                }
+                $effScope = if ($isMagic -and -not $keepScope -and -not [string]::IsNullOrEmpty([string]$targetScope)) { [string]$targetScope } elseif ($isMagic -and $origScope.Length -gt 0 -and -not (Test-PhpInstanceOf $newThisCls $origScope)) { $newThisCls } else { $origScope }
+                $copyMeth = [pscustomobject]@{
+                    PhpType='first_class_callable'; Id=(New-PhpObjectId); Mode='method'
+                    BoundThis=$newThis; Name=$base.Name
+                    ScopeClass=$effScope; CalledClass=$newThisCls
+                    MethodDef=$(if ($base.PSObject.Properties['MethodDef']) { $base.MethodDef } else { $null })
+                    UseMagicCall=$isMagic
+                }
+                return (Register-PhpTrackedCallable $copyMeth)
+            }
+            $isStaticClos = ($null -ne $base.Definition -and [bool]$base.Definition.Static)
+            if ($isStaticClos -and $null -ne $newThis) {
+                Write-PhpDiagnostic 2 'Cannot bind an instance to a static closure, this will be an error in PHP 9'
+                return $null
+            }
+            $resolvedScope = if ($keepScope) { $base.ClassContext } else { $targetScope }
+            if (-not [string]::IsNullOrEmpty([string]$resolvedScope) -and ([string]$resolvedScope) -ine 'Closure' -and (Test-PhpClassIsInternal ([string]$resolvedScope))) {
+                Write-PhpDiagnostic 2 ('Cannot bind closure to scope of internal class ' + $resolvedScope + ', this will be an error in PHP 9')
+                return $null
+            }
+            if (-not $isStaticClos -and $null -eq $newThis -and $null -ne $base.BoundThis -and (Test-PhpAstUsesThis $base.Definition)) {
+                Write-PhpDiagnostic 2 'Cannot unbind $this of closure using $this, this will be an error in PHP 9'
+                return $null
+            }
+            if (-not $isStaticClos -and $null -ne $newThis -and [string]::IsNullOrEmpty([string]$resolvedScope)) {
+                $resolvedScope = 'Closure'
+            }
+            $newCalled = if ($null -ne $newThis) {
+                if (Is-PhpObject $newThis) { [string]$newThis.Class } else { 'Closure' }
+            } else { [string]$resolvedScope }
+            return (Register-PhpTrackedCallable ([pscustomobject]@{
+                PhpType='closure'; Id=(New-PhpObjectId); Definition=$base.Definition
+                DisplayName=$(if ($base.PSObject.Properties['DisplayName']) { $base.DisplayName } else { $null })
+                Captures=$base.Captures; BoundThis=$newThis
+                ClassContext=$resolvedScope; TraitContext=$base.TraitContext
+                CalledClass=$newCalled
+            }))
         }
         function Invoke-PhpCallableAttributesCheck($definition, $definitionUnit, [string]$calledOwner, $closure, [bool]$discardResult, [string]$overrideNoDiscardLabel = '') {
             if ($null -eq $definition -or -not $definition.PSObject.Properties['Attributes'] -or $null -eq $definition.Attributes -or $definition.Attributes.Count -eq 0) {
@@ -25687,8 +26460,12 @@ class stdClass {}
                 else { $frameName = $dispFrameOwner + '::' + $definition.Name }
             }
             if ($null -ne $closure) {
-                if ($null -ne $closure.BoundThis -and (Is-PhpObject $closure.BoundThis)) {
-                    $cScope = if (-not [string]::IsNullOrEmpty([string]$closure.ClassContext)) { [string]$closure.ClassContext } else { [string]$closure.BoundThis.Class }
+                if ($null -ne $closure.BoundThis -and ((Is-PhpObject $closure.BoundThis) -or ($closure.BoundThis.PSObject.Properties['PhpType'] -and $closure.BoundThis.PhpType -in @('closure','first_class_callable')))) {
+                    $cScope = if ([string]::IsNullOrEmpty([string]$closure.ClassContext) -or $closure.ClassContext -ceq 'Closure') {
+                        'Closure'
+                    } elseif (Is-PhpObject $closure.BoundThis) {
+                        [string]$closure.ClassContext
+                    } else { 'Closure' }
                     $frameName = (Format-PhpClassDisplayName $cScope) + '->' + $closureDispName
                 } elseif (-not [string]::IsNullOrEmpty([string]$closure.ClassContext)) {
                     $frameName = (Format-PhpClassDisplayName ([string]$closure.ClassContext)) + '::' + $closureDispName
@@ -25795,20 +26572,40 @@ class stdClass {}
                                 if ($candidate.Variadic) { $variadicParam=$candidate; break }
                             }
                             if ($null -eq $variadicParam) {
+                                if ($pushedCallFrame -and $state.CallStack.Count -gt 0) { $state.CallStack.RemoveAt($state.CallStack.Count - 1); $pushedCallFrame = $false }
+                                if ($null -ne $oldFileContext) { Exit-PhpSourceUnitContext $oldFileContext; $oldFileContext = $null }
+                                $state.ActiveSourceUnit = $oldSourceUnit
+                                $state.CurrentCallable = $oldCallable
+                                $state.Line = $oldLine
                                 Throw-PhpError 'Error' ('Unknown named parameter $' + $arg.Name) "ALL PHP: Unknown named parameter '$($arg.Name)'"
                             }
                             if (-not $extraNamedSeen.Add([string]$arg.Name)) {
+                                if ($pushedCallFrame -and $state.CallStack.Count -gt 0) { $state.CallStack.RemoveAt($state.CallStack.Count - 1); $pushedCallFrame = $false }
+                                if ($null -ne $oldFileContext) { Exit-PhpSourceUnitContext $oldFileContext; $oldFileContext = $null }
+                                $state.ActiveSourceUnit = $oldSourceUnit
+                                $state.CurrentCallable = $oldCallable
+                                $state.Line = $oldLine
                                 Throw-PhpError 'Error' ('Named parameter $' + $arg.Name + ' overwrites previous argument') 'ALL PHP: Named parameter overwrites previous argument'
                             }
                             [void]$extra.Add($arg)
                             continue
                         }
                         if ($bound.ContainsKey($arg.Name)) {
+                            if ($pushedCallFrame -and $state.CallStack.Count -gt 0) { $state.CallStack.RemoveAt($state.CallStack.Count - 1); $pushedCallFrame = $false }
+                            if ($null -ne $oldFileContext) { Exit-PhpSourceUnitContext $oldFileContext; $oldFileContext = $null }
+                            $state.ActiveSourceUnit = $oldSourceUnit
+                            $state.CurrentCallable = $oldCallable
+                            $state.Line = $oldLine
                             Throw-PhpError 'Error' ('Named parameter $' + $arg.Name + ' overwrites previous argument') 'ALL PHP: Named parameter overwrites previous argument'
                         }
                         $bound[$arg.Name] = Copy-PhpValue $arg.Value
                     } else {
                         if ($namedStarted) {
+                            if ($pushedCallFrame -and $state.CallStack.Count -gt 0) { $state.CallStack.RemoveAt($state.CallStack.Count - 1); $pushedCallFrame = $false }
+                            if ($null -ne $oldFileContext) { Exit-PhpSourceUnitContext $oldFileContext; $oldFileContext = $null }
+                            $state.ActiveSourceUnit = $oldSourceUnit
+                            $state.CurrentCallable = $oldCallable
+                            $state.Line = $oldLine
                             Throw-PhpError 'Error' 'Cannot use positional argument after named argument' 'ALL PHP: Positional argument after named argument'
                         }
                         $argCp = if ($arg -is [pscustomobject]) { Copy-PhpValue $arg } else { $arg }
@@ -28034,9 +28831,27 @@ class stdClass {}
                     $icResolvedName = ''
                     if ($icSyntaxOnly) {
                         if (Is-PhpStringValue $icTarget) { $icValid = $true; $icResolvedName = Get-PhpHostText $icTarget }
-                        elseif ($null -ne $icTarget -and $icTarget.PSObject.Properties['PhpType'] -and $icTarget.PhpType -in @('closure','first_class_callable')) { $icValid = $true }
-                        elseif (Is-PhpArray $icTarget -and $icTarget.Items.Count -eq 2) { $icValid = $true }
-                        elseif (Is-PhpObject $icTarget) { $icValid = ($null -ne (Find-OptionalPhpMethod $icTarget.Class '__invoke')) }
+                        elseif ($null -ne $icTarget -and $icTarget.PSObject.Properties['PhpType'] -and $icTarget.PhpType -ceq 'closure') {
+                            $icValid = $true
+                            $icResolvedName = Get-PhpClosureDisplayName $icTarget $icTarget.Definition
+                        } elseif ($null -ne $icTarget -and $icTarget.PSObject.Properties['PhpType'] -and $icTarget.PhpType -ceq 'first_class_callable') {
+                            $icValid = $true
+                            if ($icTarget.Mode -ceq 'function') { $icResolvedName = [string]$icTarget.Name }
+                            elseif ($icTarget.Mode -ceq 'method') { $icResolvedName = (Format-PhpClassDisplayName ([string]$icTarget.BoundThis.Class)) + '::' + [string]$icTarget.Name }
+                            elseif ($icTarget.Mode -ceq 'static') { $icResolvedName = (Format-PhpClassDisplayName ([string]$icTarget.Class)) + '::' + [string]$icTarget.Name }
+                        } elseif (Is-PhpArray $icTarget -and $icTarget.Items.Count -eq 2) {
+                            $sp0 = Get-PhpArrayItem $icTarget ([long]0); $sp1 = Get-PhpArrayItem $icTarget ([long]1)
+                            if (Is-PhpStringValue $sp1) {
+                                $sCls = if ($null -ne $sp0 -and $sp0 -is [pscustomobject] -and $sp0.PSObject.Properties['PhpType'] -and $sp0.PhpType -in @('closure','first_class_callable')) { 'Closure' } elseif (Is-PhpObject $sp0) { Format-PhpClassDisplayName ([string]$sp0.Class) } elseif (Is-PhpStringValue $sp0) { Format-PhpClassDisplayName ((Get-PhpHostText $sp0).TrimStart('\')) } else { $null }
+                                if ($null -ne $sCls) {
+                                    $icValid = $true
+                                    $icResolvedName = $sCls + '::' + (Get-PhpHostText $sp1)
+                                }
+                            }
+                        } elseif (Is-PhpObject $icTarget) {
+                            $icValid = ($null -ne (Find-OptionalPhpMethod $icTarget.Class '__invoke'))
+                            if ($icValid) { $icResolvedName = (Format-PhpClassDisplayName ([string]$icTarget.Class)) + '::__invoke' }
+                        }
                     } else {
                         $prevInIsCallable = ($state.ContainsKey('InIsCallableCheck') -and [bool]$state['InIsCallableCheck'])
                         $state['InIsCallableCheck'] = $true
@@ -28048,7 +28863,11 @@ class stdClass {}
                                 elseif ($checkedCb.Mode -ceq 'method') { $icResolvedName = (Format-PhpClassDisplayName ([string]$checkedCb.BoundThis.Class)) + '::' + [string]$checkedCb.Name }
                                 elseif ($checkedCb.Mode -ceq 'static') { $icResolvedName = (Format-PhpClassDisplayName ([string]$checkedCb.Class)) + '::' + [string]$checkedCb.Name }
                             } elseif ($null -ne $checkedCb -and $checkedCb.PSObject.Properties['PhpType'] -and $checkedCb.PhpType -ceq 'closure') {
-                                $icResolvedName = 'Closure::__invoke'
+                                if (Is-PhpArray $icTarget) {
+                                    $icResolvedName = 'Closure::__invoke'
+                                } else {
+                                    $icResolvedName = Get-PhpClosureDisplayName $checkedCb $checkedCb.Definition
+                                }
                             } elseif ($null -ne $checkedCb -and $checkedCb.PSObject.Properties['PhpType'] -and $checkedCb.PhpType -ceq 'forwarded_callable') {
                                 $icResolvedName = [string]$checkedCb.Callable
                             } elseif ($checkedCb -is [string]) {
@@ -28057,7 +28876,7 @@ class stdClass {}
                                 $icResolvedName = (Format-PhpClassDisplayName ([string]$checkedCb.Class)) + '::__invoke'
                             } elseif (Is-PhpArray $checkedCb) {
                                 $p0 = Get-PhpArrayItem $checkedCb ([long]0); $p1 = Get-PhpArrayItem $checkedCb ([long]1)
-                                $cStr = if (Is-PhpObject $p0) { Format-PhpClassDisplayName ([string]$p0.Class) } else { Format-PhpClassDisplayName (Get-PhpHostText $p0) }
+                                $cStr = if ($null -ne $p0 -and $p0 -is [pscustomobject] -and $p0.PSObject.Properties['PhpType'] -and $p0.PhpType -in @('closure','first_class_callable')) { 'Closure' } elseif (Is-PhpObject $p0) { Format-PhpClassDisplayName ([string]$p0.Class) } else { Format-PhpClassDisplayName (Get-PhpHostText $p0) }
                                 $icResolvedName = $cStr + '::' + (Get-PhpHostText $p1)
                             }
                         } catch {
@@ -29611,7 +30430,18 @@ class stdClass {}
                     if ($pFn -ceq 'preg_replace') {
                         $rep = To-PhpText $callArgs[1]
                         $subj = To-PhpText $callArgs[2]
-                        $res = $rxObj.Replace($subj, $rep)
+                        $limit = if ($callArgs.Count -ge 4) { [int](ConvertTo-PhpBuiltinInteger $callArgs[3] 'preg_replace' 4 'limit') } else { -1 }
+                        $repCnt = [long]0
+                        if ($limit -eq 0) {
+                            $res = $subj
+                        } else {
+                            if ($callArgs.Count -ge 5 -and (Is-PhpRefCell $callArgs[4])) {
+                                $mTotal = [long]$rxObj.Matches($subj).Count
+                                $repCnt = if ($limit -gt 0 -and $mTotal -gt [long]$limit) { [long]$limit } else { $mTotal }
+                            }
+                            $res = if ($limit -gt 0) { $rxObj.Replace($subj, $rep, $limit) } else { $rxObj.Replace($subj, $rep) }
+                        }
+                        if ($callArgs.Count -ge 5 -and (Is-PhpRefCell $callArgs[4])) { $callArgs[4].Value = $repCnt }
                         return (To-PhpBytes $res)
                     }
                     if ($pFn -ceq 'preg_split') {
@@ -29702,6 +30532,7 @@ class stdClass {}
                         Throw-PhpError 'TypeError' ('method_exists(): Argument #1 ($object_or_class) must be of type object|string, ' + (Get-PhpStrictUnionActualType $target) + ' given')
                     }
                     if ($phpPreludeTriggers.Contains($cName)) { Ensure-PhpPrelude }
+                    if ($cName -ieq 'Closure' -and (Test-PhpNameEqual $mName '__invoke')) { return $true }
                     if ($cName -ieq 'stdClass') { return $false }
                     if (-not $state.Classes.ContainsKey($cName) -and -not $state.Interfaces.ContainsKey($cName) -and -not $state.Traits.ContainsKey($cName)) {
                         [void](Invoke-PhpAutoload $cName)
@@ -29724,6 +30555,7 @@ class stdClass {}
                 'property_exists' {
                     $target = $callArgs[0]; if (Is-PhpRefCell $target) { $target = $target.Value }
                     $pName = To-PhpText $callArgs[1]
+                    if ($null -ne $target -and $target -is [pscustomobject] -and $target.PSObject.Properties['PhpType'] -and $target.PhpType -in @('closure','first_class_callable')) { return $false }
                     if ((Is-PhpObject $target) -and (Test-PhpObjectHasProp $target $pName)) { return $true }
                     $cName = if (Is-PhpObject $target) { [string]$target.Class } elseif (Is-PhpStringValue $target) { (To-PhpText $target).TrimStart('\') } else {
                         Throw-PhpError 'TypeError' ('property_exists(): Argument #1 ($object_or_class) must be of type object|string, ' + (Get-PhpStrictUnionActualType $target) + ' given')
@@ -32602,12 +33434,43 @@ class stdClass {}
         function Invoke-PhpCloneOperation($original, [bool]$hasWith = $false, $withVal = $null, [bool]$isFunctionCall = $false) {
             if (Is-PhpRefCell $original) { $original = $original.Value }
             if ($null -ne $original -and $original.PSObject.Properties['PhpType'] -and $original.PhpType -in @('closure','first_class_callable')) {
-                if ($isFunctionCall) {
-                    if ($hasWith -and -not (Is-PhpArray $withVal)) {
+                if ($hasWith) {
+                    if (Is-PhpRefCell $withVal) { $withVal = $withVal.Value }
+                    if (-not (Is-PhpArray $withVal)) {
                         Throw-PhpError 'TypeError' ('clone(): Argument #2 ($withProperties) must be of type array, ' + (Get-PhpStrictUnionActualType $withVal) + ' given')
                     }
+                    if ($withVal.Items.Count -gt 0) {
+                        $firstWithK = @($withVal.Items.Keys)[0]
+                        Throw-PhpError 'Error' ('Cannot create dynamic property Closure::$' + (Get-PhpKeyHostText $firstWithK))
+                    }
                 }
-                Throw-PhpError 'Error' 'Trying to clone an uncloneable object of class Closure' 'ALL PHP: Trying to clone an uncloneable object of class Closure'
+                if ($original.PhpType -ceq 'closure') {
+                    $clonedCaps = if ($null -ne $original.Captures) {
+                        $dc = [System.Collections.Generic.Dictionary[string,object]]::new($original.Captures.Comparer)
+                        foreach ($ck in $original.Captures.Keys) {
+                            $cv = $original.Captures[$ck]
+                            $dc[$ck] = if (Is-PhpRefCell $cv) { $cv } else { Copy-PhpValue $cv }
+                        }
+                        $dc
+                    } else { $null }
+                    return (Register-PhpTrackedCallable ([pscustomobject]@{
+                        PhpType='closure'; Id=(New-PhpObjectId); Definition=$original.Definition
+                        DisplayName=$(if ($original.PSObject.Properties['DisplayName']) { $original.DisplayName } else { $null })
+                        Captures=$clonedCaps; BoundThis=$original.BoundThis
+                        ClassContext=$original.ClassContext; TraitContext=$original.TraitContext
+                        CalledClass=$(if ($original.PSObject.Properties['CalledClass']) { $original.CalledClass } else { $null })
+                    }))
+                }
+                $clonedFcc = [pscustomobject]@{
+                    PhpType='first_class_callable'; Id=(New-PhpObjectId)
+                    Mode=$original.Mode; Name=$original.Name
+                }
+                foreach ($fpName in @('Class','BoundThis','ScopeClass','CalledClass','MethodDef','UseMagicStatic','UseMagicCall','IsTraitStatic')) {
+                    if ($original.PSObject.Properties[$fpName]) {
+                        $clonedFcc | Add-Member -NotePropertyName $fpName -NotePropertyValue $original.$fpName -Force
+                    }
+                }
+                return (Register-PhpTrackedCallable $clonedFcc)
             }
             if (-not (Is-PhpObject $original)) {
                 Throw-PhpError 'TypeError' ('clone(): Argument #1 ($object) must be of type object, ' + (Get-PhpStrictUnionActualType $original) + ' given') 'ALL PHP: Cannot clone non-object'
@@ -33279,8 +34142,12 @@ class stdClass {}
             }
             if ($node.Kind -eq 'method') {
                 $object=Invoke-PhpExpr $node.Base
-                if (-not (Is-PhpObject $object)) { throw 'ALL PHP: Reference method requires object' }
                 $methodName = Resolve-PhpMemberNodeName $node
+                if ($null -ne $object -and $object.PSObject.Properties['PhpType'] -and $object.PhpType -ceq 'closure' -and (Test-PhpNameEqual $methodName '__invoke')) {
+                    $args = Evaluate-PhpUserArguments $node.Args $object.Definition
+                    return (Invoke-PhpCallable $object.Definition $args $object.BoundThis '' $object $true $callPolicy $nonRefNotice $deferNonRefNotice)
+                }
+                if (-not (Is-PhpObject $object)) { throw 'ALL PHP: Reference method requires object' }
                 $def=Find-PhpMethod $object.Class $methodName
                 Assert-PhpVisibility $def.Visibility $def.Owner 'method' $def.Name
                 $args=Evaluate-PhpUserArguments $node.Args $def
@@ -33334,6 +34201,14 @@ class stdClass {}
                             $state.ClassContext = $savedRefFccCtx
                             $state['CalledClass'] = $savedRefFccCalled
                         }
+                    }
+                }
+                if (Is-PhpObject $callee) {
+                    $invDef = Find-OptionalPhpMethod $callee.Class '__invoke'
+                    if ($null -ne $invDef) {
+                        Assert-PhpVisibility $invDef.Visibility $invDef.Owner 'method' $invDef.Name
+                        $args = Evaluate-PhpUserArguments $node.Args $invDef
+                        return (Invoke-PhpCallable $invDef $args $callee $invDef.Owner $null $true $callPolicy $nonRefNotice $deferNonRefNotice)
                     }
                 }
                 if ($callee -is [string] -and $state.Functions.ContainsKey($callee)) {
@@ -34567,8 +35442,25 @@ class stdClass {}
                     $bound=$null
                     if (-not [bool]$node.Static -and $state.Vars.ContainsKey('this')) { $bound=Get-PhpVariableValue 'this' }
                     $clCalledCls = if ($state.ContainsKey('CalledClass') -and -not [string]::IsNullOrEmpty([string]$state['CalledClass'])) { [string]$state['CalledClass'] } elseif ($null -ne $bound) { [string]$bound.Class } else { [string]$state.ClassContext }
+                    $clSrcPath = if ($node.PSObject.Properties['SourcePath'] -and -not [string]::IsNullOrEmpty([string]$node.SourcePath)) { [string]$node.SourcePath } else { [string]$state.ScriptName }
+                    $clDefLine = if ($node.PSObject.Properties['DefinitionLine'] -and $null -ne $node.DefinitionLine) { [long]$node.DefinitionLine } else { [long]$state.Line }
+                    $curScopeCall = if ($null -ne $state.CurrentCallable) { [string]$state.CurrentCallable } else { '' }
+                    $clDisplayName = if ($curScopeCall.Length -gt 0 -and $curScopeCall -cne '{main}') {
+                        if ($curScopeCall.StartsWith('{closure:', [System.StringComparison]::Ordinal)) {
+                            '{closure:' + $curScopeCall + ':' + $clDefLine + '}'
+                        } elseif ($curScopeCall.EndsWith('()', [System.StringComparison]::Ordinal)) {
+                            '{closure:' + $curScopeCall + ':' + $clDefLine + '}'
+                        } else {
+                            '{closure:' + $curScopeCall + '():' + $clDefLine + '}'
+                        }
+                    } else {
+                        '{closure:' + $clSrcPath + ':' + $clDefLine + '}'
+                    }
+                    if ($state.MemoryLimitBytes -ge 0) {
+                        Add-PhpMemoryAllocation ([long](256 + ($cap.Count * 64)))
+                    }
                     return (Register-PhpTrackedCallable ([pscustomobject]@{
-                        PhpType='closure'; Id=(New-PhpObjectId); Definition=$node; Captures=$cap
+                        PhpType='closure'; Id=(New-PhpObjectId); Definition=$node; DisplayName=$clDisplayName; Captures=$cap
                         BoundThis=$bound; ClassContext=$state.ClassContext; TraitContext=$state.TraitContext; CalledClass=$clCalledCls
                     }))
                 }
@@ -34588,6 +35480,7 @@ class stdClass {}
                         if ($object.PhpType -ceq 'closure' -and ($methodName -ieq '__invoke')) {
                             return (Register-PhpTrackedCallable ([pscustomobject]@{
                                 PhpType='closure'; Id=(New-PhpObjectId); Definition=$object.Definition; Captures=$object.Captures
+                                DisplayName=$(if($object.PSObject.Properties['DisplayName']){$object.DisplayName}else{$null})
                                 BoundThis=$object.BoundThis; ClassContext=$object.ClassContext; TraitContext=$object.TraitContext
                             }))
                         }
@@ -34705,15 +35598,35 @@ class stdClass {}
                     }))
                 }
                 'first_class_invoke' {
-                    $callable=Assert-PhpValueCallable (Invoke-PhpExpr $node.Callee)
+                    $callable = if ($node.PSObject.Properties['AlreadyValidated'] -and [bool]$node.AlreadyValidated) {
+                        Invoke-PhpExpr $node.Callee
+                    } else {
+                        Assert-PhpValueCallable (Invoke-PhpExpr $node.Callee)
+                    }
+                    if (Is-PhpBytes $callable) { $callable = Get-PhpHostText $callable }
+                    $fccFwdCalled = ''
+                    if ($null -ne $callable -and $callable.PSObject.Properties['PhpType'] -and $callable.PhpType -ceq 'forwarded_callable') {
+                        $fccFwdCalled = [string]$callable.AllPhpForwardCalledClass
+                        $callable = [string]$callable.Callable
+                    }
                     if ($null -ne $callable -and $callable -is [string]) {
                         $split=$callable.IndexOf('::')
                         if ($split -gt 0) {
                             $scCls = $callable.Substring(0,$split); $scMem = $callable.Substring($split+2)
                             $scDef = Find-OptionalPhpMethodForScope $scCls $scMem
+                            if ($null -ne $scDef -and -not [bool]$scDef.Static -and $state.Vars.ContainsKey('this')) {
+                                $curFccThis = Get-PhpVariableValue 'this'
+                                if ((Is-PhpObject $curFccThis) -and (Test-PhpInstanceOf $curFccThis.Class $scCls)) {
+                                    $calledClsVal = if ($fccFwdCalled.Length -gt 0) { $fccFwdCalled } else { [string]$curFccThis.Class }
+                                    return (Register-PhpTrackedCallable ([pscustomobject]@{ PhpType='first_class_callable'; Id=(New-PhpObjectId)
+                                        Mode='method'; BoundThis=$curFccThis; Name=[string]$scDef.Name
+                                        ScopeClass=[string]$scDef.Owner; CalledClass=$calledClsVal; MethodDef=$scDef }))
+                                }
+                            }
+                            $calledStVal = if ($fccFwdCalled.Length -gt 0) { $fccFwdCalled } else { $scCls }
                             return (Register-PhpTrackedCallable ([pscustomobject]@{ PhpType='first_class_callable'; Id=(New-PhpObjectId)
                                 Mode='static'; Class=$scCls; Name=$(if($null-ne$scDef){[string]$scDef.Name}else{$scMem})
-                                ScopeClass=$(if($null-ne$scDef){[string]$scDef.Owner}else{$scCls}); CalledClass=$scCls; MethodDef=$scDef }))
+                                ScopeClass=$(if($null-ne$scDef){[string]$scDef.Owner}else{$scCls}); CalledClass=$calledStVal; MethodDef=$scDef }))
                         }
                         $fnCanonInv = if ($state.Functions.ContainsKey($callable)) { [string]$state.Functions[$callable].Name } else { ConvertTo-PhpAsciiLower $callable }
                         return (Register-PhpTrackedCallable ([pscustomobject]@{
@@ -34721,9 +35634,13 @@ class stdClass {}
                         }))
                     }
                     if (Is-PhpArray $callable) {
+                        $arrFwdCalled = if ($callable.PSObject.Properties['AllPhpForwardCalledClass']) { [string]$callable.AllPhpForwardCalledClass } else { '' }
                         $target=Get-PhpArrayItem $callable ([long]0);$member=Get-PhpArrayItem $callable ([long]1)
                         if (Is-PhpStringValue $target) { $target=Get-PhpHostText $target }
                         if (Is-PhpStringValue $member) { $member=Get-PhpHostText $member }
+                        if ($null -ne $target -and $target -is [pscustomobject] -and $target.PSObject.Properties['PhpType'] -and $target.PhpType -in @('closure','first_class_callable') -and (Test-PhpNameEqual ([string]$member) '__invoke')) {
+                            return $target
+                        }
                         if (Is-PhpObject $target) {
                             $amDef = Find-OptionalPhpMethodForScope $target.Class $member
                             return (Register-PhpTrackedCallable ([pscustomobject]@{ PhpType='first_class_callable'; Id=(New-PhpObjectId)
@@ -34732,9 +35649,19 @@ class stdClass {}
                         }
                         $acCls = [string]$target
                         $acDef = Find-OptionalPhpMethodForScope $acCls $member
+                        if ($null -ne $acDef -and -not [bool]$acDef.Static -and $state.Vars.ContainsKey('this')) {
+                            $curArrFccThis = Get-PhpVariableValue 'this'
+                            if ((Is-PhpObject $curArrFccThis) -and (Test-PhpInstanceOf $curArrFccThis.Class $acCls)) {
+                                $arrCalledClsVal = if ($arrFwdCalled.Length -gt 0) { $arrFwdCalled } else { [string]$curArrFccThis.Class }
+                                return (Register-PhpTrackedCallable ([pscustomobject]@{ PhpType='first_class_callable'; Id=(New-PhpObjectId)
+                                    Mode='method'; BoundThis=$curArrFccThis; Name=[string]$acDef.Name
+                                    ScopeClass=[string]$acDef.Owner; CalledClass=$arrCalledClsVal; MethodDef=$acDef }))
+                            }
+                        }
+                        $arrStCalledCls = if ($arrFwdCalled.Length -gt 0) { $arrFwdCalled } else { $acCls }
                         return (Register-PhpTrackedCallable ([pscustomobject]@{ PhpType='first_class_callable'; Id=(New-PhpObjectId)
                             Mode='static'; Class=$acCls; Name=$(if($null-ne$acDef){[string]$acDef.Name}else{$member})
-                            ScopeClass=$(if($null-ne$acDef){[string]$acDef.Owner}else{$acCls}); CalledClass=$acCls; MethodDef=$acDef }))
+                            ScopeClass=$(if($null-ne$acDef){[string]$acDef.Owner}else{$acCls}); CalledClass=$arrStCalledCls; MethodDef=$acDef }))
                     }
                     if ($null -ne $callable -and $callable.PSObject.Properties['PhpType'] -and
                         $callable.PhpType -eq 'closure') { return $callable }
@@ -34935,31 +35862,10 @@ class stdClass {}
                                 Throw-PhpError 'ArgumentCountError' ('Closure::bind() expects between 2 and 3 arguments, ' + $bindArgs.Count + ' given')
                             }
                             $clArg = $bindArgs[0]
-                            if ($null -eq $clArg -or -not $clArg.PSObject.Properties['PhpType'] -or $clArg.PhpType -cne 'closure') {
+                            if ($null -eq $clArg -or -not $clArg.PSObject.Properties['PhpType'] -or $clArg.PhpType -notin @('closure','first_class_callable')) {
                                 Throw-PhpError 'TypeError' ('Closure::bind(): Argument #1 ($closure) must be of type Closure, ' + (Get-PhpBuiltinTypeName $clArg) + ' given')
                             }
-                            $newThis = $bindArgs[1]
-                            if ($null -ne $newThis -and -not (Is-PhpObject $newThis)) {
-                                Throw-PhpError 'TypeError' ('Closure::bind(): Argument #2 ($newThis) must be of type ?object, ' + (Get-PhpBuiltinTypeName $newThis) + ' given')
-                            }
-                            $resolvedScope = $clArg.ClassContext
-                            if ($bindArgs.Count -ge 3) {
-                                $nsArg = $bindArgs[2]
-                                if ($null -eq $nsArg) { $resolvedScope = $null }
-                                elseif (Is-PhpObject $nsArg) { $resolvedScope = [string]$nsArg.Class }
-                                elseif (Is-PhpStringValue $nsArg) {
-                                    $nsText = (Get-PhpHostText $nsArg).TrimStart('\')
-                                    if ($nsText -ine 'static') { $resolvedScope = $nsText }
-                                } else {
-                                    Throw-PhpError 'TypeError' 'Closure::bind(): Argument #3 ($newScope) must be of type object|string|null'
-                                }
-                            }
-                            return (Register-PhpTrackedCallable ([pscustomobject]@{
-                                PhpType='closure'; Id=(New-PhpObjectId); Definition=$clArg.Definition
-                                Captures=$clArg.Captures; BoundThis=$newThis
-                                ClassContext=$resolvedScope; TraitContext=$clArg.TraitContext
-                                CalledClass=$(if ($null -ne $newThis) { [string]$newThis.Class } else { [string]$resolvedScope })
-                            }))
+                            return (Invoke-PhpClosureRebind $clArg $bindArgs[1] ($bindArgs.Count -ge 3) $(if ($bindArgs.Count -ge 3) { $bindArgs[2] } else { $null }) 'Closure::bind')
                         }
                         if (Test-PhpNameEqual $methodName 'fromCallable') {
                             $fcArgs = @()
@@ -34971,7 +35877,7 @@ class stdClass {}
                             if ($null -ne $cbVal -and $cbVal.PSObject.Properties['PhpType'] -and $cbVal.PhpType -in @('closure','first_class_callable')) {
                                 return $cbVal
                             }
-                            return (Invoke-PhpExpr ([pscustomobject]@{ Kind='first_class_invoke'; Callee=[pscustomobject]@{ Kind='literal'; Value=$cbVal } }))
+                            return (Invoke-PhpExpr ([pscustomobject]@{ Kind='first_class_invoke'; AlreadyValidated=$true; Callee=[pscustomobject]@{ Kind='literal'; Value=$cbVal } }))
                         }
                     }
                     if ($state.Classes.ContainsKey($klass) -and
@@ -35270,7 +36176,14 @@ class stdClass {}
                 }
                 'variable' { return (Get-LValue $node) }
                 'dynamic_variable' { return (Get-LValue $node) }
-                'index' { return (Get-LValue $node) }
+                'index' {
+                    $prevIdxTracked = $state.TrackedObjects.Count
+                    $idxRet = Get-LValue $node
+                    if ($node.Base.Kind -notin @('variable','dynamic_variable','property','static_property','index') -and $state.TrackedObjects.Count -gt $prevIdxTracked -and $state.TrackedObjects.Count -le 64) {
+                        [void](Reclaim-PhpUnreachableObjects $idxRet $null $false $false)
+                    }
+                    return $idxRet
+                }
                 'property' { return (Get-LValue $node) }
                 'refcell_target' { return $node.Cell.Value }
                 'array' {
@@ -35885,13 +36798,20 @@ class stdClass {}
                     } else {
                         $methodName = [string]$node.Name
                     }
-                    if ($null -ne $base -and $base.PSObject.Properties['PhpType'] -and $base.PhpType -ceq 'closure' -and
+                    if ($null -ne $base -and $base.PSObject.Properties['PhpType'] -and $base.PhpType -in @('closure','first_class_callable') -and
                         (Test-PhpNameEqual $methodName '__invoke')) {
-                        $invArgs = Evaluate-PhpUserArguments $node.Args $base.Definition
                         $state['DiscardPendingCall'] = $isDiscardedMethod
-                        return (Invoke-PhpCallable $base.Definition $invArgs $base.BoundThis '' $base $false (Get-PhpDirectCallPolicy))
+                        $invCurStrict = ($null -ne $state.ActiveSourceUnit -and [bool]$state.ActiveSourceUnit.StrictTypes)
+                        $invPolicy = New-PhpCallPolicy $invCurStrict 'InternalCallback' $false
+                        if ($base.PhpType -ceq 'first_class_callable') {
+                            $fccDefInv = Get-PhpFccSignatureDef $base
+                            $invArgs = if ($null -ne $fccDefInv) { Evaluate-PhpUserArguments $node.Args $fccDefInv } else { @($node.Args | ForEach-Object { Invoke-PhpExpr $_ }) }
+                            return (Invoke-PhpValueCallable $base $invArgs '' $invPolicy $true)
+                        }
+                        $invArgs = Evaluate-PhpUserArguments $node.Args $base.Definition
+                        return (Invoke-PhpCallable $base.Definition $invArgs $base.BoundThis '' $base $false $invPolicy)
                     }
-                    if ($null -ne $base -and $base.PSObject.Properties['PhpType'] -and $base.PhpType -ceq 'closure' -and
+                    if ($null -ne $base -and $base.PSObject.Properties['PhpType'] -and $base.PhpType -in @('closure','first_class_callable') -and
                         (Test-PhpNameEqual $methodName 'bindTo')) {
                         $bindArgs = @()
                         foreach ($argNode in $node.Args) {
@@ -35900,58 +36820,45 @@ class stdClass {}
                         if ($bindArgs.Count -lt 1 -or $bindArgs.Count -gt 2) {
                             Throw-PhpError 'ArgumentCountError' ('Closure::bindTo() expects between 1 and 2 arguments, ' + $bindArgs.Count + ' given')
                         }
-                        $newThis = $bindArgs[0]
-                        $resolvedScope = $base.ClassContext
-                        if ($bindArgs.Count -ge 2) {
-                            $nsArg = $bindArgs[1]
-                            if ($null -eq $nsArg) {
-                                $resolvedScope = $null
-                            } elseif (Is-PhpObject $nsArg) {
-                                $resolvedScope = [string]$nsArg.Class
-                            } elseif (Is-PhpStringValue $nsArg) {
-                                $nsText = (Get-PhpHostText $nsArg).TrimStart('\')
-                                if ($nsText -ine 'static') {
-                                    $resolvedScope = $nsText
-                                }
-                            } else {
-                                Throw-PhpError 'TypeError' 'Closure::bindTo(): Argument #2 ($newScope) must be of type object|string|null'
-                            }
-                        }
-                        return (Register-PhpTrackedCallable ([pscustomobject]@{
-                            PhpType='closure'; Id=(New-PhpObjectId); Definition=$base.Definition
-                            Captures=$base.Captures; BoundThis=$newThis
-                            ClassContext=$resolvedScope; TraitContext=$base.TraitContext
-                            CalledClass=$(if ($null -ne $newThis) { [string]$newThis.Class } else { [string]$resolvedScope })
-                        }))
+                        return (Invoke-PhpClosureRebind $base $bindArgs[0] ($bindArgs.Count -ge 2) $(if ($bindArgs.Count -ge 2) { $bindArgs[1] } else { $null }) 'Closure::bindTo')
                     }
-                    if ($null -ne $base -and $base.PSObject.Properties['PhpType'] -and $base.PhpType -ceq 'closure' -and
+                    if ($null -ne $base -and $base.PSObject.Properties['PhpType'] -and $base.PhpType -in @('closure','first_class_callable') -and
                         (Test-PhpNameEqual $methodName 'call')) {
+                        $callTargetDef = if ($base.PhpType -ceq 'closure') { $base.Definition } else { Get-PhpFccSignatureDef $base }
                         if ($node.Args.Count -ge 1 -and $node.Args[0].Kind -cne 'spread_argument') {
                             $firstArgNode = $node.Args[0]
                             $newThis = if ($firstArgNode.Kind -ceq 'named_argument') { Invoke-PhpExpr $firstArgNode.Expr } else { Invoke-PhpExpr $firstArgNode }
-                            if (-not (Is-PhpObject $newThis)) {
+                            $ntIsObj = (Is-PhpObject $newThis) -or ($null -ne $newThis -and $newThis -is [pscustomobject] -and $newThis.PSObject.Properties['PhpType'] -and $newThis.PhpType -in @('closure','first_class_callable'))
+                            if (-not $ntIsObj) {
                                 Throw-PhpError 'TypeError' ('Closure::call(): Argument #1 ($newThis) must be of type object, ' + (Get-PhpBuiltinTypeName $newThis) + ' given')
                             }
                             $restAst = if ($node.Args.Count -gt 1) { @($node.Args[1..($node.Args.Count - 1)]) } else { @() }
-                            $fwdArgs = if ($restAst.Count -gt 0) { Evaluate-PhpUserArguments $restAst $base.Definition } else { @() }
+                            $fwdArgs = if ($restAst.Count -gt 0) {
+                                if ($null -ne $callTargetDef) { Evaluate-PhpUserArguments $restAst $callTargetDef } else { @($restAst | ForEach-Object { Invoke-PhpExpr $_ }) }
+                            } else { @() }
                         } else {
                             $callRawArgs = Evaluate-PhpBuiltinArguments $node.Args 'Closure::call'
                             if ($callRawArgs.Count -lt 1) {
                                 Throw-PhpError 'ArgumentCountError' 'Closure::call() expects at least 1 argument, 0 given'
                             }
                             $newThis = $callRawArgs[0]
-                            if (-not (Is-PhpObject $newThis)) {
+                            $ntIsObj = (Is-PhpObject $newThis) -or ($null -ne $newThis -and $newThis -is [pscustomobject] -and $newThis.PSObject.Properties['PhpType'] -and $newThis.PhpType -in @('closure','first_class_callable'))
+                            if (-not $ntIsObj) {
                                 Throw-PhpError 'TypeError' ('Closure::call(): Argument #1 ($newThis) must be of type object, ' + (Get-PhpBuiltinTypeName $newThis) + ' given')
                             }
                             $fwdArgs = if ($callRawArgs.Count -gt 1) { @($callRawArgs[1..($callRawArgs.Count - 1)]) } else { @() }
                         }
-                        $boundCl = [pscustomobject]@{
-                            PhpType='closure'; Id=(New-PhpObjectId); Definition=$base.Definition
-                            Captures=$base.Captures; BoundThis=$newThis
-                            ClassContext=[string]$newThis.Class; TraitContext=$base.TraitContext
+                        if ($base.PhpType -ceq 'closure') {
+                            $reboundCl = Invoke-PhpClosureRebind $base $newThis $true $newThis 'Closure::call'
+                            if ($null -eq $reboundCl) { return $null }
+                            $state['DiscardPendingCall'] = $isDiscardedMethod
+                            return (Invoke-PhpCallable $reboundCl.Definition $fwdArgs $reboundCl.BoundThis '' $reboundCl)
                         }
+                        $hasScopeForFccCall = ($base.Mode -cne 'method')
+                        $reboundFcc = Invoke-PhpClosureRebind $base $newThis $hasScopeForFccCall $(if ($hasScopeForFccCall) { $newThis } else { $null }) 'Closure::call'
+                        if ($null -eq $reboundFcc) { return $null }
                         $state['DiscardPendingCall'] = $isDiscardedMethod
-                        return (Invoke-PhpCallable $boundCl.Definition $fwdArgs $newThis '' $boundCl)
+                        return (Invoke-PhpValueCallable $reboundFcc $fwdArgs)
                     }
                     if (-not (Is-PhpObject $base)) {
                         $nonObjInstType = if ($base -is [bool]) { if ($base) { 'true' } else { 'false' } } else { Get-PhpBuiltinTypeName $base }
@@ -36021,6 +36928,9 @@ class stdClass {}
                         Throw-PhpError 'Error' ('Class "' + $className + '" not found') "ALL PHP: Undefined class '$className'"
                     }
                     if ($state.Classes.ContainsKey($className)) { $className=[string]$state.Classes[$className].Name }
+                    if ($className -ceq 'Closure') {
+                        Throw-PhpError 'Error' 'Instantiation of class Closure is not allowed' 'ALL PHP: Instantiation of class Closure is not allowed'
+                    }
                     if ($state.Classes.ContainsKey($className) -and
                         $state.Classes[$className].PSObject.Properties['Enum'] -and
                         $state.Classes[$className].Enum) {
@@ -37887,6 +38797,9 @@ class stdClass {}
                             if($node.ByReference){throw 'ALL PHP: By-reference foreach requires a writable array'}
                         }
                         $walk=if($null -ne $walkCell){$walkCell.Value}else{$iterVal}
+                        if ($null -ne $walk -and $walk -is [pscustomobject] -and $walk.PSObject.Properties['PhpType'] -and $walk.PhpType -in @('closure','first_class_callable')) {
+                            return
+                        }
                         if(-not(Is-PhpArray $walk)){
                             if ($isCli -or $PhpDiagnostics) {
                                 Write-PhpDiagnostic 2 ('foreach() argument must be of type array|object, ' + (Get-PhpStrictUnionActualType $walk) + ' given')
@@ -37903,6 +38816,9 @@ class stdClass {}
                         $cursor=New-PhpLiveIterator $walk
                     }else{
                         $arr=$iterVal
+                        if ($null -ne $arr -and $arr -is [pscustomobject] -and $arr.PSObject.Properties['PhpType'] -and $arr.PhpType -in @('closure','first_class_callable')) {
+                            return
+                        }
                         if(-not(Is-PhpArray $arr)){
                             if ($isCli -or $PhpDiagnostics) {
                                 Write-PhpDiagnostic 2 ('foreach() argument must be of type array|object, ' + (Get-PhpStrictUnionActualType $arr) + ' given')
