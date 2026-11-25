@@ -1515,6 +1515,7 @@ namespace AllPhp.FiberRuntime
                         [void]$unsetSlotIndices.Add(-1)
                     }
                 }
+                $unsetChainEx = $null
                 try {
                     for ($ei = 0; $ei -lt $elSnapshots.Count; $ei++) {
                         $el = $elSnapshots[$ei]
@@ -1523,32 +1524,48 @@ namespace AllPhp.FiberRuntime
                             $state.ReferenceTemporaryRoots[$uSlot] = $null
                         }
                         if ($null -ne $el -and $el -is [pscustomobject]) {
-                            if (Is-PhpObject $el) {
-                                $hasFiberEl = ($el.PSObject.Properties['FiberState'] -and $null -ne $el.FiberState)
-                                $hasGenEl = ($el.PSObject.Properties['GeneratorState'] -and $null -ne $el.GeneratorState -and -not [bool]$el.GeneratorState.Finished)
-                                if (($hasFiberEl -or $hasGenEl -or $null -ne (Find-OptionalPhpMethod $el.Class '__destruct')) -and -not ($el.PSObject.Properties['Destructed'] -and [bool]$el.Destructed)) {
-                                    if (-not (Test-PhpObjectStillReferenced $el $removedVal)) {
-                                        Invoke-PhpSingleDestructor $el $false
-                                        if ($el.PSObject.Properties['Destructed'] -and [bool]$el.Destructed) {
-                                            [void]$state.TrackedObjects.Remove($el)
-                                            $ehid = [System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($el)
-                                            if ($state.ContainsKey('WeakRefSingletons') -and $state.WeakRefSingletons.ContainsKey($ehid)) {
-                                                $state.WeakRefSingletons[$ehid].WeakTarget = $null
-                                                [void]$state.WeakRefSingletons.Remove($ehid)
-                                            }
-                                            if ($el.PSObject.Properties['Id'] -and [long]$el.Id -gt 0) {
-                                                $state.FreeObjectIds.Push([long]$el.Id)
+                            try {
+                                if (Is-PhpObject $el) {
+                                    $hasFiberEl = ($el.PSObject.Properties['FiberState'] -and $null -ne $el.FiberState)
+                                    $hasGenEl = ($el.PSObject.Properties['GeneratorState'] -and $null -ne $el.GeneratorState -and -not [bool]$el.GeneratorState.Finished)
+                                    if (($hasFiberEl -or $hasGenEl -or $null -ne (Find-OptionalPhpMethod $el.Class '__destruct')) -and -not ($el.PSObject.Properties['Destructed'] -and [bool]$el.Destructed)) {
+                                        if (-not (Test-PhpObjectStillReferenced $el $removedVal)) {
+                                            Invoke-PhpSingleDestructor $el $false
+                                            if ($el.PSObject.Properties['Destructed'] -and [bool]$el.Destructed) {
+                                                [void]$state.TrackedObjects.Remove($el)
+                                                $ehid = [System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($el)
+                                                if ($state.ContainsKey('WeakRefSingletons') -and $state.WeakRefSingletons.ContainsKey($ehid)) {
+                                                    $state.WeakRefSingletons[$ehid].WeakTarget = $null
+                                                    [void]$state.WeakRefSingletons.Remove($ehid)
+                                                }
+                                                if ($el.PSObject.Properties['Id'] -and [long]$el.Id -gt 0) {
+                                                    $state.FreeObjectIds.Push([long]$el.Id)
+                                                }
                                             }
                                         }
                                     }
+                                } elseif (Is-PhpArray $el) {
+                                    Try-PhpDestructUnsetValue $el $seenCleanup
                                 }
-                            } elseif (Is-PhpArray $el) {
-                                Try-PhpDestructUnsetValue $el $seenCleanup
+                            } catch {
+                                if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpGeneratorYield $_)) { throw }
+                                $exObj = Get-PhpThrown $_
+                                if ($null -eq $exObj) { throw }
+                                Remove-PhpCaughtThrown $_
+                                if ($null -eq $unsetChainEx) {
+                                    $unsetChainEx = $exObj
+                                } else {
+                                    Link-PhpExceptionPrevious $exObj $unsetChainEx
+                                    $unsetChainEx = $exObj
+                                }
                             }
                         }
                     }
                 } finally {
                     Remove-PhpReferenceTemporaryRoots $unsetArrTempRoot
+                }
+                if ($null -ne $unsetChainEx) {
+                    Throw-PhpObject $unsetChainEx
                 }
                 return
             }
@@ -2488,9 +2505,7 @@ namespace AllPhp.FiberRuntime
                                     if ($null -eq $gcChainEx) {
                                         $gcChainEx = $exObj
                                     } else {
-                                        $tail = $exObj
-                                        while (Is-PhpObject $tail.Props['previous']) { $tail = $tail.Props['previous'] }
-                                        $tail.Props['previous'] = $gcChainEx
+                                        Link-PhpExceptionPrevious $exObj $gcChainEx
                                         $gcChainEx = $exObj
                                     }
                                 }
@@ -3685,7 +3700,14 @@ namespace AllPhp.FiberRuntime
                     } else {
                         if (Is-PhpRefCell $pVal) { $pVal.Value } else { $pVal }
                     }
-                    $walkArgs = if ($hasUserdata) { @($arg0, (To-PhpBytes $pe.Name), $userdata) } else { @($arg0, (To-PhpBytes $pe.Name)) }
+                    $walkKeyStr = if ($pe.Visibility -ceq 'private') {
+                        ([string][char]0) + (Format-PhpClassDisplayName ([string]$pe.Owner)) + ([string][char]0) + $pe.Name
+                    } elseif ($pe.Visibility -ceq 'protected') {
+                        ([string][char]0) + '*' + ([string][char]0) + $pe.Name
+                    } else {
+                        $pe.Name
+                    }
+                    $walkArgs = if ($hasUserdata) { @($arg0, (To-PhpBytes $walkKeyStr), $userdata) } else { @($arg0, (To-PhpBytes $walkKeyStr)) }
                     [void](Invoke-PhpValueCallable $cb $walkArgs $funcName (New-PhpInternalCallPolicy))
                 }
                 return $true
@@ -4464,12 +4486,12 @@ namespace AllPhp.FiberRuntime
             $fbRaw = ([string]$state.Ini['fatal_error_backtraces']).Trim().ToLowerInvariant()
             return ($fbRaw -in @('1','on','true','yes'))
         }
-        function Throw-PhpStrictCompileError([string]$message,[long]$line,[string]$legacyMessage='') {
-            $capTrace = if (Test-PhpFatalBacktraceEnabled) { Format-PhpStackTrace } else { '' }
+        function Throw-PhpStrictCompileError([string]$message,[long]$line,[string]$legacyMessage='',[bool]$noFatalBacktrace=$false) {
+            $capTrace = if (-not $noFatalBacktrace -and (Test-PhpFatalBacktraceEnabled)) { Format-PhpStackTrace } else { '' }
             $errSrc = if ($line -le 0) { 'Unknown' } else { $state.ScriptName }
-            $state.SourceCompileDiagnostic=[pscustomobject]@{Type='CompileError';Reason='strict_types';Message=$message;SourcePath=$errSrc;Line=$line;StackTrace=$capTrace}
+            $state.SourceCompileDiagnostic=[pscustomobject]@{Type='CompileError';Reason='strict_types';Message=$message;SourcePath=$errSrc;Line=$line;StackTrace=$capTrace;NoFatalBacktrace=$noFatalBacktrace}
             if($isCli) {
-                $CliContext['CompileError']=[pscustomobject]@{Type='CompileError';Reason='strict_types';Message=$message;SourcePath=$errSrc;Line=$line;StackTrace=$capTrace}
+                $CliContext['CompileError']=[pscustomobject]@{Type='CompileError';Reason='strict_types';Message=$message;SourcePath=$errSrc;Line=$line;StackTrace=$capTrace;NoFatalBacktrace=$noFatalBacktrace}
             }
             if(-not$isCli -and -not$PhpDiagnostics -and -not[string]::IsNullOrEmpty($legacyMessage) -and -not$state.LoadedUnitBody) {
                 throw $legacyMessage
@@ -5671,7 +5693,9 @@ namespace AllPhp.FiberRuntime
                 InErrorHandler = $false
                 ExceptionHandler = $null
                 ExceptionHandlerStack = [System.Collections.Generic.List[object]]::new()
-                Ini = @{ 'zend.assertions' = '1'; 'assert.exception' = '1'; 'assert.warning' = '1'; 'assert.bail' = '0'; 'assert.active' = '1'; 'memory_limit' = '128M'; 'max_execution_time' = '0'; 'zend.enable_gc' = '1' }
+                ExceptionHandlerModSeq = [long]0
+                LastError = $null
+                Ini = @{ 'zend.assertions' = '1'; 'assert.exception' = '1'; 'assert.warning' = '1'; 'assert.bail' = '0'; 'assert.active' = '1'; 'memory_limit' = '128M'; 'max_execution_time' = '0'; 'zend.enable_gc' = '1'; 'zend.exception_string_param_max_len' = '15' }
                 Timezone = 'UTC'
                 Locale = 'C'
                 LocaleNumeric = 'C'
@@ -5911,8 +5935,9 @@ namespace AllPhp.FiberRuntime
             $seenRep = [System.Collections.Generic.HashSet[int]]::new()
             $tail = $replacement
             [void]$seenRep.Add([System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($tail))
-            while ($tail.Props.ContainsKey('previous') -and (Is-PhpObject $tail.Props['previous'])) {
-                $next = $tail.Props['previous']
+            while ($true) {
+                $next = Get-PhpThrowablePrivateProp $tail 'previous'
+                if (-not (Is-PhpObject $next)) { break }
                 if ([object]::ReferenceEquals($next, $original)) { return }
                 $nh = [System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($next)
                 if (-not $seenRep.Add($nh)) { return }
@@ -5924,9 +5949,9 @@ namespace AllPhp.FiberRuntime
                 $oh = [System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($curOrig)
                 if ($seenRep.Contains($oh)) { return }
                 if (-not $seenOrig.Add($oh)) { break }
-                $curOrig = if ($curOrig.Props.ContainsKey('previous')) { $curOrig.Props['previous'] } else { $null }
+                $curOrig = Get-PhpThrowablePrivateProp $curOrig 'previous'
             }
-            $tail.Props['previous'] = $original
+            Set-PhpThrowablePrivateProp $tail 'previous' $original
         }
 
 
@@ -6061,7 +6086,7 @@ namespace AllPhp.FiberRuntime
                 'array_key_first','array_key_last','array_first','array_last','in_array',
                 'str_contains','str_starts_with','str_ends_with','strpos','strstr','strchr','stristr','substr','str_replace',
                 'explode','implode','join','print_r','define','defined','constant','assert','clone',
-                'error_reporting','ini_set','ini_get','ini_parse_quantity','parse_ini_string','assert_options','set_error_handler','restore_error_handler','get_error_handler',
+                'error_reporting','error_get_last','ini_set','ini_get','ini_parse_quantity','parse_ini_string','assert_options','set_error_handler','restore_error_handler','get_error_handler',
                 'set_exception_handler','restore_exception_handler','get_exception_handler','php_ini_loaded_file','php_ini_scanned_files',
                 'extension_loaded','get_loaded_extensions','trigger_error','user_error','headers_sent',
                 'str_repeat','function_exists','call_user_func','call_user_func_array','forward_static_call','forward_static_call_array','get_class','get_called_class',
@@ -10663,6 +10688,7 @@ namespace AllPhp.FiberRuntime
                 $body = Read-Statement
                 $catches = [System.Collections.Generic.List[object]]::new()
                 while ((Peek-Token) -eq 'catch') {
+                    $catchLine = [long]$state.TokenLines[$state.Pos]
                     [void](Next-Token)
                     Expect-Token '('
                     $types = [System.Collections.Generic.List[string]]::new()
@@ -10687,7 +10713,7 @@ namespace AllPhp.FiberRuntime
                     if ((Peek-Token) -cne '{') { throw "ALL PHP: Expected '{', got '$(Peek-Token)'" }
                     $handler = Read-Statement
                     [void]$catches.Add([pscustomobject]@{
-                        Types=$types.ToArray(); Var=$varName; Body=$handler
+                        Types=$types.ToArray(); Var=$varName; Body=$handler; Line=$catchLine
                     })
                 }
                 $finallyBody = $null
@@ -11280,8 +11306,35 @@ namespace AllPhp.FiberRuntime
             $explicit=([IO.Path]::IsPathRooted($operand)-or$operand.StartsWith('./')-or$operand.StartsWith('../')-or$operand.StartsWith('.\')-or$operand.StartsWith('..\'))
             if($explicit){[void]$candidates.Add($operand)}
             else {
-                foreach($entry in (Get-PhpSourceIncludePath).Split([IO.Path]::PathSeparator)) {
-                    if($entry-match'^[A-Za-z][A-Za-z0-9+.-]*://'){Throw-PhpSourceUnsupported 'stream/wrapper include_path entry'}
+                $incRaw = Get-PhpSourceIncludePath
+                $rawEntries = $incRaw.Split([IO.Path]::PathSeparator)
+                $expandedEntries = [Collections.Generic.List[string]]::new()
+                foreach ($re in $rawEntries) {
+                    if ($re -cmatch '^[A-Za-z][A-Za-z0-9+.-]*://.*:[A-Za-z][A-Za-z0-9+.-]*://') {
+                        foreach ($sp in ([regex]::Split($re, ':(?=[A-Za-z][A-Za-z0-9+.-]*://)'))) {
+                            [void]$expandedEntries.Add($sp)
+                        }
+                    } else {
+                        [void]$expandedEntries.Add($re)
+                    }
+                }
+                foreach ($entry in $expandedEntries) {
+                    if ($entry -cmatch '^([A-Za-z][A-Za-z0-9+.-]*)://') {
+                        $entryScheme = $Matches[1]
+                        if ($state.ContainsKey('StreamWrappers') -and $state['StreamWrappers'].ContainsKey($entryScheme)) {
+                            $swCls = [string]$state['StreamWrappers'][$entryScheme]
+                            $probeUrl = $entry.TrimEnd('/') + '/' + $operand.TrimStart('/')
+                            if ($null -ne (Find-OptionalPhpMethod $swCls 'url_stat')) {
+                                $wObj = Invoke-PhpExpr ([pscustomobject]@{ Kind='new'; Name=$swCls; Args=@() })
+                                $statRes = Invoke-PhpMethod $wObj 'url_stat' @((To-PhpBytes $probeUrl), [long]2)
+                                if ($null -ne $statRes -and (-not ($statRes -is [bool] -and -not $statRes))) {
+                                    return $probeUrl
+                                }
+                            }
+                            continue
+                        }
+                        Throw-PhpSourceUnsupported 'stream/wrapper include_path entry'
+                    }
                     $basePath=if($entry.Length-eq0){[Environment]::CurrentDirectory}else{$entry}
                     [void]$candidates.Add([IO.Path]::Combine($basePath,$operand))
                 }
@@ -11539,27 +11592,39 @@ namespace AllPhp.FiberRuntime
                 }
                 $pathText=$null
                 if(-not$operand.TryDecodeUtf8([ref]$pathText)){Throw-PhpSourceUnsupported 'raw OS byte filename boundary'}
+                $physical = $null
+                $streamUrlToOpen = $null
+                $streamScheme = $null
                 if ($pathText -cmatch '^([A-Za-z][A-Za-z0-9+.-]*)://' -and $state.ContainsKey('StreamWrappers') -and $state['StreamWrappers'].ContainsKey($Matches[1])) {
-                    $swScheme = $Matches[1]
-                    $swClass = [string]$state['StreamWrappers'][$swScheme]
+                    $streamUrlToOpen = $pathText
+                    $streamScheme = $Matches[1]
+                } else {
+                    $physical = Resolve-PhpLocalSourcePath $pathText
+                    if ($null -ne $physical -and $physical -cmatch '^([A-Za-z][A-Za-z0-9+.-]*)://' -and $state.ContainsKey('StreamWrappers') -and $state['StreamWrappers'].ContainsKey($Matches[1])) {
+                        $streamUrlToOpen = $physical
+                        $streamScheme = $Matches[1]
+                    }
+                }
+                if ($null -ne $streamUrlToOpen) {
+                    $swClass = [string]$state['StreamWrappers'][$streamScheme]
                     $pathSetting = Get-PhpSourceIncludePath
                     $incFrame = [pscustomobject]@{Name=$node.Construct;Line=$state.Line;SourcePath=$state.ScriptName;Args=@()}
                     $wObj = Invoke-PhpExpr ([pscustomobject]@{ Kind='new'; Name=$swClass; Args=@() })
                     $openedPathRef = [pscustomobject]@{ PhpType='refcell'; Value=$null }
-                    $openRes = Invoke-PhpMethod $wObj 'stream_open' @((To-PhpBytes $pathText), (To-PhpBytes 'rb'), [long]0, $openedPathRef)
+                    $openRes = Invoke-PhpMethod $wObj 'stream_open' @((To-PhpBytes $streamUrlToOpen), (To-PhpBytes 'rb'), [long]0, $openedPathRef)
                     if (-not (Is-Truthy $openRes)) {
                         [void]$state.CallStack.Add($incFrame)
                         try {
-                            Write-PhpDiagnostic 2 ($node.Construct + '(' + $pathText + '): Failed to open stream: "' + $swClass + '::stream_open" call failed')
+                            Write-PhpDiagnostic 2 ($node.Construct + '(' + $streamUrlToOpen + '): Failed to open stream: "' + $swClass + '::stream_open" call failed')
                         } finally {
                             if ($state.CallStack.Count -gt 0) { $state.CallStack.RemoveAt($state.CallStack.Count - 1) }
                         }
                         if ($node.Construct -cin @('require','require_once')) {
-                            Throw-PhpError 'Error' ("Failed opening required '" + $pathText + "' (include_path='" + $pathSetting + "')")
+                            Throw-PhpError 'Error' ("Failed opening required '" + $streamUrlToOpen + "' (include_path='" + $pathSetting + "')")
                         }
                         [void]$state.CallStack.Add($incFrame)
                         try {
-                            Write-PhpDiagnostic 2 ($node.Construct + "(): Failed opening '" + $pathText + "' for inclusion (include_path='" + $pathSetting + "')")
+                            Write-PhpDiagnostic 2 ($node.Construct + "(): Failed opening '" + $streamUrlToOpen + "' for inclusion (include_path='" + $pathSetting + "')")
                         } finally {
                             if ($state.CallStack.Count -gt 0) { $state.CallStack.RemoveAt($state.CallStack.Count - 1) }
                         }
@@ -11568,12 +11633,11 @@ namespace AllPhp.FiberRuntime
                     $readRes = Invoke-PhpMethod $wObj 'stream_read' @([long]1048576)
                     $readText = To-PhpText $readRes
                     $once = ($node.Construct -cin @('include_once','require_once'))
-                    $compiled = Compile-PhpNestedSourceUnit $readText $pathText $false
+                    $compiled = Compile-PhpNestedSourceUnit $readText $streamUrlToOpen $false
                     if (-not $compiled.Succeeded) { Raise-PhpLoadedCompileFailure $compiled }
                     $compiled | Add-Member -NotePropertyName RawSourceBytes -NotePropertyValue (To-PhpBytes $readText)
                     return (Invoke-PhpLoadedUnit $compiled $false $node.Construct $operand)
                 }
-                $physical=Resolve-PhpLocalSourcePath $pathText
                 if($null-eq$physical) {
                     $pathSetting=Get-PhpSourceIncludePath
                     $incFrame=[pscustomobject]@{Name=$node.Construct;Line=$state.Line;SourcePath=$state.ScriptName;Args=@()}
@@ -11748,6 +11812,12 @@ namespace AllPhp.FiberRuntime
                 }
                 if (-not ($handled -is [bool] -and -not $handled)) { return }
             }
+            $state['LastError'] = @{
+                type = $level
+                message = $messageBytes
+                file = (To-PhpBytes ([string]$state.ScriptName))
+                line = [long]$state.Line
+            }
             if (-not $PhpDiagnostics -and -not $isCli) { return }
             if (($state.ErrorReporting -band $level) -eq 0) { return }
             $label='Warning'
@@ -11911,15 +11981,15 @@ namespace AllPhp.FiberRuntime
         # Built-in Throwable hierarchy, written in PHP and parsed by this interpreter on first use.
         $phpPreludeBody = @"
     protected `$message = '';
+    private `$string = '';
     protected `$code = 0;
     protected `$file = '';
     protected `$line = 0;
-    protected ?Throwable `$previous = null;
-    protected `$__trace = '';
-    protected `$__trace_array = [];
-    public function __construct(`$message = null, `$code = null, `$previous = null) {
-        if (`$message !== null) { `$this->message = `$message; }
-        if (`$code !== null) { `$this->code = `$code; }
+    private `$trace = [];
+    private ?Throwable `$previous = null;
+    public function __construct(string `$message = '', int `$code = 0, ?Throwable `$previous = null) {
+        if (`$message !== '') { `$this->message = `$message; }
+        if (`$code !== 0) { `$this->code = `$code; }
         `$this->previous = `$previous;
     }
     public function getMessage() { return `$this->message; }
@@ -11927,8 +11997,8 @@ namespace AllPhp.FiberRuntime
     public function getPrevious() { return `$this->previous; }
     public function getFile() { return `$this->file; }
     public function getLine() { return `$this->line; }
-    public function getTrace() { return `$this->__trace_array; }
-    public function getTraceAsString() { return `$this->__trace; }
+    public function getTrace() { return `$this->trace; }
+    public function getTraceAsString() { return __all_internal_dispatch('Throwable::getTraceAsString', `$this); }
     public function __toString() { return __all_throwable_string(`$this); }
 "@
         $phpPreludeSource = "interface Stringable {}`ninterface Throwable extends Stringable {}`n" +
@@ -11936,7 +12006,7 @@ namespace AllPhp.FiberRuntime
             "class Error implements Throwable {`n$phpPreludeBody`n}`n" + @"
 class ErrorException extends Exception {
     protected `$severity = 1;
-    public function __construct(`$message = '', `$code = 0, `$severity = 1, `$filename = null, `$line = null, `$previous = null) {
+    public function __construct(string `$message = '', int `$code = 0, int `$severity = 1, ?string `$filename = null, ?int `$line = null, ?Throwable `$previous = null) {
         parent::__construct(`$message, `$code, `$previous);
         `$this->severity = `$severity;
         if (`$filename !== null) {
@@ -13335,7 +13405,7 @@ class stdClass {}
                         $relErr = Invoke-PhpExpr ([pscustomobject]@{ Kind='new'; Name='Error'; Args=@([pscustomobject]@{ Kind='literal'; Value=(To-PhpBytes 'Lazy object was released during initialization') }) })
                         if ($null -ne $initErrThrown) {
                             Remove-PhpCaughtThrown $initRawErr
-                            $relErr.Props['previous'] = $initErrThrown
+                            Set-PhpThrowablePrivateProp $relErr 'previous' $initErrThrown
                         }
                         Throw-PhpObject $relErr 'ALL PHP: Lazy object was released during initialization'
                     }
@@ -13394,7 +13464,7 @@ class stdClass {}
                         $relErr = Invoke-PhpExpr ([pscustomobject]@{ Kind='new'; Name='Error'; Args=@([pscustomobject]@{ Kind='literal'; Value=(To-PhpBytes 'Lazy object was released during initialization') }) })
                         if ($null -ne $proxyErrThrown) {
                             Remove-PhpCaughtThrown $proxyRawErr
-                            $relErr.Props['previous'] = $proxyErrThrown
+                            Set-PhpThrowablePrivateProp $relErr 'previous' $proxyErrThrown
                         }
                         Throw-PhpObject $relErr 'ALL PHP: Lazy object was released during initialization'
                     }
@@ -14715,11 +14785,7 @@ class stdClass {}
                                         if ($null -eq $stateBox.ChainEx) {
                                             $stateBox.ChainEx = $exObj
                                         } else {
-                                            $tail = $exObj
-                                            while (Is-PhpObject $tail.Props['previous']) {
-                                                $tail = $tail.Props['previous']
-                                            }
-                                            $tail.Props['previous'] = $stateBox.ChainEx
+                                            Link-PhpExceptionPrevious $exObj $stateBox.ChainEx
                                             $stateBox.ChainEx = $exObj
                                         }
                                     }
@@ -16239,7 +16305,13 @@ class stdClass {}
                     $vals = if (Is-PhpArray $passedArr) { Get-PhpCallbackArrayArguments $passedArr } else { @() }
                     $def = $self.TargetDef
                     $receiver = if ($def.Static) { $null } else { $targetObj }
-                    return (Invoke-PhpCallable $def $vals $receiver ([string]$def.Owner))
+                    $prevNextIntFrame = [bool]$state.NextCallbackInternalFrame
+                    $state.NextCallbackInternalFrame = $true
+                    try {
+                        return (Invoke-PhpCallable $def $vals $receiver ([string]$def.Owner))
+                    } finally {
+                        $state.NextCallbackInternalFrame = $prevNextIntFrame
+                    }
                 }
                 'ReflectionProperty::__construct' {
                     $first = $evalArgs[2]
@@ -17467,6 +17539,23 @@ class stdClass {}
                         $parsedDto = [DateTimeOffset]::MinValue
                         if ([DateTimeOffset]::TryParse($cleanDt, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal, [ref]$parsedDto)) {
                             $dto = $parsedDto
+                        } elseif ($cleanDt -cmatch '^@(-?\d+)$') {
+                            $dto = [DateTimeOffset]::FromUnixTimeSeconds([long]$Matches[1])
+                        } elseif ($cleanDt -imatch '^(today|tomorrow|yesterday|now)$|^[+-]?\d+\s*(seconds?|minutes?|hours?|days?|weeks?|months?|years?)$') {
+                            $dto = [DateTimeOffset]::UtcNow
+                        } else {
+                            $badPos = 0
+                            if ($dtRaw -cmatch '^(\d{4})-(\d{2})-(\d{2})') {
+                                $dtY = [int]$Matches[1]; $dtM = [int]$Matches[2]; $dtD = [int]$Matches[3]
+                                if ($dtM -lt 1 -or $dtM -gt 12) {
+                                    $badPos = 6
+                                } else {
+                                    $maxD = if ($dtY -ge 1 -and $dtY -le 9999) { [DateTime]::DaysInMonth($dtY, $dtM) } else { 31 }
+                                    if ($dtD -lt 1 -or $dtD -gt $maxD) { $badPos = 9 }
+                                }
+                            }
+                            $badChar = if ($dtRaw.Length -gt $badPos) { $dtRaw[$badPos] } elseif ($dtRaw.Length -gt 0) { $dtRaw[0] } else { ' ' }
+                            Throw-PhpError 'Exception' ('Failed to parse time string (' + $dtRaw + ') at position ' + $badPos + ' (' + $badChar + '): Unexpected character')
                         }
                     }
                     $self.Props['date'] = To-PhpBytes ($dto.ToString('yyyy-MM-dd HH:mm:ss.ffffff', [Globalization.CultureInfo]::InvariantCulture))
@@ -17987,6 +18076,10 @@ class stdClass {}
                         Throw-PhpError 'FiberError' 'Cannot get fiber return value: The fiber has not returned'
                     }
                     return $fs.ReturnValue
+                }
+                'Throwable::getTraceAsString' {
+                    $traceArr = Get-PhpThrowablePrivateProp $self 'trace'
+                    return (To-PhpBytes (Format-PhpTraceArrayToString $traceArr))
                 }
             }
             throw "ALL PHP: Unknown internal dispatch '$op'"
@@ -18529,16 +18622,140 @@ class stdClass {}
             }
             return $curr
         }
+        function Get-PhpThrowableRootClass($object) {
+            if ($null -eq $object -or -not (Is-PhpObject $object)) { return $null }
+            if (Test-PhpInstanceOf $object.Class 'Exception') { return 'Exception' }
+            if (Test-PhpInstanceOf $object.Class 'Error') { return 'Error' }
+            return $null
+        }
+        function Get-PhpThrowablePrivateProp($object, [string]$propName) {
+            if ($null -eq $object -or -not (Is-PhpObject $object)) { return $null }
+            $rootCls = Get-PhpThrowableRootClass $object
+            if ($null -ne $rootCls) {
+                $privKey = $rootCls + '::' + $propName
+                if ($null -ne $object.PrivateProps -and $object.PrivateProps.ContainsKey($privKey)) {
+                    $pv = $object.PrivateProps[$privKey]
+                    if (Is-PhpRefCell $pv) { return $pv.Value }
+                    return $pv
+                }
+                if ((Test-PhpNameEqual $rootCls $object.Class) -and $object.Props.ContainsKey($propName)) {
+                    $pv = $object.Props[$propName]
+                    if (Is-PhpRefCell $pv) { return $pv.Value }
+                    return $pv
+                }
+            }
+            if ($object.Props.ContainsKey($propName)) {
+                $pv = $object.Props[$propName]
+                if (Is-PhpRefCell $pv) { return $pv.Value }
+                return $pv
+            }
+            return $null
+        }
+        function Set-PhpThrowablePrivateProp($object, [string]$propName, $value) {
+            if ($null -eq $object -or -not (Is-PhpObject $object)) { return }
+            $rootCls = Get-PhpThrowableRootClass $object
+            if ($null -ne $rootCls) {
+                $privKey = $rootCls + '::' + $propName
+                if (-not (Test-PhpNameEqual $rootCls $object.Class) -or ($null -ne $object.PrivateProps -and $object.PrivateProps.ContainsKey($privKey))) {
+                    if ($null -ne $object.PrivateProps) {
+                        $object.PrivateProps[$privKey] = $value
+                        return
+                    }
+                }
+            }
+            $object.Props[$propName] = $value
+        }
+        function Format-PhpTraceArrayToString($traceArr) {
+            if (-not (Is-PhpArray $traceArr)) { return '#0 {main}' }
+            $includeArguments = $true
+            if ($state.Ini.ContainsKey('zend.exception_ignore_args')) {
+                $setting = ConvertTo-PhpAsciiLower (Get-PhpHostText (To-PhpBytes $state.Ini['zend.exception_ignore_args']))
+                $includeArguments = ($setting -cin @('','0','off','false','no','none'))
+            }
+            $sb = [System.Text.StringBuilder]::new()
+            $index = 0
+            $frameNo = 0
+            foreach ($tk in $traceArr.Items.Keys) {
+                $curFrameNo = $frameNo
+                $frameNo++
+                $entry = $traceArr.Items[$tk]
+                if (Is-PhpRefCell $entry) { $entry = $entry.Value }
+                if (-not (Is-PhpArray $entry)) {
+                    Write-PhpDiagnostic 2 ('Expected array for frame ' + $curFrameNo)
+                    continue
+                }
+                $eMap = @{}
+                foreach ($ek in $entry.Items.Keys) {
+                    $eMap[(Get-PhpKeyHostText $ek)] = $entry.Items[$ek]
+                }
+                $locHeader = '[internal function]'
+                if ($eMap.ContainsKey('file')) {
+                    $fVal = $eMap['file']; if (Is-PhpRefCell $fVal) { $fVal = $fVal.Value }
+                    if (Is-PhpStringValue $fVal) {
+                        $fText = Get-PhpHostText $fVal
+                        if ($eMap.ContainsKey('line')) {
+                            $lVal = $eMap['line']; if (Is-PhpRefCell $lVal) { $lVal = $lVal.Value }
+                            if ($lVal -is [long] -or $lVal -is [double]) {
+                                $locHeader = $fText + '(' + ([long]$lVal) + ')'
+                            } elseif (Is-PhpStringValue $lVal) {
+                                $locHeader = $fText + '(' + (Get-PhpHostText $lVal) + ')'
+                            } else {
+                                $locHeader = $fText
+                            }
+                        } else {
+                            $locHeader = $fText
+                        }
+                    } else {
+                        Write-PhpDiagnostic 2 'File name is not a string'
+                        $locHeader = '[unknown file]'
+                    }
+                }
+                $fnDisp = ''
+                foreach ($partName in @('class','type','function')) {
+                    if ($eMap.ContainsKey($partName)) {
+                        $pv = $eMap[$partName]; if (Is-PhpRefCell $pv) { $pv = $pv.Value }
+                        if (Is-PhpStringValue $pv) {
+                            $fnDisp += Get-PhpHostText $pv
+                        } else {
+                            Write-PhpDiagnostic 2 ('Value for ' + $partName + ' is not a string')
+                            $fnDisp += '[unknown]'
+                        }
+                    }
+                }
+                $parts = [System.Collections.Generic.List[string]]::new()
+                if ($includeArguments -and $eMap.ContainsKey('args')) {
+                    $argsVal = $eMap['args']
+                    if (Is-PhpRefCell $argsVal) { $argsVal = $argsVal.Value }
+                    if (Is-PhpArray $argsVal) {
+                        foreach ($ak in $argsVal.Items.Keys) {
+                            $av = $argsVal.Items[$ak]
+                            if (Is-PhpRefCell $av) { $av = $av.Value }
+                            if ($ak.IsInteger) {
+                                [void]$parts.Add((Format-PhpTraceArgument $av))
+                            } else {
+                                [void]$parts.Add((Get-PhpKeyHostText $ak) + ': ' + (Format-PhpTraceArgument $av))
+                            }
+                        }
+                    } else {
+                        Write-PhpDiagnostic 2 'args element is not an array'
+                    }
+                }
+                [void]$sb.Append('#' + $index + ' ' + $locHeader + ': ' + $fnDisp + '(' + [string]::Join(', ', $parts.ToArray()) + ")`n")
+                $index++
+            }
+            [void]$sb.Append('#' + $index + ' {main}')
+            return $sb.ToString()
+        }
         # Called for every freshly created object: Throwables remember where they were created.
         function Initialize-PhpThrowable($object) {
             $object.Props['file'] = To-PhpBytes $state.ScriptName
             $object.Props['line'] = [long]$state.Line
-            $object.Props['__trace'] = To-PhpBytes (Format-PhpStackTrace)
-            $object.Props['__trace_array'] = Build-PhpStackTraceArray 0 0
+            Set-PhpThrowablePrivateProp $object 'string' ([AllPhp.ByteValues.PhpBytes]::Empty)
+            Set-PhpThrowablePrivateProp $object 'trace' (Build-PhpStackTraceArray 0 0)
         }
         function Get-PhpThrowableString($object) {
             $builder=[AllPhp.ByteValues.PhpByteBuilder]::new()
-            $previous=$object.Props['previous']
+            $previous = Get-PhpThrowablePrivateProp $object 'previous'
             if (Is-PhpObject $previous) {
                 $builder.Append((Get-PhpThrowableString $previous))
                 $builder.AppendUtf8("`n`nNext ")
@@ -18560,21 +18777,28 @@ class stdClass {}
             $builder.AppendUtf8($locSep);$builder.Append((To-PhpBytes $object.Props['file']))
             $builder.AppendUtf8(':');$builder.Append((To-PhpBytes $object.Props['line']))
             $builder.AppendUtf8("`nStack trace:`n")
-            $builder.Append((To-PhpBytes $object.Props['__trace']))
+            $traceText = Format-PhpTraceArrayToString (Get-PhpThrowablePrivateProp $object 'trace')
+            $builder.AppendUtf8($traceText)
             return $builder.ToPhpBytes()
         }
         # A thrown PHP object travels inside a .NET exception. The message is what a caller that does
         # not understand PHP exceptions sees (and what the legacy regression fixtures match on).
         function Throw-PhpObject($object, [string]$legacyText = '') {
             if ($legacyText.Length -eq 0) {
-                $carrierMessage=To-PhpBytes $object.Props['message']
-                $carrierText=$null
-                if ($carrierMessage.TryDecodeUtf8([ref]$carrierText)) {
-                    $legacyText='ALL PHP: Uncaught '+$object.Class+': '+$carrierText
+                $rawCarrierMsg = if ($object.Props.ContainsKey('message')) { $object.Props['message'] } else { '' }
+                if (Is-PhpRefCell $rawCarrierMsg) { $rawCarrierMsg = $rawCarrierMsg.Value }
+                if ($null -eq $rawCarrierMsg -or (Is-PhpStringValue $rawCarrierMsg) -or (Is-PhpNum $rawCarrierMsg) -or $rawCarrierMsg -is [bool]) {
+                    $carrierMessage = To-PhpBytes $rawCarrierMsg
+                    $carrierText = $null
+                    if ($carrierMessage.TryDecodeUtf8([ref]$carrierText)) {
+                        $legacyText = 'ALL PHP: Uncaught ' + $object.Class + ': ' + $carrierText
+                    } else {
+                        # The raw PHP message is kept on the PHP object. This is
+                        # only a host control carrier and never rendered to PHP.
+                        $legacyText = 'ALL PHP: Uncaught ' + $object.Class + ' (raw PHP message retained)'
+                    }
                 } else {
-                    # The raw PHP message is kept on the PHP object. This is
-                    # only a host control carrier and never rendered to PHP.
-                    $legacyText='ALL PHP: Uncaught '+$object.Class+' (raw PHP message retained)'
+                    $legacyText = 'ALL PHP: Uncaught ' + $object.Class + ' (non-string PHP message retained)'
                 }
             }
             $state.ThrownSeq++
@@ -18617,9 +18841,9 @@ class stdClass {}
                 }
                 if (-not $state.ParsingInternalPrelude) { [void]$state.TrackedObjects.Add($object) }
                 $object.Props['message'] = To-PhpBytes $message
-                $object.Props['string'] = [AllPhp.ByteValues.PhpBytes]::Empty
                 $object.Props['code'] = [long]0
-                $object.Props['previous'] = $null
+                Set-PhpThrowablePrivateProp $object 'string' ([AllPhp.ByteValues.PhpBytes]::Empty)
+                Set-PhpThrowablePrivateProp $object 'previous' $null
                 Initialize-PhpThrowable $object
                 Throw-PhpObject $object $legacyText
             }
@@ -18677,7 +18901,8 @@ class stdClass {}
         function Throw-PhpInvalidValueCallable([string]$message, [string]$callbackReason,
             [string]$callbackFunction, [string]$legacyText='ALL PHP: Value is not callable') {
             if ($callbackFunction.Length -gt 0) {
-                Throw-PhpError 'TypeError' ($callbackFunction+'(): Argument #1 ($callback) must be a valid callback, '+$callbackReason) $legacyText
+                $nullableSuffix = if ($callbackFunction -cin @('set_exception_handler','set_error_handler')) { ' or null' } else { '' }
+                Throw-PhpError 'TypeError' ($callbackFunction+'(): Argument #1 ($callback) must be a valid callback'+$nullableSuffix+', '+$callbackReason) $legacyText
             }
             Throw-PhpError 'Error' $message $legacyText
         }
@@ -19995,36 +20220,54 @@ class stdClass {}
                 $present=if ($storageInfo.Store -is [System.Collections.Specialized.OrderedDictionary]) {
                     $storageInfo.Store.Contains($storageInfo.Key)
                 } else { $storageInfo.Store.ContainsKey($storageInfo.Key) }
+                $magicGetGuard = $null
+                $treatInaccessibleAsOverload = $false
                 if ($null -ne $declared) {
-                    Assert-PhpVisibility $declared.Visibility $declared.Owner 'property' $propName ([string]$object.Class)
-                    if ([bool]$declared.Readonly) {
-                        if ($present -and -not (Test-PhpTypedCellUninitialized $storageInfo.Store[$storageInfo.Key] $storageInfo.Store $storageInfo.Key)) {
-                            $curRoVal = $storageInfo.Store[$storageInfo.Key]
-                            if (Is-PhpRefCell $curRoVal) { $curRoVal = $curRoVal.Value }
-                            if (Is-PhpObject $curRoVal -and $state.ContainsKey('InNestedDimRef') -and [bool]$state['InNestedDimRef']) {
-                                return [pscustomobject]@{ Store=@{ v = $curRoVal }; Key='v' }
-                            }
+                    $mGetInacc = Find-OptionalPhpMethod $object.Class '__get'
+                    if ($null -ne $mGetInacc) {
+                        try {
+                            Assert-PhpVisibility $declared.Visibility $declared.Owner 'property' $propName ([string]$object.Class)
+                        } catch {
+                            if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpGeneratorYield $_)) { throw }
+                            if ($_.Exception.Message -notlike 'ALL PHP: Cannot access*') { throw }
+                            $magicGetGuard = Enter-PhpMagicGuard '__get' $object $propName
+                            if ($null -eq $magicGetGuard) { throw }
+                            Remove-PhpCaughtThrown $_
+                            $treatInaccessibleAsOverload = $true
                         }
-                        Throw-PhpError 'Error' ('Cannot indirectly modify readonly property ' + (Format-PhpClassDisplayName $declared.Owner) + '::$' + $propName) "ALL PHP: Cannot indirectly modify readonly property '$propName'"
+                    } else {
+                        Assert-PhpVisibility $declared.Visibility $declared.Owner 'property' $propName ([string]$object.Class)
                     }
-                    if (-not (Test-PhpSetVisibilityAllowed $declared)) {
-                        if ($present -and -not (Test-PhpTypedCellUninitialized $storageInfo.Store[$storageInfo.Key] $storageInfo.Store $storageInfo.Key)) {
-                            $curPropVal = $storageInfo.Store[$storageInfo.Key]
-                            if (Is-PhpRefCell $curPropVal) { $curPropVal = $curPropVal.Value }
-                            if (Is-PhpObject $curPropVal) {
-                                return [pscustomobject]@{ Store=@{ v = $curPropVal }; Key='v' }
+                    if (-not $treatInaccessibleAsOverload) {
+                        if ([bool]$declared.Readonly) {
+                            if ($present -and -not (Test-PhpTypedCellUninitialized $storageInfo.Store[$storageInfo.Key] $storageInfo.Store $storageInfo.Key)) {
+                                $curRoVal = $storageInfo.Store[$storageInfo.Key]
+                                if (Is-PhpRefCell $curRoVal) { $curRoVal = $curRoVal.Value }
+                                if (Is-PhpObject $curRoVal -and $state.ContainsKey('InNestedDimRef') -and [bool]$state['InNestedDimRef']) {
+                                    return [pscustomobject]@{ Store=@{ v = $curRoVal }; Key='v' }
+                                }
                             }
+                            Throw-PhpError 'Error' ('Cannot indirectly modify readonly property ' + (Format-PhpClassDisplayName $declared.Owner) + '::$' + $propName) "ALL PHP: Cannot indirectly modify readonly property '$propName'"
                         }
-                        Assert-PhpSetVisibility $declared 'indirect'
+                        if (-not (Test-PhpSetVisibilityAllowed $declared)) {
+                            if ($present -and -not (Test-PhpTypedCellUninitialized $storageInfo.Store[$storageInfo.Key] $storageInfo.Store $storageInfo.Key)) {
+                                $curPropVal = $storageInfo.Store[$storageInfo.Key]
+                                if (Is-PhpRefCell $curPropVal) { $curPropVal = $curPropVal.Value }
+                                if (Is-PhpObject $curPropVal) {
+                                    return [pscustomobject]@{ Store=@{ v = $curPropVal }; Key='v' }
+                                }
+                            }
+                            Assert-PhpSetVisibility $declared 'indirect'
+                        }
+                        if (-not [string]::IsNullOrEmpty([string]$declared.TypeName)) {
+                            $inNestedRef = ($state.ContainsKey('InNestedDimRef') -and [bool]$state['InNestedDimRef'])
+                            $isPropInit = ($present -and -not (Test-PhpTypedCellUninitialized $storageInfo.Store[$storageInfo.Key] $storageInfo.Store $storageInfo.Key) -and -not ((Test-PhpIsUninitializedLazy $storageObj) -and $null -ne $storageObj.LazyState.LazyProps -and $storageObj.LazyState.LazyProps.Contains($storageInfo.Key)))
+                            if (-not $forWriteRef -and -not $inNestedRef -and -not $isPropInit -and -not (Test-PhpParameterTypeAllowsNull ([string]$declared.TypeName))) {
+                                Throw-PhpError 'Error' ('Cannot access uninitialized non-nullable property ' + (Format-PhpClassDisplayName $declared.Owner) + '::$' + $propName + ' by reference')
+                            }
+                            return [pscustomobject]@{ Store=$storageInfo.Store; Key=$storageInfo.Key; TypedDecl=$declared; WasPresent=$isPropInit; TargetObj=$storageObj }
+                        }
                     }
-                if (-not [string]::IsNullOrEmpty([string]$declared.TypeName)) {
-                    $inNestedRef = ($state.ContainsKey('InNestedDimRef') -and [bool]$state['InNestedDimRef'])
-                    $isPropInit = ($present -and -not (Test-PhpTypedCellUninitialized $storageInfo.Store[$storageInfo.Key] $storageInfo.Store $storageInfo.Key) -and -not ((Test-PhpIsUninitializedLazy $storageObj) -and $null -ne $storageObj.LazyState.LazyProps -and $storageObj.LazyState.LazyProps.Contains($storageInfo.Key)))
-                    if (-not $forWriteRef -and -not $inNestedRef -and -not $isPropInit -and -not (Test-PhpParameterTypeAllowsNull ([string]$declared.TypeName))) {
-                        Throw-PhpError 'Error' ('Cannot access uninitialized non-nullable property ' + (Format-PhpClassDisplayName $declared.Owner) + '::$' + $propName + ' by reference')
-                    }
-                    return [pscustomobject]@{ Store=$storageInfo.Store; Key=$storageInfo.Key; TypedDecl=$declared; WasPresent=$isPropInit; TargetObj=$storageObj }
-                }
                 } elseif ($storageObj.Class -ne 'stdClass') {
                     if ($state.Classes[$storageObj.Class].Readonly) {
                         Throw-PhpError 'Error' ('Cannot create dynamic property ' + (Format-PhpClassDisplayName $storageObj.Class) + '::$' + $propName) 'ALL PHP: Cannot create dynamic property on readonly class'
@@ -20039,7 +20282,9 @@ class stdClass {}
                     }
                 }
                 $mGetDef = Find-OptionalPhpMethod $object.Class '__get'
-                $magicGetGuard = if (-not $present -and $null -ne $mGetDef) { Enter-PhpMagicGuard '__get' $object $propName } else { $null }
+                if (-not $treatInaccessibleAsOverload) {
+                    $magicGetGuard = if (-not $present -and $null -ne $mGetDef) { Enter-PhpMagicGuard '__get' $object $propName } else { $null }
+                }
                 if ($null -ne $magicGetGuard) {
                     try {
                         if ($mGetDef.PSObject.Properties['ReturnByRef'] -and [bool]$mGetDef.ReturnByRef) {
@@ -21755,7 +22000,7 @@ class stdClass {}
                             $cCls = $symbol.Substring(0, $cSplit).TrimStart('\')
                             $cMem = $symbol.Substring($cSplit + 2)
                             $cDef = Find-OptionalPhpMethod $cCls $cMem
-                            return ($null -ne $cDef -and [bool]$cDef.Static)
+                            return ($null -ne $cDef -and [bool]$cDef.Static -and -not [bool]$cDef.Abstract)
                         }
                         return ($state.Functions.ContainsKey($symbol) -or $phpBuiltinNames.Contains($symbol) -or (Test-PhpNativeFunction $symbol) -or (Test-PhpPolyglotAllFunction $symbol))
                     }
@@ -21773,13 +22018,14 @@ class stdClass {}
                         if (-not (Is-PhpStringValue $cMem)) { return $false }
                         $mStr = Get-PhpHostText $cMem
                         if (Is-PhpObject $cTgt) {
-                            if ($null -ne (Find-OptionalPhpMethod $cTgt.Class $mStr)) { return $true }
+                            $cObjDef = Find-OptionalPhpMethod $cTgt.Class $mStr
+                            if ($null -ne $cObjDef -and -not [bool]$cObjDef.Abstract) { return $true }
                             return ($null -ne (Find-OptionalPhpMethod $cTgt.Class '__call'))
                         }
                         if (Is-PhpStringValue $cTgt) {
                             $cClsStr = (Get-PhpHostText $cTgt).TrimStart('\')
                             $cDef = Find-OptionalPhpMethod $cClsStr $mStr
-                            if ($null -ne $cDef) { return [bool]$cDef.Static }
+                            if ($null -ne $cDef) { return ([bool]$cDef.Static -and -not [bool]$cDef.Abstract) }
                             return ($null -ne (Find-OptionalPhpMethod $cClsStr '__callStatic'))
                         }
                         return $false
@@ -22388,13 +22634,49 @@ class stdClass {}
             if ($supAtom -ceq 'mixed') { return $true }
             if ($subAtom -ceq 'never') { return $true }
             if (Test-PhpNameEqual $subAtom $supAtom) { return $true }
+            $regCls = if ($state.ContainsKey('RegisteringClass')) { $state['RegisteringClass'] } else { $null }
+            $loadVarianceAtom = {
+                param([string]$atomName)
+                try {
+                    [void](Invoke-PhpAutoload $atomName)
+                } catch {
+                    if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpGeneratorYield $_)) { throw }
+                    $autoThrown = Get-PhpThrown $_
+                    if ($null -ne $autoThrown -and $null -ne $regCls) {
+                        Remove-PhpCaughtThrown $_
+                        [void]$state.Classes.Remove([string]$regCls.Name)
+                        $vLine = if ($state.ContainsKey('InheritanceCheckLine') -and $null -ne $state['InheritanceCheckLine']) { [long]$state['InheritanceCheckLine'] } else { [long]$state.Line }
+                        $vMsg = 'During inheritance of ' + (Format-PhpClassDisplayName ([string]$regCls.Name)) + ', while autoloading ' + (Format-PhpClassDisplayName $atomName) + ': Uncaught ' + (To-PhpText (Get-PhpThrowableString $autoThrown))
+                        Throw-PhpStrictCompileError $vMsg $vLine '' $true
+                    }
+                    throw
+                }
+            }
             $builtins = @('int','float','string','array','object','callable','null','void','never','true','false','mixed')
             $subIsBuiltin = ($subAtom -in $builtins)
             $supIsBuiltin = ($supAtom -in $builtins)
             if ($subIsBuiltin -and $supIsBuiltin) { return $false }
             if ($subIsBuiltin -and -not $supIsBuiltin) { return $false }
             if (-not $subIsBuiltin -and $supIsBuiltin) {
-                if ($supAtom -ceq 'object') { return $true }
+                if ($supAtom -ceq 'object') {
+                    if ($null -ne $regCls) {
+                        foreach ($objSubPart in $subAtom.Split('&')) {
+                            $pName = $objSubPart.Trim().TrimStart('\')
+                            $pIsReg = (Test-PhpNameEqual $pName ([string]$regCls.Name))
+                            if (-not [string]::IsNullOrEmpty($pName) -and -not $pIsReg -and $pName -ine 'stdClass' -and -not $state.Classes.ContainsKey($pName) -and -not $state.Interfaces.ContainsKey($pName)) {
+                                if ($state.ContainsKey('InTypeHoist') -and [bool]$state['InTypeHoist']) {
+                                    if ([string]::IsNullOrEmpty($script:LastSubtypeMissingClass)) { $script:LastSubtypeMissingClass = $pName }
+                                    return $false
+                                }
+                                & $loadVarianceAtom $pName
+                                if (-not $state.Classes.ContainsKey($pName) -and -not $state.Interfaces.ContainsKey($pName)) {
+                                    if ([string]::IsNullOrEmpty($script:LastSubtypeMissingClass)) { $script:LastSubtypeMissingClass = $pName }
+                                }
+                            }
+                        }
+                    }
+                    return $true
+                }
                 if ($supAtom -ceq 'callable' -and (Test-PhpNameEqual $subAtom 'Closure')) { return $true }
                 return $false
             }
@@ -22411,14 +22693,13 @@ class stdClass {}
                 return $true
             }
             if ($phpPreludeTriggers.Contains($subAtom) -or $phpPreludeTriggers.Contains($supAtom)) { Ensure-PhpPrelude }
-            $regCls = if ($state.ContainsKey('RegisteringClass')) { $state['RegisteringClass'] } else { $null }
             $subIsReg = ($null -ne $regCls -and (Test-PhpNameEqual $subAtom ([string]$regCls.Name)))
             $supIsReg = ($null -ne $regCls -and (Test-PhpNameEqual $supAtom ([string]$regCls.Name)))
             if (-not $subIsReg -and $subAtom -ine 'stdClass' -and -not $state.Classes.ContainsKey($subAtom) -and -not $state.Interfaces.ContainsKey($subAtom)) {
-                [void](Invoke-PhpAutoload $subAtom)
+                & $loadVarianceAtom $subAtom
             }
             if (-not $supIsReg -and $supAtom -ine 'stdClass' -and -not $state.Classes.ContainsKey($supAtom) -and -not $state.Interfaces.ContainsKey($supAtom)) {
-                [void](Invoke-PhpAutoload $supAtom)
+                & $loadVarianceAtom $supAtom
             }
             if (-not $subIsReg -and $subAtom -ine 'stdClass' -and -not $state.Classes.ContainsKey($subAtom) -and -not $state.Interfaces.ContainsKey($subAtom)) {
                 if ([string]::IsNullOrEmpty($script:LastSubtypeMissingClass)) { $script:LastSubtypeMissingClass = $subAtom }
@@ -22478,6 +22759,9 @@ class stdClass {}
         }
         function Assert-PhpMethodSignature($implementation, $required, [string]$context, [string]$implOwner = '') {
             $errLine = if ($implementation.PSObject.Properties['DefinitionLine'] -and $null -ne $implementation.DefinitionLine) { [long]$implementation.DefinitionLine } else { [long]$state.Line }
+            $prevInherLine = if ($state.ContainsKey('InheritanceCheckLine')) { $state['InheritanceCheckLine'] } else { $null }
+            $state['InheritanceCheckLine'] = $errLine
+            try {
             $childClsName = if (-not [string]::IsNullOrEmpty($implOwner)) { $implOwner } elseif ($implementation.PSObject.Properties['Owner']) { [string]$implementation.Owner } else { '' }
             $parentClsName = if ($required.PSObject.Properties['Owner']) { [string]$required.Owner } else { '' }
             if ([bool]$implementation.Static -ne [bool]$required.Static) {
@@ -22599,6 +22883,9 @@ class stdClass {}
                     Throw-PhpStrictCompileError ('Could not check compatibility between ' + (Format-PhpMethodSignatureDisplay $implementation $childClsName) + ' and ' + (Format-PhpMethodSignatureDisplay $required $parentClsName) + ', because class ' + $varianceMissingClass + ' is not available') $errLine "ALL PHP: Incompatible method signature for '$context'"
                 }
                 Throw-PhpStrictCompileError ('Declaration of ' + (Format-PhpMethodSignatureDisplay $implementation $childClsName) + ' must be compatible with ' + (Format-PhpMethodSignatureDisplay $required $parentClsName)) $errLine "ALL PHP: Incompatible method signature for '$context'"
+            }
+            } finally {
+                $state['InheritanceCheckLine'] = $prevInherLine
             }
         }
         function Test-PhpInstanceOf([string]$actual, [string]$target) {
@@ -22956,7 +23243,7 @@ class stdClass {}
             finally { $state['NullsafeChainDepth'] = $prevDvNsD }
             if ($null -eq $value) { return '' }
             if (-not (Is-PhpStringValue $value) -and -not (Is-PhpNum $value) -and
-                $value -isnot [bool]) {
+                $value -isnot [bool] -and -not (Is-PhpObject $value)) {
                 throw 'ALL PHP: Invalid dynamic variable name type'
             }
             $name=Get-PhpHostText (To-PhpBytes $value)
@@ -26355,6 +26642,13 @@ class stdClass {}
                             return $false
                         }
                     }
+                    if ($iniName -ceq 'zend.exception_string_param_max_len') {
+                        $exStrMax = [long]0
+                        if (-not [long]::TryParse($newVal.Trim(), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$exStrMax) -or $exStrMax -lt 0 -or $exStrMax -gt 1000000) {
+                            return $false
+                        }
+                        $newVal = [string]$exStrMax
+                    }
                     $state.Ini[$iniName] = $newVal
                     if ($iniName -ceq 'error_reporting') { $state.ErrorReporting = To-PhpInt (To-Number $callArgs[1]) }
                     elseif ($iniName -ceq 'memory_limit') {
@@ -26548,22 +26842,44 @@ class stdClass {}
                     return $state.ErrorHandler
                 }
                 'set_exception_handler' {
-                    if ($callArgs.Count -ne 1) { throw 'ALL PHP: set_exception_handler() requires one argument' }
+                    if ($callArgs.Count -ne 1) {
+                        Throw-PhpError 'ArgumentCountError' ('set_exception_handler() expects exactly 1 argument, ' + $callArgs.Count + ' given')
+                    }
+                    $cbArg = $callArgs[0]
+                    if ($null -ne $cbArg) {
+                        $cbArg = Assert-PhpValueCallable $cbArg 'set_exception_handler'
+                    }
                     $previous = $state.ExceptionHandler
                     [void]$state.ExceptionHandlerStack.Add($state.ExceptionHandler)
-                    $state.ExceptionHandler = $callArgs[0]
+                    $state.ExceptionHandler = $cbArg
+                    $state.ExceptionHandlerModSeq++
                     return $previous
                 }
                 'restore_exception_handler' {
+                    if ($callArgs.Count -ne 0) {
+                        Throw-PhpError 'ArgumentCountError' ('restore_exception_handler() expects exactly 0 arguments, ' + $callArgs.Count + ' given')
+                    }
                     if ($state.ExceptionHandlerStack.Count -gt 0) {
                         $state.ExceptionHandler = $state.ExceptionHandlerStack[$state.ExceptionHandlerStack.Count - 1]
                         $state.ExceptionHandlerStack.RemoveAt($state.ExceptionHandlerStack.Count - 1)
                     }
+                    $state.ExceptionHandlerModSeq++
                     return $true
                 }
                 'get_exception_handler' {
                     if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('get_exception_handler() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
                     return $state.ExceptionHandler
+                }
+                'error_get_last' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('error_get_last() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    $le = $state['LastError']
+                    if ($null -eq $le) { return $null }
+                    $arr = New-PhpArray
+                    Set-PhpArrayItem $arr 'type' ([long]$le.type) $false
+                    Set-PhpArrayItem $arr 'message' (Copy-PhpValue $le.message) $false
+                    Set-PhpArrayItem $arr 'file' (Copy-PhpValue $le.file) $false
+                    Set-PhpArrayItem $arr 'line' ([long]$le.line) $false
+                    return $arr
                 }
                 'php_ini_loaded_file' {
                     if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('php_ini_loaded_file() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
@@ -29011,8 +29327,14 @@ class stdClass {}
                             foreach ($pe in (Get-PhpObjectHookedEntries $realExport $false)) {
                                 if (-not $pe.Present) { continue }
                                 $pk = & $escapeExportStr ([string]$pe.Name)
-                                $pvStr = & $formatExport $pe.Value ($ind + '  ')
-                                [void]$osb.Append($ind + '   ' + $pk + ' => ' + $pvStr + ",`n")
+                                $rawPv = $pe.Value
+                                if (Is-PhpRefCell $rawPv) { $rawPv = $rawPv.Value }
+                                $pvStr = & $formatExport $rawPv ($ind + '  ')
+                                if (Is-PhpArray $rawPv) {
+                                    [void]$osb.Append($ind + '   ' + $pk + " => `n" + $ind + '  ' + $pvStr + ",`n")
+                                } else {
+                                    [void]$osb.Append($ind + '   ' + $pk + ' => ' + $pvStr + ",`n")
+                                }
                             }
                             }
                             if ($v.Class -eq 'stdClass') { [void]$osb.Append($ind + ')') }
@@ -32847,7 +33169,28 @@ class stdClass {}
                     }
                 }
                 'internal_throwable_string' {
-                    return (Get-PhpThrowableString (Invoke-PhpExpr $node.Object))
+                    $savedItsLine = $state.Line
+                    $savedItsScript = $state.ScriptName
+                    $restoredItsSite = $false
+                    if ([object]::ReferenceEquals($state.ActiveSourceUnit, $state.InternalSourceUnit) -and $state.CallStack.Count -gt 0) {
+                        $itsCallerFr = $state.CallStack[$state.CallStack.Count - 1]
+                        if ($itsCallerFr.PSObject.Properties['SourcePath'] -and -not [string]::IsNullOrEmpty([string]$itsCallerFr.SourcePath)) {
+                            $state.ScriptName = [string]$itsCallerFr.SourcePath
+                            $state.Line = [long]$itsCallerFr.Line
+                            $restoredItsSite = $true
+                        }
+                    }
+                    try {
+                        $thrObj = Invoke-PhpExpr $node.Object
+                        $thrRes = Get-PhpThrowableString $thrObj
+                        Set-PhpThrowablePrivateProp $thrObj 'string' $thrRes
+                        return $thrRes
+                    } finally {
+                        if ($restoredItsSite) {
+                            $state.Line = $savedItsLine
+                            $state.ScriptName = $savedItsScript
+                        }
+                    }
                 }
                 'internal_dispatch' {
                     return (Invoke-PhpInternalDispatch $node.Args)
@@ -34919,6 +35262,9 @@ class stdClass {}
                                 $state.Flow.Returned = $false
                                 $state.Flow.LoopControl = $null
                                 $state.Flow['GotoLabel'] = $null
+                                if ($handler.PSObject.Properties['Line'] -and $null -ne $handler.Line) {
+                                    $state.Line = [long]$handler.Line
+                                }
                                 if ($null -ne $handler.Var) { Set-PhpVariableValue $handler.Var $thrown }
                                 if ($state.TrackedObjects.Count -gt 0) {
                                     $catchReclaimAuto = ($state.TrackedObjects.Count -gt 64)
@@ -36518,25 +36864,54 @@ class stdClass {}
                 $uncaught = Get-PhpThrown $_
             }
             if ($null -ne $uncaught -and $null -ne $state.ExceptionHandler) {
-                $handler = $state.ExceptionHandler
-                $state.ExceptionHandler = $null
-                if ($isCli) {
-                    $handlerFailed = $false
-                    try { [void](Invoke-PhpValueCallable $handler @($uncaught) '' (New-PhpInternalCallPolicy)) }
-                    catch
-                    {
-                        # This callback runs inside the outer handler catch, so
-                        # its private exit must be consumed at this boundary.
-                        if (Test-PhpCliExit $_) { return }
-                        $replacement = Get-PhpThrown $_
-                        if ($null -eq $replacement) { throw }
-                        $uncaught = $replacement
-                        $handlerFailed = $true
+                $maxHandlerHops = 64
+                $handlerHops = 0
+                while ($null -ne $uncaught -and $null -ne $state.ExceptionHandler -and $handlerHops -lt $maxHandlerHops) {
+                    $handlerHops++
+                    $handler = $state.ExceptionHandler
+                    $state.ExceptionHandler = $null
+                    $modBefore = [long]$state.ExceptionHandlerModSeq
+                    if ($isCli) {
+                        $handlerFailed = $false
+                        try { [void](Invoke-PhpValueCallable $handler @($uncaught) '' (New-PhpInternalCallPolicy)) }
+                        catch
+                        {
+                            # This callback runs inside the outer handler catch, so
+                            # its private exit must be consumed at this boundary.
+                            if (Test-PhpCliExit $_) {
+                                Flush-PhpOutputBuffers
+                                return
+                            }
+                            $replacement = Get-PhpThrown $_
+                            if ($null -eq $replacement) { throw }
+                            $uncaught = $replacement
+                            $handlerFailed = $true
+                        }
+                        if (-not $handlerFailed) {
+                            if ([long]$state.ExceptionHandlerModSeq -eq $modBefore) {
+                                $state.ExceptionHandler = $handler
+                            }
+                            if (-not [bool]$state.ShutdownRan) {
+                                try {
+                                    Invoke-PhpShutdownFunctions
+                                    Flush-PhpOutputBuffers
+                                    return
+                                } catch {
+                                    if (Test-PhpCliExit $_) { Flush-PhpOutputBuffers; return }
+                                    $shThrown = Get-PhpThrown $_
+                                    if ($null -eq $shThrown) { throw }
+                                    $uncaught = $shThrown
+                                    continue
+                                }
+                            }
+                            Flush-PhpOutputBuffers
+                            return
+                        }
+                        if ([long]$state.ExceptionHandlerModSeq -eq $modBefore -or $null -eq $state.ExceptionHandler) { break }
+                    } else {
+                        [void](Invoke-PhpValueCallable $handler @($uncaught) '' (New-PhpInternalCallPolicy))
+                        return
                     }
-                    if (-not $handlerFailed) { return }
-                } else {
-                    [void](Invoke-PhpValueCallable $handler @($uncaught) '' (New-PhpInternalCallPolicy))
-                    return
                 }
             }
             if ($isCli -and ($CliContext.Keys -contains 'PolyglotAction')) {
@@ -36561,15 +36936,16 @@ class stdClass {}
                     $state.LiteralWarnings.Clear()
                 }
                 $ce = $CliContext['CompileError']
-                $showCeBt = (Test-PhpFatalBacktraceEnabled) -and $ce.PSObject.Properties['StackTrace'] -and -not [string]::IsNullOrEmpty([string]$ce.StackTrace)
+                $ceSourceDisp = if ([string]::IsNullOrEmpty([string]$ce.SourcePath)) { 'Unknown' } else { [string]$ce.SourcePath }
+                $showCeBt = (Test-PhpFatalBacktraceEnabled) -and -not ($ce.PSObject.Properties['NoFatalBacktrace'] -and [bool]$ce.NoFatalBacktrace) -and $ce.PSObject.Properties['StackTrace'] -and -not [string]::IsNullOrEmpty([string]$ce.StackTrace)
                 $ceBtText = if ($showCeBt) { "`nStack trace:`n" + [string]$ce.StackTrace } else { '' }
                 if (Test-PhpHtmlErrorsEnabled) {
                     $ceLabel = if ($ce.Type -ceq 'ParseError') { 'Parse error' } else { 'Fatal error' }
-                    $htmlOut = "<br />`n<b>" + $ceLabel + "</b>:  " + (Encode-PhpHtmlCompat ([string]$ce.Message)) + ' in <b>' + (Encode-PhpHtmlCompat ([string]$ce.SourcePath)) + '</b> on line <b>' + $ce.Line + "</b>" + $(if ($showCeBt) { "<br />`n" + (Encode-PhpHtmlCompat $ceBtText.TrimStart("`n")) } else { '' }) + "<br />`n"
+                    $htmlOut = "<br />`n<b>" + $ceLabel + "</b>:  " + (Encode-PhpHtmlCompat ([string]$ce.Message)) + ' in <b>' + (Encode-PhpHtmlCompat $ceSourceDisp) + '</b> on line <b>' + $ce.Line + "</b>" + $(if ($showCeBt) { "<br />`n" + (Encode-PhpHtmlCompat $ceBtText.TrimStart("`n")) } else { '' }) + "<br />`n"
                     Write-PhpBytes (To-PhpBytes $htmlOut) $false
                 } else {
                     $cePrefix = if ($ce.Type -ceq 'ParseError') { 'Parse error: ' } else { 'Fatal error: ' }
-                    Write-PhpBytes (To-PhpBytes ($cePrefix + $ce.Message + ' in ' + $ce.SourcePath + ' on line ' + $ce.Line + $ceBtText + "`n")) $true
+                    Write-PhpBytes (To-PhpBytes ($cePrefix + $ce.Message + ' in ' + $ceSourceDisp + ' on line ' + $ce.Line + $ceBtText + "`n")) $true
                 }
                 $CliContext['ExitCode'] = [long]255
                 $CliContext['Terminated'] = $true
@@ -36582,6 +36958,7 @@ class stdClass {}
             if ($uncaught.Class -ieq 'ParseError') {
                 $pMsg = To-PhpText $uncaught.Props['message']
                 $pFile = To-PhpText $uncaught.Props['file']
+                if ([string]::IsNullOrEmpty($pFile)) { $pFile = 'Unknown' }
                 $pLine = To-PhpText $uncaught.Props['line']
                 if ($useHtmlFatal) {
                     $fatalBuilder.AppendUtf8("<br />`n<b>Parse error</b>:  " + (Encode-PhpHtmlCompat $pMsg) + ' in <b>' + (Encode-PhpHtmlCompat $pFile) + '</b> on line <b>' + $pLine + "</b><br />`n")
@@ -36596,10 +36973,41 @@ class stdClass {}
                 }
                 return
             }
+            $thrBytes = $null
+            $toStrDef = Find-OptionalPhpMethod $uncaught.Class '__toString'
+            if ($null -ne $toStrDef) {
+                $savedUncaughtScript = $state.ScriptName
+                $savedUncaughtLine = $state.Line
+                $savedUncaughtNextInt = [bool]$state.NextCallbackInternalFrame
+                $state.CallStack.Clear()
+                $state.ScriptName = '[no active file]'
+                $state.Line = [long]0
+                $state.NextCallbackInternalFrame = $true
+                try {
+                    $toStrOwnerArg = if ($toStrDef.PSObject.Properties['Owner'] -and -not [string]::IsNullOrEmpty([string]$toStrDef.Owner)) { [string]$toStrDef.Owner } else { [string]$uncaught.Class }
+                    $thrBytes = To-PhpBytes (Invoke-PhpCallable $toStrDef @() $uncaught $toStrOwnerArg)
+                } catch {
+                    if ($isCli -and (Test-PhpCliExit $_)) { throw }
+                    $toStrErr = Get-PhpThrown $_
+                    if ($null -ne $toStrErr) {
+                        Remove-PhpCaughtThrown $_
+                        $uncaught = $toStrErr
+                    }
+                    $thrBytes = $null
+                } finally {
+                    $state.ScriptName = $savedUncaughtScript
+                    $state.Line = $savedUncaughtLine
+                    $state.NextCallbackInternalFrame = $savedUncaughtNextInt
+                }
+            }
+            if ($null -eq $thrBytes) { $thrBytes = Get-PhpThrowableString $uncaught }
+            $thrFileBytes = To-PhpBytes $uncaught.Props['file']
+            if ($thrFileBytes.Length -eq 0) { $thrFileBytes = To-PhpBytes 'Unknown' }
+            $thrLineBytes = To-PhpBytes $uncaught.Props['line']
             if ($useHtmlFatal) {
-                $thrStr = To-PhpText (Get-PhpThrowableString $uncaught)
-                $thrFile = To-PhpText $uncaught.Props['file']
-                $thrLine = To-PhpText $uncaught.Props['line']
+                $thrStr = To-PhpText $thrBytes
+                $thrFile = To-PhpText $thrFileBytes
+                $thrLine = To-PhpText $thrLineBytes
                 $fatalBuilder.AppendUtf8("<br />`n<b>Fatal error</b>:  Uncaught " + (Encode-PhpHtmlCompat $thrStr) + "`n  thrown in <b>" + (Encode-PhpHtmlCompat $thrFile) + '</b> on line <b>' + $thrLine + "</b><br />`n")
                 Write-PhpBytes ($fatalBuilder.ToPhpBytes()) $false
             } else {
@@ -36607,11 +37015,11 @@ class stdClass {}
                 $mergedCliFatal = ($isCli -and ($CliContext.Keys -contains 'OutputByteStream') -and ($CliContext.Keys -contains 'ErrorByteStream') -and $null -ne $CliContext['OutputByteStream'] -and [object]::ReferenceEquals($CliContext['OutputByteStream'], $CliContext['ErrorByteStream']))
                 if (-not $isCli -or $mergedCliFatal) { $fatalBuilder.AppendUtf8("`n") }
                 $fatalBuilder.AppendUtf8('Fatal error: Uncaught ')
-                $fatalBuilder.Append((Get-PhpThrowableString $uncaught))
+                $fatalBuilder.Append($thrBytes)
                 $fatalBuilder.AppendUtf8("`n  thrown in ")
-                $fatalBuilder.Append((To-PhpBytes $uncaught.Props['file']))
+                $fatalBuilder.Append($thrFileBytes)
                 $fatalBuilder.AppendUtf8(' on line ')
-                $fatalBuilder.Append((To-PhpBytes $uncaught.Props['line']))
+                $fatalBuilder.Append($thrLineBytes)
                 $fatalBuilder.AppendUtf8("`n")
                 Write-PhpBytes ($fatalBuilder.ToPhpBytes()) $isCli
             }
