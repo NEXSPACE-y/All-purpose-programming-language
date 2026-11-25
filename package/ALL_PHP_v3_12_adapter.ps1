@@ -1452,30 +1452,51 @@ namespace AllPhp.FiberRuntime
                 }
                 if ($hasSelfRef) { return }
                 if ($state.TrackedArrays.ContainsKey($rbHid)) { [void]$state.TrackedArrays.Remove($rbHid) }
-                foreach ($el in @($removedVal.Items.Values)) {
-                    if ($null -ne $el -and $el -is [pscustomobject]) {
-                        if (Is-PhpObject $el) {
-                            $hasFiberEl = ($el.PSObject.Properties['FiberState'] -and $null -ne $el.FiberState)
-                            if (($hasFiberEl -or $null -ne (Find-OptionalPhpMethod $el.Class '__destruct')) -and -not ($el.PSObject.Properties['Destructed'] -and [bool]$el.Destructed)) {
-                                if (-not (Test-PhpObjectStillReferenced $el $removedVal)) {
-                                    Invoke-PhpSingleDestructor $el $false
-                                    if ($el.PSObject.Properties['Destructed'] -and [bool]$el.Destructed) {
-                                        [void]$state.TrackedObjects.Remove($el)
-                                        $ehid = [System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($el)
-                                        if ($state.ContainsKey('WeakRefSingletons') -and $state.WeakRefSingletons.ContainsKey($ehid)) {
-                                            $state.WeakRefSingletons[$ehid].WeakTarget = $null
-                                            [void]$state.WeakRefSingletons.Remove($ehid)
-                                        }
-                                        if ($el.PSObject.Properties['Id'] -and [long]$el.Id -gt 0) {
-                                            $state.FreeObjectIds.Push([long]$el.Id)
+                $elSnapshots = @($removedVal.Items.Values)
+                $unsetArrTempRoot = $state.ReferenceTemporaryRoots.Count
+                $unsetSlotIndices = [System.Collections.Generic.List[int]]::new()
+                foreach ($elInit in $elSnapshots) {
+                    if ($null -ne $elInit -and $elInit -is [pscustomobject]) {
+                        $sIdx = $state.ReferenceTemporaryRoots.Count
+                        [void]$state.ReferenceTemporaryRoots.Add($elInit)
+                        [void]$unsetSlotIndices.Add($sIdx)
+                    } else {
+                        [void]$unsetSlotIndices.Add(-1)
+                    }
+                }
+                try {
+                    for ($ei = 0; $ei -lt $elSnapshots.Count; $ei++) {
+                        $el = $elSnapshots[$ei]
+                        $uSlot = $unsetSlotIndices[$ei]
+                        if ($uSlot -ge 0 -and $uSlot -lt $state.ReferenceTemporaryRoots.Count) {
+                            $state.ReferenceTemporaryRoots[$uSlot] = $null
+                        }
+                        if ($null -ne $el -and $el -is [pscustomobject]) {
+                            if (Is-PhpObject $el) {
+                                $hasFiberEl = ($el.PSObject.Properties['FiberState'] -and $null -ne $el.FiberState)
+                                if (($hasFiberEl -or $null -ne (Find-OptionalPhpMethod $el.Class '__destruct')) -and -not ($el.PSObject.Properties['Destructed'] -and [bool]$el.Destructed)) {
+                                    if (-not (Test-PhpObjectStillReferenced $el $removedVal)) {
+                                        Invoke-PhpSingleDestructor $el $false
+                                        if ($el.PSObject.Properties['Destructed'] -and [bool]$el.Destructed) {
+                                            [void]$state.TrackedObjects.Remove($el)
+                                            $ehid = [System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($el)
+                                            if ($state.ContainsKey('WeakRefSingletons') -and $state.WeakRefSingletons.ContainsKey($ehid)) {
+                                                $state.WeakRefSingletons[$ehid].WeakTarget = $null
+                                                [void]$state.WeakRefSingletons.Remove($ehid)
+                                            }
+                                            if ($el.PSObject.Properties['Id'] -and [long]$el.Id -gt 0) {
+                                                $state.FreeObjectIds.Push([long]$el.Id)
+                                            }
                                         }
                                     }
                                 }
+                            } elseif (Is-PhpArray $el) {
+                                Try-PhpDestructUnsetValue $el $seenCleanup
                             }
-                        } elseif (Is-PhpArray $el) {
-                            Try-PhpDestructUnsetValue $el $seenCleanup
                         }
                     }
+                } finally {
+                    Remove-PhpReferenceTemporaryRoots $unsetArrTempRoot
                 }
                 return
             }
@@ -3669,6 +3690,7 @@ namespace AllPhp.FiberRuntime
                     $entries=Get-PhpObjectDumpEntries $value
                     $count=0
                     foreach($entry in $entries){if($entry.Present){$count++}}
+                    if ($value.PSObject.Properties['UnsettingPropCount'] -and [int]$value.UnsettingPropCount -gt 0) { $count += [int]$value.UnsettingPropCount }
                     $builder.AppendUtf8($pad+$referenceMark+$plainObjPrefix+$dispClass+')#'+$id+' ('+$count+')'+$objOpen+"`n")
                     foreach($entry in $entries) {
                         $builder.AppendUtf8($pad+'  ["'+$entry.Name+'"'+$entry.Suffix+"]=>`n")
@@ -7944,12 +7966,19 @@ namespace AllPhp.FiberRuntime
                             if ($isCli -and $null -ne $uArg -and $uArg.PSObject.Properties['Kind'] -and $uArg.Kind -ceq 'new') {
                                 Throw-PhpLiteralParseError 'syntax error, unexpected token ")", expecting "->" or "?->" or "["' $callKeywordLine
                             }
+                            if ($null -ne $uArg -and $uArg.PSObject.Properties['Kind'] -and $uArg.Kind -ceq 'variable' -and $uArg.Name -ceq 'this') {
+                                Throw-PhpStrictCompileError 'Cannot unset $this' $callKeywordLine 'ALL PHP: Cannot unset $this'
+                            }
+                            if ($null -ne $uArg -and $uArg.PSObject.Properties['Kind'] -and $uArg.Kind -in @('call','invoke')) {
+                                Throw-PhpStrictCompileError "Can't use function return value in write context" $callKeywordLine
+                            }
+                            if ($null -ne $uArg -and $uArg.PSObject.Properties['Kind'] -and $uArg.Kind -in @('method','static_method','parent_hook_call')) {
+                                Throw-PhpStrictCompileError "Can't use method return value in write context" $callKeywordLine
+                            }
                             if (Test-PhpContainsNullsafeChain $uArg) {
                                 Throw-PhpStrictCompileError "Can't use nullsafe operator in write context" $callKeywordLine 'ALL PHP: Cannot use nullsafe access as assignment target'
                             }
-                            if ($null -ne $uArg -and $uArg.PSObject.Properties['Kind'] -and $uArg.Kind -ceq 'property' -and
-                                $uArg.PSObject.Properties['Base'] -and $null -ne $uArg.Base -and
-                                $uArg.Base.PSObject.Properties['Kind'] -and $uArg.Base.Kind -ceq 'class_const') {
+                            if (Test-PhpIsTemporaryWriteChain $uArg) {
                                 Throw-PhpStrictCompileError 'Cannot use temporary expression in write context' $callKeywordLine
                             }
                         }
@@ -8746,16 +8775,23 @@ namespace AllPhp.FiberRuntime
                     })
                 }
                 $ifShortLow = ConvertTo-PhpAsciiLower $ifShortName
-                if ($ifShortLow -in @('int','float','bool','string','true','false','null','void','iterable','object','mixed','never','resource','numeric','self','parent','static')) {
+                if ($ifShortLow -ceq 'static') {
+                    Throw-PhpLiteralParseError 'syntax error, unexpected token "static", expecting identifier' $ifNameLine
+                }
+                if ($ifShortLow -in @('int','float','bool','string','true','false','null','void','iterable','object','mixed','never','resource','numeric','self','parent')) {
                     Throw-PhpStrictCompileError ('Cannot use "' + $ifShortLow + '" as an interface name as it is reserved') $ifNameLine 'ALL PHP: Reserved interface name'
                 }
                 $parents = [System.Collections.Generic.List[string]]::new()
                 if ((Peek-Token) -eq 'extends') {
                     [void](Next-Token)
                     while ($true) {
+                        $parentIfLine = [long]$state.TokenLines[$state.Pos]
                         $parentName = Next-Token
                         if ($parentName -cnotmatch '^[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff\\]*$') {
                             throw 'ALL PHP: Expected parent interface name'
+                        }
+                        if ((ConvertTo-PhpAsciiLower ($parentName -split '\\')[-1]) -ceq 'static') {
+                            Throw-PhpStrictCompileError 'Cannot use "static" as interface name, as it is reserved' $parentIfLine
                         }
                         [void]$parents.Add($parentName)
                         if ((Peek-Token) -cne ',') { break }
@@ -9148,25 +9184,37 @@ namespace AllPhp.FiberRuntime
                     })
                 }
                 $clsShortLow = ConvertTo-PhpAsciiLower $clsShortName
-                if ($clsShortLow -in @('int','float','bool','string','true','false','null','void','iterable','object','mixed','never','resource','numeric','self','parent','static')) {
+                if ($clsShortLow -ceq 'static') {
+                    $cErrLine = if ($state.Pos -gt 0 -and ($state.Pos - 1) -lt $state.TokenLines.Count) { [long]$state.TokenLines[$state.Pos - 1] } else { [long]$state.Line }
+                    Throw-PhpLiteralParseError 'syntax error, unexpected token "static", expecting identifier' $cErrLine
+                }
+                if ($clsShortLow -in @('int','float','bool','string','true','false','null','void','iterable','object','mixed','never','resource','numeric','self','parent')) {
                     $cErrLine = if ($state.Pos -gt 0 -and ($state.Pos - 1) -lt $state.TokenLines.Count) { [long]$state.TokenLines[$state.Pos - 1] } else { [long]$state.Line }
                     Throw-PhpStrictCompileError ('Cannot use "' + $clsShortLow + '" as a ' + $declTypeLabel + ' name as it is reserved') $cErrLine 'ALL PHP: Reserved class name'
                 }
                 $parent = $null
                 if ((Peek-Token) -eq 'extends') {
                     [void](Next-Token)
+                    $extLine = [long]$state.TokenLines[$state.Pos]
                     $parent = Next-Token
                     if ($parent -cnotmatch '^[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff\\]*$') {
                         throw 'ALL PHP: Expected parent class name'
+                    }
+                    if ((ConvertTo-PhpAsciiLower ($parent -split '\\')[-1]) -ceq 'static') {
+                        Throw-PhpStrictCompileError 'Cannot use "static" as class name, as it is reserved' $extLine
                     }
                 }
                 $interfaces=[System.Collections.Generic.List[string]]::new()
                 if ((Peek-Token) -eq 'implements') {
                     [void](Next-Token)
                     while ($true) {
+                        $impLine = [long]$state.TokenLines[$state.Pos]
                         $iface = Next-Token
                         if ($iface -cnotmatch '^[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff\\]*$') {
                             throw 'ALL PHP: Expected implemented interface name'
+                        }
+                        if ((ConvertTo-PhpAsciiLower ($iface -split '\\')[-1]) -ceq 'static') {
+                            Throw-PhpStrictCompileError 'Cannot use "static" as interface name, as it is reserved' $impLine
                         }
                         [void]$interfaces.Add($iface)
                         if ((Peek-Token) -cne ',') { break }
@@ -17174,6 +17222,7 @@ class stdClass {}
         }
         function Assert-PhpMethodValueCallable([string]$className, [string]$methodName,
             [bool]$staticOnly, [string]$callbackFunction) {
+            $script:LastCallableForwardClass = ''
             if ([string]::IsNullOrEmpty($className)) {
                 Throw-PhpInvalidValueCallable 'Class "" not found' 'class "" not found' $callbackFunction
             }
@@ -17181,6 +17230,10 @@ class stdClass {}
             $relSelfLower = ConvertTo-PhpAsciiLower $className
             if ($relSelfLower -in @('self','parent','static')) {
                 Write-PhpDiagnostic 8192 ('Use of "' + $relSelfLower + '" in callables is deprecated')
+                if ($relSelfLower -in @('self','parent')) {
+                    $fwdSrc = if ($state.ContainsKey('CalledClass') -and -not [string]::IsNullOrEmpty([string]$state['CalledClass'])) { [string]$state['CalledClass'] } elseif (-not [string]::IsNullOrEmpty([string]$state.ClassContext)) { [string]$state.ClassContext } else { '' }
+                    if ($fwdSrc.Length -gt 0) { $script:LastCallableForwardClass = $fwdSrc }
+                }
             }
             $className=Resolve-PhpClass $className
             if ([string]::IsNullOrEmpty($className)) {
@@ -17224,9 +17277,18 @@ class stdClass {}
             $magicName = if ($staticOnly) { '__callStatic' } else { '__call' }
             $hasMagic = ($null -ne (Find-OptionalPhpMethod $lookupClass $magicName))
             $method=Find-OptionalPhpMethod $lookupClass $lookupMethod
+            if ($null -eq $method -and $staticOnly -and -not $hasMagic -and $null -ne (Find-OptionalPhpMethod $lookupClass '__call')) {
+                $curThisMagic = if ($state.Vars.ContainsKey('this')) { Get-PhpVariableValue 'this' } else { $null }
+                $hasCompatMagicThis = ((Is-PhpObject $curThisMagic) -and (Test-PhpInstanceOf $curThisMagic.Class $lookupClass))
+                if ($hasCompatMagicThis -and ($callbackFunction.Length -gt 0 -or ($state.ContainsKey('InIsCallableCheck') -and [bool]$state['InIsCallableCheck']))) {
+                    $hasMagic = $true
+                } else {
+                    Throw-PhpInvalidValueCallable ('Non-static method ' + $lookupClass + '::' + $lookupMethod + '() cannot be called statically') ('non-static method ' + $lookupClass + '::' + $lookupMethod + '() cannot be called statically') $callbackFunction
+                }
+            }
             if ($null -eq $method) {
                 if ($hasMagic) { return $className }
-                Throw-PhpInvalidValueCallable ('Call to undefined method '+$lookupClass+'::'+$lookupMethod+'()') ('class '+$lookupClass+' does not have a method "'+$methodName+'"') $callbackFunction
+                Throw-PhpInvalidValueCallable ('Call to undefined method '+$lookupClass+'::'+$lookupMethod+'()') ('class '+$lookupClass+' does not have a method "'+$lookupMethod+'"') $callbackFunction
             }
             if ([bool]$method.Abstract) {
                 Throw-PhpInvalidValueCallable ('Cannot call abstract method '+$method.Owner+'::'+$method.Name+'()') ('cannot call abstract method '+$method.Owner+'::'+$method.Name+'()') $callbackFunction
@@ -17260,7 +17322,17 @@ class stdClass {}
                 $split=$name.IndexOf('::')
                 if ($split -ge 0) {
                     $className=Assert-PhpMethodValueCallable $name.Substring(0,$split) $name.Substring($split+2) $true $callbackFunction
-                    return ($className+'::'+$name.Substring($split+2))
+                    $fwdClsRes = [string]$script:LastCallableForwardClass
+                    $script:LastCallableForwardClass = ''
+                    $resolvedMethodStr = $className+'::'+$name.Substring($split+2)
+                    if ($fwdClsRes.Length -gt 0) {
+                        return [pscustomobject]@{
+                            PhpType='forwarded_callable'
+                            Callable=$resolvedMethodStr
+                            AllPhpForwardCalledClass=$fwdClsRes
+                        }
+                    }
+                    return $resolvedMethodStr
                 }
                 if (-not $state.Functions.ContainsKey($name) -and -not $phpBuiltinNames.Contains($name) -and
                     -not (Test-PhpNativeFunction $name) -and -not (Test-PhpPolyglotAllFunction $name)) {
@@ -17292,19 +17364,28 @@ class stdClass {}
                 if ($member -isnot [string]) {
                     Throw-PhpInvalidValueCallable 'Second array member is not a valid method' 'second array member is not a valid method' $callbackFunction 'ALL PHP: Array is not a valid callable'
                 }
+                $fwdArrClsRes = ''
                 if ($isCallableObjTarget) {
                     if ($member -ine '__invoke') {
                         Throw-PhpInvalidValueCallable ('Call to undefined method Closure::' + $member + '()') ('class Closure does not have a method "' + $member + '"') $callbackFunction
                     }
                 } elseif (Is-PhpObject $target) {
                     [void](Assert-PhpMethodValueCallable $target.Class $member $false $callbackFunction)
-                } else { $target=Assert-PhpMethodValueCallable $target $member $true $callbackFunction }
+                    $script:LastCallableForwardClass = ''
+                } else {
+                    $target=Assert-PhpMethodValueCallable $target $member $true $callbackFunction
+                    $fwdArrClsRes = [string]$script:LastCallableForwardClass
+                    $script:LastCallableForwardClass = ''
+                }
                 # Bind the selected array target before argument expressions can
                 # mutate the source variable. Object identity is preserved.
                 $bound=New-PhpArray
                 Set-PhpArrayItem $bound $null $target $true
                 Set-PhpArrayItem $bound $null $member $true
                 $bound | Add-Member -NotePropertyName AllPhpValidatedCallable -NotePropertyValue $true -Force
+                if ($fwdArrClsRes.Length -gt 0) {
+                    $bound | Add-Member -NotePropertyName AllPhpForwardCalledClass -NotePropertyValue $fwdArrClsRes -Force
+                }
                 return $bound
             }
             $type=if ($null -eq $callee) { 'null' } elseif ($callee -is [bool]) { 'bool' }
@@ -17313,6 +17394,9 @@ class stdClass {}
         }
         function Get-PhpValueCallableDefinition($callee) {
             if (Is-PhpBytes $callee) { $callee=Get-PhpHostText $callee }
+            if ($null -ne $callee -and $callee.PSObject.Properties['PhpType'] -and $callee.PhpType -ceq 'forwarded_callable') {
+                $callee = [string]$callee.Callable
+            }
             if ($null -ne $callee -and $callee.PSObject.Properties['PhpType']) {
                 if ($callee.PhpType -ceq 'closure') { return $callee.Definition }
                 if ($callee.PhpType -ceq 'first_class_callable') {
@@ -17441,12 +17525,22 @@ class stdClass {}
             return ,($prepared.ToArray())
         }
 
+        function Assert-PhpNotDynamicScopeFunc([string]$fnName) {
+            $low = ConvertTo-PhpAsciiLower ($fnName.TrimStart('\'))
+            if ($low -in @('extract','compact','get_defined_vars','func_get_args','func_get_arg','func_num_args')) {
+                Throw-PhpError 'Error' ('Cannot call ' + $low + '() dynamically') ('ALL PHP: Cannot call ' + $low + '() dynamically')
+            }
+        }
         # Call a PHP callable value (closure, function name, [object, method], invokable object)
         # with already evaluated arguments.
         function Invoke-PhpValueCallable($callee, $values, [string]$callbackFunction='', $callPolicy=$null, [bool]$skipAssert=$false) {
             if($null-eq$callPolicy){$callPolicy=Get-PhpDirectCallPolicy}
             if (Is-PhpBytes $callee) { $callee=Get-PhpHostText $callee }
             if (-not $skipAssert) { $callee = Assert-PhpValueCallable $callee $callbackFunction }
+            $fwdCalledCls = if ($null -ne $callee -and $callee.PSObject.Properties['AllPhpForwardCalledClass']) { [string]$callee.AllPhpForwardCalledClass } else { '' }
+            if ($null -ne $callee -and $callee.PSObject.Properties['PhpType'] -and $callee.PhpType -ceq 'forwarded_callable') {
+                $callee = [string]$callee.Callable
+            }
             if ($null -eq $values) { $values = @() } else { $values = @($values) }
             if ($callbackFunction.Length -gt 0 -and $values.Count -gt 0) { $values=Prepare-PhpCallbackValues $callee $values }
             $savedBuiltin = $state.ActiveBuiltinFrame
@@ -17519,15 +17613,16 @@ class stdClass {}
                         return (Invoke-PhpCallable $mDef $values $null $mDef.Owner $null $false $callPolicy 'Only variables should be assigned by reference' $false $relC)
                     }
                     if (Is-PhpObject $pair[0]) { return (Invoke-PhpMethod $pair[0] $pair[1] $values $callPolicy) }
-                    if ($pair[0] -is [string]) { return (Invoke-PhpStaticMethod $pair[0] $pair[1] $values $callPolicy) }
+                    if ($pair[0] -is [string]) { return (Invoke-PhpStaticMethod $pair[0] $pair[1] $values $callPolicy $fwdCalledCls) }
                 }
                 throw 'ALL PHP: Array is not a valid callable'
             }
             if ($callee -is [string]) {
                 $split = $callee.IndexOf('::')
                 if ($split -gt 0) {
-                    return (Invoke-PhpStaticMethod $callee.Substring(0, $split) $callee.Substring($split + 2) $values $callPolicy)
+                    return (Invoke-PhpStaticMethod $callee.Substring(0, $split) $callee.Substring($split + 2) $values $callPolicy $fwdCalledCls)
                 }
+                Assert-PhpNotDynamicScopeFunc $callee
                 if ($state.Functions.ContainsKey($callee)) {
                     return (Invoke-PhpCallable $state.Functions[$callee] $values $null '' $null $false $callPolicy)
                 }
@@ -18549,6 +18644,23 @@ class stdClass {}
             if ($oldSlotValForGc -is [pscustomobject]) { Add-PhpGcPossibleRoot $oldSlotValForGc }
             $slot.Store[$slot.Key]=$cell
             if($slot.PSObject.Properties['ReferenceArray']){$slot.ReferenceArray.ReferenceCellsKnownAbsent=$false;Add-PhpTraversalEntry $slot.ReferenceArray $slot.Key;Register-PhpTrackedArray $slot.ReferenceArray}
+            if ($null -ne $oldSlotValForGc -and -not [object]::ReferenceEquals($oldSlotValForGc, $cell)) {
+                Try-PhpDestructUnsetValue $oldSlotValForGc
+                if ($state.TrackedObjects.Count -gt 0) {
+                    [void](Reclaim-PhpUnreachableObjects $cell)
+                }
+            }
+            $slotHasCur = if ($slot.Store -is [System.Collections.Specialized.OrderedDictionary]) {
+                $slot.Store.Contains($slot.Key)
+            } else {
+                $slot.Store.ContainsKey($slot.Key)
+            }
+            if ($slotHasCur) {
+                $curSlotVal = $slot.Store[$slot.Key]
+                if (Is-PhpRefCell $curSlotVal) { return $curSlotVal.Value }
+                return $curSlotVal
+            }
+            return $cell.Value
             } finally {
                 Remove-PhpReferenceTemporaryRoots $referenceTargetRoot
             }
@@ -18864,7 +18976,7 @@ class stdClass {}
                         } else {
                             Get-PhpLValueCell $expr.Source
                         }
-                        Set-PhpReferenceTarget $expr.Target $cell
+                        [void](Set-PhpReferenceTarget $expr.Target $cell)
                         if ($cell.PSObject.Properties['PendingNonRefNotice'] -and -not [string]::IsNullOrEmpty([string]$cell.PendingNonRefNotice)) {
                             Write-PhpDiagnostic 8 ([string]$cell.PendingNonRefNotice)
                         }
@@ -19532,6 +19644,7 @@ class stdClass {}
                     $entries = Get-PhpObjectDumpEntries $value
                     $count = 0
                     foreach ($entry in $entries) { if ($entry.Present) { $count++ } }
+                    if ($value.PSObject.Properties['UnsettingPropCount'] -and [int]$value.UnsettingPropCount -gt 0) { $count += [int]$value.UnsettingPropCount }
                     $sb = [System.Text.StringBuilder]::new()
                     [void]$sb.Append($pad + $vdPrefix + $dispClass + ')#' + $id + ' (' + $count + ") {`n")
                     foreach ($entry in $entries) {
@@ -22140,7 +22253,7 @@ class stdClass {}
                         }
                         $value.ReferenceCellsKnownAbsent = $false
                         Add-PhpTraversalEntry $value $tKey
-                        Set-PhpReferenceTarget $item.Value $cell
+                        [void](Set-PhpReferenceTarget $item.Value $cell)
                         continue
                     }
                     $found=$false
@@ -22752,7 +22865,12 @@ class stdClass {}
                 [void]$state.ActiveClosureStack.Add($closure)
                 $pushedClosureStack = $true
             }
+            $frameMemBytes = [long]0
             try {
+                if ($state.MemoryLimitBytes -ge 0) {
+                    $frameMemBytes = if ($state.CallDepth -ge 32) { [long]262144 } else { [long]8192 }
+                    Add-PhpMemoryAllocation $frameMemBytes
+                }
                 $oldFileContext=Enter-PhpSourceUnitContext $definitionUnit
                 $state.ActiveSourceUnit=$definitionUnit
                 $state.BuiltinCallPolicy=$null
@@ -23026,7 +23144,7 @@ class stdClass {}
                                 Name=$parameter.Name; NullSafe=$false
                             }
                             if ($parameter.ByRef) {
-                                Set-PhpReferenceTarget $target (Get-PhpVariableCell $parameter.Name)
+                                [void](Set-PhpReferenceTarget $target (Get-PhpVariableCell $parameter.Name))
                             } else {
                                 Set-LValue $target (Get-PhpVariableValue $parameter.Name) '='
                             }
@@ -23164,6 +23282,7 @@ class stdClass {}
                 $state.ActiveSourceUnit=$oldSourceUnit
                 $state.BuiltinCallPolicy=$oldBuiltinPolicy
                 $state.ActiveBuiltinFrame=$oldBuiltinFrameInCall
+                if ($frameMemBytes -gt 0) { Free-PhpMemoryAllocation $frameMemBytes }
                 if ($null -ne $frameLocalVars) {
                     $objVarKeys = [System.Collections.Generic.List[string]]::new()
                     foreach ($fkv in $frameLocalVars.GetEnumerator()) {
@@ -24628,6 +24747,8 @@ class stdClass {}
                         elseif (Is-PhpArray $icTarget -and $icTarget.Items.Count -eq 2) { $icValid = $true }
                         elseif (Is-PhpObject $icTarget) { $icValid = ($null -ne (Find-OptionalPhpMethod $icTarget.Class '__invoke')) }
                     } else {
+                        $prevInIsCallable = ($state.ContainsKey('InIsCallableCheck') -and [bool]$state['InIsCallableCheck'])
+                        $state['InIsCallableCheck'] = $true
                         try {
                             $checkedCb = Assert-PhpValueCallable $icTarget
                             $icValid = $true
@@ -24637,8 +24758,10 @@ class stdClass {}
                                 elseif ($checkedCb.Mode -ceq 'static') { $icResolvedName = (Format-PhpClassDisplayName ([string]$checkedCb.Class)) + '::' + [string]$checkedCb.Name }
                             } elseif ($null -ne $checkedCb -and $checkedCb.PSObject.Properties['PhpType'] -and $checkedCb.PhpType -ceq 'closure') {
                                 $icResolvedName = 'Closure::__invoke'
+                            } elseif ($null -ne $checkedCb -and $checkedCb.PSObject.Properties['PhpType'] -and $checkedCb.PhpType -ceq 'forwarded_callable') {
+                                $icResolvedName = [string]$checkedCb.Callable
                             } elseif ($checkedCb -is [string]) {
-                                $icResolvedName = $checkedCb
+                                $icResolvedName = [string]$checkedCb
                             } elseif (Is-PhpObject $checkedCb) {
                                 $icResolvedName = (Format-PhpClassDisplayName ([string]$checkedCb.Class)) + '::__invoke'
                             } elseif (Is-PhpArray $checkedCb) {
@@ -24648,6 +24771,8 @@ class stdClass {}
                             }
                         } catch {
                             $icValid = $false
+                        } finally {
+                            $state['InIsCallableCheck'] = $prevInIsCallable
                         }
                     }
                     if ($icValid -and (Is-PhpRefCell $icNameCell)) {
@@ -26331,37 +26456,50 @@ class stdClass {}
                         Write-PhpDiagnostic 8192 'Using "_" as a class alias is deprecated since 8.4'
                     }
                     $aliasShortLow = ConvertTo-PhpAsciiLower $aliasShort
-                    if ($aliasShortLow -in @('int','float','bool','string','true','false','null','void','iterable','object','mixed','never','resource','numeric','self','parent','static')) {
+                    if ($aliasShortLow -in @('int','float','bool','string','true','false','null','void','iterable','object','mixed','never','resource','numeric','self','parent','static','array','callable')) {
                         Throw-PhpRuntimeFatalError ('Cannot use "' + $aliasShortLow + '" as a class alias as it is reserved') 'ALL PHP: Reserved class alias'
                     }
                     if ($orig -ieq 'stdClass' -or $phpPreludeTriggers.Contains($orig)) { Ensure-PhpPrelude }
                     if (-not $state.Classes.ContainsKey($orig) -and -not $state.Interfaces.ContainsKey($orig) -and -not $state.Traits.ContainsKey($orig) -and $doAuto) {
                         [void](Invoke-PhpAutoload $orig)
                     }
-                    if ($state.Classes.ContainsKey($alias) -or $state.Interfaces.ContainsKey($alias) -or $state.Traits.ContainsKey($alias)) {
-                        Write-PhpDiagnostic 2 ('Cannot declare class ' + $alias + ', because the name is already in use')
+                    $origObj = $null
+                    $origKind = ''
+                    if ($state.Classes.ContainsKey($orig)) {
+                        $origObj = $state.Classes[$orig]
+                        $origKind = if ($origObj.PSObject.Properties['Enum'] -and [bool]$origObj.Enum) { 'enum' } else { 'class' }
+                    } elseif ($state.Interfaces.ContainsKey($orig)) {
+                        $origObj = $state.Interfaces[$orig]
+                        $origKind = 'interface'
+                    } elseif ($state.Traits.ContainsKey($orig)) {
+                        $origObj = $state.Traits[$orig]
+                        $origKind = 'trait'
+                    } else {
+                        Write-PhpDiagnostic 2 ('Class "' + $orig + '" not found')
                         return $false
                     }
-                    if ($state.Classes.ContainsKey($orig)) {
-                        $clsDef = $state.Classes[$orig]
-                        $state.Classes[$alias] = $clsDef
-                        $state.ClassAliases[$alias] = [string]$clsDef.Name
+                    if ($state.Classes.ContainsKey($alias) -or $state.Interfaces.ContainsKey($alias) -or $state.Traits.ContainsKey($alias)) {
+                        $prevLoc = ''
+                        if ($origObj.PSObject.Properties['SourcePath'] -and -not [string]::IsNullOrEmpty([string]$origObj.SourcePath) -and
+                            $origObj.PSObject.Properties['Line'] -and $null -ne $origObj.Line -and [long]$origObj.Line -gt 0) {
+                            $prevLoc = ' (previously declared in ' + [string]$origObj.SourcePath + ':' + [long]$origObj.Line + ')'
+                        }
+                        Write-PhpDiagnostic 2 ('Cannot redeclare ' + $origKind + ' ' + $alias + $prevLoc)
+                        return $false
+                    }
+                    if ($origKind -in @('class','enum')) {
+                        $state.Classes[$alias] = $origObj
+                        $state.ClassAliases[$alias] = [string]$origObj.Name
                         return $true
                     }
-                    if ($state.Interfaces.ContainsKey($orig)) {
-                        $ifDef = $state.Interfaces[$orig]
-                        $state.Interfaces[$alias] = $ifDef
-                        $state.ClassAliases[$alias] = [string]$ifDef.Name
+                    if ($origKind -ceq 'interface') {
+                        $state.Interfaces[$alias] = $origObj
+                        $state.ClassAliases[$alias] = [string]$origObj.Name
                         return $true
                     }
-                    if ($state.Traits.ContainsKey($orig)) {
-                        $trDef = $state.Traits[$orig]
-                        $state.Traits[$alias] = $trDef
-                        $state.ClassAliases[$alias] = [string]$trDef.Name
-                        return $true
-                    }
-                    Write-PhpDiagnostic 2 ('Class "' + $orig + '" not found')
-                    return $false
+                    $state.Traits[$alias] = $origObj
+                    $state.ClassAliases[$alias] = [string]$origObj.Name
+                    return $true
                 }
                 'class_implements' {
                     if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 2) {
@@ -27826,8 +27964,19 @@ class stdClass {}
                     if (-not $state.Classes.ContainsKey('stdClass')) {
                         Set-PhpArrayItem $out $null (To-PhpBytes 'stdClass') $true
                     }
-                    foreach ($c in $state.Classes.Values) {
-                        Set-PhpArrayItem $out $null (To-PhpBytes ([string]$c.Name)) $true
+                    $userDeclClasses = [System.Collections.Generic.List[string]]::new()
+                    foreach ($ck in $state.Classes.Keys) {
+                        $c = $state.Classes[$ck]
+                        $isBuiltInCls = ($c.PSObject.Properties['IsInternalPrelude'] -and [bool]$c.IsInternalPrelude -and -not $state.ClassAliases.ContainsKey($ck))
+                        $dispName = if ($state.ClassAliases.ContainsKey($ck)) { [string]$ck } else { [string]$c.Name }
+                        if ($isBuiltInCls) {
+                            Set-PhpArrayItem $out $null (To-PhpBytes $dispName) $true
+                        } else {
+                            [void]$userDeclClasses.Add($dispName)
+                        }
+                    }
+                    foreach ($uc in $userDeclClasses) {
+                        Set-PhpArrayItem $out $null (To-PhpBytes $uc) $true
                     }
                     return $out
                 }
@@ -30387,6 +30536,7 @@ class stdClass {}
                             $state['DiscardPendingCall'] = $isDiscardedInvoke
                             return (Invoke-PhpCallable $state.Functions[$callee] $args $null)
                         }
+                        Assert-PhpNotDynamicScopeFunc $callee
                         $args=Evaluate-PhpBuiltinArguments $node.Args $callee
                         $state['DiscardPendingCall'] = $isDiscardedInvoke
                         return (Invoke-PhpFunction $callee $args)
@@ -30707,11 +30857,11 @@ class stdClass {}
                         } else {
                             Get-PhpLValueCell $node.Source
                         }
-                        Set-PhpReferenceTarget $node.Target $cell
+                        $refAssignVal = Set-PhpReferenceTarget $node.Target $cell
                         if ($cell.PSObject.Properties['PendingNonRefNotice'] -and -not [string]::IsNullOrEmpty([string]$cell.PendingNonRefNotice)) {
                             Write-PhpDiagnostic 8 ([string]$cell.PendingNonRefNotice)
                         }
-                        return $cell.Value
+                        return $refAssignVal
                     } finally {
                         $state.Line = $oldRefLine
                     }
@@ -30916,20 +31066,30 @@ class stdClass {}
                                 Try-PhpDestructUnsetValue $removedVal
                                 if ($removedVal -is [pscustomobject]) { Add-PhpGcPossibleRoot $removedVal }
                             } elseif ($arg.Kind -eq 'index') {
-                                if ($arg.Base.Kind -eq 'variable' -and $arg.Base.Name -ceq 'GLOBALS') {
-                                    if ($null -eq $arg.Key) { throw 'ALL PHP: unset requires array key' }
-                                    $gKey = Get-PhpHostText (To-PhpBytes (Invoke-PhpExpr $arg.Key))
-                                    [void]$state.Globals.Remove($gKey)
-                                    continue
-                                }
-                                $indexChain=[System.Collections.Generic.List[object]]::new()
-                                $walkNode=$arg.Base
+                                $fullChain = [System.Collections.Generic.List[object]]::new()
+                                $walkNode = $arg
                                 while ($null -ne $walkNode -and $walkNode.Kind -eq 'index') {
-                                    [void]$indexChain.Add($walkNode)
-                                    $walkNode=$walkNode.Base
+                                    [void]$fullChain.Add($walkNode)
+                                    $walkNode = $walkNode.Base
                                 }
+                                $fullChain.Reverse()
                                 $array = $null
-                                if ($null -ne $walkNode -and $walkNode.Kind -eq 'property' -and -not $walkNode.NullSafe) {
+                                $startIdx = 0
+                                $canWarnFalseToArr = $false
+                                if ($null -ne $walkNode -and $walkNode.Kind -eq 'variable' -and $walkNode.Name -ceq 'GLOBALS') {
+                                    if ($fullChain.Count -eq 1) {
+                                        if ($null -eq $arg.Key) { throw 'ALL PHP: unset requires array key' }
+                                        $gKey = Get-PhpHostText (To-PhpBytes (Invoke-PhpExpr $arg.Key))
+                                        [void]$state.Globals.Remove($gKey)
+                                        continue
+                                    }
+                                    if ($null -eq $fullChain[0].Key) { Throw-PhpRuntimeFatalError 'Cannot use [] for reading' 'ALL PHP: Cannot read an empty [] index' }
+                                    $gKey0 = Get-PhpHostText (To-PhpBytes (Invoke-PhpExpr $fullChain[0].Key))
+                                    if (-not $state.Globals.ContainsKey($gKey0)) { continue }
+                                    $array = $state.Globals[$gKey0]
+                                    if (Is-PhpRefCell $array) { $array = $array.Value }
+                                    $startIdx = 1
+                                } elseif ($null -ne $walkNode -and $walkNode.Kind -eq 'property' -and -not $walkNode.NullSafe) {
                                     $propTargetObj = $null
                                     if ($isCli -or $PhpDiagnostics) {
                                         $state.QuietDepth++
@@ -30952,6 +31112,7 @@ class stdClass {}
                                     } else {
                                         $propTargetObj = Invoke-PhpExpr $walkNode.Base
                                     }
+                                    $canWarnFalseToArr = $true
                                     if ((Is-PhpObject $propTargetObj) -and $propTargetObj.Class -ne 'stdClass') {
                                         $propRootName = Resolve-PhpMemberNodeName $walkNode
                                         $propDeclared = Find-PhpPropertyForScope $propTargetObj.Class $propRootName $false
@@ -30983,82 +31144,124 @@ class stdClass {}
                                             }
                                             Assert-PhpSetVisibility $propDeclared 'indirect'
                                         }
-                                        for ($ci = $indexChain.Count - 1; $ci -ge 0; $ci--) {
-                                            $curStep = $indexChain[$ci]
-                                            if ($null -eq $curStep.Key) { Throw-PhpRuntimeFatalError 'Cannot use [] for reading' 'ALL PHP: Cannot read an empty [] index' }
-                                            $stepKey = Invoke-PhpExpr $curStep.Key
-                                            if ((Is-PhpObject $curVal) -and $state.PreludeLoaded -and (Test-PhpInstanceOf $curVal.Class 'ArrayAccess')) {
-                                                $curVal = Invoke-PhpMethod $curVal 'offsetGet' @($stepKey)
-                                            } else {
-                                                $curVal = Get-PhpArrayItem $curVal $stepKey
-                                            }
-                                        }
                                         $array = $curVal
                                     } else {
                                         $propRootName = Resolve-PhpMemberNodeName $walkNode
-                                        $curVal = Get-LValue ([pscustomobject]@{ Kind='property'; Base=[pscustomobject]@{ Kind='literal'; Value=$propTargetObj }; Name=$propRootName; NullSafe=$false })
-                                        for ($ci = $indexChain.Count - 1; $ci -ge 0; $ci--) {
-                                            $curStep = $indexChain[$ci]
-                                            $stepKey = Invoke-PhpExpr $curStep.Key
-                                            $curVal = if ((Is-PhpObject $curVal) -and $state.PreludeLoaded -and (Test-PhpInstanceOf $curVal.Class 'ArrayAccess')) {
-                                                Invoke-PhpMethod $curVal 'offsetGet' @($stepKey)
-                                            } else { Get-PhpArrayItem $curVal $stepKey }
-                                        }
-                                        $array = $curVal
+                                        $array = Get-LValue ([pscustomobject]@{ Kind='property'; Base=[pscustomobject]@{ Kind='literal'; Value=$propTargetObj }; Name=$propRootName; NullSafe=$false })
                                     }
+                                    if (Is-PhpRefCell $array) { $array = $array.Value }
+                                } elseif ($null -ne $walkNode -and $walkNode.Kind -in @('variable','dynamic_variable') -and ($isCli -or $PhpDiagnostics)) {
+                                    $canWarnFalseToArr = $true
+                                    $uVarName = if ($walkNode.Kind -ceq 'variable') { $walkNode.Name } else { Resolve-PhpDynamicVariableName $walkNode }
+                                    $uVarFound = $false
+                                    if ($state.GlobalBindings.Contains($uVarName)) {
+                                        $uVarFound = $state.Globals.ContainsKey($uVarName)
+                                        if ($uVarFound) { $array = $state.Globals[$uVarName] }
+                                    } elseif ($state.StaticBindings.Contains($uVarName)) {
+                                        $uCallableScope = if ([string]::IsNullOrEmpty($state.CurrentCallable)) { '{main}' } else { $state.CurrentCallable }
+                                        $uSKey = $uCallableScope + '|' + $uVarName
+                                        $uVarFound = $state.FunctionStatics.ContainsKey($uSKey)
+                                        if ($uVarFound) { $array = $state.FunctionStatics[$uSKey] }
+                                    } else {
+                                        $uVarFound = $state.Vars.ContainsKey($uVarName)
+                                        if ($uVarFound) { $array = $state.Vars[$uVarName] }
+                                    }
+                                    if (-not $uVarFound) {
+                                        Write-PhpDiagnostic 2 ('Undefined variable $' + $uVarName)
+                                        continue
+                                    }
+                                    if (Is-PhpRefCell $array) { $array = $array.Value }
                                 } else {
-                                    if ($arg.Base.Kind -ceq 'index') {
-                                        $uOuterBase = Invoke-PhpExpr $arg.Base.Base
-                                        if ((Is-PhpObject $uOuterBase) -and $state.PreludeLoaded -and (Test-PhpInstanceOf $uOuterBase.Class 'ArrayAccess')) {
-                                            $uOuterKey = if ($null -eq $arg.Base.Key) { $null } else { Invoke-PhpExpr $arg.Base.Key }
-                                            $ogU = Find-OptionalPhpMethod $uOuterBase.Class 'offsetGet'
+                                    if ($isCli -or $PhpDiagnostics) {
+                                        $state.QuietDepth++
+                                        $unsetIdxSkipped = $false
+                                        try {
+                                            $array = Invoke-PhpExpr $walkNode
+                                        } catch {
+                                            if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpGeneratorYield $_)) { throw }
+                                            $uIdxThrown = Get-PhpThrown $_
+                                            $uIdxMsg = if ($null -ne $uIdxThrown -and $uIdxThrown.Props.ContainsKey('message')) { To-PhpText $uIdxThrown.Props['message'] } else { $_.Exception.Message }
+                                            if ($_.Exception.Message -like 'ALL PHP: Undefined *' -or
+                                                $_.Exception.Message -like 'ALL PHP: Typed *property * must not be accessed before initialization*' -or
+                                                $uIdxMsg -like 'Typed *property * must not be accessed before initialization*') {
+                                                $unsetIdxSkipped = $true
+                                            } else { throw }
+                                        } finally {
+                                            $state.QuietDepth--
+                                        }
+                                        if ($unsetIdxSkipped -or $null -eq $array) { continue }
+                                    } else {
+                                        $array = Invoke-PhpExpr $walkNode
+                                    }
+                                    if (Is-PhpRefCell $array) { $array = $array.Value }
+                                }
+                                $unsetStepDone = $false
+                                for ($ci = $startIdx; $ci -lt $fullChain.Count; $ci++) {
+                                    $stepNode = $fullChain[$ci]
+                                    $isFinalUnset = ($ci -eq ($fullChain.Count - 1))
+                                    if ($null -eq $array) { $unsetStepDone = $true; break }
+                                    if ($array -is [bool] -and -not $array) {
+                                        if ($ci -eq 0 -and $canWarnFalseToArr -and ($isCli -or $PhpDiagnostics)) {
+                                            Write-PhpDiagnostic 8192 'Automatic conversion of false to array is deprecated'
+                                        }
+                                        $unsetStepDone = $true
+                                        break
+                                    }
+                                    if ($array -is [bool] -or $array -is [long] -or $array -is [double]) {
+                                        Throw-PhpError 'Error' 'Cannot unset offset in a non-array variable'
+                                    }
+                                    if (Is-PhpStringValue $array) {
+                                        if ($null -eq $stepNode.Key) { Throw-PhpError 'Error' '[] operator not supported for strings' }
+                                        $strUnsetKey = Invoke-PhpExpr $stepNode.Key
+                                        if ($isFinalUnset) {
+                                            Throw-PhpError 'Error' 'Cannot unset string offsets'
+                                        }
+                                        $isValidStrOff = ($strUnsetKey -is [long] -or $strUnsetKey -is [double] -or $strUnsetKey -is [bool] -or $null -eq $strUnsetKey -or ((Is-PhpStringValue $strUnsetKey) -and (Get-PhpHostText $strUnsetKey) -cmatch '^(?:0|-?[1-9][0-9]*)$'))
+                                        if ($isValidStrOff) {
+                                            Throw-PhpError 'Error' 'Cannot use string offset as an array'
+                                        }
+                                        Throw-PhpError 'Error' 'Cannot unset string offsets'
+                                    }
+                                    if ((Is-PhpObject $array) -and -not ($state.PreludeLoaded -and (Test-PhpInstanceOf $array.Class 'ArrayAccess'))) {
+                                        Throw-PhpError 'Error' ('Cannot use object of type ' + (Format-PhpClassDisplayName $array.Class) + ' as array')
+                                    }
+                                    if ($isFinalUnset) {
+                                        if ((Is-PhpObject $array) -and $state.PreludeLoaded -and (Test-PhpInstanceOf $array.Class 'ArrayAccess')) {
+                                            $idxKey = Invoke-PhpExpr $stepNode.Key
+                                            [void](Invoke-PhpMethod $array 'offsetUnset' @($idxKey))
+                                            $unsetStepDone = $true
+                                            break
+                                        }
+                                        if (-not (Is-PhpArray $array)) { throw 'ALL PHP: unset index requires array' }
+                                        if ($null -eq $stepNode.Key) { throw 'ALL PHP: unset requires array key' }
+                                        $key = To-PhpKey (Invoke-PhpExpr $stepNode.Key)
+                                        if ($array.Items.Contains($key)) { Separate-PhpReferenceBacking $array; Remove-PhpTraversalEntry $array $key; $array.Items.Remove($key) }
+                                    } else {
+                                        if ($null -eq $stepNode.Key) { Throw-PhpRuntimeFatalError 'Cannot use [] for reading' 'ALL PHP: Cannot read an empty [] index' }
+                                        $stepKey = Invoke-PhpExpr $stepNode.Key
+                                        if ((Is-PhpObject $array) -and $state.PreludeLoaded -and (Test-PhpInstanceOf $array.Class 'ArrayAccess')) {
+                                            $ogU = Find-OptionalPhpMethod $array.Class 'offsetGet'
                                             if ($null -ne $ogU -and $ogU.PSObject.Properties['ReturnByRef'] -and [bool]$ogU.ReturnByRef) {
-                                                $uCell = Invoke-PhpCallable $ogU @($uOuterKey) $uOuterBase $ogU.Owner $null $true
+                                                $uCell = Invoke-PhpCallable $ogU @($stepKey) $array $ogU.Owner $null $true
                                                 $array = $uCell.Value
                                             } else {
-                                                $uNext = Invoke-PhpMethod $uOuterBase 'offsetGet' @($uOuterKey)
+                                                $uNext = Invoke-PhpMethod $array 'offsetGet' @($stepKey)
                                                 if (-not (Is-PhpObject $uNext)) {
-                                                    Write-PhpDiagnostic 8 ('Indirect modification of overloaded element of ' + (Format-PhpClassDisplayName $uOuterBase.Class) + ' has no effect')
+                                                    Write-PhpDiagnostic 8 ('Indirect modification of overloaded element of ' + (Format-PhpClassDisplayName $array.Class) + ' has no effect')
                                                     $uNext = Copy-PhpValue $uNext
                                                 }
                                                 $array = $uNext
                                             }
                                         } else {
-                                            $array = Get-PhpArrayItem $uOuterBase (Invoke-PhpExpr $arg.Base.Key)
-                                        }
-                                    } else {
-                                        if ($isCli -or $PhpDiagnostics) {
-                                            $state.QuietDepth++
-                                            $unsetIdxSkipped = $false
-                                            try {
-                                                $array = Invoke-PhpExpr $arg.Base
-                                            } catch {
-                                                if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpGeneratorYield $_)) { throw }
-                                                $uIdxThrown = Get-PhpThrown $_
-                                                $uIdxMsg = if ($null -ne $uIdxThrown -and $uIdxThrown.Props.ContainsKey('message')) { To-PhpText $uIdxThrown.Props['message'] } else { $_.Exception.Message }
-                                                if ($_.Exception.Message -like 'ALL PHP: Undefined *' -or
-                                                    $_.Exception.Message -like 'ALL PHP: Typed *property * must not be accessed before initialization*' -or
-                                                    $uIdxMsg -like 'Typed *property * must not be accessed before initialization*') {
-                                                    $unsetIdxSkipped = $true
-                                                } else { throw }
-                                            } finally {
-                                                $state.QuietDepth--
-                                            }
-                                            if ($unsetIdxSkipped -or $null -eq $array) { continue }
-                                        } else {
-                                            $array = Invoke-PhpExpr $arg.Base
+                                            if (-not (Is-PhpArray $array)) { throw 'ALL PHP: unset index requires array' }
+                                            $tStepKey = To-PhpKey $stepKey
+                                            if (-not $array.Items.Contains($tStepKey)) { $unsetStepDone = $true; break }
+                                            $array = $array.Items[$tStepKey]
+                                            if (Is-PhpRefCell $array) { $array = $array.Value }
                                         }
                                     }
                                 }
-                                if ((Is-PhpObject $array) -and $state.PreludeLoaded -and (Test-PhpInstanceOf $array.Class 'ArrayAccess')) {
-                                    $idxKey = Invoke-PhpExpr $arg.Key
-                                    [void](Invoke-PhpMethod $array 'offsetUnset' @($idxKey))
-                                    continue
-                                }
-                                if (-not (Is-PhpArray $array)) { throw 'ALL PHP: unset index requires array' }
-                                if ($null -eq $arg.Key) { throw 'ALL PHP: unset requires array key' }
-                                $key = To-PhpKey (Invoke-PhpExpr $arg.Key)
-                                if ($array.Items.Contains($key)) { Separate-PhpReferenceBacking $array;Remove-PhpTraversalEntry $array $key;$array.Items.Remove($key) }
+                                if ($unsetStepDone) { continue }
                             } elseif ($arg.Kind -eq 'property') {
                                 $object = $null
                                 if ($isCli -or $PhpDiagnostics) {
@@ -31123,7 +31326,13 @@ class stdClass {}
                                     if ($null -ne $declared -and $storageObj.PSObject.Properties['UnsetProps'] -and $null -ne $storageObj.UnsetProps) {
                                         [void]$storageObj.UnsetProps.Add($unsetTrackKey)
                                     }
-                                    Try-PhpDestructUnsetValue $oldRemovedProp
+                                    $prevUnsetCnt = if ($storageObj.PSObject.Properties['UnsettingPropCount']) { [int]$storageObj.UnsettingPropCount } else { 0 }
+                                    $storageObj | Add-Member -NotePropertyName UnsettingPropCount -NotePropertyValue ($prevUnsetCnt + 1) -Force
+                                    try {
+                                        Try-PhpDestructUnsetValue $oldRemovedProp
+                                    } finally {
+                                        $storageObj | Add-Member -NotePropertyName UnsettingPropCount -NotePropertyValue $prevUnsetCnt -Force
+                                    }
                                 } else {
                                     if ($rawUnsetPresent) { [void]$storageInfo.Store.Remove($storageInfo.Key) }
                                     $wasExplicitlyUnset = ($storageObj.PSObject.Properties['UnsetProps'] -and $null -ne $storageObj.UnsetProps -and $storageObj.UnsetProps.Contains($unsetTrackKey))
@@ -31406,6 +31615,9 @@ class stdClass {}
                     }
                     if ($state.Traits.ContainsKey($className)) {
                         Throw-PhpError 'Error' ('Cannot instantiate trait ' + (Format-PhpClassDisplayName $className)) "ALL PHP: Cannot instantiate trait '$className'"
+                    }
+                    if ($className -ine 'stdClass' -and -not $state.Classes.ContainsKey($className)) {
+                        Throw-PhpError 'Error' ('Class "' + $className + '" not found') "ALL PHP: Undefined class '$className'"
                     }
                     if ($state.Classes.ContainsKey($className)) { $className=[string]$state.Classes[$className].Name }
                     if ($state.Classes.ContainsKey($className) -and
@@ -32224,6 +32436,7 @@ class stdClass {}
                         $state.Traits.ContainsKey($node.Name)) {
                         Throw-PhpTypeRedeclaration $node.Name $ifErrLine
                     }
+                    $seenIfParents = [System.Collections.Generic.HashSet[string]]::new([AllPhp.ValidTextSymbols.Comparers]::Ascii)
                     foreach ($parent in $node.Parents) {
                         if ($phpPreludeTriggers.Contains($parent)) { Ensure-PhpPrelude }
                         if (-not $state.Interfaces.ContainsKey($parent) -and -not $state.Classes.ContainsKey($parent) -and -not $state.Traits.ContainsKey($parent)) {
@@ -32234,6 +32447,10 @@ class stdClass {}
                         }
                         if (-not $state.Interfaces.ContainsKey($parent)) {
                             Throw-PhpError 'Error' ('Interface "' + $parent + '" not found') "ALL PHP: Undefined parent interface '$parent'"
+                        }
+                        $canonParent = [string]$state.Interfaces[$parent].Name
+                        if (-not $seenIfParents.Add($canonParent)) {
+                            Throw-PhpStrictCompileError ('Interface ' + (Format-PhpClassDisplayName $node.Name) + ' cannot implement previously implemented interface ' + (Format-PhpClassDisplayName $canonParent)) $ifErrLine
                         }
                     }
                     $methods=[System.Collections.Generic.Dictionary[string,object]]::new(
@@ -32767,7 +32984,7 @@ class stdClass {}
                                             $curCell | Add-Member -NotePropertyName IsWeakMapRef -NotePropertyValue $true -Force
                                         }
                                         if ($null -ne $node.ValueTarget) {
-                                            Set-PhpReferenceTarget $node.ValueTarget $curCell
+                                            [void](Set-PhpReferenceTarget $node.ValueTarget $curCell)
                                         } else {
                                             $vSlot = Get-PhpVariableSlot $node.ValueName
                                             $vSlot.Store[$vSlot.Key] = $curCell
@@ -32891,7 +33108,7 @@ class stdClass {}
                                         }
                                         $hkCell = Invoke-PhpPropertyHook $objIter $nextPe.HookDecl 'get' $null $true
                                         if ($null -ne $node.ValueTarget) {
-                                            Set-PhpReferenceTarget $node.ValueTarget $hkCell
+                                            [void](Set-PhpReferenceTarget $node.ValueTarget $hkCell)
                                         } else {
                                             $vSlot = Get-PhpVariableSlot $node.ValueName
                                             $vSlot.Store[$vSlot.Key] = $hkCell
@@ -32927,7 +33144,7 @@ class stdClass {}
                                             $pStore[$pKey] = $existingSlot
                                         }
                                         if ($null -ne $node.ValueTarget) {
-                                            Set-PhpReferenceTarget $node.ValueTarget $existingSlot
+                                            [void](Set-PhpReferenceTarget $node.ValueTarget $existingSlot)
                                         } else {
                                             $vSlot = Get-PhpVariableSlot $node.ValueName
                                             $vSlot.Store[$vSlot.Key] = $existingSlot
@@ -33014,7 +33231,7 @@ class stdClass {}
                                 if($null-eq$entry){break}
                                 $key=$entry.Key
                                 if($null-ne$node.ValueTarget){
-                                    Set-PhpReferenceTarget $node.ValueTarget $entry.Cell
+                                    [void](Set-PhpReferenceTarget $node.ValueTarget $entry.Cell)
                                 }else{
                                     $slot=Get-PhpVariableSlot $node.ValueName
                                     $slot.Store[$slot.Key]=$entry.Cell
@@ -33182,7 +33399,9 @@ class stdClass {}
                                     [void]$state.Traits.Remove($decl.Name)
                                 }
                                 if ($null -ne $state.SourceCompileDiagnostic) {
-                                    if ($decl.Kind -ceq 'classdef' -and $decl.Interfaces.Count -eq 0 -and $decl.Traits.Count -eq 0) { throw }
+                                    if ($decl.Kind -ceq 'classdef' -and $decl.Interfaces.Count -eq 0 -and $decl.Traits.Count -eq 0) {
+                                        if ($state.SourceCompileDiagnostic.Message -notlike 'Could not check compatibility between *, because class * is not available') { throw }
+                                    }
                                     $state.SourceCompileDiagnostic = $null
                                     if ($isCli -and $CliContext.Contains('CompileError')) { [void]$CliContext.Remove('CompileError') }
                                 }
