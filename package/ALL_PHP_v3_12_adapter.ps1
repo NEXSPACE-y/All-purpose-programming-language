@@ -132,6 +132,78 @@ namespace AllPhp.ObjectIdentity
 }
 '@
         }
+        if (-not ('AllPhp.Runtime.GeneratorState' -as [type])) {
+            Import-AllPhpCachedTypeBlock 'genstate_v2' @'
+using System;
+using System.Collections.Generic;
+namespace AllPhp.Runtime
+{
+    public sealed class GeneratorState
+    {
+        public object Definition { get; set; }
+        public object Object { get; set; }
+        public object Closure { get; set; }
+        public object CallPolicy { get; set; }
+        public object PassedArgs { get; set; }
+        public object ParamNames { get; set; }
+        public object CurrentKey { get; set; }
+        public object CurrentValue { get; set; }
+        public object CurrentRefCell { get; set; }
+        public object LastYieldedKey { get; set; }
+        public object LastYieldedValue { get; set; }
+        public object LastYieldedRefCell { get; set; }
+        public object ReturnValue { get; set; }
+        public object Delegate { get; set; }
+        public string Owner { get; set; }
+        public string CalledClass { get; set; }
+        public string PropertyHookKey { get; set; }
+        public bool Started { get; set; }
+        public bool Finished { get; set; }
+        public bool Running { get; set; }
+        public bool Aborted { get; set; }
+        public bool HasAdvanced { get; set; }
+        public bool HasYielded { get; set; }
+        public bool ForceClosing { get; set; }
+        public bool ForceCloseInShutdown { get; set; }
+        public bool Returned { get; set; }
+        public bool ResumeMuteUntilYieldFrom { get; set; }
+        public bool HadDestructibleOnFinish { get; set; }
+        public long TargetStep { get; set; }
+        public long ActiveYieldFromIdx { get; set; }
+        public long LastResumedYieldFromIdx { get; set; }
+        public long MemBytes { get; set; }
+        public Dictionary<string, object> InitialVars { get; set; }
+        public Dictionary<string, object> CapturedGlobals { get; set; }
+        public Dictionary<long, object> SentValues { get; set; }
+        public Dictionary<long, object> ThrownExceptions { get; set; }
+        public Dictionary<long, object> FiberSuspendResults { get; set; }
+        public Dictionary<long, object> CapturedTryPendings { get; set; }
+        public Dictionary<long, object> YieldFromResults { get; set; }
+        public List<object> LiveYieldRefs { get; set; }
+        public Dictionary<string, object> LiveYieldVars { get; set; }
+        public List<object> Delegators { get; set; }
+
+        public GeneratorState()
+        {
+            Owner = string.Empty;
+            CalledClass = string.Empty;
+            PropertyHookKey = string.Empty;
+            ActiveYieldFromIdx = -1L;
+            LastResumedYieldFromIdx = -1L;
+            InitialVars = new Dictionary<string, object>(StringComparer.Ordinal);
+            CapturedGlobals = new Dictionary<string, object>(StringComparer.Ordinal);
+            SentValues = new Dictionary<long, object>();
+            ThrownExceptions = new Dictionary<long, object>();
+            FiberSuspendResults = new Dictionary<long, object>();
+            CapturedTryPendings = new Dictionary<long, object>();
+            YieldFromResults = new Dictionary<long, object>();
+            LiveYieldRefs = new List<object>();
+            Delegators = new List<object>();
+        }
+    }
+}
+'@
+        }
         function ConvertTo-PhpAsciiLower([string]$name) { return [AllPhp.ValidTextSymbols.Comparers]::LowerAscii($name) }
         function Test-PhpNameEqual([string]$left,[string]$right) { return [AllPhp.ValidTextSymbols.Comparers]::Ascii.Equals($left,$right) }
         function Test-PhpRawNameEqual([string]$left,[string]$right) { return [StringComparer]::Ordinal.Equals($left,$right) }
@@ -1186,15 +1258,42 @@ namespace AllPhp.FiberRuntime
         function Push-PhpGeneratorStateRefs($stack, $genObj) {
             if ($null -eq $genObj -or -not ($genObj.PSObject.Properties['GeneratorState']) -or $null -eq $genObj.GeneratorState) { return }
             $gs = $genObj.GeneratorState
-            if ($gs.PSObject.Properties['SavedVars'] -and $null -ne $gs.SavedVars) { foreach ($gv in $gs.SavedVars.Values) { if ($null -ne $gv -and $gv -is [pscustomobject]) { $stack.Push($gv) } } }
             if ($gs.PSObject.Properties['InitialVars'] -and $null -ne $gs.InitialVars) { foreach ($gv in $gs.InitialVars.Values) { if ($null -ne $gv -and $gv -is [pscustomobject]) { $stack.Push($gv) } } }
             if ($null -ne $gs.Object -and $gs.Object -is [pscustomobject]) { $stack.Push($gs.Object) }
             if ($null -ne $gs.Closure -and $gs.Closure -is [pscustomobject]) { $stack.Push($gs.Closure) }
             if ($null -ne $gs.CurrentValue -and $gs.CurrentValue -is [pscustomobject]) { $stack.Push($gs.CurrentValue) }
             if ($null -ne $gs.CurrentKey -and $gs.CurrentKey -is [pscustomobject]) { $stack.Push($gs.CurrentKey) }
+            if ($gs.PSObject.Properties['CurrentRefCell'] -and $null -ne $gs.CurrentRefCell -and $gs.CurrentRefCell -is [pscustomobject]) { $stack.Push($gs.CurrentRefCell) }
             if ($null -ne $gs.ReturnValue -and $gs.ReturnValue -is [pscustomobject]) { $stack.Push($gs.ReturnValue) }
+            if ($gs.PSObject.Properties['PassedArgs'] -and $null -ne $gs.PassedArgs) {
+                foreach ($pa in $gs.PassedArgs) { if ($null -ne $pa -and $pa -is [pscustomobject]) { $stack.Push($pa) } }
+            }
+            if ($gs.PSObject.Properties['SentValues'] -and $null -ne $gs.SentValues) {
+                foreach ($sv in $gs.SentValues.Values) { if ($null -ne $sv -and $sv -is [pscustomobject]) { $stack.Push($sv) } }
+            }
+            if ($gs.PSObject.Properties['ThrownExceptions'] -and $null -ne $gs.ThrownExceptions) {
+                foreach ($te in $gs.ThrownExceptions.Values) { if ($null -ne $te -and $te -is [pscustomobject]) { $stack.Push($te) } }
+            }
             if ($gs.PSObject.Properties['CapturedTryPendings'] -and $null -ne $gs.CapturedTryPendings) {
                 foreach ($cv in $gs.CapturedTryPendings.Values) { if ($null -ne $cv -and $cv -is [pscustomobject]) { $stack.Push($cv) } }
+            }
+            if ($gs.PSObject.Properties['Delegate'] -and $null -ne $gs.Delegate) {
+                $del = $gs.Delegate
+                if ($del.PSObject.Properties['Gen'] -and $null -ne $del.Gen -and $del.Gen -is [pscustomobject]) { $stack.Push($del.Gen) }
+                if ($del.PSObject.Properties['Iter'] -and $null -ne $del.Iter -and $del.Iter -is [pscustomobject]) { $stack.Push($del.Iter) }
+                if ($del.PSObject.Properties['ArrayVal'] -and $null -ne $del.ArrayVal -and $del.ArrayVal -is [pscustomobject]) { $stack.Push($del.ArrayVal) }
+                if ($del.PSObject.Properties['OrigObject'] -and $null -ne $del.OrigObject -and $del.OrigObject -is [pscustomobject]) { $stack.Push($del.OrigObject) }
+            }
+            if ($gs.PSObject.Properties['YieldFromResults'] -and $null -ne $gs.YieldFromResults) {
+                foreach ($yfr in $gs.YieldFromResults.Values) {
+                    if ($null -ne $yfr -and $yfr.PSObject.Properties['Value'] -and $null -ne $yfr.Value -and $yfr.Value -is [pscustomobject]) { $stack.Push($yfr.Value) }
+                }
+            }
+            if ($gs.PSObject.Properties['LiveYieldRefs'] -and $null -ne $gs.LiveYieldRefs) {
+                foreach ($lyr in $gs.LiveYieldRefs) { if ($null -ne $lyr -and $lyr -is [pscustomobject]) { $stack.Push($lyr) } }
+            }
+            if ($gs.PSObject.Properties['CapturedGlobals'] -and $null -ne $gs.CapturedGlobals) {
+                foreach ($cgv in $gs.CapturedGlobals.Values) { if ($null -ne $cgv -and $cgv -is [pscustomobject]) { $stack.Push($cgv) } }
             }
         }
         function Push-PhpFiberStateRefs($stack, $fiberObj) {
@@ -1314,6 +1413,12 @@ namespace AllPhp.FiberRuntime
                     if ($tObj.PSObject.Properties['FiberState'] -and $null -ne $tObj.FiberState) {
                         Push-PhpFiberStateRefs $trackedRootChecks $tObj
                     }
+                    if ($tObj.PSObject.Properties['MultiIterList'] -and $null -ne $tObj.MultiIterList) {
+                        foreach ($me in $tObj.MultiIterList) {
+                            if ($null -ne $me.Iter -and $me.Iter -is [pscustomobject]) { $trackedRootChecks.Push($me.Iter) }
+                            if ($null -ne $me.Info -and $me.Info -is [pscustomobject]) { $trackedRootChecks.Push($me.Info) }
+                        }
+                    }
                 } elseif ($tObj.PSObject.Properties['PhpType'] -and $tObj.PhpType -in @('closure','first_class_callable')) {
                     if ($null -ne $tObj.BoundThis) { $trackedRootChecks.Push($tObj.BoundThis) }
                     if ($null -ne $tObj.Captures) {
@@ -1378,12 +1483,17 @@ namespace AllPhp.FiberRuntime
         function Invoke-PhpSingleDestructor($obj, [bool]$isShutdown = $false) {
             if ($null -eq $obj -or -not (Is-PhpObject $obj)) { return }
             if ($obj.PSObject.Properties['Destructed'] -and [bool]$obj.Destructed) { return }
+            if ($obj.PSObject.Properties['ReplayMutedAlloc'] -and [bool]$obj.ReplayMutedAlloc) {
+                $obj | Add-Member -NotePropertyName Destructed -NotePropertyValue $true -Force
+                return
+            }
             if ($obj.PSObject.Properties['FiberState'] -and $null -ne $obj.FiberState) {
                 $obj | Add-Member -NotePropertyName Destructed -NotePropertyValue $true -Force
                 Close-PhpFiberOnDestruct $obj $isShutdown
                 return
             }
             if ($obj.PSObject.Properties['GeneratorState'] -and $null -ne $obj.GeneratorState) {
+                if ([bool]$obj.GeneratorState.Running) { return }
                 $obj | Add-Member -NotePropertyName Destructed -NotePropertyValue $true -Force
                 Close-PhpGeneratorOnDestruct $obj $isShutdown
                 return
@@ -1425,7 +1535,7 @@ namespace AllPhp.FiberRuntime
                 $pushedDtorBuiltin = $true
             }
             $prevDtorInternal = $state.NextCallbackInternalFrame
-            $state.NextCallbackInternalFrame = ($isShutdown -or $pushedDtorBuiltin)
+            $state.NextCallbackInternalFrame = ($isShutdown -or $pushedDtorBuiltin -or $prevDtorInternal)
             try {
                 [void](Invoke-PhpCallable $dtor @() $obj $dtor.Owner $null $false (Get-PhpDirectCallPolicy) 'Only variables should be assigned by reference' $false $obj.Class)
             } finally {
@@ -1499,6 +1609,7 @@ namespace AllPhp.FiberRuntime
         }
         function Try-PhpDestructUnsetValue($removedVal, $seenCleanup = $null) {
             if ($null -eq $removedVal) { return }
+            if (-not [bool]$state['HasDestructibleTracked']) { return }
             if (Is-PhpRefCell $removedVal) { return }
             if (Is-PhpArray $removedVal) {
                 $rbHid = [System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($removedVal.ReferenceBacking)
@@ -1574,7 +1685,7 @@ namespace AllPhp.FiberRuntime
                                     Try-PhpDestructUnsetValue $el $seenCleanup
                                 }
                             } catch {
-                                if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpGeneratorYield $_)) { throw }
+                                if (($isCli -and (Test-PhpCliExit $_)) -or ((Test-PhpGeneratorYield $_) -or (Test-PhpGeneratorYieldFrom $_))) { throw }
                                 $exObj = Get-PhpThrown $_
                                 if ($null -eq $exObj) { throw }
                                 Remove-PhpCaughtThrown $_
@@ -1598,7 +1709,7 @@ namespace AllPhp.FiberRuntime
             if (-not (Is-PhpObject $removedVal)) { return }
             if ($removedVal.PSObject.Properties['Destructed'] -and [bool]$removedVal.Destructed) { return }
             $hasFiberState = ($removedVal.PSObject.Properties['FiberState'] -and $null -ne $removedVal.FiberState)
-            $hasGenState = ($removedVal.PSObject.Properties['GeneratorState'] -and $null -ne $removedVal.GeneratorState -and -not [bool]$removedVal.GeneratorState.Finished)
+            $hasGenState = Test-PhpGeneratorNeedsDestruct $removedVal
             if (-not $hasFiberState -and -not $hasGenState -and $null -eq (Find-OptionalPhpMethod $removedVal.Class '__destruct')) { return }
             if (-not (Test-PhpObjectStillReferenced $removedVal)) {
                 Invoke-PhpSingleDestructor $removedVal $false
@@ -1617,10 +1728,19 @@ namespace AllPhp.FiberRuntime
         }
         function Invoke-PhpObjectDestructors {
             if ($null -eq $state -or -not $state.ContainsKey('LiveObjects') -or $state.DestructorsRan) { return }
+            $state['InShutdownDestructors'] = $true
+            try {
+            $chainEx = $null
             if ($state.TrackedObjects.Count -gt 0) {
                 try {
-                    $state.Vars.Clear()
-                    if (-not [object]::ReferenceEquals($state.Globals, $state.Vars)) { $state.Globals.Clear() }
+                    foreach ($vk in @($state.Vars.Keys)) {
+                        if ($vk -cnotin @('_GET','_POST','_COOKIE','_FILES','_SERVER','_ENV','_REQUEST')) { [void]$state.Vars.Remove($vk) }
+                    }
+                    if (-not [object]::ReferenceEquals($state.Globals, $state.Vars)) {
+                        foreach ($vk in @($state.Globals.Keys)) {
+                            if ($vk -cnotin @('_GET','_POST','_COOKIE','_FILES','_SERVER','_ENV','_REQUEST')) { [void]$state.Globals.Remove($vk) }
+                        }
+                    }
                     $state.Flow['Value'] = $null
                     $state.Flow['RefCell'] = $null
                     Reclaim-PhpUnreachableObjects $null $null $false $false
@@ -1629,12 +1749,10 @@ namespace AllPhp.FiberRuntime
                     $initDtorEx = Get-PhpThrown $_
                     if ($null -eq $initDtorEx) { throw }
                     Remove-PhpCaughtThrown $_
-                    $state.DestructorsRan = $true
-                    Throw-PhpObject $initDtorEx
+                    $chainEx = $initDtorEx
                 }
             }
             $state.DestructorsRan = $true
-            $chainEx = $null
             for ($di = 0; $di -lt $state.LiveObjects.Count; $di++) {
                 $obj = $state.LiveObjects[$di]
                 if ($null -eq $obj -or ($obj.PSObject.Properties['Destructed'] -and [bool]$obj.Destructed)) { continue }
@@ -1655,6 +1773,9 @@ namespace AllPhp.FiberRuntime
             }
             if ($null -ne $chainEx) {
                 Throw-PhpObject $chainEx
+            }
+            } finally {
+                $state['InShutdownDestructors'] = $false
             }
         }
         function Register-PhpTrackedArray($arr) {
@@ -1699,7 +1820,7 @@ namespace AllPhp.FiberRuntime
                 [void]$state.GcPossibleRoots.Add($val)
             }
         }
-        function Get-PhpCycleArrayGarbage($deadObjByHid, $deadArrByHid) {
+        function Get-PhpCycleArrayGarbage($deadObjByHid, $deadArrByHid, [bool]$FindReverseTails = $false) {
             $uInDeg = [System.Collections.Generic.Dictionary[string,int]]::new([System.StringComparer]::Ordinal)
             $uOut = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
             foreach ($oh in $deadObjByHid.Keys) {
@@ -1740,6 +1861,12 @@ namespace AllPhp.FiberRuntime
                         Push-PhpGeneratorStateRefs $walk $sObj
                     }
                     if ($sObj.PSObject.Properties['FiberState'] -and $null -ne $sObj.FiberState) { Push-PhpFiberStateRefs $walk $sObj }
+                    if ($sObj.PSObject.Properties['MultiIterList'] -and $null -ne $sObj.MultiIterList) {
+                        foreach ($me in $sObj.MultiIterList) {
+                            if ($null -ne $me.Iter -and $me.Iter -is [pscustomobject]) { $walk.Push($me.Iter) }
+                            if ($null -ne $me.Info -and $me.Info -is [pscustomobject]) { $walk.Push($me.Info) }
+                        }
+                    }
                 } else {
                     if ($null -ne $sObj.BoundThis) { $walk.Push($sObj.BoundThis) }
                     if ($null -ne $sObj.Captures) {
@@ -1814,6 +1941,38 @@ namespace AllPhp.FiberRuntime
                     }
                 }
             }
+            if ($FindReverseTails) {
+                $uOutDeg = [System.Collections.Generic.Dictionary[string,int]]::new([System.StringComparer]::Ordinal)
+                $uRev = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                foreach ($nk in $uOut.Keys) {
+                    $uOutDeg[$nk] = 0
+                    $uRev[$nk] = [System.Collections.Generic.List[string]]::new()
+                }
+                foreach ($nk in $uOut.Keys) {
+                    $elist = $uOut[$nk]
+                    $uOutDeg[$nk] = $elist.Count
+                    foreach ($dstK in $elist) {
+                        [void]$uRev[$dstK].Add($nk)
+                    }
+                }
+                $rq = [System.Collections.Generic.Queue[string]]::new()
+                $tailRemoved = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+                foreach ($kv in $uOutDeg.GetEnumerator()) {
+                    if ($kv.Value -le 0) { $rq.Enqueue($kv.Key) }
+                }
+                while ($rq.Count -gt 0) {
+                    $curK = $rq.Dequeue()
+                    if (-not $tailRemoved.Add($curK)) { continue }
+                    foreach ($srcK in $uRev[$curK]) {
+                        $nv = $uOutDeg[$srcK] - 1
+                        $uOutDeg[$srcK] = $nv
+                        if ($nv -le 0 -and -not $tailRemoved.Contains($srcK)) {
+                            $rq.Enqueue($srcK)
+                        }
+                    }
+                }
+                return ,$tailRemoved
+            }
             $q = [System.Collections.Generic.Queue[string]]::new()
             $removed = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
             foreach ($kv in $uInDeg.GetEnumerator()) {
@@ -1876,7 +2035,7 @@ namespace AllPhp.FiberRuntime
                 if (Is-PhpObject $to) {
                     $destr = ($to.PSObject.Properties['Destructed'] -and [bool]$to.Destructed)
                     $isLiveFiber = ($to.PSObject.Properties['FiberState'] -and $null -ne $to.FiberState -and [bool]$to.FiberState.Suspended)
-                    $isLiveGen = ($to.PSObject.Properties['GeneratorState'] -and $null -ne $to.GeneratorState -and [bool]$to.GeneratorState.Started -and -not [bool]$to.GeneratorState.Finished)
+                    $isLiveGen = Test-PhpGeneratorNeedsDestruct $to
                     if (-not $destr -and ($isLiveFiber -or $isLiveGen -or $null -ne (Find-OptionalPhpMethod $to.Class '__destruct'))) {
                         $hasD = $true; break
                     }
@@ -1957,7 +2116,8 @@ namespace AllPhp.FiberRuntime
                 $trackedCnt = $state.TrackedObjects.Count
                 if ($trackedCnt -gt 32 -and [long]$state['LastGcCollected'] -eq 0) {
                     $allocNow = [long]$state['ObjAllocCount']
-                    if (($allocNow - [long]$state['LastAutoReclaimAlloc']) -lt 64) { return }
+                    $autoMinAlloc = [Math]::Max([long]64, [long]($trackedCnt -shr 1))
+                    if (($allocNow - [long]$state['LastAutoReclaimAlloc']) -lt $autoMinAlloc) { return }
                 }
             }
             $state['LastGcCollected'] = [long]0
@@ -1966,6 +2126,9 @@ namespace AllPhp.FiberRuntime
             $collectedCount = [long]0
             $dtorTargets = [System.Collections.Generic.List[object]]::new()
             $removedWeakMapValues = $false
+            $reclaimExtraRootMark = $state.ReferenceTemporaryRoots.Count
+            if ($null -ne $extraRoot1 -and $extraRoot1 -is [pscustomobject]) { [void]$state.ReferenceTemporaryRoots.Add($extraRoot1) }
+            if ($null -ne $extraRoot2 -and $extraRoot2 -is [pscustomobject]) { [void]$state.ReferenceTemporaryRoots.Add($extraRoot2) }
             try {
                 if (-not $collectCycles) {
                     $idToObj = [System.Collections.Generic.Dictionary[int,object]]::new()
@@ -2106,6 +2269,12 @@ namespace AllPhp.FiberRuntime
                             if ($sObj.PSObject.Properties['FiberState'] -and $null -ne $sObj.FiberState) {
                                 Push-PhpFiberStateRefs $subSt $sObj
                             }
+                            if ($sObj.PSObject.Properties['MultiIterList'] -and $null -ne $sObj.MultiIterList) {
+                                foreach ($me in $sObj.MultiIterList) {
+                                    if ($null -ne $me.Iter -and $me.Iter -is [pscustomobject]) { $subSt.Push($me.Iter) }
+                                    if ($null -ne $me.Info -and $me.Info -is [pscustomobject]) { $subSt.Push($me.Info) }
+                                }
+                            }
                         } else {
                             if ($null -ne $sObj.BoundThis) { $subSt.Push($sObj.BoundThis) }
                             if ($null -ne $sObj.Captures) {
@@ -2159,7 +2328,6 @@ namespace AllPhp.FiberRuntime
                         param([int]$hid)
                         if (-not $deadSet.Add($hid)) { return }
                         $dObj = $idToObj[$hid]
-                        [void]$state.TrackedObjects.Remove($dObj)
                         if ($state.ContainsKey('WeakRefSingletons') -and $state.WeakRefSingletons.ContainsKey($hid)) {
                             $wrObj = $state.WeakRefSingletons[$hid]
                             $wrObj.WeakTarget = $null
@@ -2191,9 +2359,21 @@ namespace AllPhp.FiberRuntime
                             $savedInReclaim = $state.InReclaim
                             $state.InReclaim = $false
                             try {
-                                Invoke-PhpSingleDestructor $dObj
+                                Invoke-PhpSingleDestructor $dObj ($state.ContainsKey('InShutdownDestructors') -and [bool]$state['InShutdownDestructors'])
                             } catch {
-                                if ($pendingDtorExList.Count -eq 0) { [void]$pendingDtorExList.Add($_) }
+                                if ($isCli -and (Test-PhpCliExit $_)) {
+                                    [void]$pendingDtorExList.Add($_)
+                                } else {
+                                    $curDtorEx = $_
+                                    if ($pendingDtorExList.Count -gt 0) {
+                                        $curDtorThrown = Get-PhpThrown $curDtorEx
+                                        $prevDtorThrown = Get-PhpThrown $pendingDtorExList[$pendingDtorExList.Count - 1]
+                                        if ($null -ne $curDtorThrown -and $null -ne $prevDtorThrown) {
+                                            Link-PhpExceptionPrevious $curDtorThrown $prevDtorThrown
+                                        }
+                                    }
+                                    [void]$pendingDtorExList.Add($curDtorEx)
+                                }
                             } finally {
                                 $state.InReclaim = $savedInReclaim
                             }
@@ -2213,10 +2393,25 @@ namespace AllPhp.FiberRuntime
                             & $reclaimOne $zHid
                         }
                     }
+                    if ($deadSet.Count -gt 0) {
+                        $keptNonCyc = [System.Collections.Generic.List[object]]::new($state.TrackedObjects.Count)
+                        for ($ti = 0; $ti -lt $state.TrackedObjects.Count; $ti++) {
+                            $tObj = $state.TrackedObjects[$ti]
+                            if ($null -eq $tObj) { continue }
+                            $thid = [System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($tObj)
+                            if (-not $deadSet.Contains($thid)) {
+                                [void]$keptNonCyc.Add($tObj)
+                            }
+                        }
+                        $state.TrackedObjects = $keptNonCyc
+                    }
                     $state['LastGcCollected'] = [long]$deadSet.Count
                     if ($pendingDtorExList.Count -gt 0) {
                         $state.InReclaim = $false
-                        throw $pendingDtorExList[0]
+                        foreach ($pEx in $pendingDtorExList) {
+                            if ($isCli -and (Test-PhpCliExit $pEx)) { throw $pEx }
+                        }
+                        throw $pendingDtorExList[$pendingDtorExList.Count - 1]
                     }
                     return
                 }
@@ -2244,10 +2439,13 @@ namespace AllPhp.FiberRuntime
                 Push-PhpActiveFiberRootContexts $stack $true
                 foreach ($ac in $state.ActiveClosureStack) { $stack.Push($ac) }
                 foreach ($clsDef in $state.Classes.Values) {
-                    if ($null -ne $clsDef.StaticValues -and $clsDef.StaticValues.Count -gt 0) {
+                    $isInternalCls = ($clsDef.PSObject.Properties['IsInternalPrelude'] -and [bool]$clsDef.IsInternalPrelude)
+                    $hasStatics = ($null -ne $clsDef.StaticValues -and $clsDef.StaticValues.Count -gt 0)
+                    if ($isInternalCls -and -not $hasStatics) { continue }
+                    if ($hasStatics) {
                         foreach ($v in $clsDef.StaticValues.Values) { if ($null -ne $v -and $v -is [pscustomobject]) { $stack.Push($v) } }
                     }
-                    if ($null -ne $clsDef.Constants -and $clsDef.Constants.Count -gt 0) {
+                    if (-not $isInternalCls -and $null -ne $clsDef.Constants -and $clsDef.Constants.Count -gt 0) {
                         foreach ($ce in $clsDef.Constants.Values) {
                             if ($null -ne $ce -and $ce.PSObject.Properties['Evaluated'] -and [bool]$ce.Evaluated -and $null -ne $ce.Value -and $ce.Value -is [pscustomobject]) {
                                 $stack.Push($ce.Value)
@@ -2256,6 +2454,7 @@ namespace AllPhp.FiberRuntime
                     }
                 }
                 foreach ($ifaceDef in $state.Interfaces.Values) {
+                    if ($ifaceDef.PSObject.Properties['IsInternalPrelude'] -and [bool]$ifaceDef.IsInternalPrelude) { continue }
                     if ($null -ne $ifaceDef.Constants -and $ifaceDef.Constants.Count -gt 0) {
                         foreach ($ce in $ifaceDef.Constants.Values) {
                             if ($null -ne $ce -and $ce.PSObject.Properties['Evaluated'] -and [bool]$ce.Evaluated -and $null -ne $ce.Value -and $ce.Value -is [pscustomobject]) {
@@ -2324,6 +2523,12 @@ namespace AllPhp.FiberRuntime
                                 }
                                 if ($cur.PSObject.Properties['FiberState'] -and $null -ne $cur.FiberState) {
                                     Push-PhpFiberStateRefs $stack $cur
+                                }
+                                if ($cur.PSObject.Properties['MultiIterList'] -and $null -ne $cur.MultiIterList) {
+                                    foreach ($me in $cur.MultiIterList) {
+                                        if ($null -ne $me.Iter -and $me.Iter -is [pscustomobject]) { $stack.Push($me.Iter) }
+                                        if ($null -ne $me.Info -and $me.Info -is [pscustomobject]) { $stack.Push($me.Info) }
+                                    }
                                 }
                                 if ($cur.PSObject.Properties['InnerIterator'] -and $null -ne $cur.InnerIterator) { $stack.Push($cur.InnerIterator) }
                                 if ($cur.PSObject.Properties['FilterCallback'] -and $null -ne $cur.FilterCallback -and $cur.FilterCallback -is [pscustomobject]) { $stack.Push($cur.FilterCallback) }
@@ -2441,14 +2646,16 @@ namespace AllPhp.FiberRuntime
                                     if ($null -ne $kc.LazyState.RealInstance -and $kc.LazyState.RealInstance -is [pscustomobject]) { $keepStack.Push($kc.LazyState.RealInstance) }
                                 }
                                 if ($kc.PSObject.Properties['GeneratorState'] -and $null -ne $kc.GeneratorState) {
-                                    $kgs = $kc.GeneratorState
-                                    if ($null -ne $kgs.SavedVars) { foreach ($kgv in $kgs.SavedVars.Values) { if ($null -ne $kgv -and $kgv -is [pscustomobject]) { $keepStack.Push($kgv) } } }
-                                    if ($null -ne $kgs.CurrentValue -and $kgs.CurrentValue -is [pscustomobject]) { $keepStack.Push($kgs.CurrentValue) }
-                                    if ($null -ne $kgs.CurrentKey -and $kgs.CurrentKey -is [pscustomobject]) { $keepStack.Push($kgs.CurrentKey) }
-                                    if ($null -ne $kgs.ReturnValue -and $kgs.ReturnValue -is [pscustomobject]) { $keepStack.Push($kgs.ReturnValue) }
+                                    Push-PhpGeneratorStateRefs $keepStack $kc
                                 }
                                 if ($kc.PSObject.Properties['FiberState'] -and $null -ne $kc.FiberState) {
                                     Push-PhpFiberStateRefs $keepStack $kc
+                                }
+                                if ($kc.PSObject.Properties['MultiIterList'] -and $null -ne $kc.MultiIterList) {
+                                    foreach ($me in $kc.MultiIterList) {
+                                        if ($null -ne $me.Iter -and $me.Iter -is [pscustomobject]) { $keepStack.Push($me.Iter) }
+                                        if ($null -ne $me.Info -and $me.Info -is [pscustomobject]) { $keepStack.Push($me.Info) }
+                                    }
                                 }
                                 if ($kc.PSObject.Properties['InnerIterator'] -and $null -ne $kc.InnerIterator) { $keepStack.Push($kc.InnerIterator) }
                                 if ($kc.PSObject.Properties['FilterCallback'] -and $null -ne $kc.FilterCallback -and $kc.FilterCallback -is [pscustomobject]) { $keepStack.Push($kc.FilterCallback) }
@@ -2491,16 +2698,20 @@ namespace AllPhp.FiberRuntime
                         [void]$deadOrdered.Add($tObj)
                     }
                 }
+                $revTailSet = $null
+                if ($collectCycles -and -not $sweepOnly -and $deadByHid.Count -gt 0) {
+                    $revTailSet = Get-PhpCycleArrayGarbage $deadByHid $deadArrByHid $true
+                }
                 $deadImmediate = [System.Collections.Generic.List[object]]::new()
-                $dtorFibers = [System.Collections.Generic.List[object]]::new()
-                $dtorOthers = [System.Collections.Generic.List[object]]::new()
+                $dtorCycleCore = [System.Collections.Generic.List[object]]::new()
+                $dtorCycleTails = [System.Collections.Generic.List[object]]::new()
                 foreach ($dObj in $deadOrdered) {
                     $hasDtor = $false
-                    $isFiberTarget = $false
                     if ((Is-PhpObject $dObj) -and -not ($dObj.PSObject.Properties['Destructed'] -and [bool]$dObj.Destructed)) {
                         if ($dObj.PSObject.Properties['FiberState'] -and $null -ne $dObj.FiberState) {
                             $hasDtor = $true
-                            $isFiberTarget = $true
+                        } elseif (Test-PhpGeneratorNeedsDestruct $dObj) {
+                            $hasDtor = $true
                         } elseif ($null -ne (Find-OptionalPhpMethod $dObj.Class '__destruct')) {
                             $hasDtor = $true
                         } else {
@@ -2508,14 +2719,18 @@ namespace AllPhp.FiberRuntime
                         }
                     }
                     if ($hasDtor -and -not $sweepOnly) {
-                        if ($isFiberTarget) { [void]$dtorFibers.Add($dObj) }
-                        else { [void]$dtorOthers.Add($dObj) }
+                        $dhid = [System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($dObj)
+                        if ($null -ne $revTailSet -and $revTailSet.Contains('O:' + $dhid)) {
+                            [void]$dtorCycleTails.Add($dObj)
+                        } else {
+                            [void]$dtorCycleCore.Add($dObj)
+                        }
                     } else {
                         [void]$deadImmediate.Add($dObj)
                     }
                 }
-                foreach ($df in $dtorFibers) { [void]$dtorTargets.Add($df) }
-                foreach ($do in $dtorOthers) { [void]$dtorTargets.Add($do) }
+                foreach ($dc in $dtorCycleCore) { [void]$dtorTargets.Add($dc) }
+                foreach ($dt in $dtorCycleTails) { [void]$dtorTargets.Add($dt) }
                 $cycleArrCollected = [long]0
                 if ($deadArrByHid.Count -gt 0) {
                     $kahnRemoved = Get-PhpCycleArrayGarbage $deadByHid $deadArrByHid
@@ -2565,7 +2780,20 @@ namespace AllPhp.FiberRuntime
                     }
                 }
                 $state.TrackedObjects = $kept
-                $collectedCount = [long]$deadImmediate.Count + $cycleArrCollected
+                $immCycleCount = [long]$deadImmediate.Count
+                if ($collectCycles -and -not $sweepOnly -and $deadImmediate.Count -gt 0 -and $deadByHid.Count -gt 0) {
+                    if ($null -eq $revTailSet) { $revTailSet = Get-PhpCycleArrayGarbage $deadByHid $deadArrByHid $true }
+                    if ($revTailSet.Count -gt 0) {
+                        $immCycleCount = [long]0
+                        foreach ($immObj in $deadImmediate) {
+                            $ihid = [System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($immObj)
+                            if (-not $revTailSet.Contains('O:' + $ihid)) {
+                                $immCycleCount++
+                            }
+                        }
+                    }
+                }
+                $collectedCount = $immCycleCount + $cycleArrCollected
                 $state.InReclaim = $false
                 if (-not $sweepOnly -and $dtorTargets.Count -gt 0) {
                     $state['LastGcRanDestructors'] = $true
@@ -2607,6 +2835,7 @@ namespace AllPhp.FiberRuntime
                     }
                 }
             } finally {
+                Remove-PhpReferenceTemporaryRoots $reclaimExtraRootMark
                 $state.InReclaim = $false
             }
             if ($collectCycles -and -not $sweepOnly) {
@@ -3672,7 +3901,7 @@ namespace AllPhp.FiberRuntime
                         }
                         [void](Invoke-PhpValueCallable $boundAssertCb @($state.ScriptName, [long]$state.Line, $null, $msgBytes) '' (Get-PhpDirectCallPolicy) $true)
                     } catch {
-                        if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpGeneratorYield $_)) { throw }
+                        if (($isCli -and (Test-PhpCliExit $_)) -or ((Test-PhpGeneratorYield $_) -or (Test-PhpGeneratorYieldFrom $_))) { throw }
                         $cbThrown = Get-PhpThrown $_
                         if ($isBail -and $null -ne $cbThrown) {
                             if ($PhpDiagnostics -or $isCli) {
@@ -4380,19 +4609,17 @@ namespace AllPhp.FiberRuntime
                     }
                     if ($value.Class -ieq 'Generator' -and $value.PSObject.Properties['GeneratorState'] -and $null -ne $value.GeneratorState) {
                         $gs = $value.GeneratorState
-                        if (-not [bool]$gs.Finished) {
-                            $genFnName = if ($gs.Owner.Length -gt 0) {
-                                (Format-PhpClassDisplayName $gs.Owner) + '::' + [string]$gs.Definition.Name
-                            } elseif ($null -ne $gs.Closure) {
-                                Get-PhpClosureDisplayName $gs.Closure $gs.Definition
-                            } else {
-                                [string]$gs.Definition.Name
-                            }
-                            $builder.AppendUtf8($pad+$referenceMark+'object(Generator)#'+$id+' (1)'+$objOpen+"`n")
-                            $builder.AppendUtf8($pad+'  ["function"]=>'+"`n")
-                            $builder.Append((Format-PhpBytesDump (To-PhpBytes $genFnName) ($pad+'  ') $referenceContext $includeRefcount))
-                            $builder.AppendUtf8($pad+"}`n");return $builder.ToPhpBytes()
+                        $genFnName = if ($gs.Owner.Length -gt 0) {
+                            [string]$gs.Owner + '::' + [string]$gs.Definition.Name
+                        } elseif ($null -ne $gs.Closure) {
+                            Get-PhpClosureDisplayName $gs.Closure $gs.Definition
+                        } else {
+                            [string]$gs.Definition.Name
                         }
+                        $builder.AppendUtf8($pad+$referenceMark+'object(Generator)#'+$id+' (1)'+$objOpen+"`n")
+                        $builder.AppendUtf8($pad+'  ["function"]=>'+"`n")
+                        $builder.Append((Format-PhpBytesDump (To-PhpBytes $genFnName) ($pad+'  ') $referenceContext $includeRefcount))
+                        $builder.AppendUtf8($pad+"}`n");return $builder.ToPhpBytes()
                     }
                     $debugMagic=Find-OptionalPhpMethod $value.Class '__debugInfo'
                     if ($null -ne $debugMagic) {
@@ -5204,73 +5431,102 @@ namespace AllPhp.FiberRuntime
                 }
             }
         }
-        function Assert-PhpContinueTargetingSwitch($node, [Collections.Generic.List[string]]$stack, [bool]$inAssertArg = $false) {
-            if ($null -eq $node -or $node -is [string] -or $node -is [ValueType] -or $node -is [AllPhp.ByteValues.PhpBytes]) { return }
-            if ($node -is [System.Collections.IList]) {
-                foreach ($el in $node) { Assert-PhpContinueTargetingSwitch $el $stack $inAssertArg }
-                return
-            }
-            if ($node -isnot [pscustomobject]) { return }
-            $kind = if ($node.PSObject.Properties['Kind']) { [string]$node.Kind } else { '' }
-            if ($kind -ceq 'call' -and $node.PSObject.Properties['Name'] -and (Test-PhpNameEqual ([string]$node.Name) 'assert')) {
-                $inAssertArg = $true
-            }
-            if ($node.PSObject.Properties['Params']) {
-                if ($node.PSObject.Properties['Body'] -and $null -ne $node.Body) {
-                    Assert-PhpContinueTargetingSwitch $node.Body ([Collections.Generic.List[string]]::new()) $inAssertArg
+        function Assert-PhpContinueTargetingSwitch($root, [Collections.Generic.List[string]]$stack, [bool]$inAssertArg = $false) {
+            if ($null -eq $root) { return }
+            $work = [Collections.Generic.Stack[object]]::new()
+            $curStack = $stack
+            $work.Push([pscustomobject]@{ Act='visit'; Val=$root; InAssert=$inAssertArg })
+            while ($work.Count -gt 0) {
+                $fr = $work.Pop()
+                if ($fr.Act -ceq 'pop_loop') {
+                    if ($curStack.Count -gt 0) { $curStack.RemoveAt($curStack.Count - 1) }
+                    continue
                 }
-                if ($node.PSObject.Properties['Expr'] -and $null -ne $node.Expr) {
-                    Assert-PhpContinueTargetingSwitch $node.Expr ([Collections.Generic.List[string]]::new()) $inAssertArg
+                if ($fr.Act -ceq 'set_stack') {
+                    $curStack = $fr.Stack
+                    continue
                 }
-                Assert-PhpContinueTargetingSwitch $node.Params $stack $inAssertArg
-                return
-            }
-            if ($kind -ceq 'switch') {
-                Assert-PhpContinueTargetingSwitch $node.Subject $stack $inAssertArg
-                [void]$stack.Add('switch')
-                try {
-                    foreach ($c in @($node.Cases)) {
-                        if ($null -ne $c.Test) { Assert-PhpContinueTargetingSwitch $c.Test $stack $inAssertArg }
-                        Assert-PhpContinueTargetingSwitch $c.Body $stack $inAssertArg
+                if ($fr.Act -ceq 'push_loop') {
+                    [void]$curStack.Add([string]$fr.Kind)
+                    continue
+                }
+                $node = $fr.Val
+                $curAssert = [bool]$fr.InAssert
+                if ($null -eq $node -or $node -is [string] -or $node -is [ValueType] -or $node -is [AllPhp.ByteValues.PhpBytes]) { continue }
+                if ($node -is [System.Collections.IList]) {
+                    for ($li = $node.Count - 1; $li -ge 0; $li--) {
+                        $work.Push([pscustomobject]@{ Act='visit'; Val=$node[$li]; InAssert=$curAssert })
                     }
-                } finally {
-                    $stack.RemoveAt($stack.Count - 1)
+                    continue
                 }
-                return
-            }
-            if ($kind -in @('while','dowhile','for','foreach')) {
-                foreach ($p in $node.PSObject.Properties) {
-                    if ($p.Name -in @('StrictSourceUnit','Body')) { continue }
-                    Assert-PhpContinueTargetingSwitch $p.Value $stack $inAssertArg
+                if ($node -isnot [pscustomobject]) { continue }
+                $kind = if ($node.PSObject.Properties['Kind']) { [string]$node.Kind } else { '' }
+                if ($kind -ceq 'call' -and $node.PSObject.Properties['Name'] -and (Test-PhpNameEqual ([string]$node.Name) 'assert')) {
+                    $curAssert = $true
                 }
-                [void]$stack.Add('loop')
-                try {
+                if ($node.PSObject.Properties['Params']) {
+                    $savedCurStack = $curStack
+                    if ($null -ne $node.Params) {
+                        $work.Push([pscustomobject]@{ Act='visit'; Val=$node.Params; InAssert=$curAssert })
+                    }
+                    if ($node.PSObject.Properties['Expr'] -and $null -ne $node.Expr) {
+                        $work.Push([pscustomobject]@{ Act='set_stack'; Stack=$savedCurStack })
+                        $work.Push([pscustomobject]@{ Act='visit'; Val=$node.Expr; InAssert=$curAssert })
+                        $work.Push([pscustomobject]@{ Act='set_stack'; Stack=([Collections.Generic.List[string]]::new()) })
+                    }
                     if ($node.PSObject.Properties['Body'] -and $null -ne $node.Body) {
-                        Assert-PhpContinueTargetingSwitch $node.Body $stack $inAssertArg
+                        $work.Push([pscustomobject]@{ Act='set_stack'; Stack=$savedCurStack })
+                        $work.Push([pscustomobject]@{ Act='visit'; Val=$node.Body; InAssert=$curAssert })
+                        $work.Push([pscustomobject]@{ Act='set_stack'; Stack=([Collections.Generic.List[string]]::new()) })
                     }
-                } finally {
-                    $stack.RemoveAt($stack.Count - 1)
+                    continue
                 }
-                return
-            }
-            if ($kind -ceq 'loopcontrol' -and $node.Action -ceq 'continue') {
-                if ($inAssertArg) { return }
-                $lvl = if ($node.PSObject.Properties['Levels'] -and $null -ne $node.Levels) { [int]$node.Levels } else { 1 }
-                if ($lvl -ge 1 -and $lvl -le $stack.Count -and $stack[$stack.Count - $lvl] -ceq 'switch') {
-                    $cStr = if ($lvl -eq 1) { 'continue' } else { 'continue ' + $lvl }
-                    $bStr = if ($lvl -eq 1) { 'break' } else { 'break ' + $lvl }
-                    $msg = if (($stack.Count - $lvl) -gt 0) {
-                        '"' + $cStr + '" targeting switch is equivalent to "' + $bStr + '". Did you mean to use "continue ' + ($lvl + 1) + '"?'
-                    } else {
-                        '"' + $cStr + '" targeting switch is equivalent to "' + $bStr + '"'
+                if ($kind -ceq 'switch') {
+                    $cases = @($node.Cases)
+                    $work.Push([pscustomobject]@{ Act='pop_loop' })
+                    for ($ci = $cases.Count - 1; $ci -ge 0; $ci--) {
+                        $work.Push([pscustomobject]@{ Act='visit'; Val=$cases[$ci].Body; InAssert=$curAssert })
+                        if ($null -ne $cases[$ci].Test) {
+                            $work.Push([pscustomobject]@{ Act='visit'; Val=$cases[$ci].Test; InAssert=$curAssert })
+                        }
                     }
-                    [void]$state.LiteralWarnings.Add([pscustomobject]@{ Level=[long]2; Message=$msg; Line=[long]$node.Line })
+                    $work.Push([pscustomobject]@{ Act='push_loop'; Kind='switch' })
+                    $work.Push([pscustomobject]@{ Act='visit'; Val=$node.Subject; InAssert=$curAssert })
+                    continue
                 }
-                return
-            }
-            foreach ($p in $node.PSObject.Properties) {
-                if ($p.Name -ceq 'StrictSourceUnit') { continue }
-                Assert-PhpContinueTargetingSwitch $p.Value $stack $inAssertArg
+                if ($kind -in @('while','dowhile','for','foreach')) {
+                    if ($node.PSObject.Properties['Body'] -and $null -ne $node.Body) {
+                        $work.Push([pscustomobject]@{ Act='pop_loop' })
+                        $work.Push([pscustomobject]@{ Act='visit'; Val=$node.Body; InAssert=$curAssert })
+                        $work.Push([pscustomobject]@{ Act='push_loop'; Kind='loop' })
+                    }
+                    $props = @($node.PSObject.Properties)
+                    for ($pi = $props.Count - 1; $pi -ge 0; $pi--) {
+                        if ($props[$pi].Name -in @('StrictSourceUnit','Body')) { continue }
+                        $work.Push([pscustomobject]@{ Act='visit'; Val=$props[$pi].Value; InAssert=$curAssert })
+                    }
+                    continue
+                }
+                if ($kind -ceq 'loopcontrol' -and $node.Action -ceq 'continue') {
+                    if ($curAssert) { continue }
+                    $lvl = if ($node.PSObject.Properties['Levels'] -and $null -ne $node.Levels) { [int]$node.Levels } else { 1 }
+                    if ($lvl -ge 1 -and $lvl -le $curStack.Count -and $curStack[$curStack.Count - $lvl] -ceq 'switch') {
+                        $cStr = if ($lvl -eq 1) { 'continue' } else { 'continue ' + $lvl }
+                        $bStr = if ($lvl -eq 1) { 'break' } else { 'break ' + $lvl }
+                        $msg = if (($curStack.Count - $lvl) -gt 0) {
+                            '"' + $cStr + '" targeting switch is equivalent to "' + $bStr + '". Did you mean to use "continue ' + ($lvl + 1) + '"?'
+                        } else {
+                            '"' + $cStr + '" targeting switch is equivalent to "' + $bStr + '"'
+                        }
+                        [void]$state.LiteralWarnings.Add([pscustomobject]@{ Level=[long]2; Message=$msg; Line=[long]$node.Line })
+                    }
+                    continue
+                }
+                $props = @($node.PSObject.Properties)
+                for ($pi = $props.Count - 1; $pi -ge 0; $pi--) {
+                    if ($props[$pi].Name -ceq 'StrictSourceUnit') { continue }
+                    $work.Push([pscustomobject]@{ Act='visit'; Val=$props[$pi].Value; InAssert=$curAssert })
+                }
             }
         }
         function Complete-PhpSourceUnit($roots) {
@@ -5480,6 +5736,29 @@ namespace AllPhp.FiberRuntime
                 if ($null -eq $fnNode -or $fnNode -isnot [pscustomobject] -or -not $fnNode.PSObject.Properties['Kind']) { continue }
                 if ($fnNode.Kind -notin @('functiondef','closure')) { continue }
                 if (-not ($fnNode.PSObject.Properties['IsGenerator'] -and [bool]$fnNode.IsGenerator)) { continue }
+                if ($fnNode.PSObject.Properties['ReturnByRef'] -and [bool]$fnNode.ReturnByRef) {
+                    $yfStack = [Collections.Generic.Stack[object]]::new()
+                    if ($null -ne $fnNode.Body) { $yfStack.Push($fnNode.Body) }
+                    if ($null -ne $fnNode.Expr) { $yfStack.Push($fnNode.Expr) }
+                    while ($yfStack.Count -gt 0) {
+                        $yc = $yfStack.Pop()
+                        if ($null -eq $yc -or $yc -is [string] -or $yc -is [ValueType] -or $yc -is [AllPhp.ByteValues.PhpBytes]) { continue }
+                        if ($yc -is [Collections.IList]) { foreach ($yi in $yc) { $yfStack.Push($yi) }; continue }
+                        if ($yc -isnot [pscustomobject]) { continue }
+                        if ($yc.PSObject.Properties['Kind']) {
+                            $yk = [string]$yc.Kind
+                            if ($yk -ceq 'yield_from') {
+                                $yfLine = if ($yc.PSObject.Properties['Line'] -and $null -ne $yc.Line) { [long]$yc.Line } else { [long]$fnNode.DefinitionLine }
+                                Throw-PhpStrictCompileError 'Cannot use "yield from" inside a by-reference generator' $yfLine
+                            }
+                            if ($yk -in @('functiondef','closure','classdef','traitdef','interfacedef','enumdef')) { continue }
+                        }
+                        foreach ($yp in $yc.PSObject.Properties) {
+                            if ($yp.Name -in @('StrictSourceUnit','Attributes','Params')) { continue }
+                            $yfStack.Push($yp.Value)
+                        }
+                    }
+                }
                 if (-not ($fnNode.PSObject.Properties['ReturnType']) -or [string]::IsNullOrEmpty([string]$fnNode.ReturnType)) { continue }
                 $rStr = ([string]$fnNode.ReturnType).Trim()
                 $bodyR = if ($rStr.StartsWith('?')) { $rStr.Substring(1) } else { $rStr }
@@ -6143,6 +6422,7 @@ namespace AllPhp.FiberRuntime
                 QuietDepth = 0
                 SilenceDepth = 0
                 ErrorReporting = [long]30719
+                EmptyStringSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
                 ErrorHandler = $null
                 ErrorHandlerMask = [long]-1
                 ErrorHandlerStack = [System.Collections.Generic.List[object]]::new()
@@ -6180,6 +6460,7 @@ namespace AllPhp.FiberRuntime
                 ParsingInternalPrelude = $false
                 GeneratorReplayMute = 0
                 ActiveGenerator = $null
+                ActiveYieldFromChain = $null
                 GeneratorYieldSeq = 0
                 ActiveFiber = $null
                 ActiveFibers = [System.Collections.Generic.List[object]]::new()
@@ -6317,7 +6598,7 @@ namespace AllPhp.FiberRuntime
                     $nativeResult=$NativeContext.InvokeScalar($nativeName,$nativeArguments,([bool](Get-PhpBuiltinCallPolicy).ArgumentStrict))
                 }
             } catch {
-                if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpGeneratorYield $_)) { throw }
+                if (($isCli -and (Test-PhpCliExit $_)) -or ((Test-PhpGeneratorYield $_) -or (Test-PhpGeneratorYieldFrom $_))) { throw }
                 $callbackThrowable=Get-PhpThrown $_
                 if ($null -ne $callbackThrowable) { Throw-PhpObject $callbackThrowable }
                 Throw-PhpNativeUnsupported ('scalar boundary: ' + $_.Exception.Message)
@@ -6381,6 +6662,17 @@ namespace AllPhp.FiberRuntime
             while ($null -ne $ex) {
                 if ($ex.Data.Contains('AllPhpGeneratorForceClose') -and
                     [object]::ReferenceEquals($ex.Data['AllPhpGeneratorForceClose'], $generatorForceCloseToken)) { return $true }
+                $ex = $ex.InnerException
+            }
+            return $false
+        }
+        $generatorYieldFromToken = [object]::new()
+        function Test-PhpGeneratorYieldFrom($errorRecord) {
+            if ($null -eq $errorRecord) { return $false }
+            $ex = $errorRecord.Exception
+            while ($null -ne $ex) {
+                if ($ex.Data.Contains('AllPhpGeneratorYieldFrom') -and
+                    [object]::ReferenceEquals($ex.Data['AllPhpGeneratorYieldFrom'], $generatorYieldFromToken)) { return $true }
                 $ex = $ex.InnerException
             }
             return $false
@@ -8344,7 +8636,7 @@ namespace AllPhp.FiberRuntime
             $full = if ($neg) { '-' + $s } else { $s }
             try { return [double]::Parse($full, [System.Globalization.NumberStyles]::Float, $inv) }
             catch {
-                if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpGeneratorYield $_)) { throw }
+                if (($isCli -and (Test-PhpCliExit $_)) -or ((Test-PhpGeneratorYield $_) -or (Test-PhpGeneratorYieldFrom $_))) { throw }
                 return $(if ($neg) { [double]::NegativeInfinity } else { [double]::PositiveInfinity })
             }
         }
@@ -9315,15 +9607,17 @@ namespace AllPhp.FiberRuntime
                 $nextTok = Peek-Token
                 if (Test-PhpNameEqual $nextTok 'from') {
                     [void](Next-Token)
-                    return [pscustomobject]@{ Kind='yield_from'; Expr=(Read-Expr 1); Line=$phpStrictDefinitionLine }
+                    return [pscustomobject]@{ Kind='yield_from'; Expr=(Read-Expr 4); Line=$phpStrictDefinitionLine }
                 }
-                if ($nextTok -in @(';', ')', ',', ']', '}', '(EOF)')) {
+                $nextTokLow = ConvertTo-PhpAsciiLower $nextTok
+                if ($nextTok -in @(';', ')', ',', ']', '}', '(EOF)', '*', '/', '%', '.', '==', '===', '!=', '<>', '!==', '<', '<=', '>', '>=', '<=>', '&&', '||', '|', '^', '<<', '>>', '??', '?', ':', '|>', '=', '+=', '-=', '.=', '??=', '*=', '/=', '%=', '**=', '&=', '|=', '^=', '<<=', '>>=', '**') -or
+                    $nextTokLow -in @('and', 'or', 'xor', 'instanceof')) {
                     return [pscustomobject]@{ Kind='yield'; Key=$null; Value=$null; Line=$phpStrictDefinitionLine }
                 }
-                $firstExpr = Read-Expr 1
+                $firstExpr = Read-Expr 4
                 if ((Peek-Token) -ceq '=>') {
                     [void](Next-Token)
-                    $secondExpr = Read-Expr 1
+                    $secondExpr = Read-Expr 4
                     if ($state.ContainsKey('ParseReturnByRef') -and [bool]$state['ParseReturnByRef'] -and (Test-PhpContainsNullsafeChain $secondExpr)) {
                         Throw-PhpStrictCompileError 'Cannot take reference of a nullsafe chain' $yieldLine
                     }
@@ -12767,7 +13061,7 @@ namespace AllPhp.FiberRuntime
                 }
             } elseif($rootCompilation.Phase-ceq'parse') {
                 try {throw $rootCompilation.ErrorRecord} catch {
-                if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpGeneratorYield $_)) { throw }
+                if (($isCli -and (Test-PhpCliExit $_)) -or ((Test-PhpGeneratorYield $_) -or (Test-PhpGeneratorYieldFrom $_))) { throw }
             if (-not $isCli -or -not ($CliContext.Keys -contains 'CompileError')) { throw }
             $compLitWarnings = $null
             if ($_.Exception.Data.Contains('PhpCompileLiteralWarnings')) {
@@ -12859,6 +13153,7 @@ class RangeException extends RuntimeException {}
 class UnderflowException extends RuntimeException {}
 class UnexpectedValueException extends RuntimeException {}
 class JsonException extends Exception {}
+class ClosedGeneratorException extends Exception {}
 class CompileError extends Error {}
 class ParseError extends CompileError {}
 class TypeError extends Error {}
@@ -12943,7 +13238,7 @@ final class Generator implements Iterator {
     public function rewind() { return __all_internal_dispatch('Generator::rewind', $this); }
     public function valid() { return __all_internal_dispatch('Generator::valid', $this); }
     public function send($value) { return __all_internal_dispatch('Generator::send', $this, $value); }
-    public function throw($exception) { return __all_internal_dispatch('Generator::throw', $this, $exception); }
+    public function throw(Throwable $exception) { return __all_internal_dispatch('Generator::throw', $this, $exception); }
     public function getReturn() { return __all_internal_dispatch('Generator::getReturn', $this); }
 }
 class ReflectionException extends Exception {}
@@ -13683,6 +13978,24 @@ class SplFixedArray implements Iterator, ArrayAccess, Countable, JsonSerializabl
     public function next(): void { $this->cursor++; }
     public function jsonSerialize(): array { return $this->data; }
 }
+class MultipleIterator implements Iterator {
+    public const MIT_NEED_ANY = 0;
+    public const MIT_NEED_ALL = 1;
+    public const MIT_KEYS_NUMERIC = 0;
+    public const MIT_KEYS_ASSOC = 2;
+    public function __construct(int $flags = self::MIT_NEED_ALL | self::MIT_KEYS_NUMERIC) { __all_internal_dispatch('MultipleIterator::__construct', $this, $flags); }
+    public function getFlags(): int { return __all_internal_dispatch('MultipleIterator::getFlags', $this); }
+    public function setFlags(int $flags): void { __all_internal_dispatch('MultipleIterator::setFlags', $this, $flags); }
+    public function attachIterator(Iterator $iterator, string|int|null $info = null): void { __all_internal_dispatch('MultipleIterator::attachIterator', $this, $iterator, $info); }
+    public function detachIterator(Iterator $iterator): void { __all_internal_dispatch('MultipleIterator::detachIterator', $this, $iterator); }
+    public function containsIterator(Iterator $iterator): bool { return __all_internal_dispatch('MultipleIterator::containsIterator', $this, $iterator); }
+    public function countIterators(): int { return __all_internal_dispatch('MultipleIterator::countIterators', $this); }
+    public function rewind(): void { __all_internal_dispatch('MultipleIterator::rewind', $this); }
+    public function valid(): bool { return __all_internal_dispatch('MultipleIterator::valid', $this); }
+    public function key(): array { return __all_internal_dispatch('MultipleIterator::key', $this); }
+    public function current(): array { return __all_internal_dispatch('MultipleIterator::current', $this); }
+    public function next(): void { __all_internal_dispatch('MultipleIterator::next', $this); }
+}
 #[AllowDynamicProperties]
 class stdClass {}
 '@
@@ -13694,7 +14007,7 @@ class stdClass {}
                 'DomainException','InvalidArgumentException','LengthException','OutOfRangeException',
                 'OutOfBoundsException','OverflowException','RangeException','UnderflowException',
                 'UnexpectedValueException','JsonException','TypeError','ArgumentCountError','ValueError',
-                'ArithmeticError','DivisionByZeroError','AssertionError','UnhandledMatchError','Traversable','Iterator','EmptyIterator','OuterIterator','RecursiveIterator','IteratorAggregate','Countable','JsonSerializable','ArrayAccess','Serializable','__PHP_Incomplete_Class','Attribute','AllowDynamicProperties','Deprecated','NoDiscard','ReturnTypeWillChange','SensitiveParameter','SensitiveParameterValue','WeakReference','WeakMap','WeakMapIterator','Random\Engine','Random\Engine\Secure','Random\Engine\Xoshiro256StarStar','Random\IntervalBoundary','Generator','Fiber','FiberError','ReflectionException','ReflectionType','ReflectionNamedType','ReflectionUnionType','ReflectionIntersectionType','ReflectionAttribute','ReflectionParameter','ReflectionProperty','ReflectionFunction','ReflectionMethod','ReflectionClass','ReflectionObject','ReflectionConstant','ReflectionClassConstant','UnitEnum','BackedEnum','PropertyHookType','RoundingMode','ReflectionEnum','ReflectionEnumUnitCase','ReflectionEnumBackedCase','SplObjectStorage','ArrayIterator','ArrayObject','IteratorIterator','FilterIterator','CallbackFilterIterator','RegexIterator','RecursiveArrayIterator','RecursiveIteratorIterator','SplDoublyLinkedList','SplStack','SplFixedArray','SplObserver','SplSubject','Closure','DateTimeInterface','DateInterval','DateTimeZone','DateTime','DateTimeImmutable','Uri\UriComparisonMode','Uri\UriError','Uri\UriException','Uri\InvalidUriException','Uri\Rfc3986\Uri','Uri\WhatWg\UrlValidationErrorType','Uri\WhatWg\UrlValidationError','Uri\WhatWg\InvalidUrlException','Uri\WhatWg\Url','yield')) {
+                'ArithmeticError','DivisionByZeroError','AssertionError','UnhandledMatchError','Traversable','Iterator','EmptyIterator','OuterIterator','RecursiveIterator','IteratorAggregate','Countable','JsonSerializable','ArrayAccess','Serializable','__PHP_Incomplete_Class','Attribute','AllowDynamicProperties','Deprecated','NoDiscard','ReturnTypeWillChange','SensitiveParameter','SensitiveParameterValue','WeakReference','WeakMap','WeakMapIterator','MultipleIterator','Random\Engine','Random\Engine\Secure','Random\Engine\Xoshiro256StarStar','Random\IntervalBoundary','Generator','ClosedGeneratorException','Fiber','FiberError','ReflectionException','ReflectionType','ReflectionNamedType','ReflectionUnionType','ReflectionIntersectionType','ReflectionAttribute','ReflectionParameter','ReflectionProperty','ReflectionFunction','ReflectionMethod','ReflectionClass','ReflectionObject','ReflectionConstant','ReflectionClassConstant','UnitEnum','BackedEnum','PropertyHookType','RoundingMode','ReflectionEnum','ReflectionEnumUnitCase','ReflectionEnumBackedCase','SplObjectStorage','ArrayIterator','ArrayObject','IteratorIterator','FilterIterator','CallbackFilterIterator','RegexIterator','RecursiveArrayIterator','RecursiveIteratorIterator','SplDoublyLinkedList','SplStack','SplFixedArray','SplObserver','SplSubject','Closure','DateTimeInterface','DateInterval','DateTimeZone','DateTime','DateTimeImmutable','Uri\UriComparisonMode','Uri\UriError','Uri\UriException','Uri\InvalidUriException','Uri\Rfc3986\Uri','Uri\WhatWg\UrlValidationErrorType','Uri\WhatWg\UrlValidationError','Uri\WhatWg\InvalidUrlException','Uri\WhatWg\Url','yield')) {
                 [void]$triggers.Add($word)
             }
             $script:ALLPhpPreludeTriggersV18 = $triggers
@@ -14245,7 +14558,7 @@ class stdClass {}
                         $initSucceeded = $true
                         $cur.LazyState = $null
                     } catch {
-                        if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpGeneratorYield $_)) { throw }
+                        if (($isCli -and (Test-PhpCliExit $_)) -or ((Test-PhpGeneratorYield $_) -or (Test-PhpGeneratorYieldFrom $_))) { throw }
                         $initRawErr = $_
                         $initErrThrown = Get-PhpThrown $_
                     }
@@ -14316,7 +14629,7 @@ class stdClass {}
                         [void]$real.ProxyParents.Add([WeakReference]::new($cur))
                         $proxySucceeded = $true
                     } catch {
-                        if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpGeneratorYield $_)) { throw }
+                        if (($isCli -and (Test-PhpCliExit $_)) -or ((Test-PhpGeneratorYield $_) -or (Test-PhpGeneratorYieldFrom $_))) { throw }
                         $proxyRawErr = $_
                         $proxyErrThrown = Get-PhpThrown $_
                     }
@@ -14559,44 +14872,496 @@ class stdClass {}
             return (Resolve-PhpRealObject $object)
         }
         # ---- Phase 2 & 3: Generators, Attributes/Reflection, and Polyglot Runtime Bridge ----
-        function New-PhpGeneratorObject($definition, $boundVars, $object, [string]$owner, $closure, $callPolicy, $passedArgs = @(), $paramNames = @()) {
-            Ensure-PhpPrelude
-            $initialVars = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
-            $freshInnerGens = [System.Collections.Generic.List[object]]::new()
-            foreach ($k in $boundVars.Keys) {
-                $v = $boundVars[$k]
-                if (Is-PhpRefCell $v) { $initialVars[$k] = $v }
-                else { $initialVars[$k] = Copy-PhpValue $v }
-                $uv = if (Is-PhpRefCell $v) { $v.Value } else { $v }
-                if ((Is-PhpObject $uv) -and $uv.Class -ieq 'Generator' -and $uv.PSObject.Properties['GeneratorState'] -and -not [bool]$uv.GeneratorState.Started) {
-                    [void]$freshInnerGens.Add($uv.GeneratorState)
+        function Test-PhpGeneratorHasFinally($definition) {
+            if ($null -eq $definition) { return $false }
+            if ($definition.PSObject.Properties['_HasFinally']) {
+                return [bool]$definition._HasFinally
+            }
+            $hasFin = $false
+            if ($null -eq $definition.Expr -and $null -ne $definition.Body) {
+                $st = [System.Collections.Generic.Stack[object]]::new()
+                $st.Push($definition.Body)
+                while ($st.Count -gt 0) {
+                    $cur = $st.Pop()
+                    if ($null -eq $cur -or $cur -is [string] -or $cur -is [ValueType] -or $cur -is [AllPhp.ByteValues.PhpBytes]) { continue }
+                    if ($cur -is [System.Collections.IList]) {
+                        foreach ($item in $cur) { $st.Push($item) }
+                        continue
+                    }
+                    if ($cur -isnot [pscustomobject]) { continue }
+                    if ($cur.PSObject.Properties['Kind']) {
+                        $ck = [string]$cur.Kind
+                        if ($ck -ceq 'try' -and $null -ne $cur.Finally) {
+                            $hasFin = $true
+                            break
+                        }
+                        if ($ck -in @('closure','functiondef','classdef','interfacedef','traitdef')) {
+                            continue
+                        }
+                    }
+                    foreach ($pr in $cur.PSObject.Properties) {
+                        if ($pr.Name -in @('StrictSourceUnit','Attributes','Params','ContainsLabels','_HasFinally')) { continue }
+                        $st.Push($pr.Value)
+                    }
                 }
             }
-            $genState = [pscustomobject]@{
-                Definition = $definition
-                InitialVars = $initialVars
-                FreshInnerGens = $freshInnerGens
-                Object = $object
-                Owner = $owner
-                Closure = $closure
-                CallPolicy = $callPolicy
-                PassedArgs = @($passedArgs)
-                ParamNames = @($paramNames)
-                Started = $false
-                Finished = $false
-                Running = $false
-                ForceClosing = $false
-                TargetStep = [long]0
-                CurrentKey = $null
-                CurrentValue = $null
-                ReturnValue = $null
-                Returned = $false
-                PropertyHookKey = if ($definition.PSObject.Properties['PropertyHookKey']) { [string]$definition.PropertyHookKey } else { '' }
-                SentValues = [System.Collections.Generic.Dictionary[long,object]]::new()
-                ThrownExceptions = [System.Collections.Generic.Dictionary[long,object]]::new()
-                FiberSuspendResults = [System.Collections.Generic.Dictionary[long,object]]::new()
-                CapturedTryPendings = [System.Collections.Generic.Dictionary[long,object]]::new()
+            $definition | Add-Member -NotePropertyName _HasFinally -NotePropertyValue $hasFin -Force
+            return $hasFin
+        }
+        function Test-PhpGeneratorHasGlobalOrStatic($definition) {
+            if ($null -eq $definition) { return $false }
+            if ($definition.PSObject.Properties['_HasGlobalOrStatic']) {
+                return [bool]$definition._HasGlobalOrStatic
             }
+            $hasGs = $false
+            if ($null -eq $definition.Expr -and $null -ne $definition.Body) {
+                $st = [System.Collections.Generic.Stack[object]]::new()
+                $st.Push($definition.Body)
+                while ($st.Count -gt 0) {
+                    $cur = $st.Pop()
+                    if ($null -eq $cur -or $cur -is [string] -or $cur -is [ValueType] -or $cur -is [AllPhp.ByteValues.PhpBytes]) { continue }
+                    if ($cur -is [System.Collections.IList]) {
+                        foreach ($item in $cur) { $st.Push($item) }
+                        continue
+                    }
+                    if ($cur -isnot [pscustomobject]) { continue }
+                    if ($cur.PSObject.Properties['Kind']) {
+                        $ck = [string]$cur.Kind
+                        if ($ck -ceq 'globaldecl' -or $ck -ceq 'staticdecl' -or $ck -ceq 'eval' -or $ck -ceq 'include') {
+                            $hasGs = $true
+                            break
+                        }
+                        if ($ck -in @('closure','functiondef','classdef','interfacedef','traitdef')) {
+                            continue
+                        }
+                    }
+                    foreach ($pr in $cur.PSObject.Properties) {
+                        if ($pr.Name -in @('StrictSourceUnit','Attributes','Params','ContainsLabels','_HasFinally','_HasGlobalOrStatic','_TailYieldFromSet','_TailRecYfSpec')) { continue }
+                        $st.Push($pr.Value)
+                    }
+                }
+            }
+            $definition | Add-Member -NotePropertyName _HasGlobalOrStatic -NotePropertyValue $hasGs -Force
+            return $hasGs
+        }
+        function Test-PhpGeneratorNeedsDestruct($genObj) {
+            if ($null -eq $genObj -or -not ($genObj.PSObject.Properties['GeneratorState']) -or $null -eq $genObj.GeneratorState) { return $false }
+            $gs = $genObj.GeneratorState
+            if (-not [bool]$gs.Started -or [bool]$gs.Finished) { return $false }
+            $cur = $genObj
+            $visited = [System.Collections.Generic.HashSet[int]]::new()
+            $prevDef = $null
+            while ($null -ne $cur -and $cur.PSObject.Properties['GeneratorState'] -and $null -ne $cur.GeneratorState) {
+                $cgs = $cur.GeneratorState
+                if (-not [bool]$cgs.Started -or [bool]$cgs.Finished) { break }
+                if ((Test-PhpGeneratorHasFinally $cgs.Definition) -or $cgs.LiveYieldRefs.Count -gt 0) {
+                    return $true
+                }
+                $chid = [System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($cur)
+                if (-not $visited.Add($chid)) { break }
+                $del = $cgs.Delegate
+                if ($null -ne $del -and $del.Kind -ceq 'generator' -and $null -ne $del.Gen) {
+                    $nxt = $del.Gen
+                    if ($null -ne $prevDef -and [object]::ReferenceEquals($cgs.Definition, $prevDef) -and [object]::ReferenceEquals($nxt.GeneratorState.Definition, $cgs.Definition)) {
+                        return $false
+                    }
+                    $prevDef = $cgs.Definition
+                    $cur = $nxt
+                    continue
+                }
+                break
+            }
+            return $false
+        }
+        function Test-PhpNeedsPendingDtorDrop($val) {
+            if ($null -eq $val) { return $false }
+            if (Is-PhpArray $val) { return [bool]$state['HasDestructibleTracked'] }
+            if (Is-PhpObject $val) {
+                if ($val.Class -ieq 'Generator') {
+                    return (Test-PhpGeneratorNeedsDestruct $val)
+                }
+                if ($null -ne (Find-OptionalPhpMethod $val.Class '__destruct')) { return $true }
+                if ([bool]$state['HasDestructibleTracked'] -and $state.TrackedObjects.Count -le 64) { return $true }
+                return $false
+            }
+            return $false
+        }
+        function Test-PhpYieldFromIsTail($definition, $yfNode) {
+            if ($null -eq $definition -or $null -eq $yfNode) { return $false }
+            if (-not $definition.PSObject.Properties['_TailYieldFromSet']) {
+                $set = [System.Collections.Generic.HashSet[object]]::new([AllPhp.ObjectIdentity.RefEqComparer]::Instance)
+                if ($null -eq $definition.Expr -and $null -ne $definition.Body) {
+                    $st = [System.Collections.Generic.Stack[object]]::new()
+                    $st.Push($definition.Body)
+                    while ($st.Count -gt 0) {
+                        $cur = $st.Pop()
+                        if ($null -eq $cur -or $cur -isnot [pscustomobject] -or -not $cur.PSObject.Properties['Kind']) { continue }
+                        $ck = [string]$cur.Kind
+                        if ($ck -ceq 'block') {
+                            $bl = $cur.Body
+                            if ($null -ne $bl -and $bl.Count -gt 0) {
+                                $st.Push($bl[$bl.Count - 1])
+                            }
+                        } elseif ($ck -ceq 'if') {
+                            if ($null -ne $cur.Yes) { $st.Push($cur.Yes) }
+                            if ($null -ne $cur.No) { $st.Push($cur.No) }
+                        } elseif ($ck -ceq 'exprstmt') {
+                            if ($null -ne $cur.Expr -and $cur.Expr.Kind -ceq 'yield_from') {
+                                [void]$set.Add($cur.Expr)
+                            }
+                        }
+                    }
+                }
+                $definition | Add-Member -NotePropertyName _TailYieldFromSet -NotePropertyValue $set -Force
+            }
+            return $definition._TailYieldFromSet.Contains($yfNode)
+        }
+        function Get-PhpTailRecYieldFromSpec($definition) {
+            if ($null -eq $definition) { return $null }
+            if ($definition.PSObject.Properties['_TailRecYfSpec']) {
+                $cached = $definition._TailRecYfSpec
+                if ($cached -is [bool] -and -not $cached) { return $null }
+                return $cached
+            }
+            $spec = $false
+            $defName = [string]$definition.Name
+            if ($defName.Length -gt 0 -and $defName.IndexOf('\') -lt 0 -and
+                $null -eq $definition.Expr -and $null -ne $definition.Body -and
+                -not ($definition.PSObject.Properties['ReturnByRef'] -and [bool]$definition.ReturnByRef) -and
+                -not (Test-PhpGeneratorHasFinally $definition) -and
+                -not (Test-PhpGeneratorHasGlobalOrStatic $definition)) {
+                $stmts = if ($definition.Body.Kind -ceq 'block') {
+                    if ($null -ne $definition.Body.Body) { @($definition.Body.Body) } else { @() }
+                } else {
+                    @($definition.Body)
+                }
+                if ($stmts.Count -eq 1) {
+                    $s0 = $stmts[0]
+                    $paramsCount = if ($null -ne $definition.Params) { $definition.Params.Count } else { 0 }
+                    if ($paramsCount -eq 0 -and $s0.Kind -ceq 'exprstmt' -and $null -ne $s0.Expr -and $s0.Expr.Kind -ceq 'yield_from') {
+                        $yfExpr = $s0.Expr
+                        $callN = $yfExpr.Expr
+                        if ($null -ne $callN -and $callN.Kind -ceq 'call' -and
+                            -not ($callN.PSObject.Properties['NameExpr'] -and $null -ne $callN.NameExpr) -and
+                            ([string]$callN.Name).TrimStart([char]92) -ieq $defName -and
+                            ($null -eq $callN.Args -or @($callN.Args).Count -eq 0)) {
+                            $yfL = if ($yfExpr.PSObject.Properties['Line'] -and $null -ne $yfExpr.Line -and [long]$yfExpr.Line -gt 0) { [long]$yfExpr.Line } else { [long]0 }
+                            $spec = [pscustomobject]@{ Mode='unconditional'; YieldFromLine=$yfL }
+                        }
+                    } elseif ($paramsCount -eq 1 -and $s0.Kind -ceq 'if' -and
+                        (-not $s0.PSObject.Properties['ElseIfs'] -or $null -eq $s0.ElseIfs -or @($s0.ElseIfs).Count -eq 0)) {
+                        $p0 = $definition.Params[0]
+                        if (-not $p0.Variadic -and -not $p0.ByRef -and [string]::IsNullOrEmpty([string]$p0.TypeName)) {
+                            $pName = [string]$p0.Name
+                            $tNode = $s0.Test
+                            $thenStmts = if ($null -ne $s0.Yes -and $s0.Yes.Kind -ceq 'block') {
+                                if ($null -ne $s0.Yes.Body) { @($s0.Yes.Body) } else { @() }
+                            } elseif ($null -ne $s0.Yes) {
+                                @($s0.Yes)
+                            } else { @() }
+                            if ($null -ne $tNode -and $tNode.Kind -ceq 'binary' -and $tNode.Op -in @('<','<=','>','>=') -and
+                                $tNode.Left.Kind -ceq 'variable' -and $tNode.Left.Name -ceq $pName -and
+                                $tNode.Right.Kind -ceq 'literal' -and ($tNode.Right.Value -is [long]) -and
+                                $thenStmts.Count -eq 1 -and $thenStmts[0].Kind -ceq 'exprstmt' -and
+                                $null -ne $thenStmts[0].Expr -and $thenStmts[0].Expr.Kind -ceq 'yield_from') {
+                                $yfExpr = $thenStmts[0].Expr
+                                $callN = $yfExpr.Expr
+                                if ($null -ne $callN -and $callN.Kind -ceq 'call' -and
+                                    -not ($callN.PSObject.Properties['NameExpr'] -and $null -ne $callN.NameExpr) -and
+                                    ([string]$callN.Name).TrimStart([char]92) -ieq $defName -and
+                                    $null -ne $callN.Args -and @($callN.Args).Count -eq 1) {
+                                    $arg0 = @($callN.Args)[0]
+                                    $delta = [long]0
+                                    if ($null -ne $arg0 -and $arg0.Kind -ceq 'update' -and [bool]$arg0.Prefix -and
+                                        $arg0.Target.Kind -ceq 'variable' -and $arg0.Target.Name -ceq $pName) {
+                                        if ($arg0.Op -ceq '++') { $delta = [long]1 }
+                                        elseif ($arg0.Op -ceq '--') { $delta = [long]-1 }
+                                    } elseif ($null -ne $arg0 -and $arg0.Kind -ceq 'binary' -and
+                                        $arg0.Left.Kind -ceq 'variable' -and $arg0.Left.Name -ceq $pName -and
+                                        $arg0.Right.Kind -ceq 'literal' -and ($arg0.Right.Value -is [long])) {
+                                        $kv = [long]$arg0.Right.Value
+                                        if ($arg0.Op -ceq '+') { $delta = $kv }
+                                        elseif ($arg0.Op -ceq '-') { $delta = -$kv }
+                                    }
+                                    $dirOk = (($tNode.Op -in @('<','<=') -and $delta -gt 0) -or ($tNode.Op -in @('>','>=') -and $delta -lt 0))
+                                    if ($dirOk) {
+                                        $yfL = if ($yfExpr.PSObject.Properties['Line'] -and $null -ne $yfExpr.Line -and [long]$yfExpr.Line -gt 0) { [long]$yfExpr.Line } else { [long]0 }
+                                        $spec = [pscustomobject]@{
+                                            Mode = 'int_counter'; ParamName = $pName
+                                            Op = [string]$tNode.Op; Limit = [long]$tNode.Right.Value
+                                            Delta = $delta; YieldFromLine = $yfL
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            $definition | Add-Member -NotePropertyName _TailRecYfSpec -NotePropertyValue $spec -Force
+            if ($spec -is [bool] -and -not $spec) { return $null }
+            return $spec
+        }
+        function Test-PhpForBodyPureRepeatable($bodyNode, [string]$iterVarName, $preLoopVarNames) {
+            if ($null -eq $bodyNode) { return $false }
+            $checkedFns = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+            $stack = [System.Collections.Generic.Stack[object]]::new()
+            $stack.Push([pscustomobject]@{ Node = $bodyNode; InFunc = $false })
+            while ($stack.Count -gt 0) {
+                $item = $stack.Pop()
+                $cur = $item.Node
+                $inF = [bool]$item.InFunc
+                if ($null -eq $cur -or $cur -isnot [pscustomobject] -or -not $cur.PSObject.Properties['Kind']) { return $false }
+                $ck = [string]$cur.Kind
+                switch -Exact ($ck) {
+                    'block' {
+                        if ($null -ne $cur.Body) {
+                            foreach ($bs in @($cur.Body)) {
+                                if ($null -ne $bs) { $stack.Push([pscustomobject]@{ Node = $bs; InFunc = $inF }) }
+                            }
+                        }
+                    }
+                    'exprstmt' {
+                        if ($null -eq $cur.Expr) { return $false }
+                        $stack.Push([pscustomobject]@{ Node = $cur.Expr; InFunc = $inF })
+                    }
+                    'return' {
+                        if (-not $inF) { return $false }
+                        if ($null -ne $cur.Expr) { $stack.Push([pscustomobject]@{ Node = $cur.Expr; InFunc = $inF }) }
+                    }
+                    'if' {
+                        if ($cur.PSObject.Properties['ElseIfs'] -and $null -ne $cur.ElseIfs -and @($cur.ElseIfs).Count -gt 0) { return $false }
+                        if ($null -eq $cur.Test) { return $false }
+                        $stack.Push([pscustomobject]@{ Node = $cur.Test; InFunc = $inF })
+                        if ($null -ne $cur.Yes) { $stack.Push([pscustomobject]@{ Node = $cur.Yes; InFunc = $inF }) }
+                        if ($null -ne $cur.No) { $stack.Push([pscustomobject]@{ Node = $cur.No; InFunc = $inF }) }
+                    }
+                    'assign' {
+                        if ([string]$cur.Op -cne '=' -or $null -eq $cur.Target -or $null -eq $cur.Value) { return $false }
+                        $tk = [string]$cur.Target.Kind
+                        if (-not $inF -and $tk -cne 'variable') { return $false }
+                        if ($inF -and $tk -cnotin @('variable','property','index')) { return $false }
+                        $stack.Push([pscustomobject]@{ Node = $cur.Target; InFunc = $inF })
+                        $stack.Push([pscustomobject]@{ Node = $cur.Value; InFunc = $inF })
+                    }
+                    'assign_expr' {
+                        if ([string]$cur.Op -cne '=' -or $null -eq $cur.Target -or $null -eq $cur.Value) { return $false }
+                        $tk = [string]$cur.Target.Kind
+                        if (-not $inF -and $tk -cne 'variable') { return $false }
+                        if ($inF -and $tk -cnotin @('variable','property','index')) { return $false }
+                        $stack.Push([pscustomobject]@{ Node = $cur.Target; InFunc = $inF })
+                        $stack.Push([pscustomobject]@{ Node = $cur.Value; InFunc = $inF })
+                    }
+                    'unset' {
+                        $uTargets = if ($cur.PSObject.Properties['Targets'] -and $null -ne $cur.Targets) { @($cur.Targets) } elseif ($cur.PSObject.Properties['Target'] -and $null -ne $cur.Target) { @($cur.Target) } else { @() }
+                        if ($uTargets.Count -eq 0) { return $false }
+                        foreach ($ut in $uTargets) {
+                            if ($null -eq $ut -or $ut.Kind -cne 'variable') { return $false }
+                            $stack.Push([pscustomobject]@{ Node = $ut; InFunc = $inF })
+                        }
+                    }
+                    'foreach' {
+                        if ($null -eq $cur.Iter) { return $false }
+                        if (-not $inF) {
+                            if ($null -ne $cur.ValueName -and ($cur.ValueName -ceq $iterVarName -or $preLoopVarNames.Contains([string]$cur.ValueName))) { return $false }
+                            if ($null -ne $cur.KeyName -and ($cur.KeyName -ceq $iterVarName -or $preLoopVarNames.Contains([string]$cur.KeyName))) { return $false }
+                        }
+                        $stack.Push([pscustomobject]@{ Node = $cur.Iter; InFunc = $inF })
+                        if ($null -ne $cur.Body) { $stack.Push([pscustomobject]@{ Node = $cur.Body; InFunc = $inF }) }
+                        if ($cur.PSObject.Properties['ValueTarget'] -and $null -ne $cur.ValueTarget) { $stack.Push([pscustomobject]@{ Node = $cur.ValueTarget; InFunc = $inF }) }
+                        if ($cur.PSObject.Properties['KeyTarget'] -and $null -ne $cur.KeyTarget) { $stack.Push([pscustomobject]@{ Node = $cur.KeyTarget; InFunc = $inF }) }
+                    }
+                    'yield' {
+                        if ($null -ne $cur.Key) { $stack.Push([pscustomobject]@{ Node = $cur.Key; InFunc = $inF }) }
+                        if ($null -ne $cur.Value) { $stack.Push([pscustomobject]@{ Node = $cur.Value; InFunc = $inF }) }
+                    }
+                    'literal' { }
+                    'variable' {
+                        $vn = [string]$cur.Name
+                        if ($vn -ceq 'this' -or $vn -cin @('GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST')) { return $false }
+                        if (-not $inF -and ($vn -ceq $iterVarName -or $preLoopVarNames.Contains($vn))) { return $false }
+                    }
+                    'array' {
+                        if ($null -ne $cur.Entries) {
+                            foreach ($entry in $cur.Entries) {
+                                if ($null -eq $entry) { return $false }
+                                if ($entry.PSObject.Properties['Skipped'] -and [bool]$entry.Skipped) { return $false }
+                                if ($entry.PSObject.Properties['Spread'] -and [bool]$entry.Spread) { return $false }
+                                if ($null -ne $entry.Key) { $stack.Push([pscustomobject]@{ Node = $entry.Key; InFunc = $inF }) }
+                                if ($null -ne $entry.Value) { $stack.Push([pscustomobject]@{ Node = $entry.Value; InFunc = $inF }) }
+                            }
+                        }
+                    }
+                    'index' {
+                        if ($null -eq $cur.Base) { return $false }
+                        $stack.Push([pscustomobject]@{ Node = $cur.Base; InFunc = $inF })
+                        if ($null -ne $cur.Key) { $stack.Push([pscustomobject]@{ Node = $cur.Key; InFunc = $inF }) }
+                    }
+                    'property' {
+                        if ($cur.PSObject.Properties['NameExpr'] -and $null -ne $cur.NameExpr) { return $false }
+                        if ($null -eq $cur.Base) { return $false }
+                        $stack.Push([pscustomobject]@{ Node = $cur.Base; InFunc = $inF })
+                    }
+                    'new' {
+                        if ($cur.PSObject.Properties['AnonymousClass'] -and $null -ne $cur.AnonymousClass) { return $false }
+                        if ($cur.PSObject.Properties['ClassExpr'] -and $null -ne $cur.ClassExpr) { return $false }
+                        if ($null -ne $cur.Args -and @($cur.Args).Count -gt 0) { return $false }
+                        if (([string]$cur.Name).TrimStart([char]92) -ine 'stdClass') { return $false }
+                    }
+                    'call' {
+                        if ($cur.PSObject.Properties['NameExpr'] -and $null -ne $cur.NameExpr) { return $false }
+                        $cn = [string]$cur.Name
+                        if ($cn -ceq 'unset') {
+                            $uArgs = if ($null -ne $cur.Args) { @($cur.Args) } else { @() }
+                            if ($uArgs.Count -eq 0) { return $false }
+                            foreach ($ua in $uArgs) {
+                                if ($null -eq $ua -or $ua.Kind -cne 'variable') { return $false }
+                                $stack.Push([pscustomobject]@{ Node = $ua; InFunc = $inF })
+                            }
+                        } else {
+                            if ($cn.IndexOf([char]92) -ge 0) { return $false }
+                            if (-not $state.Functions.ContainsKey($cn)) { return $false }
+                            $fnDef = $state.Functions[$cn]
+                            if ($null -ne $fnDef.Expr -or $null -eq $fnDef.Body -or
+                                ($fnDef.PSObject.Properties['ReturnByRef'] -and [bool]$fnDef.ReturnByRef) -or
+                                ($fnDef.PSObject.Properties['Attributes'] -and $null -ne $fnDef.Attributes -and $fnDef.Attributes.Count -gt 0)) {
+                                return $false
+                            }
+                            if ($null -ne $cur.Args) {
+                                foreach ($ca in $cur.Args) {
+                                    if ($null -eq $ca -or $ca.Kind -in @('named_argument','spread_argument')) { return $false }
+                                    $stack.Push([pscustomobject]@{ Node = $ca; InFunc = $inF })
+                                }
+                            }
+                            if ($inF -and $checkedFns.Contains($cn)) { return $false }
+                            if ($checkedFns.Add($cn)) {
+                                if ($checkedFns.Count -gt 8) { return $false }
+                                $stack.Push([pscustomobject]@{ Node = $fnDef.Body; InFunc = $true })
+                            }
+                        }
+                    }
+                    'unary' {
+                        if ($null -eq $cur.Arg) { return $false }
+                        $stack.Push([pscustomobject]@{ Node = $cur.Arg; InFunc = $inF })
+                    }
+                    'binary' {
+                        if ($null -eq $cur.Left -or $null -eq $cur.Right) { return $false }
+                        $stack.Push([pscustomobject]@{ Node = $cur.Left; InFunc = $inF })
+                        $stack.Push([pscustomobject]@{ Node = $cur.Right; InFunc = $inF })
+                    }
+                    'ternary' {
+                        if ($null -eq $cur.Test -or $null -eq $cur.No) { return $false }
+                        $stack.Push([pscustomobject]@{ Node = $cur.Test; InFunc = $inF })
+                        if ($null -ne $cur.Yes) { $stack.Push([pscustomobject]@{ Node = $cur.Yes; InFunc = $inF }) }
+                        $stack.Push([pscustomobject]@{ Node = $cur.No; InFunc = $inF })
+                    }
+                    default { return $false }
+                }
+            }
+            return $true
+        }
+        function Invoke-PhpGeneratorLiveRefsSnapshot($genFrame) {
+            if ($null -eq $genFrame -or $state.GeneratorReplayMute -ne 0) { return }
+            $gs = $genFrame.State
+            $gs.LiveYieldRefs.Clear()
+            if ($null -ne $state.Vars) {
+                foreach ($lv in $state.Vars.Values) {
+                    if ($null -ne $lv -and $lv -is [pscustomobject]) { [void]$gs.LiveYieldRefs.Add($lv) }
+                }
+                if (Test-PhpGeneratorHasFinally $gs.Definition) {
+                    if ($null -eq $gs.LiveYieldVars) {
+                        $gs.LiveYieldVars = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                    } else {
+                        $gs.LiveYieldVars.Clear()
+                    }
+                    foreach ($kv in $state.Vars.GetEnumerator()) {
+                        $gs.LiveYieldVars[$kv.Key] = $kv.Value
+                    }
+                }
+            }
+            $rStart = [int]$genFrame.RefTmpStart
+            for ($rti = $rStart; $rti -lt $state.ReferenceTemporaryRoots.Count; $rti++) {
+                $rtv = $state.ReferenceTemporaryRoots[$rti]
+                if ($null -ne $rtv -and $rtv -is [pscustomobject]) { [void]$gs.LiveYieldRefs.Add($rtv) }
+            }
+        }
+        function Invoke-PhpYieldFromIteratorMethod($leaf, $chain, $iterObj, [string]$methodName, [long]$yfLine) {
+            $leafInfo = Get-PhpGeneratorFrameDisplayInfo $leaf
+            $hasYfParent = ($null -ne $chain -and $chain.Count -ge 2 -and [object]::ReferenceEquals($chain[$chain.Count - 1], $leaf))
+            $calledFromGenMethod = ($state.CallStack.Count -gt 0 -and [string]$state.CallStack[$state.CallStack.Count - 1].Name -like 'Generator->*')
+            if ($hasYfParent) {
+                $immParentGen = $chain[$chain.Count - 2]
+                $immParentInfo = Get-PhpGeneratorFrameDisplayInfo $immParentGen
+                $leafLine = if ($null -ne $immParentGen.GeneratorState.Delegate) { [long]$immParentGen.GeneratorState.Delegate.YieldFromLine } else { $yfLine }
+                $leafSrc = $immParentInfo.SourcePath
+                [void]$state.CallStack.Add([pscustomobject]@{
+                    Name=$leafInfo.Name; Line=$leafLine; SourcePath=$leafSrc; Args=$leafInfo.Args; Object=$leafInfo.Object
+                    IsUserFrame=$true; IsInternalCallback=$false; PassedArgs=$leafInfo.Args; ParamNames=$leafInfo.ParamNames
+                    YieldFromParentChain=$chain; YieldFromParentEndIdx=($chain.Count - 2)
+                    YieldFromOuterLine=[long]$state.Line; YieldFromOuterSource=[string]$state.ScriptName
+                    YieldFromOuterInternal=$calledFromGenMethod
+                })
+            } else {
+                [void]$state.CallStack.Add([pscustomobject]@{
+                    Name=$leafInfo.Name; Line=$yfLine; SourcePath=$leafInfo.SourcePath; Args=$leafInfo.Args; Object=$leafInfo.Object
+                    IsUserFrame=$true; IsInternalCallback=$calledFromGenMethod; PassedArgs=$leafInfo.Args; ParamNames=$leafInfo.ParamNames
+                })
+            }
+            $savedItLine = $state.Line
+            $state.Line = $yfLine
+            $prevLeafRunning = [bool]$leaf.GeneratorState.Running
+            $leaf.GeneratorState.Running = $true
+            try {
+                return (Invoke-PhpMethod $iterObj $methodName @())
+            } finally {
+                $leaf.GeneratorState.Running = $prevLeafRunning
+                $state.Line = $savedItLine
+                if ($state.CallStack.Count -gt 0) { $state.CallStack.RemoveAt($state.CallStack.Count - 1) }
+            }
+        }
+        function Get-PhpGeneratorFrameDisplayInfo($genObj) {
+            $gs = $genObj.GeneratorState
+            $def = $gs.Definition
+            $isClosureFr = ($null -ne $gs.Closure -or [string]::IsNullOrEmpty([string]$def.Name) -or $def.Name -ceq '(closure)')
+            $fName = if ($gs.Owner.Length -gt 0) {
+                if ($null -ne $gs.Object) { $gs.Owner + '->' + $def.Name } else { $gs.Owner + '::' + $def.Name }
+            } elseif ($isClosureFr) {
+                Get-PhpClosureDisplayName $gs.Closure $def
+            } else { [string]$def.Name }
+            $defUnit = Get-PhpDefinitionUnit $def
+            $fPath = if ($null -ne $defUnit -and $defUnit.PSObject.Properties['SourcePath'] -and -not [string]::IsNullOrEmpty([string]$defUnit.SourcePath)) { [string]$defUnit.SourcePath } else { [string]$state.ScriptName }
+            $fArgs = if ($gs.PSObject.Properties['PassedArgs']) { @($gs.PassedArgs) } else { @() }
+            $fParams = if ($gs.PSObject.Properties['ParamNames']) { @($gs.ParamNames) } else { @() }
+            return [pscustomobject]@{
+                Name = $fName; SourcePath = $fPath; Args = $fArgs; ParamNames = $fParams; IsClosure = $isClosureFr; Object = $gs.Object
+            }
+        }
+        function New-PhpGeneratorObject($definition, $boundVars, $object, [string]$owner, $closure, $callPolicy, $passedArgs = @(), $paramNames = @()) {
+            Ensure-PhpPrelude
+            $allocMem = [long]0
+            if ($state.MemoryLimitBytes -ge 0) {
+                $allocMem = [long]8192
+                Add-PhpMemoryAllocation $allocMem
+            }
+            $genState = [AllPhp.Runtime.GeneratorState]::new()
+            if ($null -ne $boundVars -and $boundVars.Count -gt 0) {
+                $initialVars = $genState.InitialVars
+                foreach ($k in $boundVars.Keys) {
+                    $v = $boundVars[$k]
+                    if (Is-PhpRefCell $v) { $initialVars[$k] = $v }
+                    else { $initialVars[$k] = Copy-PhpValue $v }
+                }
+            }
+            $genState.Definition = $definition
+            $genState.Owner = $owner
+            $genState.Object = $object
+            $genState.Closure = $closure
+            $genState.CallPolicy = $callPolicy
+            $genState.PassedArgs = @($passedArgs)
+            $genState.ParamNames = @($paramNames)
+            $genState.CalledClass = if ($state.ContainsKey('CalledClass')) { [string]$state['CalledClass'] } else { '' }
+            $genState.PropertyHookKey = if ($definition.PSObject.Properties['PropertyHookKey']) { [string]$definition.PropertyHookKey } else { '' }
+            $genState.MemBytes = $allocMem
             $props = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
             $genObj = [pscustomobject]@{
                 PhpType = 'object'
@@ -14607,11 +15372,13 @@ class stdClass {}
             }
             if (-not $state.ParsingInternalPrelude) {
                 [void]$state.TrackedObjects.Add($genObj)
-                [void]$state.LiveObjects.Add($genObj)
+                if (Test-PhpGeneratorHasFinally $definition) {
+                    [void]$state.LiveObjects.Add($genObj)
+                }
             }
             return $genObj
         }
-        function Invoke-PhpSingleYield($keyVal, $valVal, [bool]$hasExplicitKey) {
+        function Invoke-PhpSingleYield($keyVal, $valVal, [bool]$hasExplicitKey, $valRefCell = $null) {
             $gen = $state.ActiveGenerator
             if ($null -eq $gen) { throw 'ALL PHP: yield used outside generator' }
             $idx = $gen.YieldIndex
@@ -14628,17 +15395,36 @@ class stdClass {}
             if ($idx -eq $gen.State.TargetStep) {
                 if ([bool]$gen.State.ForceClosing) {
                     if ($state.GeneratorReplayMute -gt 0) { $state.GeneratorReplayMute-- }
+                    if ($null -ne $gen.State.LiveYieldVars -and $gen.State.LiveYieldVars.Count -gt 0) {
+                        foreach ($lvKv in $gen.State.LiveYieldVars.GetEnumerator()) {
+                            $state.Vars[$lvKv.Key] = $lvKv.Value
+                        }
+                    }
+                    $gen.ForceCloseThrown = $true
                     $fcSig = [System.Exception]::new('ALL PHP: generator force close')
                     $fcSig.Data['AllPhpGeneratorForceClose'] = $generatorForceCloseToken
                     throw $fcSig
                 }
+                $gen.State.HasYielded = $true
                 $gen.State.CurrentKey = Copy-PhpValue $effectiveKey
-                $gen.State.CurrentValue = Copy-PhpValue $valVal
+                $gen.State.LastYieldedKey = $gen.State.CurrentKey
+                if ($null -ne $valRefCell -and (Is-PhpRefCell $valRefCell)) {
+                    $gen.State.CurrentRefCell = $valRefCell
+                    $gen.State.CurrentValue = $valRefCell.Value
+                    $gen.State.LastYieldedRefCell = $valRefCell
+                    $gen.State.LastYieldedValue = $valRefCell.Value
+                } else {
+                    $gen.State.CurrentRefCell = $null
+                    $gen.State.CurrentValue = Copy-PhpValue $valVal
+                    $gen.State.LastYieldedRefCell = $null
+                    $gen.State.LastYieldedValue = $gen.State.CurrentValue
+                }
+                Invoke-PhpGeneratorLiveRefsSnapshot $gen
                 $sig = [System.Exception]::new('ALL PHP: generator yield suspension')
                 $sig.Data['AllPhpGeneratorYield'] = $generatorYieldToken
                 throw $sig
             }
-            if ($idx + 1 -eq $gen.State.TargetStep) {
+            if (-not [bool]$gen.State.ForceClosing -and -not [bool]$gen.State.ResumeMuteUntilYieldFrom -and $idx + 1 -eq $gen.State.TargetStep) {
                 if ($state.GeneratorReplayMute -gt 0) { $state.GeneratorReplayMute-- }
             }
             if ($gen.State.ThrownExceptions.ContainsKey($idx)) {
@@ -14676,36 +15462,36 @@ class stdClass {}
                 GenObject = $genObject
                 State = $gs
                 YieldIndex = [long]0
+                YieldFromIndex = [long]0
                 NextAutoKey = [long]0
                 FiberSuspendIndex = [long]0
                 TryCaptureIndex = [long]0
+                ForceCloseThrown = $false
+                RefTmpStart = $state.ReferenceTemporaryRoots.Count
             }
             $state.ActiveGenerator = $activeFrame
-            if ($gs.TargetStep -gt 0 -or [bool]$gs.ForceClosing) {
+            if ($gs.TargetStep -gt 0 -or $gs.YieldFromResults.Count -gt 0 -or [bool]$gs.ForceClosing) {
                 $state.GeneratorReplayMute = $oldMute + 1
-                if ($gs.PSObject.Properties['FreshInnerGens'] -and $null -ne $gs.FreshInnerGens) {
-                    foreach ($innerGs in $gs.FreshInnerGens) {
-                        $innerGs.Started = $false
-                        $innerGs.Finished = $false
-                        $innerGs.Running = $false
-                        $innerGs.TargetStep = [long]0
-                        $innerGs.CurrentKey = $null
-                        $innerGs.CurrentValue = $null
-                        $innerGs.Returned = $false
-                    }
-                }
             }
             $varsCopy = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
-            foreach ($k in $gs.InitialVars.Keys) {
-                $v = $gs.InitialVars[$k]
-                if (Is-PhpRefCell $v) { $varsCopy[$k] = $v }
-                else { $varsCopy[$k] = Copy-PhpValue $v }
+            if ($gs.InitialVars.Count -gt 0) {
+                foreach ($k in $gs.InitialVars.Keys) {
+                    $v = $gs.InitialVars[$k]
+                    if (Is-PhpRefCell $v) { $varsCopy[$k] = $v }
+                    else { $varsCopy[$k] = Copy-PhpValue $v }
+                }
             }
             $state.Vars = $varsCopy
             $state.Flow = @{ Returned=$false; ReturnedWithExpr=$false; Value=$null; RefCell=$null; LoopControl=$null; LoopDepth=0 }
-            $state.GlobalBindings = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
-            $state.StaticBindings = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+            if (Test-PhpGeneratorHasGlobalOrStatic $definition) {
+                $state.GlobalBindings = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+                $state.StaticBindings = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+            } else {
+                $state.GlobalBindings = $state.EmptyStringSet
+                $state.StaticBindings = $state.EmptyStringSet
+            }
             $state.ClassContext = if ($gs.Owner.Length -gt 0) { $gs.Owner } elseif ($null -ne $gs.Closure) { $gs.Closure.ClassContext } else { $null }
+            $state['CalledClass'] = if ($gs.PSObject.Properties['CalledClass'] -and -not [string]::IsNullOrEmpty([string]$gs.CalledClass)) { [string]$gs.CalledClass } elseif ($null -ne $gs.Object) { [string]$gs.Object.Class } else { [string]$gs.Owner }
             if ($null -ne $gs.Closure) {
                 $state.TraitContext = if ($gs.Closure.PSObject.Properties['TraitContext']) { [string]$gs.Closure.TraitContext } else { '' }
                 $state.CurrentFunctionName = Get-PhpClosureDisplayName $gs.Closure $definition
@@ -14728,6 +15514,7 @@ class stdClass {}
             $state.CallDepth++
             $isClosureGenFrame = ($null -ne $gs.Closure -or [string]::IsNullOrEmpty([string]$definition.Name) -or $definition.Name -ceq '(closure)')
             $calledFromGenMethod = (-not [bool]$gs.ForceClosing -and $state.CallStack.Count -gt 0 -and [string]$state.CallStack[$state.CallStack.Count - 1].Name -like 'Generator->*')
+            $isShutdownForceClose = ([bool]$gs.ForceClosing -and $gs.PSObject.Properties['ForceCloseInShutdown'] -and [bool]$gs.ForceCloseInShutdown)
             $genFrameName = if ($gs.Owner.Length -gt 0) {
                 if ($null -ne $gs.Object) { $gs.Owner + '->' + $definition.Name } else { $gs.Owner + '::' + $definition.Name }
             } elseif ($isClosureGenFrame) {
@@ -14735,12 +15522,29 @@ class stdClass {}
             } else { [string]$definition.Name }
             $genPassed = if ($gs.PSObject.Properties['PassedArgs']) { @($gs.PassedArgs) } else { @() }
             $genParamNames = if ($gs.PSObject.Properties['ParamNames']) { @($gs.ParamNames) } else { @() }
-            [void]$state.CallStack.Add([pscustomobject]@{
-                Name=$genFrameName; Line=$state.Line; SourcePath=$state.ScriptName; Args=$genPassed
-                IsUserFrame=$true; IsInternalCallback=($isClosureGenFrame -or $calledFromGenMethod); PassedArgs=$genPassed; ParamNames=$genParamNames
-            })
+            $yfChain = $state.ActiveYieldFromChain
+            $hasYfParent = ($null -ne $yfChain -and $yfChain.Count -ge 2 -and [object]::ReferenceEquals($yfChain[$yfChain.Count - 1], $genObject))
+            if ($hasYfParent) {
+                $immParentGen = $yfChain[$yfChain.Count - 2]
+                $immParentInfo = Get-PhpGeneratorFrameDisplayInfo $immParentGen
+                $leafLine = if ($null -ne $immParentGen.GeneratorState.Delegate) { [long]$immParentGen.GeneratorState.Delegate.YieldFromLine } else { [long]$state.Line }
+                $leafSrc = $immParentInfo.SourcePath
+                [void]$state.CallStack.Add([pscustomobject]@{
+                    Name=$genFrameName; Line=$leafLine; SourcePath=$leafSrc; Args=$genPassed; Object=$gs.Object
+                    IsUserFrame=$true; IsInternalCallback=$false; PassedArgs=$genPassed; ParamNames=$genParamNames
+                    YieldFromParentChain=$yfChain; YieldFromParentEndIdx=($yfChain.Count - 2)
+                    YieldFromOuterLine=[long]$state.Line; YieldFromOuterSource=[string]$state.ScriptName
+                    YieldFromOuterInternal=($calledFromGenMethod -or $isShutdownForceClose)
+                })
+            } else {
+                [void]$state.CallStack.Add([pscustomobject]@{
+                    Name=$genFrameName; Line=$state.Line; SourcePath=$state.ScriptName; Args=$genPassed; Object=$gs.Object
+                    IsUserFrame=$true; IsInternalCallback=($isClosureGenFrame -or $calledFromGenMethod -or $isShutdownForceClose); PassedArgs=$genPassed; ParamNames=$genParamNames
+                })
+            }
             $genHookKey = if ($gs.PSObject.Properties['PropertyHookKey']) { [string]$gs.PropertyHookKey } else { '' }
             $addedGenHookKey = $false
+            $genHasFinally = Test-PhpGeneratorHasFinally $definition
             try {
                 if ($genHookKey.Length -gt 0) {
                     $addedGenHookKey = $state.PropertyHookActive.Add($genHookKey)
@@ -14753,6 +15557,79 @@ class stdClass {}
                     $gs.ReturnValue = Copy-PhpValue $res
                     $gs.Returned = $true
                 } else {
+                    if ($gs.TargetStep -eq 0 -and $gs.YieldFromResults.Count -eq 0 -and -not [bool]$gs.ForceClosing -and $null -eq $gs.Closure -and $gs.Owner.Length -eq 0) {
+                        $trSpec = Get-PhpTailRecYieldFromSpec $definition
+                        if ($null -ne $trSpec -and $state.Functions.ContainsKey($definition.Name) -and [object]::ReferenceEquals($state.Functions[$definition.Name], $definition)) {
+                            if ($trSpec.Mode -ceq 'unconditional') {
+                                if ($state.MemoryLimitBytes -ge 0) {
+                                    $avail = [long]$state.MemoryLimitBytes - [long]$state.MemoryBytes
+                                    [long]$fitCount = if ($avail -ge 8192) { [long][Math]::Floor([decimal]$avail / [decimal]8192) } else { [long]0 }
+                                    if ($fitCount -gt 0) {
+                                        $state.MemoryBytes += ([long]$fitCount * [long]8192)
+                                        if ($state.MemoryBytes -gt $state.PeakMemoryBytes) { $state.PeakMemoryBytes = $state.MemoryBytes }
+                                    }
+                                    if ($trSpec.YieldFromLine -gt 0) { $state.Line = [long]$trSpec.YieldFromLine }
+                                    Add-PhpMemoryAllocation ([long]8192)
+                                }
+                            } elseif ($trSpec.Mode -ceq 'int_counter') {
+                                $trPName = [string]$trSpec.ParamName
+                                if ($state.Vars.ContainsKey($trPName) -and ($state.Vars[$trPName] -is [long])) {
+                                    $curDec = [decimal][long]$state.Vars[$trPName]
+                                    $limDec = [decimal][long]$trSpec.Limit
+                                    $deltaDec = [decimal][long]$trSpec.Delta
+                                    $trCondMet = $false
+                                    $trDiff = [decimal]0
+                                    switch -Exact ([string]$trSpec.Op) {
+                                        '<'  { if ($curDec -lt $limDec) { $trCondMet = $true; $trDiff = $limDec - $curDec } }
+                                        '<=' { if ($curDec -le $limDec) { $trCondMet = $true; $trDiff = $limDec - $curDec + [decimal]1 } }
+                                        '>'  { if ($curDec -gt $limDec) { $trCondMet = $true; $trDiff = $curDec - $limDec } }
+                                        '>=' { if ($curDec -ge $limDec) { $trCondMet = $true; $trDiff = $curDec - $limDec + [decimal]1 } }
+                                    }
+                                    if ($trCondMet) {
+                                        $absD = [Math]::Abs($deltaDec)
+                                        $remD = $trDiff % $absD
+                                        $stepsDec = if ($remD -eq [decimal]0) { $trDiff / $absD } else { [Math]::Floor($trDiff / $absD) + [decimal]1 }
+                                        $finalDec = $curDec + ($stepsDec * $deltaDec)
+                                        if ($stepsDec -gt [decimal]200 -and $stepsDec -le [decimal]100000000 -and
+                                            $finalDec -ge [decimal][long]::MinValue -and $finalDec -le [decimal][long]::MaxValue) {
+                                            [long]$stepsCnt = [long]$stepsDec
+                                            [long]$finalVal = [long]$finalDec
+                                            if ($state.MaxSteps -eq [long]::MaxValue -or ($state.Steps + ($stepsCnt * 4)) -le $state.MaxSteps) {
+                                                [long]$extraNeedBytes = [long]0
+                                                if ($state.MemoryLimitBytes -ge 0) {
+                                                    $totalNeedBytes = $stepsCnt * [long]8192
+                                                    if (($state.MemoryBytes + $totalNeedBytes) -gt $state.MemoryLimitBytes) {
+                                                        $avail = [long]$state.MemoryLimitBytes - [long]$state.MemoryBytes
+                                                        [long]$fitCount = if ($avail -ge 8192) { [long][Math]::Floor([decimal]$avail / [decimal]8192) } else { [long]0 }
+                                                        if ($fitCount -gt 0) {
+                                                            $state.MemoryBytes += ([long]$fitCount * [long]8192)
+                                                            if ($state.MemoryBytes -gt $state.PeakMemoryBytes) { $state.PeakMemoryBytes = $state.MemoryBytes }
+                                                        }
+                                                        if ($trSpec.YieldFromLine -gt 0) { $state.Line = [long]$trSpec.YieldFromLine }
+                                                        Add-PhpMemoryAllocation ([long]8192)
+                                                    }
+                                                    $extraNeedBytes = ($stepsCnt - 1) * [long]8192
+                                                    if ($extraNeedBytes -gt 0) { Add-PhpMemoryAllocation $extraNeedBytes }
+                                                }
+                                                $baseVars = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                                                $baseVars[$trPName] = $finalVal
+                                                $baseGen = New-PhpGeneratorObject $definition $baseVars $null '' $null $gs.CallPolicy @($finalVal) @($trPName)
+                                                if ($extraNeedBytes -gt 0) { $baseGen.GeneratorState.MemBytes += $extraNeedBytes }
+                                                $gs.Delegate = [pscustomobject]@{
+                                                    Kind = 'generator'; Gen = $baseGen; YieldFromIdx = [long]0
+                                                    YieldFromLine = [long]$trSpec.YieldFromLine; OrigObject = $baseGen
+                                                    FreshBind = $true; IsTail = $true
+                                                }
+                                                $gs.ActiveYieldFromIdx = [long]0
+                                                [void]$baseGen.GeneratorState.Delegators.Add($genObject)
+                                                return
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     Invoke-PhpStatement $definition.Body
                     if ($state.Flow.Returned) {
                         $gs.ReturnValue = Copy-PhpValue $state.Flow.Value
@@ -14762,26 +15639,61 @@ class stdClass {}
                         $gs.Returned = $true
                     }
                 }
+                $gs.HadDestructibleOnFinish = ($state.GeneratorReplayMute -eq 0 -and $hasYfParent -and [bool]$state['HasDestructibleTracked'] -and ($varsCopy.Count -gt 0 -or $gs.LiveYieldRefs.Count -gt 0))
                 $gs.Finished = $true
+                if ($gs.MemBytes -gt 0) { Free-PhpMemoryAllocation $gs.MemBytes; $gs.MemBytes = [long]0 }
                 $gs.CurrentKey = $null
                 $gs.CurrentValue = $null
+                $gs.CurrentRefCell = $null
+                $gs.ResumeMuteUntilYieldFrom = $false
+                $gs.LiveYieldRefs.Clear()
+                if ($null -ne $gs.LiveYieldVars) { $gs.LiveYieldVars.Clear() }
+                $gs.InitialVars.Clear()
+                $varsCopy.Clear()
                 if ($gs.PSObject.Properties['CapturedTryPendings']) { $gs.CapturedTryPendings.Clear() }
-                Update-PhpHasDestructibleTracked
+                if ($state.GeneratorReplayMute -eq 0 -and -not $hasYfParent -and $state.TrackedObjects.Count -gt 0 -and [bool]$state['HasDestructibleTracked']) {
+                    Reclaim-PhpUnreachableObjects $gs.ReturnValue $null $false ($state.TrackedObjects.Count -gt 64)
+                }
+                if ($state.TrackedObjects.Count -le 128) { Update-PhpHasDestructibleTracked }
             } catch {
                 if (Test-PhpGeneratorYield $_) {
-                    $state['HasDestructibleTracked'] = $true
+                    $gs.ResumeMuteUntilYieldFrom = $false
+                    if ($genHasFinally -or $gs.LiveYieldRefs.Count -gt 0) {
+                        $state['HasDestructibleTracked'] = $true
+                    }
+                } elseif (Test-PhpGeneratorYieldFrom $_) {
+                    $gs.ResumeMuteUntilYieldFrom = $false
+                    if ($genHasFinally -or $gs.LiveYieldRefs.Count -gt 0 -or (Test-PhpGeneratorNeedsDestruct $genObject)) {
+                        $state['HasDestructibleTracked'] = $true
+                    }
                 } elseif (Test-PhpGeneratorForceClose $_) {
                     $gs.Finished = $true
+                    if ($gs.MemBytes -gt 0) { Free-PhpMemoryAllocation $gs.MemBytes; $gs.MemBytes = [long]0 }
                     $gs.CurrentKey = $null
                     $gs.CurrentValue = $null
+                    $gs.CurrentRefCell = $null
+                    $gs.ResumeMuteUntilYieldFrom = $false
+                    $gs.LiveYieldRefs.Clear()
+                    if ($null -ne $gs.LiveYieldVars) { $gs.LiveYieldVars.Clear() }
+                    $gs.InitialVars.Clear()
                     if ($gs.PSObject.Properties['CapturedTryPendings']) { $gs.CapturedTryPendings.Clear() }
-                    Update-PhpHasDestructibleTracked
+                    if ($state.TrackedObjects.Count -le 128) { Update-PhpHasDestructibleTracked }
                 } else {
                     $gs.Finished = $true
+                    if ($gs.MemBytes -gt 0) { Free-PhpMemoryAllocation $gs.MemBytes; $gs.MemBytes = [long]0 }
+                    $gs.Returned = $false
+                    $gs.Aborted = $true
+                    $gs.ReturnValue = $null
                     $gs.CurrentKey = $null
                     $gs.CurrentValue = $null
+                    $gs.CurrentRefCell = $null
+                    $gs.ResumeMuteUntilYieldFrom = $false
+                    $gs.LiveYieldRefs.Clear()
+                    if ($null -ne $gs.LiveYieldVars) { $gs.LiveYieldVars.Clear() }
+                    $gs.InitialVars.Clear()
+                    $varsCopy.Clear()
                     if ($gs.PSObject.Properties['CapturedTryPendings']) { $gs.CapturedTryPendings.Clear() }
-                    Update-PhpHasDestructibleTracked
+                    if ($state.TrackedObjects.Count -le 128) { Update-PhpHasDestructibleTracked }
                     throw
                 }
             } finally {
@@ -14812,25 +15724,567 @@ class stdClass {}
             if ([bool]$gs.Finished -or [bool]$gs.Running) { return }
             if (-not [bool]$gs.Started) {
                 $gs.Finished = $true
-                Update-PhpHasDestructibleTracked
+                if ($gs.MemBytes -gt 0) { Free-PhpMemoryAllocation $gs.MemBytes; $gs.MemBytes = [long]0 }
+                $gs.LiveYieldRefs.Clear()
+                $gs.InitialVars.Clear()
+                $gs.CapturedGlobals.Clear()
+                if ($state.TrackedObjects.Count -le 128) { Update-PhpHasDestructibleTracked }
+                return
+            }
+            $detachedInner = $null
+            if ($null -ne $gs.Delegate) {
+                $oldDel = $gs.Delegate
+                $gs.Delegate = $null
+                if ($oldDel.Kind -ceq 'generator' -and $null -ne $oldDel.Gen) {
+                    $innerG = $oldDel.Gen
+                    if ($null -ne $innerG.GeneratorState.Delegators) {
+                        for ($di = $innerG.GeneratorState.Delegators.Count - 1; $di -ge 0; $di--) {
+                            if ([object]::ReferenceEquals($innerG.GeneratorState.Delegators[$di], $genObj)) {
+                                $innerG.GeneratorState.Delegators.RemoveAt($di)
+                                break
+                            }
+                        }
+                    }
+                    if ([bool]$innerG.GeneratorState.Started -and -not [bool]$innerG.GeneratorState.Finished -and -not [bool]$innerG.GeneratorState.Running -and (Test-PhpGeneratorNeedsDestruct $innerG)) {
+                        if (-not (Test-PhpObjectStillReferenced $innerG)) {
+                            $detachedInner = $innerG
+                        }
+                    }
+                }
+            }
+            if ($null -ne $detachedInner) {
+                $detachedInner | Add-Member -NotePropertyName Destructed -NotePropertyValue $true -Force
+                Close-PhpGeneratorOnDestruct $detachedInner $isShutdown
+            }
+            $hadLiveYieldRefs = ($gs.LiveYieldRefs.Count -gt 0)
+            $gs.LiveYieldRefs.Clear()
+            if ($hadLiveYieldRefs -and $state.GeneratorReplayMute -eq 0 -and -not $state.InReclaim -and $state.TrackedObjects.Count -gt 0 -and [bool]$state['HasDestructibleTracked']) {
+                Reclaim-PhpUnreachableObjects $null $null $false ($state.TrackedObjects.Count -gt 64)
+            }
+            if (-not (Test-PhpGeneratorHasFinally $gs.Definition)) {
+                $gs.Finished = $true
+                if ($gs.MemBytes -gt 0) { Free-PhpMemoryAllocation $gs.MemBytes; $gs.MemBytes = [long]0 }
+                $gs.ActiveYieldFromIdx = [long]-1
+                $gs.CurrentValue = $null
+                $gs.CurrentKey = $null
+                $gs.CurrentRefCell = $null
+                $gs.InitialVars.Clear()
+                $gs.SentValues.Clear()
+                $gs.ThrownExceptions.Clear()
+                $gs.YieldFromResults.Clear()
+                $gs.CapturedGlobals.Clear()
+                if ($gs.PSObject.Properties['CapturedTryPendings']) { $gs.CapturedTryPendings.Clear() }
+                if ($state.TrackedObjects.Count -le 128) { Update-PhpHasDestructibleTracked }
                 return
             }
             $gs.ForceClosing = $true
+            $inShut = ($isShutdown -or ($state.ContainsKey('InShutdownDestructors') -and [bool]$state['InShutdownDestructors']))
+            $gs.ForceCloseInShutdown = $inShut
             try {
                 Step-PhpGenerator $genObj
             } finally {
                 $gs.ForceClosing = $false
+                $gs.ForceCloseInShutdown = $false
                 $gs.Finished = $true
+                if ($gs.MemBytes -gt 0) { Free-PhpMemoryAllocation $gs.MemBytes; $gs.MemBytes = [long]0 }
+                $gs.ActiveYieldFromIdx = [long]-1
+                $gs.LiveYieldRefs.Clear()
+                if ($null -ne $gs.LiveYieldVars) { $gs.LiveYieldVars.Clear() }
+                $gs.InitialVars.Clear()
+                $gs.CapturedGlobals.Clear()
                 if ($gs.PSObject.Properties['CapturedTryPendings']) { $gs.CapturedTryPendings.Clear() }
-                Update-PhpHasDestructibleTracked
+                if ($state.TrackedObjects.Count -le 128) { Update-PhpHasDestructibleTracked }
+            }
+        }
+        function Get-PhpGeneratorEffectiveState($genObj) {
+            $cur = $genObj
+            $guard = 0
+            while ($null -ne $cur -and $cur.PSObject.Properties['GeneratorState'] -and $null -ne $cur.GeneratorState) {
+                $gs = $cur.GeneratorState
+                if ([bool]$gs.Finished) {
+                    return [pscustomobject]@{ Valid=$false; Key=$null; Value=$null; RefCell=$null }
+                }
+                $del = $gs.Delegate
+                if ($null -eq $del) {
+                    return [pscustomobject]@{ Valid=$true; Key=$gs.CurrentKey; Value=$gs.CurrentValue; RefCell=$gs.CurrentRefCell }
+                }
+                if ($del.Kind -ceq 'array') {
+                    if ($del.Index -ge $del.Keys.Count) {
+                        return [pscustomobject]@{ Valid=$false; Key=$null; Value=$null; RefCell=$null }
+                    }
+                    return [pscustomobject]@{ Valid=$true; Key=$del.Keys[$del.Index]; Value=$del.Values[$del.Index]; RefCell=$null }
+                }
+                if ($del.Kind -ceq 'iterator') {
+                    if (-not [bool]$del.HasCached) {
+                        return [pscustomobject]@{ Valid=$false; Key=$null; Value=$null; RefCell=$null }
+                    }
+                    return [pscustomobject]@{ Valid=$true; Key=$del.CachedKey; Value=$del.CachedValue; RefCell=$null }
+                }
+                if ($del.Kind -ceq 'generator') {
+                    $nxt = $del.Gen
+                    if ($null -eq $nxt) { return [pscustomobject]@{ Valid=$false; Key=$null; Value=$null; RefCell=$null } }
+                    if ([bool]$nxt.GeneratorState.Finished) {
+                        if (-not [bool]$del.FreshBind -and [bool]$nxt.GeneratorState.Returned -and -not [bool]$nxt.GeneratorState.Aborted -and [bool]$nxt.GeneratorState.HasYielded) {
+                            return [pscustomobject]@{ Valid=$true; Key=$nxt.GeneratorState.LastYieldedKey; Value=$nxt.GeneratorState.LastYieldedValue; RefCell=$nxt.GeneratorState.LastYieldedRefCell }
+                        }
+                        return [pscustomobject]@{ Valid=$false; Key=$null; Value=$null; RefCell=$null }
+                    }
+                    $cur = $nxt
+                    $guard++
+                    if ($guard -gt 1000000) { break }
+                    continue
+                }
+                break
+            }
+            return [pscustomobject]@{ Valid=$false; Key=$null; Value=$null; RefCell=$null }
+        }
+        function Invoke-PhpGeneratorAction($rootGen, [string]$action, $payload = $null) {
+            $rgs = $rootGen.GeneratorState
+            if ([bool]$rgs.Running) {
+                if ($action -ceq 'prime') { return }
+                Throw-PhpError 'Error' 'Cannot resume an already running generator'
+            }
+            if ([bool]$rgs.Finished) {
+                if ($action -ceq 'throw') { Throw-PhpObject $payload }
+                return
+            }
+            if ($action -in @('next','send','throw')) {
+                $rgs.HasAdvanced = $true
+            }
+            $chain = [System.Collections.Generic.List[object]]::new()
+            [void]$chain.Add($rootGen)
+            $walkCur = $rootGen
+            while ($null -ne $walkCur.GeneratorState.Delegate -and $walkCur.GeneratorState.Delegate.Kind -ceq 'generator') {
+                $nxt = $walkCur.GeneratorState.Delegate.Gen
+                if ($null -eq $nxt -or [bool]$nxt.GeneratorState.Finished) { break }
+                if ([bool]$nxt.GeneratorState.Running) {
+                    if ($action -ceq 'prime') { break }
+                    Throw-PhpError 'Error' 'Cannot resume an already running generator'
+                }
+                $walkCur.GeneratorState.Running = $true
+                [void]$chain.Add($nxt)
+                $walkCur = $nxt
+            }
+            $oldActiveChain = $state.ActiveYieldFromChain
+            $state.ActiveYieldFromChain = $chain
+            $actionPending = $action
+            $pendingThrownFromLeaf = $null
+            $driverRootMark = $state.ReferenceTemporaryRoots.Count
+            [void]$state.ReferenceTemporaryRoots.Add($rootGen)
+            try {
+                while ($true) {
+                    $leaf = $chain[$chain.Count - 1]
+                    $lgs = $leaf.GeneratorState
+                    if ([bool]$lgs.Finished) {
+                        if ($chain.Count -eq 1) {
+                            if ($actionPending -ceq 'throw') { Throw-PhpObject $payload }
+                            break
+                        }
+                        $chain.RemoveAt($chain.Count - 1)
+                        $parent = $chain[$chain.Count - 1]
+                        $pgs = $parent.GeneratorState
+                        $pgs.Running = $false
+                        $del = $pgs.Delegate
+                        $yfIdx = [long]$del.YieldFromIdx
+                        $origChildDrop = if ($null -ne $del.OrigObject) { $del.OrigObject } else { $leaf }
+                        $leafHadDtor = [bool]$lgs.HadDestructibleOnFinish
+                        $lgs.HadDestructibleOnFinish = $false
+                        $pendingChildDrop = if ($leafHadDtor -or (Test-PhpNeedsPendingDtorDrop $origChildDrop)) { $origChildDrop } else { $null }
+                        if ($null -ne $lgs.Delegators) {
+                            for ($di = $lgs.Delegators.Count - 1; $di -ge 0; $di--) {
+                                if ([object]::ReferenceEquals($lgs.Delegators[$di], $parent)) {
+                                    $lgs.Delegators.RemoveAt($di)
+                                    break
+                                }
+                            }
+                        }
+                        $lgs.LiveYieldRefs.Clear()
+                        $lgs.InitialVars.Clear()
+                        $pgs.Delegate = $null
+                        $pgs.ActiveYieldFromIdx = [long]-1
+                        if ($null -ne $del -and $del.PSObject.Properties['IsTail'] -and [bool]$del.IsTail -and
+                            [bool]$lgs.Returned -and -not [bool]$lgs.Aborted -and $null -eq $pendingThrownFromLeaf -and
+                            $null -eq $pendingChildDrop -and -not (Test-PhpGeneratorHasFinally $pgs.Definition) -and
+                            (-not [bool]$state['HasDestructibleTracked'] -or $pgs.LiveYieldRefs.Count -eq 0)) {
+                            $pgs.Finished = $true
+                            $pgs.Returned = $true
+                            $pgs.ReturnValue = $null
+                            $pgs.CurrentKey = $null
+                            $pgs.CurrentValue = $null
+                            $pgs.CurrentRefCell = $null
+                            $pgs.ResumeMuteUntilYieldFrom = $false
+                            $pgs.LiveYieldRefs.Clear()
+                            $pgs.InitialVars.Clear()
+                            $pgs.CapturedGlobals.Clear()
+                            if ($pgs.MemBytes -gt 0) { Free-PhpMemoryAllocation $pgs.MemBytes; $pgs.MemBytes = [long]0 }
+                            if ($state.TrackedObjects.Count -le 128) { Update-PhpHasDestructibleTracked }
+                            continue
+                        }
+                        if ([bool]$lgs.Returned -and -not [bool]$lgs.Aborted) {
+                            $pgs.YieldFromResults[$yfIdx] = [pscustomobject]@{ IsThrow=$false; Value=(Copy-PhpValue $lgs.ReturnValue); ErrorClass=''; ErrorMessage=''; PendingDtorDrop=$pendingChildDrop }
+                        } elseif ($null -ne $pendingThrownFromLeaf) {
+                            $pgs.YieldFromResults[$yfIdx] = [pscustomobject]@{ IsThrow=$true; Value=$pendingThrownFromLeaf; ErrorClass=''; ErrorMessage=''; PendingDtorDrop=$pendingChildDrop }
+                            $pendingThrownFromLeaf = $null
+                        } elseif ([bool]$del.FreshBind) {
+                            $pgs.YieldFromResults[$yfIdx] = [pscustomobject]@{ IsThrow=$true; Value=$null; ErrorClass='Error'; ErrorMessage='Generator passed to yield from was aborted without proper return and is unable to continue'; PendingDtorDrop=$null }
+                        } else {
+                            $pgs.YieldFromResults[$yfIdx] = [pscustomobject]@{ IsThrow=$true; Value=$null; ErrorClass='ClosedGeneratorException'; ErrorMessage='Generator yielded from aborted, no return value available'; PendingDtorDrop=$null }
+                        }
+                        $pgs.LastResumedYieldFromIdx = $yfIdx
+                        $pgs.ResumeMuteUntilYieldFrom = $true
+                        try {
+                            Step-PhpGenerator $parent
+                        } catch {
+                            if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpFiberForceClose $_) -or (Test-PhpGeneratorForceClose $_)) { throw }
+                            $thObj = Get-PhpThrown $_
+                            if ($null -eq $thObj) { throw }
+                            if ($chain.Count -gt 1) {
+                                Remove-PhpCaughtThrown $_
+                                $pendingThrownFromLeaf = $thObj
+                            } else {
+                                throw
+                            }
+                        }
+                        continue
+                    }
+                    if ($null -ne $lgs.Delegate -and $lgs.Delegate.Kind -ceq 'generator') {
+                        $del = $lgs.Delegate
+                        $inner = $del.Gen
+                        $igs = $inner.GeneratorState
+                        if ([bool]$igs.Finished) {
+                            if ($actionPending -ceq 'prime' -and -not [bool]$del.FreshBind -and [bool]$igs.Returned -and -not [bool]$igs.Aborted -and [bool]$igs.HasYielded) {
+                                break
+                            }
+                            $yfIdx = [long]$del.YieldFromIdx
+                            if ($null -ne $igs.Delegators) {
+                                for ($di = $igs.Delegators.Count - 1; $di -ge 0; $di--) {
+                                    if ([object]::ReferenceEquals($igs.Delegators[$di], $leaf)) {
+                                        $igs.Delegators.RemoveAt($di)
+                                        break
+                                    }
+                                }
+                            }
+                            $lgs.Delegate = $null
+                            $lgs.ActiveYieldFromIdx = [long]-1
+                            if ([bool]$igs.Returned -and -not [bool]$igs.Aborted) {
+                                if (-not [bool]$del.FreshBind -and [bool]$igs.HasYielded) {
+                                    if ($actionPending -ceq 'next' -or $actionPending -ceq 'send') {
+                                        $actionPending = 'prime'
+                                        $lgs.HasAdvanced = $true
+                                    } elseif ($actionPending -ceq 'throw') {
+                                        $actionPending = 'prime'
+                                        $lgs.HasAdvanced = $true
+                                        $lgs.YieldFromResults[$yfIdx] = [pscustomobject]@{ IsThrow=$true; Value=$payload; ErrorClass=''; ErrorMessage=''; PendingDtorDrop=$null }
+                                        $lgs.LastResumedYieldFromIdx = $yfIdx
+                                        $lgs.ResumeMuteUntilYieldFrom = $true
+                                        try { Step-PhpGenerator $leaf } catch {
+                                            if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpFiberForceClose $_) -or (Test-PhpGeneratorForceClose $_)) { throw }
+                                            $thObj = Get-PhpThrown $_
+                                            if ($null -eq $thObj) { throw }
+                                            if ($chain.Count -gt 1) { Remove-PhpCaughtThrown $_; $pendingThrownFromLeaf = $thObj } else { throw }
+                                        }
+                                        continue
+                                    }
+                                }
+                                $lgs.YieldFromResults[$yfIdx] = [pscustomobject]@{ IsThrow=$false; Value=(Copy-PhpValue $igs.ReturnValue); ErrorClass=''; ErrorMessage=''; PendingDtorDrop=$null }
+                            } else {
+                                $actionPending = 'prime'
+                                if ([bool]$del.FreshBind) {
+                                    $lgs.YieldFromResults[$yfIdx] = [pscustomobject]@{ IsThrow=$true; Value=$null; ErrorClass='Error'; ErrorMessage='Generator passed to yield from was aborted without proper return and is unable to continue'; PendingDtorDrop=$null }
+                                } else {
+                                    $lgs.YieldFromResults[$yfIdx] = [pscustomobject]@{ IsThrow=$true; Value=$null; ErrorClass='ClosedGeneratorException'; ErrorMessage='Generator yielded from aborted, no return value available'; PendingDtorDrop=$null }
+                                }
+                            }
+                            $lgs.LastResumedYieldFromIdx = $yfIdx
+                            $lgs.ResumeMuteUntilYieldFrom = $true
+                            try {
+                                Step-PhpGenerator $leaf
+                            } catch {
+                                if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpFiberForceClose $_) -or (Test-PhpGeneratorForceClose $_)) { throw }
+                                $thObj = Get-PhpThrown $_
+                                if ($null -eq $thObj) { throw }
+                                if ($chain.Count -gt 1) { Remove-PhpCaughtThrown $_; $pendingThrownFromLeaf = $thObj } else { throw }
+                            }
+                            continue
+                        }
+                        if ([bool]$igs.Running) {
+                            if ($actionPending -ceq 'prime') { break }
+                            Throw-PhpError 'Error' 'Impossible to yield from the Generator being currently run'
+                        }
+                        if ([bool]$igs.Started) { $del.FreshBind = $false }
+                        $lgs.Running = $true
+                        [void]$chain.Add($inner)
+                        continue
+                    }
+                    if (-not [bool]$lgs.Started) {
+                        $lgs.TargetStep = [long]0
+                        try {
+                            Step-PhpGenerator $leaf
+                        } catch {
+                            if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpFiberForceClose $_) -or (Test-PhpGeneratorForceClose $_)) { throw }
+                            $thObj = Get-PhpThrown $_
+                            if ($null -eq $thObj) { throw }
+                            if ($chain.Count -gt 1) { Remove-PhpCaughtThrown $_; $pendingThrownFromLeaf = $thObj } else { throw }
+                        }
+                        if ([bool]$lgs.Finished -or $null -ne $lgs.Delegate) { continue }
+                    }
+                    if ($null -ne $lgs.Delegate -and $lgs.Delegate.Kind -ceq 'array') {
+                        $del = $lgs.Delegate
+                        if ($del.Index -ge $del.Keys.Count) {
+                            $yfIdx = [long]$del.YieldFromIdx
+                            $lgs.Delegate = $null
+                            $lgs.ActiveYieldFromIdx = [long]-1
+                            $lgs.YieldFromResults[$yfIdx] = [pscustomobject]@{ IsThrow=$false; Value=$null; ErrorClass=''; ErrorMessage=''; PendingDtorDrop=$null }
+                            $lgs.LastResumedYieldFromIdx = $yfIdx
+                            $lgs.ResumeMuteUntilYieldFrom = $true
+                            try { Step-PhpGenerator $leaf } catch {
+                                if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpFiberForceClose $_) -or (Test-PhpGeneratorForceClose $_)) { throw }
+                                $thObj = Get-PhpThrown $_
+                                if ($null -eq $thObj) { throw }
+                                if ($chain.Count -gt 1) { Remove-PhpCaughtThrown $_; $pendingThrownFromLeaf = $thObj } else { throw }
+                            }
+                            continue
+                        }
+                        $lgs.HasYielded = $true
+                        $lgs.LastYieldedKey = $del.Keys[$del.Index]
+                        $lgs.LastYieldedValue = $del.Values[$del.Index]
+                        $lgs.LastYieldedRefCell = $null
+                        if ($chain.Count -gt 1) { $chain[$chain.Count - 2].GeneratorState.Delegate.FreshBind = $false }
+                        if ($actionPending -ceq 'prime' -or $actionPending -ceq 'get_return') { break }
+                        if ($actionPending -ceq 'next' -or $actionPending -ceq 'send') {
+                            $actionPending = 'prime'
+                            $lgs.HasAdvanced = $true
+                            $del.Index++
+                            continue
+                        }
+                        if ($actionPending -ceq 'throw') {
+                            $actionPending = 'prime'
+                            $lgs.HasAdvanced = $true
+                            $arrDrop = if (Test-PhpNeedsPendingDtorDrop $del.ArrayVal) { $del.ArrayVal } else { $null }
+                            $yfIdx = [long]$del.YieldFromIdx
+                            $lgs.Delegate = $null
+                            $lgs.ActiveYieldFromIdx = [long]-1
+                            $lgs.YieldFromResults[$yfIdx] = [pscustomobject]@{ IsThrow=$true; Value=$payload; ErrorClass=''; ErrorMessage=''; PendingDtorDrop=$arrDrop }
+                            $lgs.LastResumedYieldFromIdx = $yfIdx
+                            $lgs.ResumeMuteUntilYieldFrom = $true
+                            try { Step-PhpGenerator $leaf } catch {
+                                if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpFiberForceClose $_) -or (Test-PhpGeneratorForceClose $_)) { throw }
+                                $thObj = Get-PhpThrown $_
+                                if ($null -eq $thObj) { throw }
+                                if ($chain.Count -gt 1) { Remove-PhpCaughtThrown $_; $pendingThrownFromLeaf = $thObj } else { throw }
+                            }
+                            continue
+                        }
+                    }
+                    if ($null -ne $lgs.Delegate -and $lgs.Delegate.Kind -ceq 'iterator') {
+                        $del = $lgs.Delegate
+                        $it = $del.Iter
+                        $itRoot = $state.ReferenceTemporaryRoots.Count
+                        [void]$state.ReferenceTemporaryRoots.Add($it)
+                        try {
+                            if (-not [bool]$del.Rewound) {
+                                $del.Rewound = $true
+                                try {
+                                    [void](Invoke-PhpYieldFromIteratorMethod $leaf $chain $it 'rewind' ([long]$del.YieldFromLine))
+                                    $itValid = Is-Truthy (Invoke-PhpYieldFromIteratorMethod $leaf $chain $it 'valid' ([long]$del.YieldFromLine))
+                                    if ($itValid) {
+                                        $del.CachedValue = Invoke-PhpYieldFromIteratorMethod $leaf $chain $it 'current' ([long]$del.YieldFromLine)
+                                        $del.CachedKey = Invoke-PhpYieldFromIteratorMethod $leaf $chain $it 'key' ([long]$del.YieldFromLine)
+                                        $del.HasCached = $true
+                                    } else {
+                                        $del.HasCached = $false
+                                    }
+                                } catch {
+                                    if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpFiberForceClose $_) -or (Test-PhpGeneratorForceClose $_)) { throw }
+                                    $thObj = Get-PhpThrown $_
+                                    if ($null -eq $thObj) { throw }
+                                    Remove-PhpCaughtThrown $_
+                                    $del.HasCached = $false
+                                    $yfIdx = [long]$del.YieldFromIdx
+                                    $lgs.Delegate = $null
+                                    $lgs.ActiveYieldFromIdx = [long]-1
+                                    $lgs.YieldFromResults[$yfIdx] = [pscustomobject]@{ IsThrow=$true; Value=$thObj; ErrorClass=''; ErrorMessage=''; PendingDtorDrop=$null }
+                                    $lgs.LastResumedYieldFromIdx = $yfIdx
+                                    $lgs.ResumeMuteUntilYieldFrom = $true
+                                    try { Step-PhpGenerator $leaf } catch {
+                                        if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpFiberForceClose $_) -or (Test-PhpGeneratorForceClose $_)) { throw }
+                                        $th2 = Get-PhpThrown $_
+                                        if ($null -eq $th2) { throw }
+                                        if ($chain.Count -gt 1) { Remove-PhpCaughtThrown $_; $pendingThrownFromLeaf = $th2 } else { throw }
+                                    }
+                                    continue
+                                }
+                                if (-not $itValid) {
+                                    $yfIdx = [long]$del.YieldFromIdx
+                                    $lgs.Delegate = $null
+                                    $lgs.ActiveYieldFromIdx = [long]-1
+                                    $lgs.YieldFromResults[$yfIdx] = [pscustomobject]@{ IsThrow=$false; Value=$null; ErrorClass=''; ErrorMessage=''; PendingDtorDrop=$null }
+                                    $lgs.LastResumedYieldFromIdx = $yfIdx
+                                    $lgs.ResumeMuteUntilYieldFrom = $true
+                                    try { Step-PhpGenerator $leaf } catch {
+                                        if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpFiberForceClose $_) -or (Test-PhpGeneratorForceClose $_)) { throw }
+                                        $th2 = Get-PhpThrown $_
+                                        if ($null -eq $th2) { throw }
+                                        if ($chain.Count -gt 1) { Remove-PhpCaughtThrown $_; $pendingThrownFromLeaf = $th2 } else { throw }
+                                    }
+                                    continue
+                                }
+                            }
+                            $lgs.HasYielded = $true
+                            if ($del.HasCached) {
+                                $lgs.LastYieldedKey = $del.CachedKey
+                                $lgs.LastYieldedValue = $del.CachedValue
+                                $lgs.LastYieldedRefCell = $null
+                            }
+                            if ($chain.Count -gt 1) { $chain[$chain.Count - 2].GeneratorState.Delegate.FreshBind = $false }
+                            if ($actionPending -ceq 'prime' -or $actionPending -ceq 'get_return') { break }
+                            if ($actionPending -ceq 'next' -or $actionPending -ceq 'send') {
+                                $actionPending = 'prime'
+                                $lgs.HasAdvanced = $true
+                                try {
+                                    [void](Invoke-PhpYieldFromIteratorMethod $leaf $chain $it 'next' ([long]$del.YieldFromLine))
+                                    $itValid = Is-Truthy (Invoke-PhpYieldFromIteratorMethod $leaf $chain $it 'valid' ([long]$del.YieldFromLine))
+                                    if ($itValid) {
+                                        $del.CachedValue = Invoke-PhpYieldFromIteratorMethod $leaf $chain $it 'current' ([long]$del.YieldFromLine)
+                                        $del.CachedKey = Invoke-PhpYieldFromIteratorMethod $leaf $chain $it 'key' ([long]$del.YieldFromLine)
+                                        $del.HasCached = $true
+                                    } else {
+                                        $del.HasCached = $false
+                                    }
+                                } catch {
+                                    if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpFiberForceClose $_) -or (Test-PhpGeneratorForceClose $_)) { throw }
+                                    $thObj = Get-PhpThrown $_
+                                    if ($null -eq $thObj) { throw }
+                                    Remove-PhpCaughtThrown $_
+                                    $del.HasCached = $false
+                                    $yfIdx = [long]$del.YieldFromIdx
+                                    $lgs.Delegate = $null
+                                    $lgs.ActiveYieldFromIdx = [long]-1
+                                    $lgs.YieldFromResults[$yfIdx] = [pscustomobject]@{ IsThrow=$true; Value=$thObj; ErrorClass=''; ErrorMessage=''; PendingDtorDrop=$null }
+                                    $lgs.LastResumedYieldFromIdx = $yfIdx
+                                    $lgs.ResumeMuteUntilYieldFrom = $true
+                                    try { Step-PhpGenerator $leaf } catch {
+                                        if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpFiberForceClose $_) -or (Test-PhpGeneratorForceClose $_)) { throw }
+                                        $th2 = Get-PhpThrown $_
+                                        if ($null -eq $th2) { throw }
+                                        if ($chain.Count -gt 1) { Remove-PhpCaughtThrown $_; $pendingThrownFromLeaf = $th2 } else { throw }
+                                    }
+                                    continue
+                                }
+                                if (-not $itValid) {
+                                    $yfIdx = [long]$del.YieldFromIdx
+                                    $lgs.Delegate = $null
+                                    $lgs.ActiveYieldFromIdx = [long]-1
+                                    $lgs.YieldFromResults[$yfIdx] = [pscustomobject]@{ IsThrow=$false; Value=$null; ErrorClass=''; ErrorMessage=''; PendingDtorDrop=$null }
+                                    $lgs.LastResumedYieldFromIdx = $yfIdx
+                                    $lgs.ResumeMuteUntilYieldFrom = $true
+                                    try { Step-PhpGenerator $leaf } catch {
+                                        if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpFiberForceClose $_) -or (Test-PhpGeneratorForceClose $_)) { throw }
+                                        $th2 = Get-PhpThrown $_
+                                        if ($null -eq $th2) { throw }
+                                        if ($chain.Count -gt 1) { Remove-PhpCaughtThrown $_; $pendingThrownFromLeaf = $th2 } else { throw }
+                                    }
+                                    continue
+                                }
+                                if ($del.HasCached) {
+                                    $lgs.LastYieldedKey = $del.CachedKey
+                                    $lgs.LastYieldedValue = $del.CachedValue
+                                    $lgs.LastYieldedRefCell = $null
+                                }
+                                break
+                            }
+                            if ($actionPending -ceq 'throw') {
+                                $actionPending = 'prime'
+                                $lgs.HasAdvanced = $true
+                                $origDrop = if (Test-PhpNeedsPendingDtorDrop $del.OrigObject) { $del.OrigObject } else { $null }
+                                $del.HasCached = $false
+                                $yfIdx = [long]$del.YieldFromIdx
+                                $lgs.Delegate = $null
+                                $lgs.ActiveYieldFromIdx = [long]-1
+                                $lgs.YieldFromResults[$yfIdx] = [pscustomobject]@{ IsThrow=$true; Value=$payload; ErrorClass=''; ErrorMessage=''; PendingDtorDrop=$origDrop }
+                                $lgs.LastResumedYieldFromIdx = $yfIdx
+                                $lgs.ResumeMuteUntilYieldFrom = $true
+                                try { Step-PhpGenerator $leaf } catch {
+                                    if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpFiberForceClose $_) -or (Test-PhpGeneratorForceClose $_)) { throw }
+                                    $th2 = Get-PhpThrown $_
+                                    if ($null -eq $th2) { throw }
+                                    if ($chain.Count -gt 1) { Remove-PhpCaughtThrown $_; $pendingThrownFromLeaf = $th2 } else { throw }
+                                }
+                                continue
+                            }
+                        } finally {
+                            Remove-PhpReferenceTemporaryRoots $itRoot
+                        }
+                    }
+                    if ($chain.Count -gt 1) { $chain[$chain.Count - 2].GeneratorState.Delegate.FreshBind = $false }
+                    if ($actionPending -ceq 'prime' -or $actionPending -ceq 'get_return') { break }
+                    if ($actionPending -ceq 'next') {
+                        $actionPending = 'prime'
+                        $lgs.HasAdvanced = $true
+                        $lgs.TargetStep++
+                        try { Step-PhpGenerator $leaf } catch {
+                            if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpFiberForceClose $_) -or (Test-PhpGeneratorForceClose $_)) { throw }
+                            $thObj = Get-PhpThrown $_
+                            if ($null -eq $thObj) { throw }
+                            if ($chain.Count -gt 1) { Remove-PhpCaughtThrown $_; $pendingThrownFromLeaf = $thObj } else { throw }
+                        }
+                        continue
+                    }
+                    if ($actionPending -ceq 'send') {
+                        $actionPending = 'prime'
+                        $lgs.HasAdvanced = $true
+                        $lgs.SentValues[$lgs.TargetStep] = Copy-PhpValue $payload
+                        $lgs.TargetStep++
+                        try { Step-PhpGenerator $leaf } catch {
+                            if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpFiberForceClose $_) -or (Test-PhpGeneratorForceClose $_)) { throw }
+                            $thObj = Get-PhpThrown $_
+                            if ($null -eq $thObj) { throw }
+                            if ($chain.Count -gt 1) { Remove-PhpCaughtThrown $_; $pendingThrownFromLeaf = $thObj } else { throw }
+                        }
+                        continue
+                    }
+                    if ($actionPending -ceq 'throw') {
+                        $actionPending = 'prime'
+                        $lgs.HasAdvanced = $true
+                        $lgs.ThrownExceptions[$lgs.TargetStep] = $payload
+                        $lgs.TargetStep++
+                        try { Step-PhpGenerator $leaf } catch {
+                            if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpFiberForceClose $_) -or (Test-PhpGeneratorForceClose $_)) { throw }
+                            $thObj = Get-PhpThrown $_
+                            if ($null -eq $thObj) { throw }
+                            if ($chain.Count -gt 1) { Remove-PhpCaughtThrown $_; $pendingThrownFromLeaf = $thObj } else { throw }
+                        }
+                        continue
+                    }
+                    break
+                }
+            } catch {
+                if (Test-PhpFiberForceClose $_) {
+                    $fcErr = $_
+                    $inShutFc = ($state.ContainsKey('InShutdownDestructors') -and [bool]$state['InShutdownDestructors'])
+                    for ($ci = $chain.Count - 1; $ci -ge 0; $ci--) {
+                        $cg = $chain[$ci]
+                        $chain.RemoveAt($ci)
+                        $cgs = $cg.GeneratorState
+                        $cgs.Running = $false
+                        if (-not [bool]$cgs.Finished) {
+                            $cg | Add-Member -NotePropertyName Destructed -NotePropertyValue $true -Force
+                            Close-PhpGeneratorOnDestruct $cg $inShutFc
+                        }
+                    }
+                    throw $fcErr
+                }
+                throw
+            } finally {
+                for ($ci = 0; $ci -lt $chain.Count; $ci++) {
+                    $chain[$ci].GeneratorState.Running = $false
+                }
+                $state.ActiveYieldFromChain = $oldActiveChain
+                Remove-PhpReferenceTemporaryRoots $driverRootMark
             }
         }
         function Ensure-PhpGeneratorStarted($genObject) {
-            $gs = $genObject.GeneratorState
-            if (-not $gs.Started) {
-                $gs.TargetStep = [long]0
-                Step-PhpGenerator $genObject
-            }
+            Invoke-PhpGeneratorAction $genObject 'prime'
         }
         function Resolve-PhpFramePassedArgs($frame) {
             if ($null -eq $frame) { return @() }
@@ -15284,6 +16738,7 @@ class stdClass {}
                 ScriptName = [string]$state.ScriptName
                 QuietDepth = [int]$state.QuietDepth
                 SilenceDepth = [int]$state.SilenceDepth
+                ErrorReporting = [long]$state.ErrorReporting
                 InErrorHandler = [bool]$state.InErrorHandler
                 ForeachIterators = $state.ForeachIterators
                 NextCallbackInternalFrame = [bool]$state.NextCallbackInternalFrame
@@ -15323,6 +16778,7 @@ class stdClass {}
             $state.ScriptName = [string]$ctx.ScriptName
             $state.QuietDepth = [int]$ctx.QuietDepth
             $state.SilenceDepth = [int]$ctx.SilenceDepth
+            $state.ErrorReporting = [long]$ctx.ErrorReporting
             $state.InErrorHandler = [bool]$ctx.InErrorHandler
             $state.ForeachIterators = $ctx.ForeachIterators
             $state.NextCallbackInternalFrame = [bool]$ctx.NextCallbackInternalFrame
@@ -15362,6 +16818,7 @@ class stdClass {}
                 ScriptName = [string]$state.ScriptName
                 QuietDepth = 0
                 SilenceDepth = 0
+                ErrorReporting = if ($state.SilenceDepth -gt 0 -and $state.ContainsKey('UnsilencedErrorReporting') -and $null -ne $state['UnsilencedErrorReporting']) { [long]$state['UnsilencedErrorReporting'] } else { [long]$state.ErrorReporting }
                 InErrorHandler = $false
                 ForeachIterators = [System.Collections.Generic.List[object]]::new()
                 NextCallbackInternalFrame = $false
@@ -15644,7 +17101,13 @@ class stdClass {}
                                     $stateBox.Index++
                                     $curTarget = $targets[$curIdx]
                                     try {
-                                        Invoke-PhpSingleDestructor $curTarget $false
+                                        $prevGcDtorInt = $state.NextCallbackInternalFrame
+                                        $state.NextCallbackInternalFrame = $true
+                                        try {
+                                            Invoke-PhpSingleDestructor $curTarget $false
+                                        } finally {
+                                            $state.NextCallbackInternalFrame = $prevGcDtorInt
+                                        }
                                     } catch {
                                         if (Test-PhpFiberForceClose $_) { throw }
                                         if ($isCli -and (Test-PhpCliExit $_)) { throw }
@@ -15773,61 +17236,61 @@ class stdClass {}
             $self = if ($evalArgs.Count -ge 2) { $evalArgs[1] } else { $null }
             switch ($op) {
                 'Generator::current' {
-                    Ensure-PhpGeneratorStarted $self
-                    if ($self.GeneratorState.Finished) { return $null }
-                    return (Copy-PhpValue $self.GeneratorState.CurrentValue)
+                    Invoke-PhpGeneratorAction $self 'prime'
+                    $eff = Get-PhpGeneratorEffectiveState $self
+                    if (-not $eff.Valid) { return $null }
+                    return (Copy-PhpValue $eff.Value)
                 }
                 'Generator::key' {
-                    Ensure-PhpGeneratorStarted $self
-                    if ($self.GeneratorState.Finished) { return $null }
-                    return (Copy-PhpValue $self.GeneratorState.CurrentKey)
+                    Invoke-PhpGeneratorAction $self 'prime'
+                    $eff = Get-PhpGeneratorEffectiveState $self
+                    if (-not $eff.Valid) { return $null }
+                    return (Copy-PhpValue $eff.Key)
                 }
                 'Generator::valid' {
-                    Ensure-PhpGeneratorStarted $self
-                    return (-not [bool]$self.GeneratorState.Finished)
+                    Invoke-PhpGeneratorAction $self 'prime'
+                    $eff = Get-PhpGeneratorEffectiveState $self
+                    return [bool]$eff.Valid
                 }
                 'Generator::rewind' {
                     $gs = $self.GeneratorState
+                    if ([bool]$gs.Running) { Throw-PhpError 'Error' 'Cannot resume an already running generator' }
                     if (-not $gs.Started) {
-                        Ensure-PhpGeneratorStarted $self
+                        Invoke-PhpGeneratorAction $self 'prime'
                         return $null
                     }
-                    if ($gs.TargetStep -gt 0 -or $gs.Finished) {
+                    if ([bool]$gs.HasAdvanced -or $gs.TargetStep -gt 0 -or [bool]$gs.Finished) {
                         Throw-PhpError 'Exception' 'Cannot rewind a generator that was already run'
                     }
                     return $null
                 }
                 'Generator::next' {
-                    Ensure-PhpGeneratorStarted $self
                     $gs = $self.GeneratorState
-                    if ($gs.Finished) { return $null }
-                    $gs.TargetStep++
-                    Step-PhpGenerator $self
+                    if ([bool]$gs.Running) { Throw-PhpError 'Error' 'Cannot resume an already running generator' }
+                    Invoke-PhpGeneratorAction $self 'next'
                     return $null
                 }
                 'Generator::send' {
-                    Ensure-PhpGeneratorStarted $self
                     $gs = $self.GeneratorState
-                    if ($gs.Finished) { return $null }
+                    if ([bool]$gs.Running) { Throw-PhpError 'Error' 'Cannot resume an already running generator' }
                     $sentVal = if ($evalArgs.Count -ge 3) { $evalArgs[2] } else { $null }
-                    $gs.SentValues[$gs.TargetStep] = Copy-PhpValue $sentVal
-                    $gs.TargetStep++
-                    Step-PhpGenerator $self
-                    if ($gs.Finished) { return $null }
-                    return (Copy-PhpValue $gs.CurrentValue)
+                    Invoke-PhpGeneratorAction $self 'send' $sentVal
+                    $eff = Get-PhpGeneratorEffectiveState $self
+                    if (-not $eff.Valid) { return $null }
+                    return (Copy-PhpValue $eff.Value)
                 }
                 'Generator::throw' {
-                    Ensure-PhpGeneratorStarted $self
                     $gs = $self.GeneratorState
-                    if ($gs.Finished) { Throw-PhpObject $evalArgs[2] }
-                    $gs.ThrownExceptions[$gs.TargetStep] = $evalArgs[2]
-                    $gs.TargetStep++
-                    Step-PhpGenerator $self
-                    if ($gs.Finished) { return $null }
-                    return (Copy-PhpValue $gs.CurrentValue)
+                    if ([bool]$gs.Running) { Throw-PhpError 'Error' 'Cannot resume an already running generator' }
+                    Invoke-PhpGeneratorAction $self 'throw' $evalArgs[2]
+                    $eff = Get-PhpGeneratorEffectiveState $self
+                    if (-not $eff.Valid) { return $null }
+                    return (Copy-PhpValue $eff.Value)
                 }
                 'Generator::getReturn' {
                     $gs = $self.GeneratorState
+                    if ([bool]$gs.Running) { Throw-PhpError 'Error' 'Cannot resume an already running generator' }
+                    Invoke-PhpGeneratorAction $self 'get_return'
                     if (-not $gs.Finished -or -not $gs.Returned) {
                         Throw-PhpError 'Exception' 'Cannot get return value of a generator that hasn''t returned'
                     }
@@ -19121,6 +20584,111 @@ class stdClass {}
                     $traceArr = Get-PhpThrowablePrivateProp $self 'trace'
                     return (To-PhpBytes (Format-PhpTraceArrayToString $traceArr))
                 }
+                'MultipleIterator::__construct' {
+                    $flags = if ($evalArgs.Count -ge 3) { [long]$evalArgs[2] } else { [long]1 }
+                    $self | Add-Member -NotePropertyName MultiIterFlags -NotePropertyValue $flags -Force
+                    $self | Add-Member -NotePropertyName MultiIterList -NotePropertyValue ([System.Collections.Generic.List[object]]::new()) -Force
+                    return $null
+                }
+                'MultipleIterator::getFlags' {
+                    return [long]$self.MultiIterFlags
+                }
+                'MultipleIterator::setFlags' {
+                    $self.MultiIterFlags = [long]$evalArgs[2]
+                    return $null
+                }
+                'MultipleIterator::attachIterator' {
+                    $itObj = $evalArgs[2]
+                    $infoVal = if ($evalArgs.Count -ge 4) { $evalArgs[3] } else { $null }
+                    foreach ($entry in $self.MultiIterList) {
+                        if ([object]::ReferenceEquals($entry.Iter, $itObj)) {
+                            Throw-PhpError 'InvalidArgumentException' 'Iterator was already attached'
+                        }
+                    }
+                    if ($null -ne $infoVal -and (([long]$self.MultiIterFlags -band 2) -ne 0)) {
+                        foreach ($entry in $self.MultiIterList) {
+                            if ($null -ne $entry.Info -and [string]$entry.Info -ceq [string]$infoVal) {
+                                Throw-PhpError 'InvalidArgumentException' 'Key duplication error'
+                            }
+                        }
+                    }
+                    [void]$self.MultiIterList.Add([pscustomobject]@{ Iter=$itObj; Info=$infoVal })
+                    return $null
+                }
+                'MultipleIterator::detachIterator' {
+                    $itObj = $evalArgs[2]
+                    for ($mi = $self.MultiIterList.Count - 1; $mi -ge 0; $mi--) {
+                        if ([object]::ReferenceEquals($self.MultiIterList[$mi].Iter, $itObj)) {
+                            $self.MultiIterList.RemoveAt($mi)
+                            break
+                        }
+                    }
+                    return $null
+                }
+                'MultipleIterator::containsIterator' {
+                    $itObj = $evalArgs[2]
+                    foreach ($entry in $self.MultiIterList) {
+                        if ([object]::ReferenceEquals($entry.Iter, $itObj)) { return $true }
+                    }
+                    return $false
+                }
+                'MultipleIterator::countIterators' {
+                    return [long]$self.MultiIterList.Count
+                }
+                'MultipleIterator::rewind' {
+                    foreach ($entry in $self.MultiIterList) {
+                        [void](Invoke-PhpMethod $entry.Iter 'rewind' @())
+                    }
+                    return $null
+                }
+                'MultipleIterator::valid' {
+                    if ($self.MultiIterList.Count -eq 0) { return $false }
+                    $needAll = (([long]$self.MultiIterFlags -band 1) -ne 0)
+                    foreach ($entry in $self.MultiIterList) {
+                        $isV = Is-Truthy (Invoke-PhpMethod $entry.Iter 'valid' @())
+                        if ($needAll -and -not $isV) { return $false }
+                        if (-not $needAll -and $isV) { return $true }
+                    }
+                    return $needAll
+                }
+                'MultipleIterator::current' {
+                    $out = New-PhpArray
+                    $isAssoc = (([long]$self.MultiIterFlags -band 2) -ne 0)
+                    $needAll = (([long]$self.MultiIterFlags -band 1) -ne 0)
+                    for ($mi = 0; $mi -lt $self.MultiIterList.Count; $mi++) {
+                        $entry = $self.MultiIterList[$mi]
+                        $isV = Is-Truthy (Invoke-PhpMethod $entry.Iter 'valid' @())
+                        if (-not $isV -and $needAll) {
+                            Throw-PhpError 'RuntimeException' 'Called current() with non valid sub iterator'
+                        }
+                        $val = if ($isV) { Invoke-PhpMethod $entry.Iter 'current' @() } else { $null }
+                        $k = if ($isAssoc -and $null -ne $entry.Info) { $entry.Info } else { [long]$mi }
+                        Set-PhpArrayItem $out $k $val $false
+                    }
+                    return $out
+                }
+                'MultipleIterator::key' {
+                    $out = New-PhpArray
+                    $isAssoc = (([long]$self.MultiIterFlags -band 2) -ne 0)
+                    $needAll = (([long]$self.MultiIterFlags -band 1) -ne 0)
+                    for ($mi = 0; $mi -lt $self.MultiIterList.Count; $mi++) {
+                        $entry = $self.MultiIterList[$mi]
+                        $isV = Is-Truthy (Invoke-PhpMethod $entry.Iter 'valid' @())
+                        if (-not $isV -and $needAll) {
+                            Throw-PhpError 'RuntimeException' 'Called key() with non valid sub iterator'
+                        }
+                        $kv = if ($isV) { Invoke-PhpMethod $entry.Iter 'key' @() } else { $null }
+                        $k = if ($isAssoc -and $null -ne $entry.Info) { $entry.Info } else { [long]$mi }
+                        Set-PhpArrayItem $out $k $kv $false
+                    }
+                    return $out
+                }
+                'MultipleIterator::next' {
+                    foreach ($entry in $self.MultiIterList) {
+                        [void](Invoke-PhpMethod $entry.Iter 'next' @())
+                    }
+                    return $null
+                }
             }
             throw "ALL PHP: Unknown internal dispatch '$op'"
             } finally {
@@ -19572,11 +21140,42 @@ class stdClass {}
             [void]$sb.Append('#' + $index + ' {main}')
             return $sb.ToString()
         }
+        function Get-PhpExpandedTraceFrames {
+            $expanded = [System.Collections.Generic.List[object]]::new()
+            for ($i = $state.CallStack.Count - 1; $i -ge 0; $i--) {
+                $frame = $state.CallStack[$i]
+                [void]$expanded.Add($frame)
+                if ($frame.PSObject.Properties['YieldFromParentChain'] -and $null -ne $frame.YieldFromParentChain) {
+                    $pChain = $frame.YieldFromParentChain
+                    $endIdx = [int]$frame.YieldFromParentEndIdx
+                    for ($pi = $endIdx; $pi -ge 0; $pi--) {
+                        $pGen = $pChain[$pi]
+                        $pInfo = Get-PhpGeneratorFrameDisplayInfo $pGen
+                        if ($pi -eq 0) {
+                            $pLine = [long]$frame.YieldFromOuterLine
+                            $pSrc = [string]$frame.YieldFromOuterSource
+                            $pInternal = [bool]$frame.YieldFromOuterInternal
+                        } else {
+                            $upGen = $pChain[$pi - 1]
+                            $upInfo = Get-PhpGeneratorFrameDisplayInfo $upGen
+                            $pLine = if ($null -ne $upGen.GeneratorState.Delegate) { [long]$upGen.GeneratorState.Delegate.YieldFromLine } else { [long]$frame.YieldFromOuterLine }
+                            $pSrc = $upInfo.SourcePath
+                            $pInternal = $false
+                        }
+                        [void]$expanded.Add([pscustomobject]@{
+                            Name = $pInfo.Name; Line = $pLine; SourcePath = $pSrc; Args = $pInfo.Args; Object = $pInfo.Object
+                            IsUserFrame = $true; IsInternalCallback = $pInternal; PassedArgs = $pInfo.Args; ParamNames = $pInfo.ParamNames
+                        })
+                    }
+                }
+            }
+            return ,$expanded
+        }
         function Build-PhpStackTraceArray([long]$opts = 1, [long]$lim = 0) {
             $out = New-PhpArray
-            for ($i = $state.CallStack.Count - 1; $i -ge 0; $i--) {
+            $frames = Get-PhpExpandedTraceFrames
+            foreach ($frame in $frames) {
                 if ($lim -gt 0 -and $out.Items.Count -ge $lim) { break }
-                $frame = $state.CallStack[$i]
                 $entry = New-PhpArray
                 $isInternalFrame = ($frame.PSObject.Properties['IsInternalCallback'] -and [bool]$frame.IsInternalCallback)
                 if (-not $isInternalFrame) {
@@ -19670,21 +21269,27 @@ class stdClass {}
         }
         function Get-PhpThrowablePrivateProp($object, [string]$propName) {
             if ($null -eq $object -or -not (Is-PhpObject $object)) { return $null }
+            $hasProp = {
+                param($dict, [string]$key)
+                if ($null -eq $dict) { return $false }
+                if ($dict -is [System.Collections.Specialized.OrderedDictionary]) { return $dict.Contains($key) }
+                return $dict.ContainsKey($key)
+            }
             $rootCls = Get-PhpThrowableRootClass $object
             if ($null -ne $rootCls) {
                 $privKey = $rootCls + '::' + $propName
-                if ($null -ne $object.PrivateProps -and $object.PrivateProps.ContainsKey($privKey)) {
+                if ((& $hasProp $object.PrivateProps $privKey)) {
                     $pv = $object.PrivateProps[$privKey]
                     if (Is-PhpRefCell $pv) { return $pv.Value }
                     return $pv
                 }
-                if ((Test-PhpNameEqual $rootCls $object.Class) -and $object.Props.ContainsKey($propName)) {
+                if ((Test-PhpNameEqual $rootCls $object.Class) -and (& $hasProp $object.Props $propName)) {
                     $pv = $object.Props[$propName]
                     if (Is-PhpRefCell $pv) { return $pv.Value }
                     return $pv
                 }
             }
-            if ($object.Props.ContainsKey($propName)) {
+            if ((& $hasProp $object.Props $propName)) {
                 $pv = $object.Props[$propName]
                 if (Is-PhpRefCell $pv) { return $pv.Value }
                 return $pv
@@ -19872,18 +21477,16 @@ class stdClass {}
         # Raise a built-in PHP error from inside the interpreter.
         function Throw-PhpError([string]$className, $message, [string]$legacyText = '') {
             Ensure-PhpPrelude
-            $isFastBuiltinErr = (-not [bool]$state['HasDestructibleTracked']) -and (
-                ($className -ceq 'FiberError') -or (
-                    $state.Classes.ContainsKey($className) -and
-                    $state.Classes[$className].PSObject.Properties['IsInternalPrelude'] -and
-                    [bool]$state.Classes[$className].IsInternalPrelude -and
-                    $className -cin @(
-                        'Error','TypeError','ValueError','ArgumentCountError','ArithmeticError','DivisionByZeroError','UnhandledMatchError',
-                        'Exception','RuntimeException','LogicException','InvalidArgumentException','OutOfRangeException','BadMethodCallException',
-                        'DomainException','LengthException','OutOfBoundsException','OverflowException','RangeException','UnderflowException','UnexpectedValueException'
-                    )
+            $isFastBuiltinErr = ($className -ceq 'FiberError') -or ((-not [bool]$state['HasDestructibleTracked']) -and (
+                $state.Classes.ContainsKey($className) -and
+                $state.Classes[$className].PSObject.Properties['IsInternalPrelude'] -and
+                [bool]$state.Classes[$className].IsInternalPrelude -and
+                $className -cin @(
+                    'Error','TypeError','ValueError','ArgumentCountError','ArithmeticError','DivisionByZeroError','UnhandledMatchError',
+                    'Exception','RuntimeException','LogicException','InvalidArgumentException','OutOfRangeException','BadMethodCallException',
+                    'DomainException','LengthException','OutOfBoundsException','OverflowException','RangeException','UnderflowException','UnexpectedValueException'
                 )
-            )
+            ))
             if ($isFastBuiltinErr) {
                 $object = [pscustomobject]@{
                     PhpType='object'; Id=(New-PhpObjectId); Class=$className
@@ -20482,7 +22085,7 @@ class stdClass {}
                                     Present=$true; Value=$hkVal
                                 })
                             } catch {
-                                if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpGeneratorYield $_)) { throw }
+                                if (($isCli -and (Test-PhpCliExit $_)) -or ((Test-PhpGeneratorYield $_) -or (Test-PhpGeneratorYieldFrom $_))) { throw }
                                 $thrownHk = Get-PhpThrown $_
                                 if ($_.Exception.Message -like 'ALL PHP: Typed property *' -or ($null -ne $thrownHk -and $thrownHk.Props.ContainsKey('message') -and (To-PhpText $thrownHk.Props['message']) -like 'Typed property * must not be accessed before initialization')) {
                                     continue
@@ -21137,7 +22740,7 @@ class stdClass {}
         function Get-PhpVariableSlot([string]$name) {
             # CLI-provided server data is a superglobal, including inside user
             # function frames. Existing non-host runs retain their prior setup.
-            if ($name -ceq '_SERVER' -and $state.Globals.ContainsKey('_SERVER')) {
+            if ($name -cin @('_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and $state.Globals.ContainsKey($name)) {
                 return [pscustomobject]@{ Store=$state.Globals; Key=$name }
             }
             if ($state.GlobalBindings.Contains($name)) {
@@ -21292,7 +22895,7 @@ class stdClass {}
                     $state.QuietDepth++
                     try { $baseValue=Get-PhpVariableValue $baseName }
                     catch {
-                if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpGeneratorYield $_)) { throw }
+                if (($isCli -and (Test-PhpCliExit $_)) -or ((Test-PhpGeneratorYield $_) -or (Test-PhpGeneratorYieldFrom $_))) { throw }
                         if ($_.Exception.Message -notlike 'ALL PHP: Undefined variable*') { throw }
                     }
                     finally { $state.QuietDepth-- }
@@ -21476,7 +23079,7 @@ class stdClass {}
                         try {
                             Assert-PhpVisibility $declared.Visibility $declared.Owner 'property' $propName ([string]$object.Class)
                         } catch {
-                            if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpGeneratorYield $_)) { throw }
+                            if (($isCli -and (Test-PhpCliExit $_)) -or ((Test-PhpGeneratorYield $_) -or (Test-PhpGeneratorYieldFrom $_))) { throw }
                             if ($_.Exception.Message -notlike 'ALL PHP: Cannot access*') { throw }
                             $magicGetGuard = Enter-PhpMagicGuard '__get' $object $propName
                             if ($null -eq $magicGetGuard) { throw }
@@ -21719,7 +23322,80 @@ class stdClass {}
             if (Is-PhpObject $spreadVal) {
                 Ensure-PhpPrelude
                 $iterObj = Resolve-PhpAggregateIterator $spreadVal
-                if ($iterObj.Class -ieq 'Generator' -or ($state.PreludeLoaded -and (Test-PhpInstanceOf $iterObj.Class 'Iterator'))) {
+                if ($iterObj.Class -ieq 'Generator') {
+                    $gs = $iterObj.GeneratorState
+                    if ([bool]$gs.Running) { Throw-PhpError 'Error' 'Cannot resume an already running generator' }
+                    if ([bool]$gs.Finished) { Throw-PhpError 'Exception' 'Cannot traverse an already closed generator' }
+                    if ([bool]$gs.Started -and ([bool]$gs.HasAdvanced -or $gs.TargetStep -gt 0)) {
+                        Throw-PhpError 'Exception' 'Cannot rewind a generator that was already run'
+                    }
+                    $spRoot = $state.ReferenceTemporaryRoots.Count
+                    [void]$state.ReferenceTemporaryRoots.Add($spreadVal)
+                    [void]$state.ReferenceTemporaryRoots.Add($iterObj)
+                    $spRootCleared = $false
+                    try {
+                        Invoke-PhpGeneratorAction $iterObj 'prime'
+                        while ($true) {
+                            $eff = Get-PhpGeneratorEffectiveState $iterObj
+                            if (-not $eff.Valid) { break }
+                            $rawRefCell = if ($null -ne $eff.RefCell -and (Is-PhpRefCell $eff.RefCell)) { $eff.RefCell } else { $null }
+                            $val = if ($null -ne $rawRefCell) { $rawRefCell.Value } else { $eff.Value }
+                            $curKey = $eff.Key
+                            if ($curKey -is [long] -or $curKey -is [int]) {
+                                [void]$items.Add([pscustomobject]@{
+                                    IsInteger=$true; Key=$null; RawKey=$null; StringKeyBytes=$null
+                                    Value=$val; RawRefCell=$rawRefCell
+                                })
+                            } elseif (Is-PhpStringValue $curKey) {
+                                $kb = To-PhpBytes $curKey
+                                $parsedIterKey = To-PhpKey $kb
+                                if ($parsedIterKey.IsInteger) {
+                                    [void]$items.Add([pscustomobject]@{
+                                        IsInteger=$true; Key=$null; RawKey=$null; StringKeyBytes=$null
+                                        Value=$val; RawRefCell=$rawRefCell
+                                    })
+                                } else {
+                                    [void]$items.Add([pscustomobject]@{
+                                        IsInteger=$false; Key=(Get-PhpHostText $kb); RawKey=$null; StringKeyBytes=$kb
+                                        Value=$val; RawRefCell=$rawRefCell
+                                    })
+                                }
+                            } else {
+                                $keyErr = if ($context -ceq 'argument') { 'Keys must be of type int|string during argument unpacking' } else { 'Keys must be of type int|string during array unpacking' }
+                                Throw-PhpError 'Error' $keyErr
+                            }
+                            if (-not [bool]$gs.Finished) {
+                                Invoke-PhpGeneratorAction $iterObj 'next'
+                            } else { break }
+                        }
+                    } catch {
+                        if (-not $spRootCleared) {
+                            Remove-PhpReferenceTemporaryRoots $spRoot
+                            $spRootCleared = $true
+                        }
+                        if (-not ($isCli -and (Test-PhpCliExit $_)) -and -not (Test-PhpGeneratorYield $_) -and -not (Test-PhpGeneratorYieldFrom $_) -and
+                            $state.TrackedObjects.Count -gt 0 -and [bool]$state['HasDestructibleTracked'] -and -not [bool]$state.DestructorsRan) {
+                            $origSpEx = Get-PhpThrown $_
+                            if ($null -ne $origSpEx) {
+                                try {
+                                    Reclaim-PhpUnreachableObjects $null $null $false $false
+                                } catch {
+                                    $dtorSpEx = Get-PhpThrown $_
+                                    if ($null -ne $dtorSpEx) { Link-PhpExceptionPrevious $dtorSpEx $origSpEx }
+                                    throw
+                                }
+                            }
+                        }
+                        throw
+                    } finally {
+                        if (-not $spRootCleared) {
+                            Remove-PhpReferenceTemporaryRoots $spRoot
+                            $spRootCleared = $true
+                        }
+                    }
+                    return ,($items.ToArray())
+                }
+                if ($state.PreludeLoaded -and (Test-PhpInstanceOf $iterObj.Class 'Iterator')) {
                     [void](Invoke-PhpMethod $iterObj 'rewind' @())
                     while (Is-Truthy (Invoke-PhpMethod $iterObj 'valid' @())) {
                         $curVal = Invoke-PhpMethod $iterObj 'current' @()
@@ -22210,11 +23886,16 @@ class stdClass {}
         }
         function New-PhpStdObject {
             $stdObj = [pscustomobject]@{
-                PhpType='object'; Id=(New-PhpObjectId); Class='stdClass'
+                PhpType='object'
+                Id=$(if ($state.FreeObjectIds.Count -gt 0) { [long]$state.FreeObjectIds.Pop() } else { $state.ObjectSeq++; [long]$state.ObjectSeq })
+                Class='stdClass'
                 Props=[System.Collections.Specialized.OrderedDictionary]::new(
                     [System.StringComparer]::Ordinal)
             }
             if (-not $state.ParsingInternalPrelude) {
+                if ($state.GeneratorReplayMute -gt 0) {
+                    $stdObj | Add-Member -NotePropertyName ReplayMutedAlloc -NotePropertyValue $true -Force
+                }
                 [void]$state.TrackedObjects.Add($stdObj)
                 $state['ObjAllocCount'] = [long]$state['ObjAllocCount'] + 1
             }
@@ -22447,7 +24128,7 @@ class stdClass {}
             if ($a -is [long] -and $b -is [long]) {
                 $r = $null
                 try { $r = [System.Decimal]$a * [System.Decimal]$b } catch {
-                if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpGeneratorYield $_)) { throw } $r = $null }
+                if (($isCli -and (Test-PhpCliExit $_)) -or ((Test-PhpGeneratorYield $_) -or (Test-PhpGeneratorYieldFrom $_))) { throw } $r = $null }
                 if ($null -ne $r -and $r -ge $phpIntMinDec -and $r -le $phpIntMaxDec) { return [long]$r }
             }
             return ([double]$a * [double]$b)
@@ -22517,7 +24198,7 @@ class stdClass {}
                         if ($exp -gt 0) { $base = $base * $base }
                     }
                 } catch {
-                if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpGeneratorYield $_)) { throw } $ok = $false }
+                if (($isCli -and (Test-PhpCliExit $_)) -or ((Test-PhpGeneratorYield $_) -or (Test-PhpGeneratorYieldFrom $_))) { throw } $ok = $false }
                 if ($ok -and $result -ge $phpIntMinDec -and $result -le $phpIntMaxDec) { return [long]$result }
             }
             return [Math]::Pow([double]$a, [double]$b)
@@ -24022,7 +25703,7 @@ class stdClass {}
                 try {
                     [void](Invoke-PhpAutoload $atomName)
                 } catch {
-                    if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpGeneratorYield $_)) { throw }
+                    if (($isCli -and (Test-PhpCliExit $_)) -or ((Test-PhpGeneratorYield $_) -or (Test-PhpGeneratorYieldFrom $_))) { throw }
                     $autoThrown = Get-PhpThrown $_
                     if ($null -ne $autoThrown -and $null -ne $regCls) {
                         Remove-PhpCaughtThrown $_
@@ -24303,7 +25984,7 @@ class stdClass {}
             if ($className -eq 'stdClass') { return $null }
             try { return (Find-PhpMethod $className $methodName) }
             catch {
-                if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpGeneratorYield $_)) { throw }
+                if (($isCli -and (Test-PhpCliExit $_)) -or ((Test-PhpGeneratorYield $_) -or (Test-PhpGeneratorYieldFrom $_))) { throw }
                 if ($_.Exception.Message -notlike 'ALL PHP: Undefined method*') { throw }
                 return $null
             }
@@ -24416,7 +26097,7 @@ class stdClass {}
                             try {
                                 $val = Invoke-PhpExpr $prop.Default
                             } catch {
-                                if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpGeneratorYield $_)) { throw }
+                                if (($isCli -and (Test-PhpCliExit $_)) -or ((Test-PhpGeneratorYield $_) -or (Test-PhpGeneratorYieldFrom $_))) { throw }
                                 $propThrown = Get-PhpThrown $_
                                 if ($null -ne $propThrown) {
                                     $oldTraceArr = Get-PhpThrowablePrivateProp $propThrown 'trace'
@@ -24897,7 +26578,7 @@ class stdClass {}
                         $hookVal = Invoke-PhpPropertyHook $receiver $declared 'get'
                         return [pscustomobject]@{ Found=$true; Value=$hookVal; ShortCircuited=$false }
                     } catch {
-                        if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpGeneratorYield $_)) { throw }
+                        if (($isCli -and (Test-PhpCliExit $_)) -or ((Test-PhpGeneratorYield $_) -or (Test-PhpGeneratorYieldFrom $_))) { throw }
                         if ($_.Exception.Message -like 'ALL PHP: Typed property *') { return $missing }
                         $thrownHk = Get-PhpThrown $_
                         if ($null -ne $thrownHk -and $thrownHk.Props.ContainsKey('message') -and (To-PhpText $thrownHk.Props['message']) -like 'Typed property * must not be accessed before initialization') {
@@ -24964,7 +26645,7 @@ class stdClass {}
                 $state.QuietDepth++
                 try { $value=Get-LValue $property }
                 catch {
-                if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpGeneratorYield $_)) { throw }
+                if (($isCli -and (Test-PhpCliExit $_)) -or ((Test-PhpGeneratorYield $_) -or (Test-PhpGeneratorYieldFrom $_))) { throw }
                     if ($_.Exception.Message -like 'ALL PHP: Undefined *' -or
                         $_.Exception.Message -like 'ALL PHP: Typed property *') { return $missing }
                     throw
@@ -25869,7 +27550,7 @@ class stdClass {}
                     $part=$null
                     try { $part=Get-PhpArrayItem $value $key; $found=$true }
                     catch {
-                if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpGeneratorYield $_)) { throw }
+                if (($isCli -and (Test-PhpCliExit $_)) -or ((Test-PhpGeneratorYield $_) -or (Test-PhpGeneratorYieldFrom $_))) { throw }
                         if ($_.Exception.Message -notlike 'ALL PHP: Undefined array key*') { throw }
                     }
                     if (-not $found) { $part=$null }
@@ -26050,7 +27731,7 @@ class stdClass {}
                     $state.QuietDepth++
                     try { $baseValue=Get-PhpVariableValue $baseName }
                     catch {
-                if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpGeneratorYield $_)) { throw }
+                if (($isCli -and (Test-PhpCliExit $_)) -or ((Test-PhpGeneratorYield $_) -or (Test-PhpGeneratorYieldFrom $_))) { throw }
                         if ($_.Exception.Message -notlike 'ALL PHP: Undefined variable*') { throw }
                     }
                     finally { $state.QuietDepth-- }
@@ -26065,7 +27746,7 @@ class stdClass {}
                     $state.QuietDepth++
                     try { $qBase = Invoke-PhpExpr $node.Base }
                     catch {
-                        if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpGeneratorYield $_)) { throw }
+                        if (($isCli -and (Test-PhpCliExit $_)) -or ((Test-PhpGeneratorYield $_) -or (Test-PhpGeneratorYieldFrom $_))) { throw }
                         if ($_.Exception.Message -notlike 'ALL PHP: Undefined *') { throw }
                     }
                     finally { $state.QuietDepth-- }
@@ -26572,6 +28253,27 @@ class stdClass {}
             if ($definition.PSObject.Properties['Attributes'] -and $null -ne $definition.Attributes -and $definition.Attributes.Count -gt 0) {
                 Invoke-PhpCallableAttributesCheck $definition $definitionUnit $effectiveCalledOwner $closure ($discardThisCall -and -not $referenceContext) $noDiscardLabelOverride
             }
+            if ($definition.PSObject.Properties['IsGenerator'] -and [bool]$definition.IsGenerator -and
+                $null -eq $closure -and [string]::IsNullOrEmpty($owner) -and -not $referenceContext -and $null -eq $object) {
+                $gParams = $definition.Params
+                $gPCount = if ($null -ne $gParams) { $gParams.Count } else { 0 }
+                $gACount = if ($null -ne $callArgs) { $callArgs.Count } else { 0 }
+                if ($gPCount -eq 0 -and $gACount -eq 0) {
+                    return (New-PhpGeneratorObject $definition $null $null '' $null $callPolicy @() @())
+                }
+                if ($gPCount -eq 1 -and $gACount -eq 1) {
+                    $gp0 = $gParams[0]
+                    $ga0 = $callArgs[0]
+                    if (-not $gp0.Variadic -and -not $gp0.ByRef -and [string]::IsNullOrEmpty([string]$gp0.TypeName) -and
+                        -not ($ga0 -is [pscustomobject] -and $ga0.PSObject.Properties['PhpType'] -and ($ga0.PhpType -ceq 'named_argument' -or $ga0.PhpType -ceq 'refargument'))) {
+                        $fastInitVars = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                        $p0Name = [string]$gp0.Name
+                        $fastVal = if ($ga0 -is [pscustomobject]) { Copy-PhpValue $ga0 } else { $ga0 }
+                        $fastInitVars[$p0Name] = $fastVal
+                        return (New-PhpGeneratorObject $definition $fastInitVars $null '' $null $callPolicy @($fastVal) @($p0Name))
+                    }
+                }
+            }
             $oldSourceUnit=$state.ActiveSourceUnit
             $oldBuiltinPolicy=$state.BuiltinCallPolicy
             $oldBuiltinFrameInCall=$state.ActiveBuiltinFrame
@@ -27031,7 +28733,20 @@ class stdClass {}
                 }
                 if ($definition.PSObject.Properties['IsGenerator'] -and $definition.IsGenerator) {
                     [void](Resolve-PhpFramePassedArgs $topFrame)
-                    $callableRet = New-PhpGeneratorObject $definition $state.Vars $object $owner $closure $callPolicy $topFrame.PassedArgs $topFrame.ParamNames
+                    $genResObj = New-PhpGeneratorObject $definition $state.Vars $object $owner $closure $callPolicy $topFrame.PassedArgs $topFrame.ParamNames
+                    if ($referenceContext) {
+                        if (-not $deferNonRefNotice) {
+                            $state.Line = $oldLine
+                            Write-PhpDiagnostic 8 $nonRefNotice
+                        }
+                        $callableRet = [pscustomobject]@{
+                            PhpType='refcell'; Value=$genResObj
+                            PendingNonRefNotice=$(if ($deferNonRefNotice) { $nonRefNotice } else { '' })
+                            PendingNonRefNoticeLine=$oldLine
+                        }
+                    } else {
+                        $callableRet = $genResObj
+                    }
                     $callableSucceeded = $true
                     return $callableRet
                 }
@@ -27158,7 +28873,7 @@ class stdClass {}
                     $callableSucceeded = $true
                     return $callableRet
                 } catch {
-                    if (-not ($isCli -and (Test-PhpCliExit $_)) -and -not (Test-PhpGeneratorYield $_) -and -not (Test-PhpFiberForceClose $_) -and -not (Test-PhpGeneratorForceClose $_)) {
+                    if (-not ($isCli -and (Test-PhpCliExit $_)) -and -not (Test-PhpGeneratorYield $_) -and -not (Test-PhpGeneratorYieldFrom $_) -and -not (Test-PhpFiberForceClose $_) -and -not (Test-PhpGeneratorForceClose $_)) {
                         $rtEx = Get-PhpThrown $_
                         if ($null -ne $rtEx -and $state.Flow.ContainsKey('OverriddenPendingException') -and $null -ne $state.Flow['OverriddenPendingException']) {
                             Link-PhpExceptionPrevious $rtEx $state.Flow['OverriddenPendingException']
@@ -27218,7 +28933,15 @@ class stdClass {}
                             }
                         }
                     }
-                    if ($callableSucceeded -and $hasGcSensitive -and $objVarKeys.Count -gt 1 -and $state.TrackedObjects.Count -gt 0 -and $state.TrackedObjects.Count -le 64 -and -not [bool]$state.DestructorsRan) {
+                    $stepUnwindOrigEx = $null
+                    $allowStepFrameReclaim = $callableSucceeded
+                    if (-not $allowStepFrameReclaim -and $null -ne $caughtErrInCall -and -not (Test-PhpGeneratorYield $caughtErrInCall) -and -not (Test-PhpGeneratorYieldFrom $caughtErrInCall) -and -not ($isCli -and (Test-PhpCliExit $caughtErrInCall))) {
+                        $stepUnwindOrigEx = Get-PhpThrown $caughtErrInCall
+                        if ($null -ne $stepUnwindOrigEx -or (Test-PhpFiberForceClose $caughtErrInCall) -or (Test-PhpGeneratorForceClose $caughtErrInCall)) {
+                            $allowStepFrameReclaim = $true
+                        }
+                    }
+                    if ($allowStepFrameReclaim -and $hasGcSensitive -and $objVarKeys.Count -gt 1 -and $state.TrackedObjects.Count -gt 0 -and $state.TrackedObjects.Count -le 64 -and -not [bool]$state.DestructorsRan) {
                         $stepDtorExList = [System.Collections.Generic.List[object]]::new()
                         $savedVarsInStep = $state.Vars
                         $state.Vars = $frameLocalVars
@@ -27229,10 +28952,14 @@ class stdClass {}
                                     Reclaim-PhpUnreachableObjects $callableRet $object $false $false
                                 } catch {
                                     $stepCurEx = $_
-                                    if ($stepDtorExList.Count -gt 0) {
+                                    if (-not ($isCli -and (Test-PhpCliExit $stepCurEx))) {
                                         $curThrown = Get-PhpThrown $stepCurEx
-                                        $prevThrown = Get-PhpThrown $stepDtorExList[$stepDtorExList.Count - 1]
-                                        Link-PhpExceptionPrevious $curThrown $prevThrown
+                                        if ($stepDtorExList.Count -gt 0) {
+                                            $prevThrown = Get-PhpThrown $stepDtorExList[$stepDtorExList.Count - 1]
+                                            Link-PhpExceptionPrevious $curThrown $prevThrown
+                                        } elseif ($null -ne $stepUnwindOrigEx) {
+                                            Link-PhpExceptionPrevious $curThrown $stepUnwindOrigEx
+                                        }
                                     }
                                     [void]$stepDtorExList.Add($stepCurEx)
                                 }
@@ -27242,6 +28969,9 @@ class stdClass {}
                         }
                         if ($stepDtorExList.Count -gt 0) {
                             $frameLocalVars = $null
+                            foreach ($sEx in $stepDtorExList) {
+                                if ($isCli -and (Test-PhpCliExit $sEx)) { throw $sEx }
+                            }
                             throw $stepDtorExList[$stepDtorExList.Count - 1]
                         }
                     }
@@ -27252,7 +28982,7 @@ class stdClass {}
                     if ($forceFrameReclaim -or [bool]$state['HasDestructibleTracked'] -or $state.ActiveWeakMaps.Count -gt 0 -or $state.WeakRefSingletons.Count -gt 0 -or [long]$state['ObjAllocCount'] -ne [long]$state['LastAutoReclaimAlloc'] -or [long]$state['LastGcCollected'] -ne 0 -or ([bool]$state.GcEnabled -and [long]$state['GcRootBufferCount'] -ge 10000)) {
                         Reclaim-PhpUnreachableObjects $callableRet $object $false (-not $forceFrameReclaim)
                     }
-                } elseif (-not $callableSucceeded -and $null -ne $caughtErrInCall -and $state.TrackedObjects.Count -gt 0 -and -not [bool]$state.DestructorsRan -and -not (Test-PhpGeneratorYield $caughtErrInCall) -and -not ($isCli -and (Test-PhpCliExit $caughtErrInCall))) {
+                } elseif (-not $callableSucceeded -and $null -ne $caughtErrInCall -and $state.TrackedObjects.Count -gt 0 -and -not [bool]$state.DestructorsRan -and -not (Test-PhpGeneratorYield $caughtErrInCall) -and -not (Test-PhpGeneratorYieldFrom $caughtErrInCall) -and -not ($isCli -and (Test-PhpCliExit $caughtErrInCall))) {
                     $origEx = Get-PhpThrown $caughtErrInCall
                     $isFcUnwind = (Test-PhpFiberForceClose $caughtErrInCall) -or (Test-PhpGeneratorForceClose $caughtErrInCall)
                     if ($null -ne $origEx -or $isFcUnwind) {
@@ -27861,7 +29591,7 @@ class stdClass {}
                         $state.JsonErrorMessage = 'No error'
                         return $output
                     } catch {
-                if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpGeneratorYield $_)) { throw }
+                if (($isCli -and (Test-PhpCliExit $_)) -or ((Test-PhpGeneratorYield $_) -or (Test-PhpGeneratorYieldFrom $_))) { throw }
                         # Invalid JSON is not an interpreter error in PHP without THROW_ON_ERROR.
                         $state.JsonError = 4
                         $state.JsonErrorMessage = 'Syntax error'
@@ -27895,7 +29625,8 @@ class stdClass {}
                             return (To-PhpInt (Invoke-PhpMethod $target 'count' @()))
                         }
                     }
-                    throw 'ALL PHP: count() requires one array argument'
+                    $fnDisp = [AllPhp.ValidTextSymbols.Comparers]::LowerAscii($name)
+                    Throw-PhpError 'TypeError' ($fnDisp + '(): Argument #1 ($value) must be of type Countable|array, ' + (Get-PhpBuiltinTypeName $target) + ' given') 'ALL PHP: count() requires one array argument'
                 }
                 'strlen' {
                     Assert-PhpStringBuiltinArity 'strlen' $callArgs 1 1
@@ -29370,9 +31101,12 @@ class stdClass {}
                     $s = To-PhpText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'nl2br' 1 'string')
                     $xhtml = if ($callArgs.Count -eq 2) { Is-Truthy $callArgs[1] } else { $true }
                     $tag = if ($xhtml) { '<br />' } else { '<br>' }
-                    $res = [regex]::Replace($s, "(
+                    $res = [regex]::Replace($s, "(
+
 |
-||
+
+|
+|
 )", ($tag + '$1'))
                     return (To-PhpBytes $res)
                 }
@@ -32557,9 +34291,9 @@ class stdClass {}
                     $lim = if ($callArgs.Count -ge 2) { ConvertTo-PhpBuiltinInteger $callArgs[1] 'debug_print_backtrace' 2 'limit' } else { [long]0 }
                     $sb = [System.Text.StringBuilder]::new()
                     $index = 0
-                    for ($i = $state.CallStack.Count - 1; $i -ge 0; $i--) {
+                    $frames = Get-PhpExpandedTraceFrames
+                    foreach ($frame in $frames) {
                         if ($lim -gt 0 -and $index -ge $lim) { break }
-                        $frame = $state.CallStack[$i]
                         $parts = [System.Collections.Generic.List[string]]::new()
                         if (($opts -band 2) -eq 0) {
                             $argIdx = 0
@@ -34547,7 +36281,7 @@ class stdClass {}
                     $parentMethod=$null
                     try { $parentMethod=Find-PhpMethod $node.Parent $method.Name }
                     catch {
-                        if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpGeneratorYield $_)) { throw }
+                        if (($isCli -and (Test-PhpCliExit $_)) -or ((Test-PhpGeneratorYield $_) -or (Test-PhpGeneratorYieldFrom $_))) { throw }
                         if ($_.Exception.Message -notlike 'ALL PHP: Undefined method*') { throw }
                     }
                     if ($null -ne $parentMethod) {
@@ -34731,7 +36465,7 @@ class stdClass {}
                     $inherited=$null
                     try { $inherited=Find-PhpMethod $node.Parent $method.Name }
                     catch {
-                        if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpGeneratorYield $_)) { throw }
+                        if (($isCli -and (Test-PhpCliExit $_)) -or ((Test-PhpGeneratorYield $_) -or (Test-PhpGeneratorYieldFrom $_))) { throw }
                         if ($_.Exception.Message -notlike 'ALL PHP: Undefined method*') { throw }
                     }
                     if ($null -ne $inherited) {
@@ -35217,7 +36951,7 @@ class stdClass {}
             }
             if ($exprKind -ceq 'variable') {
                 $vName = $node.Name
-                if ($vName -cne 'GLOBALS' -and $vName -cne '_SERVER' -and $state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0 -and $state.Vars.ContainsKey($vName)) {
+                if ($vName -cnotin @('GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and $state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0 -and $state.Vars.ContainsKey($vName)) {
                     $vv = $state.Vars[$vName]
                     if ($vv -is [pscustomobject] -and $vv.PSObject.Properties['PhpType'] -and $vv.PhpType -ceq 'refcell') { return $vv.Value }
                     return $vv
@@ -35238,7 +36972,7 @@ class stdClass {}
                 if (Is-Truthy (Invoke-PhpExpr $node.Test)) { return (Invoke-PhpExpr $node.Yes) }
                 return (Invoke-PhpExpr $node.No)
             }
-            if ($exprKind -ceq 'index' -and $null -ne $node.Key -and $node.Base.Kind -ceq 'variable' -and $node.Base.Name -cne 'GLOBALS' -and $node.Base.Name -cne '_SERVER' -and $state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0 -and $state.Vars.ContainsKey($node.Base.Name)) {
+            if ($exprKind -ceq 'index' -and $null -ne $node.Key -and $node.Base.Kind -ceq 'variable' -and $node.Base.Name -cnotin @('GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and $state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0 -and $state.Vars.ContainsKey($node.Base.Name)) {
                 $idxArr = $state.Vars[$node.Base.Name]
                 if ($idxArr -is [pscustomobject] -and $idxArr.PSObject.Properties['PhpType'] -and $idxArr.PhpType -ceq 'refcell') { $idxArr = $idxArr.Value }
                 if ($idxArr -is [pscustomobject] -and $idxArr.PSObject.Properties['PhpType'] -and $idxArr.PhpType -ceq 'array') {
@@ -35530,44 +37264,159 @@ class stdClass {}
                     return (Invoke-PhpInternalDispatch $node.Args)
                 }
                 'yield' {
+                    if ($null -ne $state.ActiveGenerator -and [bool]$state.ActiveGenerator.ForceCloseThrown) {
+                        Throw-PhpError 'Error' 'Cannot yield from finally in a force-closed generator'
+                    }
                     if ($null -ne $state.ActiveFiber -and [bool]$state.ActiveFiber.FiberState.ForceClosing) {
                         Throw-PhpError 'Error' 'Cannot use "yield" in a force-closed generator'
                     }
                     $kVal = $null
                     $hasKey = ($null -ne $node.Key)
                     if ($hasKey) { $kVal = Invoke-PhpExpr $node.Key }
+                    $isByRefGen = ($null -ne $state.ActiveGenerator -and [bool]$state.ActiveGenerator.State.Definition.ReturnByRef)
+                    if ($isByRefGen) {
+                        $valCell = $null
+                        $emitNonRefYieldNotice = {
+                            if ($state.GeneratorReplayMute -eq 0 -and -not [bool]$state.ActiveGenerator.State.ForceClosing -and $state.ActiveGenerator.YieldIndex -eq $state.ActiveGenerator.State.TargetStep) {
+                                $yNoticeLine = if ($node.PSObject.Properties['Line'] -and $null -ne $node.Line -and [long]$node.Line -gt 0) { [long]$node.Line } else { [long]$state.Line }
+                                $savedYNLine = $state.Line
+                                $state.Line = $yNoticeLine
+                                try { Write-PhpDiagnostic 8 'Only variable references should be yielded by reference' }
+                                finally { $state.Line = $savedYNLine }
+                            }
+                        }
+                        if ($null -eq $node.Value) {
+                            $valCell = [pscustomobject]@{ PhpType='refcell'; Value=$null }
+                        } elseif ($node.Value.Kind -in @('variable','dynamic_variable','index','property','static_property')) {
+                            $valCell = Get-PhpLValueCell $node.Value
+                        } elseif ($node.Value.Kind -in @('call','method','static_method','invoke')) {
+                            $valCell = Invoke-PhpReferenceCall $node.Value $null 'Only variable references should be yielded by reference' $true
+                            if ($null -ne $valCell -and $valCell.PSObject.Properties['PendingNonRefNotice'] -and -not [string]::IsNullOrEmpty([string]$valCell.PendingNonRefNotice)) {
+                                if ($state.GeneratorReplayMute -eq 0 -and -not [bool]$state.ActiveGenerator.State.ForceClosing -and $state.ActiveGenerator.YieldIndex -eq $state.ActiveGenerator.State.TargetStep) {
+                                    Write-PhpDiagnostic 8 'Only variable references should be yielded by reference'
+                                }
+                                $valCell.PendingNonRefNotice = ''
+                            }
+                        } else {
+                            $vTmp = Invoke-PhpExpr $node.Value
+                            & $emitNonRefYieldNotice
+                            $valCell = [pscustomobject]@{ PhpType='refcell'; Value=(Copy-PhpValue $vTmp) }
+                        }
+                        return (Invoke-PhpSingleYield $kVal $valCell.Value $hasKey $valCell)
+                    }
                     $vVal = $null
                     if ($null -ne $node.Value) { $vVal = Invoke-PhpExpr $node.Value }
                     return (Invoke-PhpSingleYield $kVal $vVal $hasKey)
                 }
                 'yield_from' {
+                    $gen = $state.ActiveGenerator
+                    if ($null -eq $gen) { throw 'ALL PHP: yield from used outside generator' }
+                    $yfIdx = $gen.YieldFromIndex
+                    $gen.YieldFromIndex++
+                    $gs = $gen.State
+                    $yfLine = if ($node.PSObject.Properties['Line'] -and $null -ne $node.Line -and [long]$node.Line -gt 0) { [long]$node.Line } else { [long]$state.Line }
+                    if ($gs.YieldFromResults.ContainsKey($yfIdx)) {
+                        if ([bool]$gs.ResumeMuteUntilYieldFrom -and -not [bool]$gs.ForceClosing -and $yfIdx -eq $gs.LastResumedYieldFromIdx) {
+                            if ($state.GeneratorReplayMute -gt 0) { $state.GeneratorReplayMute-- }
+                            $gs.ResumeMuteUntilYieldFrom = $false
+                        }
+                        $yfRes = $gs.YieldFromResults[$yfIdx]
+                        if ($yfRes.PSObject.Properties['PendingDtorDrop'] -and $null -ne $yfRes.PendingDtorDrop) {
+                            $yfRes.PendingDtorDrop = $null
+                            $savedDropLine = $state.Line
+                            $state.Line = $yfLine
+                            try {
+                                Reclaim-PhpUnreachableObjects $yfRes.Value $null $false $false
+                            } catch {
+                                if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpFiberForceClose $_) -or (Test-PhpGeneratorForceClose $_)) { throw }
+                                $dtorEx = Get-PhpThrown $_
+                                if ($null -ne $dtorEx -and [bool]$yfRes.IsThrow -and (Is-PhpObject $yfRes.Value)) {
+                                    Link-PhpExceptionPrevious $dtorEx $yfRes.Value
+                                }
+                                throw
+                            } finally {
+                                $state.Line = $savedDropLine
+                            }
+                        }
+                        if ($yfRes.PSObject.Properties['ErrorClass'] -and -not [string]::IsNullOrEmpty([string]$yfRes.ErrorClass)) {
+                            $savedYfLine = $state.Line
+                            $state.Line = $yfLine
+                            try { Throw-PhpError ([string]$yfRes.ErrorClass) ([string]$yfRes.ErrorMessage) }
+                            finally { $state.Line = $savedYfLine }
+                        }
+                        if ([bool]$yfRes.IsThrow) {
+                            Throw-PhpObject $yfRes.Value
+                        }
+                        return (Copy-PhpValue $yfRes.Value)
+                    }
+                    if ([bool]$gs.ForceClosing -and $yfIdx -eq $gs.ActiveYieldFromIdx) {
+                        if ($state.GeneratorReplayMute -gt 0) { $state.GeneratorReplayMute-- }
+                        if ($null -ne $gs.LiveYieldVars -and $gs.LiveYieldVars.Count -gt 0) {
+                            foreach ($lvKv in $gs.LiveYieldVars.GetEnumerator()) {
+                                $state.Vars[$lvKv.Key] = $lvKv.Value
+                            }
+                        }
+                        $gen.ForceCloseThrown = $true
+                        $fcSig = [System.Exception]::new('ALL PHP: generator force close')
+                        $fcSig.Data['AllPhpGeneratorForceClose'] = $generatorForceCloseToken
+                        throw $fcSig
+                    }
+                    if ([bool]$gen.ForceCloseThrown) {
+                        Throw-PhpError 'Error' 'Cannot use "yield from" in a force-closed generator'
+                    }
                     if ($null -ne $state.ActiveFiber -and [bool]$state.ActiveFiber.FiberState.ForceClosing) {
                         Throw-PhpError 'Error' 'Cannot use "yield from" in a force-closed generator'
                     }
                     $fromVal = Invoke-PhpExpr $node.Expr
                     if (Is-PhpArray $fromVal) {
-                        foreach ($k in @($fromVal.Items.Keys)) {
-                            $elemVal = $fromVal.Items[$k]
-                            if (Is-PhpRefCell $elemVal) { $elemVal = $elemVal.Value }
-                            [void](Invoke-PhpSingleYield (Get-PhpKeyValue $k) $elemVal $true)
+                        $arrKeys = [System.Collections.Generic.List[object]]::new()
+                        $arrVals = [System.Collections.Generic.List[object]]::new()
+                        foreach ($ak in @($fromVal.Items.Keys)) {
+                            [void]$arrKeys.Add((Get-PhpKeyValue $ak))
+                            $ev = $fromVal.Items[$ak]
+                            if (Is-PhpRefCell $ev) { $ev = $ev.Value }
+                            [void]$arrVals.Add($ev)
                         }
-                        return $null
+                        $gs.Delegate = [pscustomobject]@{
+                            Kind = 'array'; ArrayVal = $fromVal; Keys = $arrKeys; Values = $arrVals
+                            Index = [int]0; YieldFromIdx = $yfIdx; YieldFromLine = $yfLine; OrigObject = $null
+                        }
+                        $gs.ActiveYieldFromIdx = $yfIdx
+                        Invoke-PhpGeneratorLiveRefsSnapshot $gen
+                        $yfSig = [System.Exception]::new('ALL PHP: generator yield from suspension')
+                        $yfSig.Data['AllPhpGeneratorYieldFrom'] = $generatorYieldFromToken
+                        throw $yfSig
                     }
                     if (Is-PhpObject $fromVal) {
                         Ensure-PhpPrelude
                         $iterObj = Resolve-PhpAggregateIterator $fromVal
-                        if ($iterObj.Class -ieq 'Generator' -or (Test-PhpInstanceOf $iterObj.Class 'Iterator')) {
-                            [void](Invoke-PhpMethod $iterObj 'rewind' @())
-                            while (Is-Truthy (Invoke-PhpMethod $iterObj 'valid' @())) {
-                                $curVal = Invoke-PhpMethod $iterObj 'current' @()
-                                $curKey = Invoke-PhpMethod $iterObj 'key' @()
-                                [void](Invoke-PhpSingleYield $curKey $curVal $true)
-                                [void](Invoke-PhpMethod $iterObj 'next' @())
+                        if ($iterObj.Class -ieq 'Generator') {
+                            if ([bool]$iterObj.GeneratorState.Running) {
+                                Throw-PhpError 'Error' 'Impossible to yield from the Generator being currently run'
                             }
-                            if ($iterObj.Class -ieq 'Generator') {
-                                return (Invoke-PhpMethod $iterObj 'getReturn' @())
+                            $isTailYfNode = Test-PhpYieldFromIsTail $gs.Definition $node
+                            $gs.Delegate = [pscustomobject]@{
+                                Kind = 'generator'; Gen = $iterObj; YieldFromIdx = $yfIdx; YieldFromLine = $yfLine
+                                OrigObject = $fromVal; FreshBind = $true; IsTail = $isTailYfNode
                             }
-                            return $null
+                            [void]$iterObj.GeneratorState.Delegators.Add($gen.GenObject)
+                            $gs.ActiveYieldFromIdx = $yfIdx
+                            Invoke-PhpGeneratorLiveRefsSnapshot $gen
+                            $yfSig = [System.Exception]::new('ALL PHP: generator yield from suspension')
+                            $yfSig.Data['AllPhpGeneratorYieldFrom'] = $generatorYieldFromToken
+                            throw $yfSig
+                        }
+                        if (Test-PhpInstanceOf $iterObj.Class 'Iterator') {
+                            $gs.Delegate = [pscustomobject]@{
+                                Kind = 'iterator'; Iter = $iterObj; Rewound = $false; YieldFromIdx = $yfIdx
+                                YieldFromLine = $yfLine; OrigObject = $fromVal
+                                CachedKey = $null; CachedValue = $null; HasCached = $false
+                            }
+                            $gs.ActiveYieldFromIdx = $yfIdx
+                            Invoke-PhpGeneratorLiveRefsSnapshot $gen
+                            $yfSig = [System.Exception]::new('ALL PHP: generator yield from suspension')
+                            $yfSig.Data['AllPhpGeneratorYieldFrom'] = $generatorYieldFromToken
+                            throw $yfSig
                         }
                     }
                     Throw-PhpError 'Error' 'Can use "yield from" only with arrays and Traversables'
@@ -35575,6 +37424,9 @@ class stdClass {}
                 'cli_exit' { Invoke-PhpCliExit @() }
                 'silence' {
                     $savedEr = [long]$state.ErrorReporting
+                    if ($state.SilenceDepth -eq 0) {
+                        $state['UnsilencedErrorReporting'] = $savedEr
+                    }
                     $state.ErrorReporting = ($savedEr -band [long]4437)
                     $state.SilenceDepth++
                     try { return (Invoke-PhpExpr $node.Arg) }
@@ -35582,6 +37434,9 @@ class stdClass {}
                         $state.SilenceDepth--
                         if (($state.ErrorReporting -band (-bnot [long]4437)) -eq 0) {
                             $state.ErrorReporting = $savedEr
+                        }
+                        if ($state.SilenceDepth -eq 0) {
+                            $state['UnsilencedErrorReporting'] = $state.ErrorReporting
                         }
                     }
                 }
@@ -36187,7 +38042,7 @@ class stdClass {}
                 }
                 'update' {
                     $updTarget = $node.Target
-                    if ($updTarget.Kind -ceq 'variable' -and $updTarget.Name -cne 'this' -and $updTarget.Name -cne 'GLOBALS' -and $updTarget.Name -cne '_SERVER' -and $state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0 -and $state.Vars.ContainsKey($updTarget.Name)) {
+                    if ($updTarget.Kind -ceq 'variable' -and $updTarget.Name -cne 'this' -and $updTarget.Name -cnotin @('GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and $state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0 -and $state.Vars.ContainsKey($updTarget.Name)) {
                         $uCur = $state.Vars[$updTarget.Name]
                         if ($uCur -is [long]) {
                             if ($node.Op -ceq '++' -and $uCur -lt [long]::MaxValue) {
@@ -36271,7 +38126,7 @@ class stdClass {}
                     try {
                         $after = Step-PhpIncrementDecrement $before $node.Op
                     } catch {
-                        if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpGeneratorYield $_)) { throw }
+                        if (($isCli -and (Test-PhpCliExit $_)) -or ((Test-PhpGeneratorYield $_) -or (Test-PhpGeneratorYieldFrom $_))) { throw }
                         $incThrown = Get-PhpThrown $_
                         if ($null -eq $incThrown) { throw }
                         $incErrRecord = $_
@@ -36281,7 +38136,7 @@ class stdClass {}
                             try {
                                 Set-LValue $updTarget $before '='
                             } catch {
-                                if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpGeneratorYield $_) -or (Test-PhpFiberForceClose $_) -or (Test-PhpGeneratorForceClose $_)) { throw }
+                                if (($isCli -and (Test-PhpCliExit $_)) -or ((Test-PhpGeneratorYield $_) -or (Test-PhpGeneratorYieldFrom $_)) -or (Test-PhpFiberForceClose $_) -or (Test-PhpGeneratorForceClose $_)) { throw }
                                 $writeThrown = Get-PhpThrown $_
                                 if ($null -ne $writeThrown -and -not [object]::ReferenceEquals($writeThrown, $incThrown)) {
                                     Remove-PhpCaughtThrown $incErrRecord
@@ -36326,7 +38181,7 @@ class stdClass {}
                             $current = if ($qCoalesce.Found) { $qCoalesce.Value } else { $null }
                         }
                         catch {
-                if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpGeneratorYield $_)) { throw }
+                if (($isCli -and (Test-PhpCliExit $_)) -or ((Test-PhpGeneratorYield $_) -or (Test-PhpGeneratorYieldFrom $_))) { throw }
                             $uninitThrown = Get-PhpThrown $_
                             $isTypedUninit = ($_.Exception.Message -like 'ALL PHP: Typed property *') -or
                                 ($null -ne $uninitThrown -and $uninitThrown.Props.ContainsKey('message') -and (To-PhpText $uninitThrown.Props['message']) -like 'Typed property * must not be accessed before initialization')
@@ -36356,7 +38211,7 @@ class stdClass {}
                     } catch {
                         Remove-PhpReferenceTemporaryRoots $assignExprTmpRoot
                         $origAssignThrown = Get-PhpThrown $_
-                        if ($null -ne $origAssignThrown -and -not ($isCli -and (Test-PhpCliExit $_)) -and -not (Test-PhpGeneratorYield $_) -and
+                        if ($null -ne $origAssignThrown -and -not ($isCli -and (Test-PhpCliExit $_)) -and -not (Test-PhpGeneratorYield $_) -and -not (Test-PhpGeneratorYieldFrom $_) -and
                             $state.TrackedObjects.Count -gt 0 -and ([bool]$state['HasDestructibleTracked'] -or $state.TrackedObjects.Count -le 64)) {
                             [void](Reclaim-PhpUnreachableObjects $null $null $false $true)
                         }
@@ -36499,7 +38354,7 @@ class stdClass {}
                                 try {
                                     $value = Invoke-PhpExpr $arg
                                 } catch {
-                if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpGeneratorYield $_)) { throw }
+                if (($isCli -and (Test-PhpCliExit $_)) -or ((Test-PhpGeneratorYield $_) -or (Test-PhpGeneratorYieldFrom $_))) { throw }
                                     if ($_.Exception.Message -like 'ALL PHP: Undefined *') {
                                         $found = $false
                                     } else { throw }
@@ -36574,7 +38429,7 @@ class stdClass {}
                                         try {
                                             $propTargetObj = Invoke-PhpExpr $walkNode.Base
                                         } catch {
-                                            if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpGeneratorYield $_)) { throw }
+                                            if (($isCli -and (Test-PhpCliExit $_)) -or ((Test-PhpGeneratorYield $_) -or (Test-PhpGeneratorYieldFrom $_))) { throw }
                                             $uPBThrown = Get-PhpThrown $_
                                             $uPBMsg = if ($null -ne $uPBThrown -and $uPBThrown.Props.ContainsKey('message')) { To-PhpText $uPBThrown.Props['message'] } else { $_.Exception.Message }
                                             if ($_.Exception.Message -like 'ALL PHP: Undefined *' -or
@@ -36600,7 +38455,7 @@ class stdClass {}
                                             try {
                                                 $curVal = Get-LValue ([pscustomobject]@{ Kind='property'; Base=[pscustomobject]@{ Kind='literal'; Value=$propTargetObj }; Name=$propRootName; NullSafe=$false })
                                             } catch {
-                                                if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpGeneratorYield $_)) { throw }
+                                                if (($isCli -and (Test-PhpCliExit $_)) -or ((Test-PhpGeneratorYield $_) -or (Test-PhpGeneratorYieldFrom $_))) { throw }
                                                 $uLPThrown = Get-PhpThrown $_
                                                 $uLPMsg = if ($null -ne $uLPThrown -and $uLPThrown.Props.ContainsKey('message')) { To-PhpText $uLPThrown.Props['message'] } else { $_.Exception.Message }
                                                 if ($_.Exception.Message -like 'ALL PHP: Undefined *' -or
@@ -36655,7 +38510,7 @@ class stdClass {}
                                         try {
                                             $array = Invoke-PhpExpr $walkNode
                                         } catch {
-                                            if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpGeneratorYield $_)) { throw }
+                                            if (($isCli -and (Test-PhpCliExit $_)) -or ((Test-PhpGeneratorYield $_) -or (Test-PhpGeneratorYieldFrom $_))) { throw }
                                             $uIdxThrown = Get-PhpThrown $_
                                             $uIdxMsg = if ($null -ne $uIdxThrown -and $uIdxThrown.Props.ContainsKey('message')) { To-PhpText $uIdxThrown.Props['message'] } else { $_.Exception.Message }
                                             if ($_.Exception.Message -like 'ALL PHP: Undefined *' -or
@@ -36766,7 +38621,7 @@ class stdClass {}
                                     try {
                                         $object = Invoke-PhpExpr $arg.Base
                                     } catch {
-                                        if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpGeneratorYield $_)) { throw }
+                                        if (($isCli -and (Test-PhpCliExit $_)) -or ((Test-PhpGeneratorYield $_) -or (Test-PhpGeneratorYieldFrom $_))) { throw }
                                         $uThrown = Get-PhpThrown $_
                                         $uMsg = if ($null -ne $uThrown -and $uThrown.Props.ContainsKey('message')) { To-PhpText $uThrown.Props['message'] } else { $_.Exception.Message }
                                         if ($_.Exception.Message -like 'ALL PHP: Undefined *' -or
@@ -37005,6 +38860,8 @@ class stdClass {}
                     if ($node.NullSafe -and $null -eq $base) { return (Return-PhpNullsafeShortCircuit) }
                     $prevMethNsD = [int]$state['NullsafeChainDepth']
                     $state['NullsafeChainDepth'] = 0
+                    $methodBaseTempRoot = $state.ReferenceTemporaryRoots.Count
+                    if ($null -ne $base -and $base -is [pscustomobject]) { [void]$state.ReferenceTemporaryRoots.Add($base) }
                     try {
                     if ($node.PSObject.Properties['NameExpr'] -and $null -ne $node.NameExpr) {
                         $rawInstMName = Invoke-PhpExpr $node.NameExpr
@@ -37110,6 +38967,7 @@ class stdClass {}
                     $state['DiscardMagicMethodName'] = $methodName
                     return (Invoke-PhpMethod $base '__call' @($methodName,$collected))
                     } finally {
+                        Remove-PhpReferenceTemporaryRoots $methodBaseTempRoot
                         $state['NullsafeChainDepth'] = $prevMethNsD
                     }
                     } finally {
@@ -37148,6 +39006,9 @@ class stdClass {}
                     if ($className -ceq 'Closure') {
                         Throw-PhpError 'Error' 'Instantiation of class Closure is not allowed' 'ALL PHP: Instantiation of class Closure is not allowed'
                     }
+                    if ($className -ceq 'Generator') {
+                        Throw-PhpError 'Error' 'The "Generator" class is reserved for internal use and cannot be manually instantiated' 'ALL PHP: Cannot instantiate Generator'
+                    }
                     if ($state.Classes.ContainsKey($className) -and
                         $state.Classes[$className].PSObject.Properties['Enum'] -and
                         $state.Classes[$className].Enum) {
@@ -37164,7 +39025,7 @@ class stdClass {}
                                     try {
                                         $stdCollected = ConvertTo-PhpCallCollectedArray $node.Args
                                     } catch {
-                                        if ($state.TrackedObjects.Count -gt 0 -and $state.TrackedObjects.Count -le 64 -and -not [bool]$state.DestructorsRan -and -not ($isCli -and (Test-PhpCliExit $_)) -and -not (Test-PhpGeneratorYield $_)) {
+                                        if ($state.TrackedObjects.Count -gt 0 -and $state.TrackedObjects.Count -le 64 -and -not [bool]$state.DestructorsRan -and -not ($isCli -and (Test-PhpCliExit $_)) -and -not (Test-PhpGeneratorYield $_) -and -not (Test-PhpGeneratorYieldFrom $_)) {
                                             Reclaim-PhpUnreachableObjects $null $null $false $false
                                         }
                                         throw
@@ -37204,7 +39065,7 @@ class stdClass {}
                     $construct=$null
                     try { $construct=Find-PhpMethod $className '__construct' }
                     catch {
-                        if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpGeneratorYield $_)) { throw }
+                        if (($isCli -and (Test-PhpCliExit $_)) -or ((Test-PhpGeneratorYield $_) -or (Test-PhpGeneratorYieldFrom $_))) { throw }
                         if ($_.Exception.Message -notlike 'ALL PHP: Undefined method*') { throw }
                     }
                     if ($null -ne $construct -and -not (Test-PhpVisibilityAllowed $construct.Visibility $construct.Owner 'method' '__construct')) {
@@ -37221,6 +39082,9 @@ class stdClass {}
                             [System.StringComparer]::Ordinal)
                     }
                     if (-not $state.ParsingInternalPrelude) {
+                        if ($state.GeneratorReplayMute -gt 0) {
+                            $object | Add-Member -NotePropertyName ReplayMutedAlloc -NotePropertyValue $true -Force
+                        }
                         [void]$state.TrackedObjects.Add($object)
                         $state['ObjAllocCount'] = [long]$state['ObjAllocCount'] + 1
                     }
@@ -37237,7 +39101,7 @@ class stdClass {}
                             try {
                                 $callArgs=Evaluate-PhpUserArguments $node.Args $construct
                             } catch {
-                                if ($state.TrackedObjects.Count -gt 0 -and $state.TrackedObjects.Count -le 64 -and -not [bool]$state.DestructorsRan -and -not ($isCli -and (Test-PhpCliExit $_)) -and -not (Test-PhpGeneratorYield $_)) {
+                                if ($state.TrackedObjects.Count -gt 0 -and $state.TrackedObjects.Count -le 64 -and -not [bool]$state.DestructorsRan -and -not ($isCli -and (Test-PhpCliExit $_)) -and -not (Test-PhpGeneratorYield $_) -and -not (Test-PhpGeneratorYieldFrom $_)) {
                                     Reclaim-PhpUnreachableObjects $null $null $false $false
                                 }
                                 throw
@@ -37255,7 +39119,7 @@ class stdClass {}
                             try {
                                 $expandedCtorArgs=ConvertTo-PhpCallCollectedArray $node.Args
                             } catch {
-                                if ($state.TrackedObjects.Count -gt 0 -and $state.TrackedObjects.Count -le 64 -and -not [bool]$state.DestructorsRan -and -not ($isCli -and (Test-PhpCliExit $_)) -and -not (Test-PhpGeneratorYield $_)) {
+                                if ($state.TrackedObjects.Count -gt 0 -and $state.TrackedObjects.Count -le 64 -and -not [bool]$state.DestructorsRan -and -not ($isCli -and (Test-PhpCliExit $_)) -and -not (Test-PhpGeneratorYield $_) -and -not (Test-PhpGeneratorYieldFrom $_)) {
                                     Reclaim-PhpUnreachableObjects $null $null $false $false
                                 }
                                 throw
@@ -37333,7 +39197,7 @@ class stdClass {}
                         $state.QuietDepth++
                         try { $leftValue = Invoke-PhpExpr $node.Left }
                         catch {
-                if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpGeneratorYield $_)) { throw }
+                if (($isCli -and (Test-PhpCliExit $_)) -or ((Test-PhpGeneratorYield $_) -or (Test-PhpGeneratorYieldFrom $_))) { throw }
                             if ($_.Exception.Message -notlike 'ALL PHP: Undefined *') { throw }
                         }
                         finally { $state.QuietDepth-- }
@@ -37379,73 +39243,102 @@ class stdClass {}
                         if (-not (Is-PhpObject $a)) { return $false }
                         return (Test-PhpInstanceOf $a.Class $targetCls)
                     }
-                    $a = $null
-                    $b = $null
-                    if ($node.Left.Kind -ceq 'variable' -and $node.Left.Name -cne 'this' -and $node.Left.Name -cne 'GLOBALS' -and
-                        $node.Right.Kind -notin @('literal','variable','class_name','class_const')) {
-                        $b = Invoke-PhpExpr $node.Right
-                        $a = Invoke-PhpExpr $node.Left
-                    } else {
-                        $a = Invoke-PhpExpr $node.Left
-                        $b = Invoke-PhpExpr $node.Right
+                    $binChain = $null
+                    $accVal = $null
+                    if ($node.Left -is [pscustomobject] -and $node.Left.Kind -ceq 'binary' -and
+                        $node.Left.Op -notin @('??','&&','and','||','or','|>','instanceof','<','<=','>','>=','==','!=','<>','===','!==')) {
+                        $binChain = [System.Collections.Generic.Stack[object]]::new()
+                        $curBin = $node
+                        while ($curBin -is [pscustomobject] -and $curBin.Kind -ceq 'binary' -and
+                               $curBin.Op -notin @('??','&&','and','||','or','|>','instanceof','<','<=','>','>=','==','!=','<>','===','!==')) {
+                            $binChain.Push($curBin)
+                            $curBin = $curBin.Left
+                        }
+                        $accVal = Invoke-PhpExpr $curBin
                     }
-                    switch ($node.Op) {
-                        'xor' { return ([bool](Is-Truthy $a) -ne [bool](Is-Truthy $b)) }
-                        '**' { $nums = Convert-PhpBinaryNumericOperands $a $b '**'; return (Php-Pow $nums[0] $nums[1]) }
-                        '.' { return (To-PhpBytes $a).Concat((To-PhpBytes $b)) }
-                        '+' {
-                            if ((Is-PhpArray $a) -and (Is-PhpArray $b)) {
-                                $union = Copy-PhpValue $a
-                                foreach ($key in $b.Items.Keys) {
-                                    if (-not $union.Items.Contains($key)) {
-                                        Set-PhpArrayItem $union (Get-PhpKeyValue $key) $b.Items[$key] $false
+                    while ($true) {
+                        if ($null -ne $binChain) {
+                            $curNode = $binChain.Pop()
+                            $a = $accVal
+                            $b = Invoke-PhpExpr $curNode.Right
+                            $curOp = $curNode.Op
+                        } else {
+                            $curOp = $node.Op
+                            if ($node.Left.Kind -ceq 'variable' -and $node.Left.Name -cne 'this' -and $node.Left.Name -cne 'GLOBALS' -and
+                                $node.Right.Kind -notin @('literal','variable','class_name','class_const')) {
+                                $b = Invoke-PhpExpr $node.Right
+                                $a = Invoke-PhpExpr $node.Left
+                            } else {
+                                $a = Invoke-PhpExpr $node.Left
+                                $b = Invoke-PhpExpr $node.Right
+                            }
+                        }
+                        $stepRes = switch ($curOp) {
+                            'xor' { ([bool](Is-Truthy $a) -ne [bool](Is-Truthy $b)) }
+                            '**' { $nums = Convert-PhpBinaryNumericOperands $a $b '**'; (Php-Pow $nums[0] $nums[1]) }
+                            '.' { (To-PhpBytes $a).Concat((To-PhpBytes $b)) }
+                            '+' {
+                                if ((Is-PhpArray $a) -and (Is-PhpArray $b)) {
+                                    $union = Copy-PhpValue $a
+                                    foreach ($key in $b.Items.Keys) {
+                                        if (-not $union.Items.Contains($key)) {
+                                            [void](Set-PhpArrayItem $union (Get-PhpKeyValue $key) $b.Items[$key] $false)
+                                        }
                                     }
+                                    $union
+                                } else {
+                                    $nums = Convert-PhpBinaryNumericOperands $a $b '+'
+                                    (Php-Add $nums[0] $nums[1])
                                 }
-                                return $union
                             }
-                            $nums = Convert-PhpBinaryNumericOperands $a $b '+'
-                            return (Php-Add $nums[0] $nums[1])
-                        }
-                        '-' { $nums = Convert-PhpBinaryNumericOperands $a $b '-'; return (Php-Sub $nums[0] $nums[1]) }
-                        '*' { $nums = Convert-PhpBinaryNumericOperands $a $b '*'; return (Php-Mul $nums[0] $nums[1]) }
-                        '/' { $nums = Convert-PhpBinaryNumericOperands $a $b '/'; return (Php-Div $nums[0] $nums[1]) }
-                        '%' { Assert-PhpBinaryNumericOperands $a $b '%'; return (Php-Mod $a $b) }
-                        '==' { return (Php-Equal $a $b $false) }
-                        '!=' { return (-not (Php-Equal $a $b $false)) }
-                        '<>' { return (-not (Php-Equal $a $b $false)) }
-                        '===' { return (Is-StrictEqual $a $b) }
-                        '!==' { return (-not (Is-StrictEqual $a $b)) }
-                        '<' { return (Test-PhpRelation $a $b '<') }
-                        '<=' { return (Test-PhpRelation $a $b '<=') }
-                        '>' { return (Test-PhpRelation $a $b '>') }
-                        '>=' { return (Test-PhpRelation $a $b '>=') }
-                        '<=>' { $spCmp = Compare-Values $a $b; if ($spCmp -eq [int]::MaxValue) { return [long]1 }; return [long]$spCmp }
-                        '<<' { Assert-PhpBinaryNumericOperands $a $b '<<'; return (Php-Shift $a $b $true) }
-                        '>>' { Assert-PhpBinaryNumericOperands $a $b '>>'; return (Php-Shift $a $b $false) }
-                        '&' {
-                            if ((Is-PhpStringValue $a) -and (Is-PhpStringValue $b)) { return (To-PhpBytes $a).Bitwise((To-PhpBytes $b),[char]'&') }
-                            Assert-PhpBinaryNumericOperands $a $b '&'
-                            return [long]((ConvertTo-PhpModOperandInt $a) -band (ConvertTo-PhpModOperandInt $b))
-                        }
-                        '|' {
-                            if ((Is-PhpStringValue $a) -and (Is-PhpStringValue $b)) { return (To-PhpBytes $a).Bitwise((To-PhpBytes $b),[char]'|') }
-                            Assert-PhpBinaryNumericOperands $a $b '|'
-                            return [long]((ConvertTo-PhpModOperandInt $a) -bor (ConvertTo-PhpModOperandInt $b))
-                        }
-                        '^' {
-                            if ((Is-PhpStringValue $a) -and (Is-PhpStringValue $b)) { return (To-PhpBytes $a).Bitwise((To-PhpBytes $b),[char]'^') }
-                            Assert-PhpBinaryNumericOperands $a $b '^'
-                            return [long]((ConvertTo-PhpModOperandInt $a) -bxor (ConvertTo-PhpModOperandInt $b))
-                        }
-                        'instanceof' {
-                            if (-not (Is-PhpStringValue $b) -and -not (Is-PhpObject $b)) { throw 'ALL PHP: instanceof class name required' }
-                            $targetCls = if (Is-PhpObject $b) { [string]$b.Class } else { (Get-PhpHostText $b).TrimStart('\') }
-                            if ($null -ne $a -and $a.PSObject.Properties['PhpType'] -and $a.PhpType -in @('closure','first_class_callable')) {
-                                return (Test-PhpNameEqual $targetCls 'Closure')
+                            '-' { $nums = Convert-PhpBinaryNumericOperands $a $b '-'; (Php-Sub $nums[0] $nums[1]) }
+                            '*' { $nums = Convert-PhpBinaryNumericOperands $a $b '*'; (Php-Mul $nums[0] $nums[1]) }
+                            '/' { $nums = Convert-PhpBinaryNumericOperands $a $b '/'; (Php-Div $nums[0] $nums[1]) }
+                            '%' { Assert-PhpBinaryNumericOperands $a $b '%'; (Php-Mod $a $b) }
+                            '==' { (Php-Equal $a $b $false) }
+                            '!=' { (-not (Php-Equal $a $b $false)) }
+                            '<>' { (-not (Php-Equal $a $b $false)) }
+                            '===' { (Is-StrictEqual $a $b) }
+                            '!==' { (-not (Is-StrictEqual $a $b)) }
+                            '<' { (Test-PhpRelation $a $b '<') }
+                            '<=' { (Test-PhpRelation $a $b '<=') }
+                            '>' { (Test-PhpRelation $a $b '>') }
+                            '>=' { (Test-PhpRelation $a $b '>=') }
+                            '<=>' { $spCmp = Compare-Values $a $b; if ($spCmp -eq [int]::MaxValue) { [long]1 } else { [long]$spCmp } }
+                            '<<' { Assert-PhpBinaryNumericOperands $a $b '<<'; (Php-Shift $a $b $true) }
+                            '>>' { Assert-PhpBinaryNumericOperands $a $b '>>'; (Php-Shift $a $b $false) }
+                            '&' {
+                                if ((Is-PhpStringValue $a) -and (Is-PhpStringValue $b)) { (To-PhpBytes $a).Bitwise((To-PhpBytes $b),[char]'&') }
+                                else {
+                                    Assert-PhpBinaryNumericOperands $a $b '&'
+                                    [long]((ConvertTo-PhpModOperandInt $a) -band (ConvertTo-PhpModOperandInt $b))
+                                }
                             }
-                            if (-not (Is-PhpObject $a)) { return $false }
-                            return (Test-PhpInstanceOf $a.Class $targetCls)
+                            '|' {
+                                if ((Is-PhpStringValue $a) -and (Is-PhpStringValue $b)) { (To-PhpBytes $a).Bitwise((To-PhpBytes $b),[char]'|') }
+                                else {
+                                    Assert-PhpBinaryNumericOperands $a $b '|'
+                                    [long]((ConvertTo-PhpModOperandInt $a) -bor (ConvertTo-PhpModOperandInt $b))
+                                }
+                            }
+                            '^' {
+                                if ((Is-PhpStringValue $a) -and (Is-PhpStringValue $b)) { (To-PhpBytes $a).Bitwise((To-PhpBytes $b),[char]'^') }
+                                else {
+                                    Assert-PhpBinaryNumericOperands $a $b '^'
+                                    [long]((ConvertTo-PhpModOperandInt $a) -bxor (ConvertTo-PhpModOperandInt $b))
+                                }
+                            }
+                            'instanceof' {
+                                if (-not (Is-PhpStringValue $b) -and -not (Is-PhpObject $b)) { throw 'ALL PHP: instanceof class name required' }
+                                $targetCls = if (Is-PhpObject $b) { [string]$b.Class } else { (Get-PhpHostText $b).TrimStart('\') }
+                                if ($null -ne $a -and $a.PSObject.Properties['PhpType'] -and $a.PhpType -in @('closure','first_class_callable')) {
+                                    (Test-PhpNameEqual $targetCls 'Closure')
+                                } elseif (-not (Is-PhpObject $a)) { $false }
+                                else { (Test-PhpInstanceOf $a.Class $targetCls) }
+                            }
                         }
+                        if ($null -eq $binChain -or $binChain.Count -eq 0) { return $stepRes }
+                        $accVal = $stepRes
                     }
                 }
             }
@@ -37506,7 +39399,7 @@ class stdClass {}
             } catch {
                 Remove-PhpReferenceTemporaryRoots $assignStmtTmpRoot
                 $origStmtThrown = Get-PhpThrown $_
-                if ($null -ne $origStmtThrown -and -not ($isCli -and (Test-PhpCliExit $_)) -and -not (Test-PhpGeneratorYield $_) -and
+                if ($null -ne $origStmtThrown -and -not ($isCli -and (Test-PhpCliExit $_)) -and -not (Test-PhpGeneratorYield $_) -and -not (Test-PhpGeneratorYieldFrom $_) -and
                     $state.TrackedObjects.Count -gt 0 -and ([bool]$state['HasDestructibleTracked'] -or $state.TrackedObjects.Count -le 64)) {
                     [void](Reclaim-PhpUnreachableObjects $null $null $false $true)
                 }
@@ -37539,7 +39432,7 @@ class stdClass {}
                     foreach ($e in $node.Args) { Write-PhpBytes (Invoke-PhpExpr $e) }
                     return
                 }
-                if ($sk -ceq 'assign' -and $node.Op -ceq '=' -and $node.Target.Kind -ceq 'variable' -and $node.Target.Name -cne 'this' -and $node.Target.Name -cne '_SERVER' -and $state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0) {
+                if ($sk -ceq 'assign' -and $node.Op -ceq '=' -and $node.Target.Kind -ceq 'variable' -and $node.Target.Name -cne 'this' -and $node.Target.Name -cnotin @('_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and $state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0) {
                     $state.Steps++
                     if ($null -ne $node.Line) { $state.Line = $node.Line }
                     $prevA = [long]$state['ObjAllocCount']
@@ -37572,7 +39465,7 @@ class stdClass {}
                         -not ([bool]$state.GcEnabled -and [long]$state['GcRootBufferCount'] -ge 10000) -and
                         ($state.TrackedObjects.Count -eq 0 -or (-not [bool]$state['HasDestructibleTracked'] -and $state.ActiveWeakMaps.Count -eq 0 -and $state.WeakRefSingletons.Count -eq 0 -and [long]$state['ObjAllocCount'] -eq [long]$state['LastAutoReclaimAlloc'] -and [long]$state['LastGcCollected'] -eq 0))) {
                         $un = $node.Expr.Target.Name
-                        if ($un -cne 'this' -and $un -cne 'GLOBALS' -and $un -cne '_SERVER' -and $state.Vars.ContainsKey($un)) {
+                        if ($un -cne 'this' -and $un -cnotin @('GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and $state.Vars.ContainsKey($un)) {
                             $uc = $state.Vars[$un]
                             if ($uc -is [long]) {
                                 if ($node.Expr.Op -ceq '++' -and $uc -lt [long]::MaxValue) {
@@ -37704,7 +39597,7 @@ class stdClass {}
                                     Invoke-PhpStatement $node.Body
                                 }
                             } catch {
-                                if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpGeneratorYield $_) -or (Test-PhpFiberForceClose $_) -or (Test-PhpGeneratorForceClose $_)) { throw }
+                                if (($isCli -and (Test-PhpCliExit $_)) -or ((Test-PhpGeneratorYield $_) -or (Test-PhpGeneratorYieldFrom $_)) -or (Test-PhpFiberForceClose $_) -or (Test-PhpGeneratorForceClose $_)) { throw }
                                 $thrown = Get-PhpThrown $_
                                 if ($null -eq $thrown) { throw }
                                 $handler = $null
@@ -37740,7 +39633,7 @@ class stdClass {}
                             }
                         }
                     } catch {
-                        if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpGeneratorYield $_)) { throw }
+                        if (($isCli -and (Test-PhpCliExit $_)) -or ((Test-PhpGeneratorYield $_) -or (Test-PhpGeneratorYieldFrom $_))) { throw }
                         $pending = $_
                         $pendingThrown = Get-PhpThrown $pending
                         if ($null -ne $state.ActiveGenerator -and $null -ne $pendingThrown) {
@@ -37767,13 +39660,9 @@ class stdClass {}
                         $flow['GotoLabel'] = $null
                         try { Invoke-PhpStatement $node.Finally }
                         catch {
-                            if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpGeneratorYield $_) -or (Test-PhpFiberForceClose $_)) { throw }
+                            if (($isCli -and (Test-PhpCliExit $_)) -or ((Test-PhpGeneratorYield $_) -or (Test-PhpGeneratorYieldFrom $_)) -or (Test-PhpFiberForceClose $_)) { throw }
                             if (Test-PhpGeneratorForceClose $_) {
-                                if ($null -ne $pendingThrown) {
-                                    if ($null -ne $pending) { throw $pending }
-                                    Throw-PhpObject $pendingThrown
-                                }
-                                if ($null -ne $pending) { throw $pending }
+                                if ($null -ne $pending) { Remove-PhpCaughtThrown $pending }
                                 throw
                             }
                             # An exception raised by finally replaces the pending one and keeps it
@@ -37809,19 +39698,46 @@ class stdClass {}
                     if ($state.CallDepth -le 0 -and -not ($isCli -or $PhpDiagnostics)) {
                         throw 'ALL PHP: Global declaration outside function'
                     }
+                    $bindNames = [System.Collections.Generic.List[string]]::new()
                     if ($node.PSObject.Properties['Targets'] -and $null -ne $node.Targets) {
                         foreach ($gTarget in $node.Targets) {
-                            $gName = if ($gTarget.Kind -ceq 'variable') { [string]$gTarget.Name } else { Resolve-PhpDynamicVariableName $gTarget }
-                            if ($state.CallDepth -gt 0) {
-                                [void]$state.StaticBindings.Remove($gName)
-                                [void]$state.GlobalBindings.Add($gName)
-                            }
+                            $gn = if ($gTarget.Kind -ceq 'variable') { [string]$gTarget.Name } else { Resolve-PhpDynamicVariableName $gTarget }
+                            [void]$bindNames.Add($gn)
                         }
                     } else {
                         foreach ($name in $node.Names) {
-                            if ($state.CallDepth -gt 0) {
-                                [void]$state.StaticBindings.Remove($name)
-                                [void]$state.GlobalBindings.Add($name)
+                            [void]$bindNames.Add([string]$name)
+                        }
+                    }
+                    if ($state.CallDepth -gt 0) {
+                        if ($null -ne $state.ActiveGenerator) {
+                            $ags = $state.ActiveGenerator.State
+                            foreach ($gName in $bindNames) {
+                                [void]$state.StaticBindings.Remove($gName)
+                                [void]$state.GlobalBindings.Remove($gName)
+                                if ($ags.CapturedGlobals.ContainsKey($gName)) {
+                                    $gCell = $ags.CapturedGlobals[$gName]
+                                } else {
+                                    if ($state.Globals.ContainsKey($gName)) {
+                                        $existingG = $state.Globals[$gName]
+                                        if (Is-PhpRefCell $existingG) {
+                                            $gCell = $existingG
+                                        } else {
+                                            $gCell = [pscustomobject]@{ PhpType='refcell'; Value=$existingG }
+                                            $state.Globals[$gName] = $gCell
+                                        }
+                                    } else {
+                                        $gCell = [pscustomobject]@{ PhpType='refcell'; Value=$null }
+                                        $state.Globals[$gName] = $gCell
+                                    }
+                                    $ags.CapturedGlobals[$gName] = $gCell
+                                }
+                                $state.Vars[$gName] = $gCell
+                            }
+                        } else {
+                            foreach ($gName in $bindNames) {
+                                [void]$state.StaticBindings.Remove($gName)
+                                [void]$state.GlobalBindings.Add($gName)
                             }
                         }
                     }
@@ -38335,7 +40251,7 @@ class stdClass {}
                             $current = if ($qCoalesceSt.Found) { $qCoalesceSt.Value } else { $null }
                         }
                         catch {
-                if (($isCli -and (Test-PhpCliExit $_)) -or (Test-PhpGeneratorYield $_)) { throw }
+                if (($isCli -and (Test-PhpCliExit $_)) -or ((Test-PhpGeneratorYield $_) -or (Test-PhpGeneratorYieldFrom $_))) { throw }
                             $uninitThrownSt = Get-PhpThrown $_
                             $isTypedUninitSt = ($_.Exception.Message -like 'ALL PHP: Typed property *') -or
                                 ($null -ne $uninitThrownSt -and $uninitThrownSt.Props.ContainsKey('message') -and (To-PhpText $uninitThrownSt.Props['message']) -like 'Typed property * must not be accessed before initialization')
@@ -38360,7 +40276,7 @@ class stdClass {}
                     }
                     $hadCompoundOld = $true
                     $fastVarName = if ($targetNode.Kind -ceq 'variable') { $targetNode.Name } else { '' }
-                    $fastCanDirect = ($node.Op -ceq '=' -and $targetNode.Kind -ceq 'variable' -and $fastVarName -cne 'this' -and $fastVarName -cne '_SERVER' -and $state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0 -and -not ($value -is [pscustomobject]))
+                    $fastCanDirect = ($node.Op -ceq '=' -and $targetNode.Kind -ceq 'variable' -and $fastVarName -cne 'this' -and $fastVarName -cnotin @('_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and $state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0 -and -not ($value -is [pscustomobject]))
                     if ($targetNode.Kind -ceq 'variable') {
                         if ($state.Vars.ContainsKey($fastVarName)) {
                             $postOldVal = $state.Vars[$fastVarName]
@@ -38384,7 +40300,7 @@ class stdClass {}
                         } catch {
                             Remove-PhpReferenceTemporaryRoots $assignStmtTmpRoot
                             $origStmtThrown = Get-PhpThrown $_
-                            if ($null -ne $origStmtThrown -and -not ($isCli -and (Test-PhpCliExit $_)) -and -not (Test-PhpGeneratorYield $_) -and
+                            if ($null -ne $origStmtThrown -and -not ($isCli -and (Test-PhpCliExit $_)) -and -not (Test-PhpGeneratorYield $_) -and -not (Test-PhpGeneratorYieldFrom $_) -and
                                 $state.TrackedObjects.Count -gt 0 -and ([bool]$state['HasDestructibleTracked'] -or $state.TrackedObjects.Count -le 64)) {
                                 [void](Reclaim-PhpUnreachableObjects $null $null $false $true)
                             }
@@ -38788,6 +40704,198 @@ class stdClass {}
                             }
                         }
                     }
+                    if ([long]$state['TickInterval'] -eq 0 -and
+                        (-not $node.PSObject.Properties['TestPre'] -or $null -eq $node.TestPre -or @($node.TestPre).Count -eq 0) -and
+                        $null -ne $node.Test -and $node.Test.Kind -ceq 'binary' -and ($node.Test.Op -ceq '<' -or $node.Test.Op -ceq '<=') -and
+                        $node.Test.Left.Kind -ceq 'variable' -and $node.Test.Right.Kind -ceq 'literal' -and ($node.Test.Right.Value -is [long])) {
+                        $forUpdArr = if ($null -ne $node.Update) { @($node.Update) } else { @() }
+                        $forIName = [string]$node.Test.Left.Name
+                        if ($forIName -cne 'this' -and $forIName -cnotin @('GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and
+                            $forUpdArr.Count -eq 1 -and $forUpdArr[0].Kind -ceq 'exprstmt' -and $forUpdArr[0].Expr.Kind -ceq 'update' -and
+                            $forUpdArr[0].Expr.Op -ceq '++' -and $forUpdArr[0].Expr.Target.Kind -ceq 'variable' -and $forUpdArr[0].Expr.Target.Name -ceq $forIName -and
+                            $state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0 -and
+                            $state.Vars.ContainsKey($forIName) -and ($state.Vars[$forIName] -is [long])) {
+                            $forLim = [long]$node.Test.Right.Value
+                            $forLe = ($node.Test.Op -ceq '<=')
+                            $forBody = $node.Body
+                            $forStart = [long]$state.Vars[$forIName]
+                            $forEndExcl = if ($forLe) { $forLim + 1 } else { $forLim }
+                            $forIters = $forEndExcl - $forStart
+                            if ($forIters -ge 1000 -and $state.OutputBuffers.Count -eq 0 -and
+                                -not [bool]$state['HasDestructibleTracked'] -and $state.ActiveWeakMaps.Count -eq 0 -and
+                                $state.WeakRefSingletons.Count -eq 0 -and $state.MaxSteps -eq [long]::MaxValue) {
+                                $preLoopVars = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+                                foreach ($pvk in $state.Vars.Keys) {
+                                    if ($pvk -cne $forIName) { [void]$preLoopVars.Add([string]$pvk) }
+                                }
+                                if (Test-PhpForBodyPureRepeatable $forBody $forIName $preLoopVars) {
+                                    $getOutLen = {
+                                        if ($isCli -and ($CliContext.Keys -contains 'OutputByteStream') -and $null -ne $CliContext['OutputByteStream']) {
+                                            [long]$CliContext['OutputByteStream'].Length
+                                        } else {
+                                            [long]$state.Output.Length
+                                        }
+                                    }
+                                    $getErrLen = {
+                                        if ($isCli -and ($CliContext.Keys -contains 'ErrorByteStream') -and $null -ne $CliContext['ErrorByteStream']) {
+                                            [long]$CliContext['ErrorByteStream'].Length
+                                        } else {
+                                            [long]0
+                                        }
+                                    }
+                                    $forShortCircuited = $false
+                                    $forExitedEarly = $false
+                                    $state.Flow.LoopDepth++
+                                    try {
+                                        # Iteration 1
+                                        $out1 = & $getOutLen; $err1 = & $getErrLen; $lastErr1 = $state.LastError
+                                        Invoke-PhpStatement $forBody
+                                        $lc1 = $state.Flow.LoopControl
+                                        if ($state.Flow.Returned -or $null -ne $state.Flow['GotoLabel']) {
+                                            $forExitedEarly = $true
+                                        } elseif ($null -ne $lc1) {
+                                            $remLv = if ($state.Flow.ContainsKey('LoopLevels')) { [long]$state.Flow['LoopLevels'] } else { [long]1 }
+                                            if ($remLv -gt 1) {
+                                                $state.Flow['LoopLevels'] = $remLv - 1; $forExitedEarly = $true
+                                            } else {
+                                                $state.Flow.LoopControl = $null; $state.Flow['LoopLevels'] = [long]0
+                                                if ($lc1 -ceq 'break') { $forExitedEarly = $true }
+                                            }
+                                        }
+                                        if (-not $forExitedEarly) {
+                                            $ok1 = ($null -eq $lc1 -and -not [bool]$state['HasDestructibleTracked'] -and
+                                                $state.ActiveWeakMaps.Count -eq 0 -and $state.WeakRefSingletons.Count -eq 0 -and
+                                                (& $getOutLen) -eq $out1 -and (& $getErrLen) -eq $err1 -and
+                                                [object]::ReferenceEquals($state.LastError, $lastErr1) -and
+                                                $state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0 -and
+                                                $state.Vars.ContainsKey($forIName) -and ($state.Vars[$forIName] -is [long]) -and
+                                                [long]$state.Vars[$forIName] -eq $forStart)
+                                            if ($state.Vars.ContainsKey($forIName) -and ($state.Vars[$forIName] -is [long]) -and [long]$state.Vars[$forIName] -lt [long]::MaxValue) {
+                                                $state.Vars[$forIName] = [long]([long]$state.Vars[$forIName] + 1)
+                                            } else {
+                                                $ok1 = $false
+                                            }
+                                            if ($ok1) {
+                                                # Iteration 2
+                                                $out2 = & $getOutLen; $err2 = & $getErrLen; $gcBuf2 = [long]$state['GcRootBufferCount']; $mem2 = [long]$state.MemoryBytes; $lastErr2 = $state.LastError
+                                                Invoke-PhpStatement $forBody
+                                                $lc2 = $state.Flow.LoopControl
+                                                if ($state.Flow.Returned -or $null -ne $state.Flow['GotoLabel']) {
+                                                    $forExitedEarly = $true
+                                                } elseif ($null -ne $lc2) {
+                                                    $remLv = if ($state.Flow.ContainsKey('LoopLevels')) { [long]$state.Flow['LoopLevels'] } else { [long]1 }
+                                                    if ($remLv -gt 1) {
+                                                        $state.Flow['LoopLevels'] = $remLv - 1; $forExitedEarly = $true
+                                                    } else {
+                                                        $state.Flow.LoopControl = $null; $state.Flow['LoopLevels'] = [long]0
+                                                        if ($lc2 -ceq 'break') { $forExitedEarly = $true }
+                                                    }
+                                                }
+                                                if (-not $forExitedEarly) {
+                                                    $memDelta = [long]$state.MemoryBytes - $mem2
+                                                    $ok2 = ($null -eq $lc2 -and -not [bool]$state['HasDestructibleTracked'] -and
+                                                        $state.ActiveWeakMaps.Count -eq 0 -and $state.WeakRefSingletons.Count -eq 0 -and
+                                                        (& $getOutLen) -eq $out2 -and (& $getErrLen) -eq $err2 -and
+                                                        [object]::ReferenceEquals($state.LastError, $lastErr2) -and
+                                                        $state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0 -and
+                                                        $state.Vars.ContainsKey($forIName) -and ($state.Vars[$forIName] -is [long]) -and
+                                                        [long]$state.Vars[$forIName] -eq ($forStart + 1) -and
+                                                        ($state.MemoryLimitBytes -lt 0 -or $memDelta -le 0 -or ([decimal]$state.MemoryBytes + ([decimal]$memDelta * [decimal]($forIters - 2))) -le [decimal]$state.MemoryLimitBytes))
+                                                    if ($state.Vars.ContainsKey($forIName) -and ($state.Vars[$forIName] -is [long]) -and [long]$state.Vars[$forIName] -lt [long]::MaxValue) {
+                                                        $state.Vars[$forIName] = [long]([long]$state.Vars[$forIName] + 1)
+                                                    } else {
+                                                        $ok2 = $false
+                                                    }
+                                                    if ($ok2) {
+                                                        # Iteration 3 with live auto-GC verification if threshold would be hit
+                                                        $gcDelta = [long]$state['GcRootBufferCount'] - $gcBuf2
+                                                        if ([bool]$state.GcEnabled -and $gcDelta -gt 0 -and ([decimal]$gcBuf2 + ([decimal]$forIters * [decimal]$gcDelta)) -ge [decimal]10000) {
+                                                            $state['GcRootBufferCount'] = [long]10000
+                                                        }
+                                                        $out3 = & $getOutLen; $err3 = & $getErrLen; $lastErr3 = $state.LastError
+                                                        Invoke-PhpStatement $forBody
+                                                        $lc3 = $state.Flow.LoopControl
+                                                        if ($state.Flow.Returned -or $null -ne $state.Flow['GotoLabel']) {
+                                                            $forExitedEarly = $true
+                                                        } elseif ($null -ne $lc3) {
+                                                            $remLv = if ($state.Flow.ContainsKey('LoopLevels')) { [long]$state.Flow['LoopLevels'] } else { [long]1 }
+                                                            if ($remLv -gt 1) {
+                                                                $state.Flow['LoopLevels'] = $remLv - 1; $forExitedEarly = $true
+                                                            } else {
+                                                                $state.Flow.LoopControl = $null; $state.Flow['LoopLevels'] = [long]0
+                                                                if ($lc3 -ceq 'break') { $forExitedEarly = $true }
+                                                            }
+                                                        }
+                                                        if (-not $forExitedEarly) {
+                                                            $ok3 = ($null -eq $lc3 -and -not [bool]$state['HasDestructibleTracked'] -and
+                                                                $state.ActiveWeakMaps.Count -eq 0 -and $state.WeakRefSingletons.Count -eq 0 -and
+                                                                (& $getOutLen) -eq $out3 -and (& $getErrLen) -eq $err3 -and
+                                                                [object]::ReferenceEquals($state.LastError, $lastErr3) -and
+                                                                $state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0 -and
+                                                                $state.Vars.ContainsKey($forIName) -and ($state.Vars[$forIName] -is [long]) -and
+                                                                [long]$state.Vars[$forIName] -eq ($forStart + 2))
+                                                            if ($state.Vars.ContainsKey($forIName) -and ($state.Vars[$forIName] -is [long]) -and [long]$state.Vars[$forIName] -lt [long]::MaxValue) {
+                                                                $state.Vars[$forIName] = [long]([long]$state.Vars[$forIName] + 1)
+                                                            } else {
+                                                                $ok3 = $false
+                                                            }
+                                                            if ($ok3) {
+                                                                if ([bool]$state.GcEnabled -and ($state.TrackedObjects.Count -gt 0 -or $state.TrackedArrays.Count -gt 0)) {
+                                                                    [void](Reclaim-PhpUnreachableObjects $null $null $true $false $false)
+                                                                }
+                                                                $state['GcRootBufferCount'] = [long]0
+                                                                $state.Vars[$forIName] = [long]$forEndExcl
+                                                                $forShortCircuited = $true
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    } finally { $state.Flow.LoopDepth-- }
+                                    if ($forShortCircuited -or $forExitedEarly) { return }
+                                }
+                            }
+                            $forNeedFallback = $false
+                            $state.Flow.LoopDepth++
+                            try {
+                                while (-not $state.Flow.Returned -and $null -eq $state.Flow['GotoLabel']) {
+                                    if ($state.GlobalBindings.Count -ne 0 -or $state.StaticBindings.Count -ne 0 -or -not $state.Vars.ContainsKey($forIName)) {
+                                        $forNeedFallback = $true; break
+                                    }
+                                    $curIV = $state.Vars[$forIName]
+                                    if ($curIV -isnot [long]) {
+                                        $forNeedFallback = $true; break
+                                    }
+                                    $iLong = [long]$curIV
+                                    if ($forLe) { if ($iLong -gt $forLim) { break } } else { if ($iLong -ge $forLim) { break } }
+                                    Invoke-PhpStatement $forBody
+                                    if ($state.Flow.Returned -or $null -ne $state.Flow['GotoLabel']) { break }
+                                    if ($null -ne $state.Flow.LoopControl) {
+                                        $remLv = if ($state.Flow.ContainsKey('LoopLevels')) { [long]$state.Flow['LoopLevels'] } else { [long]1 }
+                                        if ($remLv -gt 1) { $state.Flow['LoopLevels'] = $remLv - 1; break }
+                                        $lcAct = $state.Flow.LoopControl; $state.Flow.LoopControl = $null; $state.Flow['LoopLevels'] = [long]0
+                                        if ($lcAct -ceq 'break') { break }
+                                    }
+                                    if ($state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0 -and $state.Vars.ContainsKey($forIName) -and ($state.Vars[$forIName] -is [long])) {
+                                        $uNext = [long]$state.Vars[$forIName]
+                                        if ($uNext -lt [long]::MaxValue) {
+                                            $state.Vars[$forIName] = [long]($uNext + 1)
+                                        } else {
+                                            $forNeedFallback = $true
+                                            foreach ($mutation in $node.Update) { Invoke-PhpStatement $mutation }
+                                            break
+                                        }
+                                    } else {
+                                        $forNeedFallback = $true
+                                        foreach ($mutation in $node.Update) { Invoke-PhpStatement $mutation }
+                                        break
+                                    }
+                                }
+                            } finally { $state.Flow.LoopDepth-- }
+                            if (-not $forNeedFallback) { return }
+                        }
+                    }
                     $state.Flow.LoopDepth++
                     try {
                         while (-not $state.Flow.Returned -and $null -eq $state.Flow['GotoLabel']) {
@@ -38875,7 +40983,71 @@ class stdClass {}
                     if (Is-PhpObject $iterVal) {
                         Ensure-PhpPrelude
                         $objIter = Resolve-PhpAggregateIterator $iterVal
-                        if ($objIter.Class -ieq 'Generator' -or ($state.PreludeLoaded -and (Test-PhpInstanceOf $objIter.Class 'Iterator'))) {
+                        if ($objIter.Class -ieq 'Generator') {
+                            $gs = $objIter.GeneratorState
+                            if ([bool]$gs.Running) { Throw-PhpError 'Error' 'Cannot resume an already running generator' }
+                            if ($node.ByReference -and -not [bool]$gs.Definition.ReturnByRef) {
+                                Throw-PhpError 'Exception' 'You can only iterate a generator by-reference if it declared that it yields by-reference'
+                            }
+                            if ([bool]$gs.Finished) {
+                                Throw-PhpError 'Exception' 'Cannot traverse an already closed generator'
+                            }
+                            if ([bool]$gs.Started -and ([bool]$gs.HasAdvanced -or $gs.TargetStep -gt 0)) {
+                                Throw-PhpError 'Exception' 'Cannot rewind a generator that was already run'
+                            }
+                            $foreachObjRoot = $state.ReferenceTemporaryRoots.Count
+                            [void]$state.ReferenceTemporaryRoots.Add($iterVal)
+                            [void]$state.ReferenceTemporaryRoots.Add($objIter)
+                            $feGenIterId = New-PhpObjectId
+                            $state.Flow.LoopDepth++
+                            try {
+                                Invoke-PhpGeneratorAction $objIter 'prime'
+                                while (-not $state.Flow.Returned -and $null -eq $state.Flow['GotoLabel']) {
+                                    $eff = Get-PhpGeneratorEffectiveState $objIter
+                                    if (-not $eff.Valid) { break }
+                                    if ($node.ByReference) {
+                                        $curCell = if ($null -ne $eff.RefCell -and (Is-PhpRefCell $eff.RefCell)) { $eff.RefCell } else { [pscustomobject]@{ PhpType='refcell'; Value=(Copy-PhpValue $eff.Value) } }
+                                        if ($null -ne $node.ValueTarget) {
+                                            [void](Set-PhpReferenceTarget $node.ValueTarget $curCell)
+                                        } else {
+                                            $vSlot = Get-PhpVariableSlot $node.ValueName
+                                            $vSlot.Store[$vSlot.Key] = $curCell
+                                        }
+                                    } else {
+                                        $curVal = Copy-PhpValue $eff.Value
+                                    }
+                                    if ($null -ne $node.KeyName) {
+                                        Set-PhpVariableValue $node.KeyName (Copy-PhpValue $eff.Key)
+                                    } elseif ($node.PSObject.Properties['KeyTarget'] -and $null -ne $node.KeyTarget) {
+                                        Set-LValue $node.KeyTarget (Copy-PhpValue $eff.Key) '='
+                                    }
+                                    if (-not $node.ByReference) {
+                                        Set-PhpForeachValue $node $curVal
+                                    }
+                                    Invoke-PhpStatement $node.Body
+                                    if ($null -ne $state.Flow['GotoLabel']) { break }
+                                    if ($null -ne $state.Flow.LoopControl) {
+                                        $remLv = if ($state.Flow.ContainsKey('LoopLevels')) { [long]$state.Flow['LoopLevels'] } else { [long]1 }
+                                        if ($remLv -gt 1) { $state.Flow['LoopLevels'] = $remLv - 1; break }
+                                        $lcAct = $state.Flow.LoopControl; $state.Flow.LoopControl = $null; $state.Flow['LoopLevels'] = [long]0
+                                        if ($lcAct -ceq 'break') { break }
+                                    }
+                                    if ($state.Flow.Returned) { break }
+                                    if (-not [bool]$gs.Finished) {
+                                        Invoke-PhpGeneratorAction $objIter 'next'
+                                    }
+                                }
+                            } finally {
+                                $state.FreeObjectIds.Push([long]$feGenIterId)
+                                Remove-PhpReferenceTemporaryRoots $foreachObjRoot
+                                $state.Flow.LoopDepth--
+                                if ($state.TrackedObjects.Count -gt 0) {
+                                    Reclaim-PhpUnreachableObjects $null $null $false $true
+                                }
+                            }
+                            return
+                        }
+                        if ($state.PreludeLoaded -and (Test-PhpInstanceOf $objIter.Class 'Iterator')) {
                             $curMethodDef = if ($objIter.Class -ieq 'Generator') { $null } else { Find-OptionalPhpMethod $objIter.Class 'current' }
                             $iterSupportsByRef = ($null -ne $curMethodDef -and $curMethodDef.PSObject.Properties['ReturnByRef'] -and [bool]$curMethodDef.ReturnByRef)
                             if ($node.ByReference -and -not $iterSupportsByRef) {
@@ -38927,7 +41099,7 @@ class stdClass {}
                                 Remove-PhpReferenceTemporaryRoots $foreachObjRoot
                                 $state.Flow.LoopDepth--
                                 if ($state.TrackedObjects.Count -gt 0) {
-                                    Reclaim-PhpUnreachableObjects
+                                    Reclaim-PhpUnreachableObjects $null $null $false ($state.TrackedObjects.Count -gt 64)
                                 }
                             }
                             return
@@ -39096,7 +41268,7 @@ class stdClass {}
                             Remove-PhpReferenceTemporaryRoots $foreachPlainRoot
                             $state.Flow.LoopDepth--
                             if ($state.TrackedObjects.Count -gt 0) {
-                                Reclaim-PhpUnreachableObjects
+                                Reclaim-PhpUnreachableObjects $null $null $false ($state.TrackedObjects.Count -gt 64)
                             }
                         }
                         return
@@ -39193,11 +41365,11 @@ class stdClass {}
                         Remove-PhpReferenceTemporaryRoots $referenceWalkRoot
                         $state.Flow.LoopDepth--
                         $walk=$null; $arr=$null; $iterVal=$null; $value=$null; $walkCell=$null; $cursor=$null; $entry=$null
-                        $feYieldOrExit = ($null -ne $feCaughtErr) -and ((Test-PhpGeneratorYield $feCaughtErr) -or ($isCli -and (Test-PhpCliExit $feCaughtErr)) -or (Test-PhpFiberForceClose $feCaughtErr) -or (Test-PhpGeneratorForceClose $feCaughtErr))
+                        $feYieldOrExit = ($null -ne $feCaughtErr) -and (((Test-PhpGeneratorYield $feCaughtErr) -or (Test-PhpGeneratorYieldFrom $feCaughtErr)) -or ($isCli -and (Test-PhpCliExit $feCaughtErr)) -or (Test-PhpFiberForceClose $feCaughtErr) -or (Test-PhpGeneratorForceClose $feCaughtErr))
                         if (-not $feYieldOrExit -and $state.TrackedObjects.Count -gt 0 -and -not [bool]$state.DestructorsRan -and
                             ([bool]$state['HasDestructibleTracked'] -or $state.ActiveWeakMaps.Count -gt 0 -or $state.WeakRefSingletons.Count -gt 0)) {
                             try {
-                                [void](Reclaim-PhpUnreachableObjects)
+                                [void](Reclaim-PhpUnreachableObjects $null $null $false ($state.TrackedObjects.Count -gt 64))
                             } catch {
                                 $feDtorErr = $_
                                 if ($null -ne $feCaughtErr) {
@@ -39228,6 +41400,11 @@ class stdClass {}
             Set-PhpArrayItem $server 'argc' ([long]$scriptArguments.Count) $false
             Set-PhpArrayItem $server 'argv' $argumentArray $false
             $state.Globals['_SERVER'] = $server
+        }
+        foreach ($sgInitName in @('_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST')) {
+            if (-not $state.Globals.ContainsKey($sgInitName)) {
+                $state.Globals[$sgInitName] = New-PhpArray
+            }
         }
         if(-not$state.Ini.ContainsKey('include_path')-and[IO.Path]::PathSeparator-ceq';'){$state.Ini['include_path']='.;C:\php\pear'}
         foreach($literalWarning in $state.LiteralWarnings) {
