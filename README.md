@@ -96,6 +96,19 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\package\ALL_PHP_v3_17_
 docker compose -f .\tools\docker\docker-compose.test.yml run --rm linux-dev
 ```
 
+## 2026-11-28 Phase 1 モジュール分割・Rust 共通コア＆拡張基盤整備
+
+- **PowerShell アダプタ責務別分割（[ALL_PHP_v3_12_adapter.ps1](package/ALL_PHP_v3_12_adapter.ps1) ＋ `package/php_adapter/`）**：
+  - 42,516 行の単一ファイルを PowerShell 公式 AST 境界に基づき `01_runtime_types.ps1` 〜 `10_evaluator_and_main.ps1` の 10 モジュールへ分割し、エントリーローダー（キャッシュ付きドットソース実行）へ再構成しました。
+  - `tools/Update-PackageManifest.ps1` で 232 ファイルを登録し、`package/ALL_preflight.ps1 -CompileCSharp`（PS 5.1 構文 113 本 / SHA-256 232 件 / C# 2 件）および PS 7.x 構文検査（11 本エラー 0 件）を通過しました。
+- **Rust 共通コア層 ＆ 拡張レジストリ基盤（[native/all-engine/src/core/mod.rs](native/all-engine/src/core/mod.rs)・[native/all-engine/src/ext/mod.rs](native/all-engine/src/ext/mod.rs)）**：
+  - 将来の他言語でも共用可能な `core::memory` / `DiagnosticLevel` と、プラグイン式拡張レジストリ（`PhpExtension` トレイト / `ExtensionRegistry` + 第 1 号 `UriExtension`）を新設し、Windows / Docker Linux 双方の `cargo test`（lib 12 件 + `all_runner` 1 件）全合格とリリースビルド成功を確認しました。
+- **ゼロリグレッション ＆ Rust 単体ベースライン（2026-11-28 実測）**：
+  - 分割後 PHPT 9 スイート（Windows 11 x64 `--workers 4`）：`tests/classes` **283/283**, `Zend/tests/attributes` **196/196**, `enum` **143/143**, `property_hooks` **209/209**, `closures` **135/135**, `magic_methods` **155/155**, `namespaces` **113/113**, `generators` **186/186**, `fibers` **111/111**（計 **1,531/1,531 実行可能テスト 100.00%, `fail=0, unsupported=0`**）。
+  - Docker Linux x64（分割後）：`Zend/tests/attributes` **196/196 PASS (`fail=0, skipif=8, unsupported=0`)**。
+  - `--engine rust` 単体ベースライン：`tests/lang` 57/283 (`20.14%`), `tests/classes` 1/283 (`0.35%`), `Zend/tests/constants` 2/93 (`2.15%`), `Zend/tests/attributes` 0/196 (`0.00%`)（全件 `fail=0`、未対応は安全に PS フォールバック）。
+  - 既存レガシー `.ps1` スイート（PHP 8.4 以前基準の `ALL_PHP_v3_12_test.ps1` 709/716・`v3.16` 932/940）は分割前のベースコミット `b07bfba` 時点から存在する PHP 8.5 厳密化差分（7〜8 件）のみであることを照合確認済み。
+
 ## 完了条件と開発順序
 
 [所有者の対象決定](docs/COMPAT_TARGET.md)はPHP8.5.12、Windows11x64/Linuxx64、CLI・内蔵Web・CGI/FastCGI・Apache・LinuxFPM、標準拡張と既存ネイティブ拡張バイナリを含みます。
