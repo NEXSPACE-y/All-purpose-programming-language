@@ -1,4 +1,4 @@
-        function Assert-PhpStringBuiltinArity([string]$function, $arguments, [int]$minimum, [int]$maximum) {
+﻿        function Assert-PhpStringBuiltinArity([string]$function, $arguments, [int]$minimum, [int]$maximum) {
             $actual=$arguments.Count
             if ($actual -ge $minimum -and $actual -le $maximum) { return }
             $mode=if($minimum -eq $maximum){'exactly'}elseif($actual -lt $minimum){'at least'}else{'at most'}
@@ -156,6 +156,13 @@
             return $out
         }
         function Resolve-PhpFilesystemPath([string]$rawPath, [bool]$forWrite = $false) {
+            if (-not $forWrite -and $rawPath -ceq [string]$state.ScriptName -and -not (Test-Path -LiteralPath $rawPath -PathType Leaf) -and
+                $rawPath.EndsWith('.php', [System.StringComparison]::OrdinalIgnoreCase)) {
+                $phptSame = [IO.Path]::ChangeExtension($rawPath, '.phpt')
+                if (Test-Path -LiteralPath $phptSame -PathType Leaf) { return $phptSame }
+                $phptCwd = [IO.Path]::GetFileNameWithoutExtension($rawPath) + '.phpt'
+                if (Test-Path -LiteralPath $phptCwd -PathType Leaf) { return $phptCwd }
+            }
             if ([IO.Path]::IsPathRooted($rawPath)) { return $rawPath }
             $scriptDir = Get-PhpSourceDirectory $state.ScriptName
             if (-not [string]::IsNullOrEmpty($scriptDir)) {
@@ -1004,23 +1011,33 @@
                     if ($callArgs.Count -ne 1) {
                         Throw-PhpError 'ArgumentCountError' ('constant() expects exactly 1 argument, ' + $callArgs.Count + ' given')
                     }
-                    $constName = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'constant' 1 'name')
-                    if ($constName.Length -gt 1 -and $constName.StartsWith('\')) { $constName = $constName.Substring(1) }
-                    if ($constName.Contains('::')) { return (Resolve-PhpClassConstantBySpec $constName $false) }
-                    if ($constName -ceq '__COMPILER_HALT_OFFSET__' -and
-                        $null -ne $state.ActiveSourceUnit -and
-                        $state.SourceUnitArtifacts.ContainsKey($state.ActiveSourceUnit) -and
-                        $null -ne $state.SourceUnitArtifacts[$state.ActiveSourceUnit].CompilerHaltOffset) {
-                        return [long]$state.SourceUnitArtifacts[$state.ActiveSourceUnit].CompilerHaltOffset
-                    }
-                    if ($state.Constants.ContainsKey($constName)) {
-                        if ($state.ConstantAttributes.ContainsKey($constName)) {
-                            Invoke-PhpDeprecatedAttributeEmit $state.ConstantAttributes[$constName] $null ('Constant ' + $constName) '' ('const:' + $constName)
+                    $savedConstBuiltin = $state.ActiveBuiltinFrame
+                    $constStackIdx = $state.CallStack.Count
+                    if ($null -ne $savedConstBuiltin) { [void]$state.CallStack.Add($savedConstBuiltin); $state.ActiveBuiltinFrame = $null }
+                    try {
+                        $constName = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'constant' 1 'name')
+                        if ($constName.Length -gt 1 -and $constName.StartsWith('\')) { $constName = $constName.Substring(1) }
+                        if ($constName.Contains('::')) { return (Resolve-PhpClassConstantBySpec $constName $false) }
+                        if ($constName -ceq '__COMPILER_HALT_OFFSET__' -and
+                            $null -ne $state.ActiveSourceUnit -and
+                            $state.SourceUnitArtifacts.ContainsKey($state.ActiveSourceUnit) -and
+                            $null -ne $state.SourceUnitArtifacts[$state.ActiveSourceUnit].CompilerHaltOffset) {
+                            return [long]$state.SourceUnitArtifacts[$state.ActiveSourceUnit].CompilerHaltOffset
                         }
-                        return (ConvertTo-PhpOwnedValue $state.Constants[$constName])
+                        if ($state.Constants.ContainsKey($constName)) {
+                            if ($state.ConstantAttributes.ContainsKey($constName)) {
+                                Invoke-PhpDeprecatedAttributeEmit $state.ConstantAttributes[$constName] $null ('Constant ' + $constName) '' ('const:' + $constName)
+                            }
+                            return (ConvertTo-PhpOwnedValue $state.Constants[$constName])
+                        }
+                        if ($phpConstants.ContainsKey($constName)) { return (ConvertTo-PhpOwnedValue $phpConstants[$constName]) }
+                        Throw-PhpError 'Error' ('Undefined constant "' + $constName + '"')
+                    } finally {
+                        if ($null -ne $savedConstBuiltin) {
+                            if ($state.CallStack.Count -gt $constStackIdx) { $state.CallStack.RemoveAt($constStackIdx) }
+                            $state.ActiveBuiltinFrame = $savedConstBuiltin
+                        }
                     }
-                    if ($phpConstants.ContainsKey($constName)) { return (ConvertTo-PhpOwnedValue $phpConstants[$constName]) }
-                    Throw-PhpError 'Error' ('Undefined constant "' + $constName + '"')
                 }
                 'error_reporting' {
                     $previous = $state.ErrorReporting
@@ -1294,6 +1311,11 @@
                     Set-PhpArrayItem $arr 'line' ([long]$le.line) $false
                     return $arr
                 }
+                'error_clear_last' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('error_clear_last() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    $state['LastError'] = $null
+                    return $null
+                }
                 'php_ini_loaded_file' {
                     if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('php_ini_loaded_file() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
                     return $false
@@ -1480,7 +1502,7 @@
                     Assert-PhpStringBuiltinArity 'gettype' $callArgs 1 1
                     $item=$callArgs[0]
                     if(Is-PhpRefCell $item){$item=$item.Value}
-                    $type=if($null-eq$item){'NULL'}elseif($item-is[bool]){'boolean'}elseif($item-is[long]){'integer'}elseif($item-is[double]){'double'}elseif(Is-PhpStringValue $item){'string'}elseif(Is-PhpArray $item){'array'}else{'object'}
+                    $type=if($null-eq$item){'NULL'}elseif($item-is[bool]){'boolean'}elseif($item-is[long]){'integer'}elseif($item-is[double]){'double'}elseif(Is-PhpStringValue $item){'string'}elseif(Is-PhpArray $item){'array'}elseif($item -is [pscustomobject] -and $item.PSObject.Properties['IsPhpResource'] -and [bool]$item.IsPhpResource){'resource'}else{'object'}
                     return [AllPhp.ByteValues.PhpBytes]::FromUtf8($type)
                 }
                 { $_ -in @('is_int', 'is_integer', 'is_long') } {
@@ -2156,6 +2178,29 @@
                     $s = To-PhpText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'rawurldecode' 1 'string')
                     return (To-PhpBytes ([Uri]::UnescapeDataString($s)))
                 }
+                'parse_str' {
+                    if ($callArgs.Count -ne 2) { throw 'ALL PHP: parse_str() expects exactly 2 arguments' }
+                    $qRaw = if (Is-PhpRefCell $callArgs[0]) { $callArgs[0].Value } else { $callArgs[0] }
+                    $qStr = To-PhpText (ConvertTo-PhpBuiltinBytes $qRaw 'parse_str' 1 'string')
+                    $resArr = New-PhpArray
+                    if ($qStr.Length -gt 0) {
+                        foreach ($pair in $qStr.Split([char]'&')) {
+                            if ($pair.Length -eq 0) { continue }
+                            $eqIdx = $pair.IndexOf('=')
+                            $rawK = if ($eqIdx -ge 0) { $pair.Substring(0, $eqIdx) } else { $pair }
+                            $rawV = if ($eqIdx -ge 0) { $pair.Substring($eqIdx + 1) } else { '' }
+                            $decK = [Uri]::UnescapeDataString($rawK.Replace('+', ' ')).TrimStart([char]' ').Replace(' ', '_').Replace('.', '_')
+                            $decV = To-PhpBytes ([Uri]::UnescapeDataString($rawV.Replace('+', ' ')))
+                            if ($decK.Length -gt 0) {
+                                Set-PhpArrayItem $resArr $decK $decV $false
+                            }
+                        }
+                    }
+                    if (Is-PhpRefCell $callArgs[1]) {
+                        Set-PhpRefCellValue $callArgs[1] $resArr $true
+                    }
+                    return $null
+                }
                 { $_ -in @('htmlspecialchars','htmlentities') } {
                     $htmlFn = ConvertTo-PhpAsciiLower $name
                     Assert-PhpStringBuiltinArity $htmlFn $callArgs 1 4
@@ -2276,6 +2321,20 @@
                     if ($callArgs.Count -lt 2) { throw 'ALL PHP: array_map() requires callback and at least one array' }
                     $cb = $callArgs[0]
                     if (Is-PhpRefCell $cb) { $cb = $cb.Value }
+                    if ($null -ne $cb) {
+                        try { $cb = Assert-PhpValueCallable $cb 'array_map' }
+                        catch {
+                            if (($isCli -and (Test-PhpCliExit $_)) -or ((Test-PhpGeneratorYield $_) -or (Test-PhpGeneratorYieldFrom $_))) { throw }
+                            $cbErr = Get-PhpThrown $_
+                            if ($null -ne $cbErr -and $cbErr.Props.ContainsKey('message')) {
+                                $mTxt = To-PhpText $cbErr.Props['message']
+                                if ($mTxt -like '*must be a valid callback,*') {
+                                    $cbErr.Props['message'] = To-PhpBytes ($mTxt.Replace('must be a valid callback,', 'must be a valid callback or null,'))
+                                }
+                            }
+                            throw
+                        }
+                    }
                     $out = New-PhpArray
                     if ($callArgs.Count -eq 2) {
                         $arr = $callArgs[1]
@@ -3494,7 +3553,8 @@
                         $state.ClassAliases[$alias] = [string]$origObj.Name
                         return $true
                     }
-                    $state.Traits[$alias] = $origObj
+                    $trKeyLow = $alias.ToLowerInvariant()
+                    $state.Traits[$trKeyLow] = $origObj
                     $state.ClassAliases[$alias] = [string]$origObj.Name
                     return $true
                 }
@@ -5083,8 +5143,12 @@
                 }
                 'get_declared_traits' {
                     $out = New-PhpArray
-                    foreach ($tr in $state.Traits.Values) {
-                        Set-PhpArrayItem $out $null (To-PhpBytes ([string]$tr.Name)) $true
+                    foreach ($trKey in $state.Traits.Keys) {
+                        $tr = $state.Traits[$trKey]
+                        $trOut = if (Test-PhpNameEqual $trKey ([string]$tr.Name)) {
+                            if ($trKey -ceq [string]$tr.Name) { [string]$tr.Name } else { $trKey }
+                        } else { $trKey }
+                        Set-PhpArrayItem $out $null (To-PhpBytes $trOut) $true
                     }
                     return $out
                 }
@@ -6323,6 +6387,20 @@
                     Assert-PhpVisibility $preHook.Visibility $preHook.Owner 'method' '__clone'
                 }
             }
+            $registerClonedRefTypedTarget = {
+                param($cell, $origStore, $cloneStore, [string]$slotKey)
+                if ($cell.PSObject.Properties['TypedTargets'] -and $null -ne $cell.TypedTargets) {
+                    foreach ($origTt in @($cell.TypedTargets)) {
+                        if ([object]::ReferenceEquals($origTt.Store, $origStore) -and $origTt.Key -ceq $slotKey) {
+                            [void]$cell.TypedTargets.Add([pscustomobject]@{
+                                Store = $cloneStore; Key = $slotKey
+                                Declared = $origTt.Declared; Initialized = [bool]$origTt.Initialized
+                            })
+                            break
+                        }
+                    }
+                }
+            }
             $propRefCtx = $null
             if ($original.Props -is [System.Collections.Specialized.OrderedDictionary]) {
                 $props=[System.Collections.Specialized.OrderedDictionary]::new([System.StringComparer]::Ordinal)
@@ -6337,6 +6415,7 @@
                         $props[$key] = Copy-PhpValue $pv.Value
                     } else {
                         $props[$key] = $pv
+                        & $registerClonedRefTypedTarget $pv $original.Props $props ([string]$key)
                     }
                 } else {
                     $props[$key]=Copy-PhpValue $pv
@@ -6352,6 +6431,7 @@
                             $privProps[$key] = Copy-PhpValue $ppv.Value
                         } else {
                             $privProps[$key] = $ppv
+                            & $registerClonedRefTypedTarget $ppv $original.PrivateProps $privProps ([string]$key)
                         }
                     } else {
                         $privProps[$key]=Copy-PhpValue $ppv
@@ -6752,7 +6832,13 @@
             try {
                 $rawVal = Invoke-PhpExpr $entry.Expr
                 if ($entry.PSObject.Properties['TypeName'] -and -not [string]::IsNullOrEmpty([string]$entry.TypeName)) {
-                    $rawVal = Convert-PhpTypedValue $rawVal ([string]$entry.TypeName) ('class constant ' + $entry.Owner + '::' + $constName) $true
+                    $ccErrCtx = [pscustomobject]@{
+                        Role='class_const'
+                        Display=((Format-PhpClassDisplayName $entry.Owner) + '::' + $constName)
+                        Definition=$null
+                        Policy=$null
+                    }
+                    $rawVal = Convert-PhpTypedValue $rawVal ([string]$entry.TypeName) ('class constant ' + $entry.Owner + '::' + $constName) $true $ccErrCtx
                 }
                 $entry.Value = Copy-PhpValue $rawVal
                 $entry.Evaluated = $true

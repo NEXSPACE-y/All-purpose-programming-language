@@ -127,12 +127,32 @@
                         # Reserved words are legal as constant, method and member names ("const USE",
                         # "function namespace()", "namespace as bar"); in those positions they are plain names.
                         $isMember = ($prev -ceq '->' -or $prev -ceq '?->' -or $prev -ceq '::')
+                        $isTraitAdaptAliasTarget = $false
+                        if ($inClass -and -not $isMember) {
+                            for ($bk = $i - 1; $bk -ge 0 -and $bk -ge ($i - 5); $bk--) {
+                                $bt = $tokens[$bk]
+                                if ($bt -ceq ';' -or $bt -ceq '{' -or $bt -ceq '}') { break }
+                                if ($bt -ieq 'as') { $isTraitAdaptAliasTarget = $true; break }
+                                if ($bt -in @('public','protected','private','final')) { continue }
+                                break
+                            }
+                        }
                         $plainName = ($prev -ieq 'const' -or $prev -ieq 'function' -or $prev -ieq 'as' -or
-                            $prev -ieq 'case' -or ($inClass -and ($next -ieq 'as' -or $next -ieq 'insteadof')))
+                            $prev -ieq 'case' -or $isTraitAdaptAliasTarget -or ($inClass -and ($next -ieq 'as' -or $next -ieq 'insteadof')))
                         $startsStatement = ($prev -ceq '' -or $prev -ceq ';' -or $prev -ceq '{' -or $prev -ceq '}' -or $state.InlineHtml.ContainsKey($prev))
                         if ($wasInDeclare) {
+                            if ($pass -eq 2) { [void]$outTokens.Add($t); [void]$outLines.Add($lines[$i]) }
+                            continue
                         } elseif (-not $isMember -and -not $plainName -and $startsStatement -and
-                            $lower -ceq 'declare' -and $next -ceq '(' -and $depth -eq 0 -and $nsStack.Count -eq 0) {
+                            $lower -ceq 'declare' -and $next -ceq '(') {
+                            if ($seenNamespace -and ($i + 2 -lt $total) -and $tokens[$i + 2] -ieq 'strict_types') {
+                                $stMsg = 'strict_types declaration must be the very first statement in the script'
+                                $stLine = [long]$lines[$i]
+                                $stDiag = [pscustomobject]@{Type='CompileError';Reason='strict_types_placement';Message=$stMsg;SourcePath=$state.ScriptName;Line=$stLine;NoFatalBacktrace=$true}
+                                $state.SourceCompileDiagnostic = $stDiag
+                                if ($isCli) { $CliContext['CompileError'] = $stDiag }
+                                throw ('ALL PHP: ' + $stMsg)
+                            }
                             $inDeclareHeader = $true
                         } elseif (-not $isMember -and -not $plainName -and $startsStatement -and
                             $lower -ceq 'namespace' -and $next -cne '(') {
@@ -327,6 +347,21 @@
                                 $j++
                                 $hasAlias = $false
                                 if ($j + 1 -lt $total -and $tokens[$j] -ieq 'as') { $alias = $tokens[$j + 1]; $j += 2; $hasAlias = $true }
+                                if ($itemKind -eq 'class') {
+                                    $aliasLowUse = ConvertTo-PhpAsciiLower $alias
+                                    if ($aliasLowUse -in @('int','float','string','bool','true','false','null','void','iterable','object','mixed','never','self','parent')) {
+                                        $message = "Cannot use " + $target + " as " + $alias + " because '" + $alias + "' is a special class name"
+                                        if ($isCli) {
+                                            $CliContext['CompileError'] = [pscustomobject]@{
+                                                Type='CompileError'; Reason='reserved_class_alias'; ImportKind='class'
+                                                Target=$target; Alias=$alias; Message=$message
+                                                SourcePath=$state.ScriptName; Line=$importLine; NoFatalBacktrace=$true
+                                            }
+                                        }
+                                        if (-not $isCli) { $state.SourceCompileDiagnostic = [pscustomobject]@{ Type='CompileError'; Reason='reserved_class_alias'; Message=$message; SourcePath=$state.ScriptName; Line=$importLine; NoFatalBacktrace=$true } }
+                                        throw ('ALL PHP: ' + $message)
+                                    }
+                                }
                                 $imports = if ($itemKind -eq 'function') { $useFunc }
                                     elseif ($itemKind -eq 'const') { $useConst } else { $useClass }
                                 $isDupImport = $imports.ContainsKey($alias) -or ($itemKind -eq 'const' -and $nsDeclConsts.Contains($alias)) -or ($itemKind -eq 'function' -and $nsDeclFuncs.Contains($alias)) -or ($itemKind -eq 'class' -and $nsDeclClasses.Contains($alias))
@@ -362,6 +397,8 @@
                             $expectAttrName = $false
                         } elseif ($isMember) {
                             # member name: never resolved
+                        } elseif ($inClass -and ($isTraitAdaptAliasTarget -or $prev -ieq 'as' -or $next -ieq 'as' -or $next -ieq 'insteadof')) {
+                            # trait adaptation identifier / alias name: never resolved
                         } elseif ($lower -ceq '__namespace__' -and -not $plainName) {
                             $emit = "'" + $ns.Replace('\', '\\') + "'"
                         } elseif (-not $plainName -and -not $t.Contains('\') -and $phpReservedNames.Contains($t) -and
@@ -489,7 +526,7 @@
                                         break
                                     }
                                     if ($phpNameRx.IsMatch($tokens[$k])) {
-                                        if ($k -ge 1 -and $tokens[$k - 1] -in @('|','&','(')) { $k--; continue }
+                                        if ($k -ge 1 -and $tokens[$k - 1] -in @('|','&','(',':','?')) { $k--; continue }
                                         break
                                     }
                                     $k--
@@ -516,9 +553,20 @@
                             }
                             if ($isType) {
                                 $qType = & $qualify $t
-                                if ($null -ne $qType -and -not $qType.Contains('\')) {
+                                if ($null -ne $qType) {
                                     $qTypeLower = ConvertTo-PhpAsciiLower $qType
-                                    if ($qTypeLower -in @('int','float','bool','string','iterable','object','mixed','void','never','null','false','true','static')) {
+                                    if ($t.StartsWith('\') -and $qTypeLower -in @('self','parent')) {
+                                        $message = "'" + $t + "' is an invalid class name"
+                                        if ($isCli) {
+                                            $CliContext['CompileError'] = [pscustomobject]@{
+                                                Type='CompileError'; Reason='invalid_class_name'; Message=$message
+                                                SourcePath=$state.ScriptName; Line=[long]$lines[$i]
+                                            }
+                                        }
+                                        if (-not $isCli) { $state.SourceCompileDiagnostic = [pscustomobject]@{ Type='CompileError'; Reason='invalid_class_name'; Message=$message; SourcePath=$state.ScriptName; Line=[long]$lines[$i] } }
+                                        throw ('ALL PHP: ' + $message)
+                                    }
+                                    if (-not $qType.Contains('\') -and $qTypeLower -in @('int','float','bool','string','iterable','object','mixed','void','never','null','false','true','static')) {
                                         $message = "Type declaration '" + $qTypeLower + "' must be unqualified"
                                         if ($isCli) {
                                             $CliContext['CompileError'] = [pscustomobject]@{
@@ -528,6 +576,37 @@
                                         }
                                         if(-not$isCli){$state.SourceCompileDiagnostic=[pscustomobject]@{Type='CompileError';Reason='qualified_scalar_type';Message=$message;SourcePath=$state.ScriptName;Line=[long]$lines[$i]}}
                                         throw ('ALL PHP: ' + $message)
+                                    }
+                                }
+                                if ($t.Contains('\') -and -not $t.StartsWith('\')) {
+                                    $relSegs = $t.Split([char]'\')
+                                    $relLastLow = ConvertTo-PhpAsciiLower $relSegs[$relSegs.Length - 1]
+                                    if ($relLastLow -in @('int','float','bool','string','iterable','object','mixed','void','never','null','false','true')) {
+                                        $message = 'Cannot use "' + $t + '" as a type name as it is reserved'
+                                        if ($isCli) {
+                                            $CliContext['CompileError'] = [pscustomobject]@{
+                                                Type='CompileError'; Reason='reserved_relative_type'; Message=$message
+                                                SourcePath=$state.ScriptName; Line=[long]$lines[$i]
+                                            }
+                                        }
+                                        if (-not $isCli) { $state.SourceCompileDiagnostic = [pscustomobject]@{ Type='CompileError'; Reason='reserved_relative_type'; Message=$message; SourcePath=$state.ScriptName; Line=[long]$lines[$i] } }
+                                        throw ('ALL PHP: ' + $message)
+                                    }
+                                }
+                                if ($pass -eq 2 -and -not $t.Contains('\') -and -not $useClass.ContainsKey($t)) {
+                                    $tWarnLow = ConvertTo-PhpAsciiLower $t
+                                    $warnSuggest = switch -CaseSensitive ($tWarnLow) {
+                                        'integer' { 'int' }
+                                        'double' { 'float' }
+                                        'boolean' { 'bool' }
+                                        'resource' { '' }
+                                        default { $null }
+                                    }
+                                    if ($null -ne $warnSuggest) {
+                                        $fqDisp = if ($ns.Length -gt 0) { '\' + $ns + '\' + $t } else { '\' + $t }
+                                        $supHint = if ($ns.Length -gt 0) { 'Write "' + $fqDisp + '" or import the class with "use" to suppress this warning' } else { 'Write "' + $fqDisp + '" to suppress this warning' }
+                                        $wMsg = if ($warnSuggest.Length -gt 0) { '"' + $t + '" will be interpreted as a class name. Did you mean "' + $warnSuggest + '"? ' + $supHint } else { '"' + $t + '" is not a supported builtin type and will be interpreted as a class name. ' + $supHint }
+                                        [void]$state.LiteralWarnings.Add([pscustomobject]@{ Level=[long]2; Message=$wMsg; Line=[long]$lines[$i] })
                                     }
                                 }
                                 $emit = & $resolveClass $t
@@ -627,6 +706,9 @@
                 }
                 if ($isCli -and $expected -ceq ';' -and $unexpected -in @('->','?->','[','(','\')) {
                     Throw-PhpLiteralParseError ('syntax error, unexpected token "' + $unexpected + '"') ([long]$state.TokenLines[$state.Pos])
+                }
+                if ($isCli -and $expected -ceq ';' -and $unexpected -cmatch '^[0-9]+$') {
+                    Throw-PhpLiteralParseError ('syntax error, unexpected integer "' + $unexpected + '"') ([long]$state.TokenLines[$state.Pos])
                 }
                 if ($isCli -and $expected -ceq ')' -and $unexpected -cne '(EOF)') {
                     if ($phpNameRx.IsMatch($unexpected)) {
@@ -1840,6 +1922,9 @@
                     while ($true) {
                         $traitNameLine=[long]$state.TokenLines[$state.Pos]
                         $traitName=Next-Token
+                        if ($traitName -ieq 'static') {
+                            Throw-PhpStrictCompileError 'Cannot use "static" as trait name, as it is reserved' $traitNameLine
+                        }
                         if ($traitName -cnotmatch '^[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff\\]*$') {
                             throw 'ALL PHP: Expected trait name'
                         }
@@ -1855,9 +1940,14 @@
                             if ((Peek-Token) -eq '(EOF)') {
                                 throw 'ALL PHP: Missing trait adaptation closing brace'
                             }
+                            $adaptLine=[long]$state.TokenLines[$state.Pos]
                             $sourceTrait=$null
+                            $sourceTraitLine=$adaptLine
                             $member=Next-Token
                             if ((Peek-Token) -ceq '::') {
+                                if ($member -ieq 'static') {
+                                    Throw-PhpStrictCompileError 'Cannot use "static" as trait name, as it is reserved' $sourceTraitLine
+                                }
                                 $sourceTrait=$member
                                 [void](Next-Token)
                                 $member=Next-Token
@@ -1871,32 +1961,59 @@
                                     throw 'ALL PHP: insteadof requires qualified trait method'
                                 }
                                 $excluded=[System.Collections.Generic.List[string]]::new()
+                                $excludedLines=[System.Collections.Generic.List[long]]::new()
                                 while ($true) {
+                                    $loserLine=[long]$state.TokenLines[$state.Pos]
                                     $loser=Next-Token
+                                    if ($loser -ieq 'static') {
+                                        Throw-PhpStrictCompileError 'Cannot use "static" as trait name, as it is reserved' $loserLine
+                                    }
                                     if ($loser -cnotmatch '^[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff\\]*$') {
                                         throw 'ALL PHP: Expected excluded trait name'
                                     }
                                     [void]$excluded.Add($loser)
+                                    [void]$excludedLines.Add($loserLine)
                                     if ((Peek-Token) -cne ',') { break }
                                     [void](Next-Token)
                                 }
                                 Expect-Token ';'
                                 [void]$adaptations.Add([pscustomobject]@{
-                                    Kind='insteadof'; Trait=$sourceTrait
-                                    Method=$member; Excluded=$excluded.ToArray()
+                                    Kind='insteadof'; Trait=$sourceTrait; TraitLine=$sourceTraitLine
+                                    Method=$member; Excluded=$excluded.ToArray(); ExcludedLines=$excludedLines.ToArray(); Line=$adaptLine
                                 })
                             } elseif ($action -eq 'as') {
                                 $visibility=$null
+                                $aliasFinal=$false
                                 $alias=$null
-                                $aliasModLine=[long]$state.TokenLines[$state.Pos]
-                                if ((Peek-Token) -eq 'readonly') {
-                                    Throw-PhpStrictCompileError 'Cannot use the readonly modifier on a method' $aliasModLine 'ALL PHP: readonly modifier cannot be applied to method'
-                                }
-                                if ((Peek-Token) -in @('public','protected','private')) {
-                                    $visibility=Next-Token
-                                }
-                                if ((Peek-Token) -eq 'readonly' -and $state.Pos + 1 -lt $state.Tokens.Count -and $state.Tokens[$state.Pos + 1] -ceq ';') {
-                                    Throw-PhpStrictCompileError 'Cannot use the readonly modifier on a method' ([long]$state.TokenLines[$state.Pos]) 'ALL PHP: readonly modifier cannot be applied to method'
+                                while ($true) {
+                                    $peekMod = Peek-Token
+                                    $aliasModLine=[long]$state.TokenLines[$state.Pos]
+                                    if ($peekMod -eq 'readonly') {
+                                        Throw-PhpStrictCompileError 'Cannot use the readonly modifier on a method' $aliasModLine 'ALL PHP: readonly modifier cannot be applied to method'
+                                    }
+                                    if ($peekMod -eq 'static') {
+                                        Throw-PhpStrictCompileError 'Cannot use "static" as method modifier in trait alias' $aliasModLine
+                                    }
+                                    if ($peekMod -eq 'abstract') {
+                                        Throw-PhpStrictCompileError 'Cannot use "abstract" as method modifier in trait alias' $aliasModLine
+                                    }
+                                    if ($peekMod -in @('public','protected','private')) {
+                                        $vTok = Next-Token
+                                        if ($null -ne $visibility) {
+                                            Throw-PhpStrictCompileError 'Multiple access type modifiers are not allowed' $aliasModLine
+                                        }
+                                        $visibility = $vTok
+                                        continue
+                                    }
+                                    if ($peekMod -eq 'final') {
+                                        [void](Next-Token)
+                                        if ($aliasFinal) {
+                                            Throw-PhpStrictCompileError 'Multiple final modifiers are not allowed' $aliasModLine
+                                        }
+                                        $aliasFinal = $true
+                                        continue
+                                    }
+                                    break
                                 }
                                 if ((Peek-Token) -cne ';') {
                                     $alias=Next-Token
@@ -1904,13 +2021,13 @@
                                         throw 'ALL PHP: Invalid trait alias name'
                                     }
                                 }
-                                if ($null -eq $visibility -and $null -eq $alias) {
+                                if ($null -eq $visibility -and -not $aliasFinal -and $null -eq $alias) {
                                     throw 'ALL PHP: Trait alias requires a name or visibility'
                                 }
                                 Expect-Token ';'
                                 [void]$adaptations.Add([pscustomobject]@{
-                                    Kind='alias'; Trait=$sourceTrait
-                                    Method=$member; Alias=$alias; Visibility=$visibility
+                                    Kind='alias'; Trait=$sourceTrait; TraitLine=$sourceTraitLine
+                                    Method=$member; Alias=$alias; Visibility=$visibility; Final=$aliasFinal; Line=$adaptLine
                                 })
                             } else {
                                 throw 'ALL PHP: Expected as or insteadof in trait adaptation'
@@ -2003,7 +2120,7 @@
                     if ($isAbstractMethod -and -not $isAbstract -and -not $isTrait) {
                         Throw-PhpStrictCompileError ('Class ' + $name + ' declares abstract method ' + $method.Name + '() and must therefore be declared abstract') ([long]$method.DefinitionLine) 'ALL PHP: Abstract methods require an abstract class'
                     }
-                    if ($isAbstractMethod -and $visibility -eq 'private') {
+                    if ($isAbstractMethod -and $visibility -eq 'private' -and -not $isTrait) {
                         Throw-PhpStrictCompileError ('Abstract function ' + $name + '::' + $method.Name + '() cannot be declared private') ([long]$method.DefinitionLine) 'ALL PHP: Abstract methods cannot be private'
                     }
                     $effectiveFinal = $isFinalMethod
@@ -2013,7 +2130,7 @@
                             Message = 'Private methods cannot be final as they are never overridden by other classes'
                             Line = [long]$method.DefinitionLine
                         })
-                        $effectiveFinal = $false
+                        if (-not $isTrait) { $effectiveFinal = $false }
                     }
                     Assert-PhpMagicMethodSignature $name $method $isStatic $visibility
                     $method.Visibility=$visibility
@@ -2055,10 +2172,13 @@
                                 Throw-PhpStrictCompileError 'Property cannot be both final and private' ([long]$parameter.DefinitionLine)
                             }
                             if (-not [string]::IsNullOrEmpty([string]$parameter.TypeName)) {
-                                foreach ($ptAtom in ([string]$parameter.TypeName -split '[|&()]')) {
-                                    $ptClean = $ptAtom.Trim().TrimStart('?').ToLowerInvariant()
+                                foreach ($ptAtom in ([string]$parameter.TypeName -split '[\?\s\|&\(\)]+')) {
+                                    $ptClean = $ptAtom.Trim().ToLowerInvariant()
+                                    if ($ptClean -ceq 'static') {
+                                        Throw-PhpLiteralParseError 'syntax error, unexpected token "static"' ([long]$parameter.DefinitionLine)
+                                    }
                                     if ($ptClean -in @('callable','void','never')) {
-                                        Throw-PhpStrictCompileError ('Property ' + (Format-PhpClassDisplayName $name) + '::$' + $parameter.Name + ' cannot have type ' + $ptClean) ([long]$parameter.DefinitionLine)
+                                        Throw-PhpStrictCompileError ('Property ' + (Format-PhpClassDisplayName $name) + '::$' + $parameter.Name + ' cannot have type ' + (Get-PhpDeclaredTypeDisplay ([string]$parameter.TypeName))) ([long]$parameter.DefinitionLine)
                                     }
                                 }
                             }
@@ -2105,6 +2225,9 @@
                         if (Test-PhpNameEqual $constName 'class') {
                             Throw-PhpStrictCompileError "A class constant must not be called 'class'; it is reserved for class name fetching" $eachConstLine
                         }
+                        if (-not [string]::IsNullOrEmpty($constType)) {
+                            Assert-PhpClassConstantTypeValid $constType $name $constName $eachConstLine
+                        }
                         if ($isFinalMethod -and $visibility -ceq 'private') {
                             Throw-PhpStrictCompileError ('Private constant ' + (Format-PhpClassDisplayName $name) + '::' + $constName + ' cannot be final as it is not visible to other classes') $eachConstLine
                         }
@@ -2124,19 +2247,31 @@
                     Expect-Token ';'
                 } else {
                     $propertyType=''
+                    $propTypeLine = if ($state.Pos -lt $state.TokenLines.Count) { [long]$state.TokenLines[$state.Pos] } else { [long]$state.Line }
                     if (Test-PhpStartsTypeAnnotation) {
-                        $propertyType=Read-PhpTypeAnnotation
+                        $propertyType=Read-PhpTypeAnnotation 'variable'
+                        foreach ($ptAtom in ($propertyType -split '[\?\s\|&\(\)]+')) {
+                            $ptLow = $ptAtom.Trim().ToLowerInvariant()
+                            if ($ptLow -ceq 'static') {
+                                Throw-PhpLiteralParseError 'syntax error, unexpected token "static"' $propTypeLine
+                            }
+                        }
                     }
                     if ((Peek-Token) -cnotmatch '^\$[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff]*$') {
                         throw "ALL PHP: Unsupported class member '$(Peek-Token)'"
-                    }
-                    if ($propertyType -in @('void','never')) {
-                        throw 'ALL PHP: void/never cannot be used as property types'
                     }
                     $isReadOnly=($isReadonlyProperty -or $isReadonlyClass)
                     $compilerPropertyPosition=[long]$state.Pos
                     $phpStrictPropertyLine=[long]$state.TokenLines[$state.Pos]
                     $propName = (Next-Token).Substring(1)
+                    if (-not [string]::IsNullOrEmpty($propertyType)) {
+                        foreach ($ptAtom in ($propertyType -split '[\?\s\|&\(\)]+')) {
+                            $ptLow = $ptAtom.Trim().ToLowerInvariant()
+                            if ($ptLow -in @('callable','void','never')) {
+                                Throw-PhpStrictCompileError ('Property ' + (Format-PhpClassDisplayName $name) + '::$' + $propName + ' cannot have type ' + (Get-PhpDeclaredTypeDisplay $propertyType)) $phpStrictPropertyLine 'ALL PHP: callable/void/never cannot be used as property types'
+                            }
+                        }
+                    }
                     if ($isAbstractMethod -and $isFinalMethod) {
                         Throw-PhpStrictCompileError 'Cannot use the final modifier on an abstract property' $phpStrictPropertyLine
                     }
@@ -2205,7 +2340,12 @@
                         while ((Peek-Token) -ceq ',') {
                             [void](Next-Token)
                             if ((Peek-Token) -cnotmatch '^\$[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff]*$') {
-                                throw "ALL PHP: Unsupported class member '$(Peek-Token)'"
+                                $badGrpTok = Peek-Token
+                                $badGrpLine = [long]$state.TokenLines[$state.Pos]
+                                if ($phpNameRx.IsMatch($badGrpTok)) {
+                                    Throw-PhpLiteralParseError ('syntax error, unexpected identifier "' + $badGrpTok + '", expecting variable') $badGrpLine
+                                }
+                                Throw-PhpLiteralParseError ('syntax error, unexpected token "' + $badGrpTok + '", expecting variable') $badGrpLine
                             }
                             $compilerPropertyPosition=[long]$state.Pos
                             $phpStrictPropertyLine=[long]$state.TokenLines[$state.Pos]
@@ -2487,7 +2627,7 @@
                     if ((Peek-Token) -ceq ':') {
                         [void](Next-Token)
                         $compilerReturnTypePosition=[long]$state.Pos
-                        $returnType=Read-PhpTypeAnnotation
+                        $returnType=Read-PhpTypeAnnotation '"=>"'
                     }
                     Expect-Token '=>'
                     $expr=Read-Expr 1
@@ -2537,7 +2677,7 @@
                     if ((Peek-Token) -ceq ':') {
                         [void](Next-Token)
                         $compilerReturnTypePosition=[long]$state.Pos
-                        $returnType=Read-PhpTypeAnnotation
+                        $returnType=Read-PhpTypeAnnotation '"{"'
                     }
                     if ((Peek-Token) -cne '{') { throw 'ALL PHP: Closure body must be a block' }
                     $body=Read-Statement
@@ -2630,7 +2770,7 @@
                     } else {
                         'class@anonymous' + [string]$state.AnonymousClassSeq
                     }
-                    $body = Read-PhpClassBody $anonName $false $false $anonReadonly
+                    $body = Read-PhpClassBody $anonName $false $false $anonReadonly $(if ($null -ne $parent) { [string]$parent } else { '' })
                     $anonSubKind = if ($anonReadonly) { 'readonly class' } else { 'class' }
                     Assert-PhpBuiltinAttributeTargets $anonAttrs 'class' $anonSubKind $anonName
                     $anonDef = [pscustomobject]@{
@@ -2803,6 +2943,9 @@
                     return [pscustomobject]@{ Kind='call'; Name=$token; Args=@($callArgs); Fallback=$fallbackName; ResolvedName=$null; LeadingSlash=$leadingSlash; Line=$phpStrictDefinitionLine; SourceName=$identSourceName }
                 }
                 return [pscustomobject]@{ Kind='class_name'; Name=$token; Fallback=$fallbackName; ResolvedName=$null; LeadingSlash=$leadingSlash; SourceName=$identSourceName; Line=$callKeywordLine }
+            }
+            if ($isCli -and $token -ceq '&') {
+                Throw-PhpLiteralParseError 'syntax error, unexpected token "&"' ([long]$state.TokenLines[$state.Pos])
             }
             throw "ALL PHP: Unsupported expression starting with '$token'"
         }
@@ -3741,9 +3884,18 @@
                     }
                 }
                 Expect-Token '{'
+                $oldIfParseCls = $state.ParseClassName
+                $oldIfParsePar = $state['ParseClassParent']
+                $oldIfParseTr = [bool]$state['ParseClassIsTrait']
+                $oldIfParseIf = ($state.ContainsKey('ParseClassIsInterface') -and [bool]$state['ParseClassIsInterface'])
+                $state.ParseClassName = $name
+                $state['ParseClassParent'] = ''
+                $state['ParseClassIsTrait'] = $false
+                $state['ParseClassIsInterface'] = $true
                 $methods = [System.Collections.Generic.List[object]]::new()
                 $properties = [System.Collections.Generic.List[object]]::new()
                 $constants = [System.Collections.Generic.List[object]]::new()
+                try {
                 while ((Peek-Token) -cne '}') {
                     if ((Peek-Token) -ceq '(EOF)') { throw 'ALL PHP: Missing interface closing brace' }
                     $ifMemberDoc = if ($state.ContainsKey('TokenDocs') -and $state.TokenDocs.ContainsKey($state.Pos)) { [string]$state.TokenDocs[$state.Pos] } else { '' }
@@ -3812,6 +3964,9 @@
                         if (Test-PhpNameEqual $constName 'class') {
                             Throw-PhpStrictCompileError "A class constant must not be called 'class'; it is reserved for class name fetching" $ifConstLine
                         }
+                        if (-not [string]::IsNullOrEmpty($ifConstType)) {
+                            Assert-PhpClassConstantTypeValid $ifConstType $name $constName $ifConstLine
+                        }
                         if ($ifVis -cne 'public') {
                             Throw-PhpStrictCompileError ('Access type for interface constant ' + (Format-PhpClassDisplayName $name) + '::' + $constName + ' must be public') $ifConstLine 'ALL PHP: Invalid interface constant visibility'
                         }
@@ -3824,6 +3979,11 @@
                             Name=$constName; Value=$expr; Visibility='public'; Final=$ifFinal
                             TypeName=$ifConstType; Attributes=$memberAttrs; Line=$ifConstLine; DocComment=$ifMemberDoc
                         })
+                    } elseif ((Peek-Token) -ieq 'use') {
+                        $useInIfaceLine = [long]$state.TokenLines[$state.Pos]
+                        [void](Next-Token)
+                        $usedInIfaceName = Next-Token
+                        Throw-PhpStrictCompileError ('Cannot use traits inside of interfaces. ' + $usedInIfaceName + ' is used in ' + (Format-PhpClassDisplayName $name)) $useInIfaceLine
                     } else {
                         $badIfLine = [long]$state.TokenLines[$state.Pos]
                         $ifPropType = ''
@@ -3860,6 +4020,12 @@
                     }
                 }
                 Expect-Token '}'
+                } finally {
+                    $state.ParseClassName = $oldIfParseCls
+                    $state['ParseClassParent'] = $oldIfParsePar
+                    $state['ParseClassIsTrait'] = $oldIfParseTr
+                    $state['ParseClassIsInterface'] = $oldIfParseIf
+                }
                 Assert-PhpBuiltinAttributeTargets $stmtAttributes 'interface' 'interface' $name
                 return [pscustomobject]@{
                     Kind='interfacedef'; Name=$name; Parents=$parents.ToArray()
@@ -3923,12 +4089,21 @@
                     }
                 }
                 Expect-Token '{'
+                $oldEnParseCls = $state.ParseClassName
+                $oldEnParsePar = $state['ParseClassParent']
+                $oldEnParseTr = [bool]$state['ParseClassIsTrait']
+                $oldEnParseIf = ($state.ContainsKey('ParseClassIsInterface') -and [bool]$state['ParseClassIsInterface'])
+                $state.ParseClassName = $enumName
+                $state['ParseClassParent'] = ''
+                $state['ParseClassIsTrait'] = $false
+                $state['ParseClassIsInterface'] = $false
                 $enumCases=[System.Collections.Generic.List[object]]::new()
                 $enumMethods=[System.Collections.Generic.List[object]]::new()
                 $enumConstants=[System.Collections.Generic.List[object]]::new()
                 $enumTraits=[System.Collections.Generic.List[string]]::new()
                 $enumTraitUses=[System.Collections.Generic.List[object]]::new()
                 $forbiddenEnumMagic = @('__construct','__destruct','__clone','__debuginfo','__get','__isset','__serialize','__set','__set_state','__sleep','__tostring','__unserialize','__unset','__wakeup')
+                try {
                 while ((Peek-Token) -cne '}') {
                     if ((Peek-Token) -ceq '(EOF)') { throw 'ALL PHP: Missing enum closing brace' }
                     if ((Peek-Token) -eq 'use') {
@@ -3939,6 +4114,9 @@
                         while ($true) {
                             $traitNameLine=[long]$state.TokenLines[$state.Pos]
                             $traitName=Next-Token
+                            if ($traitName -ieq 'static') {
+                                Throw-PhpStrictCompileError 'Cannot use "static" as trait name, as it is reserved' $traitNameLine
+                            }
                             if ($traitName -cnotmatch '^[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff\\]*$') {
                                 throw 'ALL PHP: Expected trait name'
                             }
@@ -3952,25 +4130,47 @@
                             [void](Next-Token)
                             while ((Peek-Token) -cne '}') {
                                 if ((Peek-Token) -ceq '(EOF)') { throw 'ALL PHP: Missing trait adaptation closing brace' }
+                                $eAdaptLine=[long]$state.TokenLines[$state.Pos]
                                 $sourceTrait=$null
+                                $sourceTraitLine=$eAdaptLine
                                 $tMember=Next-Token
-                                if ((Peek-Token) -ceq '::') { $sourceTrait=$tMember; [void](Next-Token); $tMember=Next-Token }
+                                if ((Peek-Token) -ceq '::') {
+                                    if ($tMember -ieq 'static') {
+                                        Throw-PhpStrictCompileError 'Cannot use "static" as trait name, as it is reserved' $sourceTraitLine
+                                    }
+                                    $sourceTrait=$tMember; [void](Next-Token); $tMember=Next-Token
+                                }
                                 $action=Next-Token
                                 if ($action -eq 'insteadof') {
                                     $excluded=[System.Collections.Generic.List[string]]::new()
+                                    $excludedLines=[System.Collections.Generic.List[long]]::new()
                                     while ($true) {
-                                        [void]$excluded.Add((Next-Token))
+                                        $elLine=[long]$state.TokenLines[$state.Pos]
+                                        $elTok=Next-Token
+                                        if ($elTok -ieq 'static') {
+                                            Throw-PhpStrictCompileError 'Cannot use "static" as trait name, as it is reserved' $elLine
+                                        }
+                                        [void]$excluded.Add($elTok)
+                                        [void]$excludedLines.Add($elLine)
                                         if ((Peek-Token) -cne ',') { break }
                                         [void](Next-Token)
                                     }
                                     Expect-Token ';'
-                                    [void]$adaptations.Add([pscustomobject]@{ Kind='insteadof'; Trait=$sourceTrait; Method=$tMember; Excluded=$excluded.ToArray() })
+                                    [void]$adaptations.Add([pscustomobject]@{ Kind='insteadof'; Trait=$sourceTrait; TraitLine=$sourceTraitLine; Method=$tMember; Excluded=$excluded.ToArray(); ExcludedLines=$excludedLines.ToArray(); Line=$eAdaptLine })
                                 } elseif ($action -eq 'as') {
-                                    $tVis=$null; $tAlias=$null
-                                    if ((Peek-Token) -in @('public','protected','private')) { $tVis=Next-Token }
+                                    $tVis=$null; $tFinal=$false; $tAlias=$null
+                                    while ($true) {
+                                        $ePeekMod = Peek-Token
+                                        $eModLine = [long]$state.TokenLines[$state.Pos]
+                                        if ($ePeekMod -eq 'static') { Throw-PhpStrictCompileError 'Cannot use "static" as method modifier in trait alias' $eModLine }
+                                        if ($ePeekMod -eq 'abstract') { Throw-PhpStrictCompileError 'Cannot use "abstract" as method modifier in trait alias' $eModLine }
+                                        if ($ePeekMod -in @('public','protected','private')) { $tVis=Next-Token; continue }
+                                        if ($ePeekMod -eq 'final') { [void](Next-Token); $tFinal=$true; continue }
+                                        break
+                                    }
                                     if ((Peek-Token) -cne ';') { $tAlias=Next-Token }
                                     Expect-Token ';'
-                                    [void]$adaptations.Add([pscustomobject]@{ Kind='alias'; Trait=$sourceTrait; Method=$tMember; Alias=$tAlias; Visibility=$tVis })
+                                    [void]$adaptations.Add([pscustomobject]@{ Kind='alias'; Trait=$sourceTrait; TraitLine=$sourceTraitLine; Method=$tMember; Alias=$tAlias; Visibility=$tVis; Final=$tFinal; Line=$eAdaptLine })
                                 } else { throw 'ALL PHP: Expected as or insteadof in trait adaptation' }
                             }
                             Expect-Token '}'
@@ -4040,6 +4240,9 @@
                             if (Test-PhpNameEqual $constName 'class') {
                                 Throw-PhpStrictCompileError "A class constant must not be called 'class'; it is reserved for class name fetching" $eachConstLine
                             }
+                            if (-not [string]::IsNullOrEmpty($constType)) {
+                                Assert-PhpClassConstantTypeValid $constType $enumName $constName $eachConstLine
+                            }
                             Expect-Token '='
                             $constValue=Read-PhpConstExpr
                             Assert-PhpConstantExpression $constValue $eachConstLine $false
@@ -4078,6 +4281,12 @@
                     }
                 }
                 Expect-Token '}'
+                } finally {
+                    $state.ParseClassName = $oldEnParseCls
+                    $state['ParseClassParent'] = $oldEnParsePar
+                    $state['ParseClassIsTrait'] = $oldEnParseTr
+                    $state['ParseClassIsInterface'] = $oldEnParseIf
+                }
                 Assert-PhpBuiltinAttributeTargets $stmtAttributes 'enum' 'enum' $enumName
                 return [pscustomobject]@{
                     Kind='enumdef'; Name=$enumName; BackingType=$backingType
@@ -4148,6 +4357,9 @@
                 if ($clsShortLow -in @('int','float','bool','string','true','false','null','void','iterable','object','mixed','never','resource','numeric','self','parent')) {
                     $cErrLine = if ($state.Pos -gt 0 -and ($state.Pos - 1) -lt $state.TokenLines.Count) { [long]$state.TokenLines[$state.Pos - 1] } else { [long]$state.Line }
                     Throw-PhpStrictCompileError ('Cannot use "' + $clsShortLow + '" as a ' + $declTypeLabel + ' name as it is reserved') $cErrLine 'ALL PHP: Reserved class name'
+                }
+                if ($isTrait -and ((Peek-Token) -eq 'extends' -or (Peek-Token) -eq 'implements')) {
+                    Throw-PhpLiteralParseError ('syntax error, unexpected token "' + (Peek-Token) + '", expecting "{"') ([long]$state.TokenLines[$state.Pos])
                 }
                 $parent = $null
                 if ((Peek-Token) -eq 'extends') {
@@ -4664,22 +4876,48 @@
             }
             return $false
         }
-        function Assert-PhpIntersectionMembers([string[]]$interParts, [long]$line) {
+        function Assert-PhpClassConstantTypeValid([string]$constType, [string]$ownerName, [string]$constName, [long]$line) {
+            if ([string]::IsNullOrEmpty($constType)) { return }
+            foreach ($ctAtom in ($constType -split '[\?\s\|&\(\)]+')) {
+                $ctLow = $ctAtom.Trim().ToLowerInvariant()
+                if ($ctLow -in @('callable','void','never')) {
+                    Throw-PhpStrictCompileError ('Class constant ' + (Format-PhpClassDisplayName $ownerName) + '::' + $constName + ' cannot have type ' + (Get-PhpDeclaredTypeDisplay $constType)) $line
+                }
+            }
+        }
+        function Assert-PhpIntersectionMembers([string[]]$interParts, [long]$line, [string]$ownerClass = '', [string]$ownerParent = '', [bool]$isTrait = $false, [bool]$isInterface = $false) {
             $interNames = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+            $inClassScopeNow = ($ownerClass.Length -gt 0 -and -not $isTrait)
+            $hasParentScopeNow = ($ownerParent.Length -gt 0 -and -not $isTrait)
             foreach ($part in $interParts) {
                 $lower = ConvertTo-PhpAsciiLower $part
                 $builtin = $lower -cin @('int','float','string','bool','true','false','null','array','object','callable','iterable','mixed','void','never','static')
-                if ($builtin -or $lower -cin @('self','parent')) {
-                    $display = if ($builtin) { $lower } else { $part }
+                $disallowedRel = ($lower -ceq 'self' -and -not $inClassScopeNow) -or ($lower -ceq 'parent' -and -not $hasParentScopeNow)
+                if ($builtin -or $disallowedRel) {
+                    if ($lower -ceq 'parent' -and -not $isTrait -and ($isInterface -or ($ownerClass.Length -gt 0 -and $ownerParent.Length -eq 0))) {
+                        Throw-PhpStrictCompileError 'Cannot use "parent" when current class scope has no parent' $line
+                    }
+                    $display = if ($lower -ceq 'iterable') { 'Traversable|array' } elseif ($builtin) { $lower } else { $part }
                     Throw-PhpTypeDeclarationError ('Type ' + $display + ' cannot be part of an intersection type') $line
                 }
-                if (-not $interNames.Add($lower)) {
-                    Throw-PhpTypeDeclarationError ('Duplicate type ' + $part + ' is redundant') $line
+                $cmpKey = $lower
+                $dispPart = $part
+                if (-not $isTrait -and $ownerClass.Length -gt 0) {
+                    if ($lower -ceq 'self') {
+                        $cmpKey = ConvertTo-PhpAsciiLower $ownerClass
+                        $dispPart = Format-PhpClassDisplayName $ownerClass
+                    } elseif ($lower -ceq 'parent' -and $ownerParent.Length -gt 0) {
+                        $cmpKey = ConvertTo-PhpAsciiLower $ownerParent
+                        $dispPart = Format-PhpClassDisplayName $ownerParent
+                    }
+                }
+                if (-not $interNames.Add($cmpKey)) {
+                    Throw-PhpTypeDeclarationError ('Duplicate type ' + $dispPart + ' is redundant') $line
                 }
             }
             return (($interNames | Sort-Object) -join '&')
         }
-        function Assert-PhpTypeDeclaration([string]$text,[long]$line) {
+        function Assert-PhpTypeDeclaration([string]$text,[long]$line,[string]$ownerClass = '',[string]$ownerParent = '',[bool]$isTrait = $false,[bool]$isInterface = $false) {
             $nullable=$text.StartsWith('?')
             $body=if($nullable){$text.Substring(1)}else{$text}
             $union=$body.Contains('|');$intersection=$body.Contains('&')
@@ -4688,11 +4926,14 @@
             }
             if ($intersection -and -not $union) {
                 $cleanInter = if ($body.StartsWith('(') -and $body.EndsWith(')')) { $body.Substring(1, $body.Length - 2) } else { $body }
-                [void](Assert-PhpIntersectionMembers @($cleanInter -split '&') $line)
+                [void](Assert-PhpIntersectionMembers @($cleanInter -split '&') $line $ownerClass $ownerParent $isTrait $isInterface)
                 return
             }
             if (-not $union) {
                 $lower = ConvertTo-PhpAsciiLower $body
+                if ($lower -ceq 'parent' -and ($isInterface -or ($ownerClass.Length -gt 0 -and -not $isTrait -and $ownerParent.Length -eq 0))) {
+                    Throw-PhpStrictCompileError 'Cannot use "parent" when current class scope has no parent' $line
+                }
                 if ($nullable) {
                     switch -CaseSensitive ($lower) {
                         'mixed' { Throw-PhpTypeDeclarationError 'Type mixed cannot be marked as nullable since mixed already includes null' $line }
@@ -4708,18 +4949,26 @@
             $interMap=[Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
             $classConstraintArms=[Collections.Generic.List[object]]::new()
             $bits=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-            $hasVoid=$false;$hasNever=$false
+            $hasVoid=$false;$hasNever=$false;$hasIterable=$false
             foreach($arm in $arms){
                 if ($arm.StartsWith('(') -and $arm.EndsWith(')')) {
                     $inner = $arm.Substring(1, $arm.Length - 2)
                     $rawInterParts = @($inner -split '&')
-                    $iKey = Assert-PhpIntersectionMembers $rawInterParts $line
+                    $iKey = Assert-PhpIntersectionMembers $rawInterParts $line $ownerClass $ownerParent $isTrait $isInterface
                     if ($interMap.ContainsKey($iKey)) {
                         Throw-PhpTypeDeclarationError ('Type ' + $inner + ' is redundant with type ' + $interMap[$iKey]) $line
                     }
                     $interMap[$iKey] = $inner
                     $mSet = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-                    foreach ($rp in $rawInterParts) { [void]$mSet.Add($rp.Trim().TrimStart('\')) }
+                    foreach ($rp in $rawInterParts) {
+                        $rpClean = $rp.Trim().TrimStart('\')
+                        $rpLow = ConvertTo-PhpAsciiLower $rpClean
+                        if (-not $isTrait -and $ownerClass.Length -gt 0) {
+                            if ($rpLow -ceq 'self') { $rpClean = $ownerClass }
+                            elseif ($rpLow -ceq 'parent' -and $ownerParent.Length -gt 0) { $rpClean = $ownerParent }
+                        }
+                        [void]$mSet.Add($rpClean)
+                    }
                     [void]$classConstraintArms.Add([pscustomobject]@{ Display = $inner; Members = $mSet })
                     continue
                 }
@@ -4729,12 +4978,38 @@
                 if($lower-ceq'mixed'){Throw-PhpTypeDeclarationError 'Type mixed can only be used as a standalone type' $line}
                 if($lower-ceq'void'){$hasVoid=$true}
                 if($lower-ceq'never'){$hasNever=$true}
+                if ($lower -ceq 'parent' -and ($isInterface -or ($ownerClass.Length -gt 0 -and -not $isTrait -and $ownerParent.Length -eq 0))) {
+                    Throw-PhpStrictCompileError 'Cannot use "parent" when current class scope has no parent' $line
+                }
                 if(-not$builtin){
-                    if(-not$names.Add($lower)){Throw-PhpTypeDeclarationError ('Duplicate type '+$part+' is redundant') $line}
+                    $cmpLower = $lower
+                    $dispPart = $part
+                    $memberName = $part.Trim().TrimStart('\')
+                    if (-not $isTrait -and $ownerClass.Length -gt 0) {
+                        if ($lower -ceq 'self') {
+                            $cmpLower = ConvertTo-PhpAsciiLower $ownerClass
+                            $dispPart = Format-PhpClassDisplayName $ownerClass
+                            $memberName = $ownerClass
+                        } elseif ($lower -ceq 'parent' -and $ownerParent.Length -gt 0) {
+                            $cmpLower = ConvertTo-PhpAsciiLower $ownerParent
+                            $dispPart = Format-PhpClassDisplayName $ownerParent
+                            $memberName = $ownerParent
+                        }
+                    }
+                    if ($cmpLower -ceq 'traversable' -and $hasIterable) {
+                        Throw-PhpTypeDeclarationError 'Duplicate type Traversable is redundant' $line
+                    }
+                    if(-not$names.Add($cmpLower)){Throw-PhpTypeDeclarationError ('Duplicate type '+$dispPart+' is redundant') $line}
                     $mSet = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-                    [void]$mSet.Add($part.Trim().TrimStart('\'))
-                    [void]$classConstraintArms.Add([pscustomobject]@{ Display = $part; Members = $mSet })
+                    [void]$mSet.Add($memberName)
+                    [void]$classConstraintArms.Add([pscustomobject]@{ Display = $dispPart; Members = $mSet })
                     continue
+                }
+                if ($lower -ceq 'iterable') {
+                    if ($names.Contains('traversable')) {
+                        Throw-PhpTypeDeclarationError 'Duplicate type Traversable is redundant' $line
+                    }
+                    $hasIterable = $true
                 }
                 $newBits=if($lower-ceq'bool'){@('true','false')}elseif($lower-ceq'iterable'){@('array')}else{@($lower)}
                 $overlap=@($newBits|Where-Object{$bits.Contains($_)})
@@ -4749,7 +5024,7 @@
             }
             if($hasVoid){Throw-PhpTypeDeclarationError 'Void can only be used as a standalone type' $line}
             if($hasNever){Throw-PhpTypeDeclarationError 'never can only be used as a standalone type' $line}
-            if ($bits.Contains('object') -and ($names.Count -gt 0 -or $interMap.Count -gt 0)) {
+            if ($bits.Contains('object') -and ($names.Count -gt 0 -or $interMap.Count -gt 0 -or $bits.Contains('static'))) {
                 Throw-PhpTypeDeclarationError ('Type ' + (Get-PhpDeclaredTypeDisplay $text) + ' contains both object and a class type, which is redundant') $line
             }
             for ($ai = 0; $ai -lt $classConstraintArms.Count; $ai++) {
@@ -4766,7 +5041,7 @@
             }
         }
 
-        function Read-PhpTypeAnnotation {
+        function Read-PhpTypeAnnotation([string]$expectedAfter = '') {
             $compilerTypePosition=[long]$state.Pos
             $typeLine=[long]$state.TokenLines[$state.Pos]
             $first = Peek-Token
@@ -4800,9 +5075,6 @@
                     Throw-PhpLiteralParseError ('syntax error, unexpected token "' + (Peek-Token) + '"') $typeLine
                 }
                 Expect-Token ')'
-                if ((Peek-Token) -cne '|' -and -not ($isCli -and (Peek-Token) -in @('$',',',')','{',';','&','...')) -and $true) {
-                    # In PHP 8.2, standalone (X&Y) without | is a syntax error!
-                }
                 return ('(' + $gText + ')')
             }
             $sawParenGroup = $false
@@ -4820,12 +5092,22 @@
             while ((Peek-Token) -in @('|','&')) {
                 $separator = Peek-Token
                 if ($separator -ceq '&') {
-                    if ($state.Pos + 1 -ge $state.Tokens.Count -or
-                        $state.Tokens[$state.Pos + 1] -cnotmatch '^[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff\\]*$') {
+                    $ampLine = [long]$state.TokenLines[$state.Pos]
+                    if ($state.Pos + 1 -ge $state.Tokens.Count) { break }
+                    $nextAmpTok = $state.Tokens[$state.Pos + 1]
+                    if ($nextAmpTok -ceq '#[') {
+                        if ($sawUnionPipe -or $sawParenGroup -or $prefix.Length -gt 0) {
+                            $expSuffix = if ($expectedAfter.Length -gt 0) { ', expecting ' + $expectedAfter } else { '' }
+                            Throw-PhpLiteralParseError ('syntax error, unexpected token "&"' + $expSuffix) $ampLine
+                        }
+                        Throw-PhpLiteralParseError 'syntax error, unexpected token "#["' ([long]$state.TokenLines[$state.Pos + 1])
+                    }
+                    if ($nextAmpTok -cnotmatch '^[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff\\]*$') {
                         break
                     }
                     if ($sawUnionPipe -or $sawParenGroup -or $prefix.Length -gt 0) {
-                        Throw-PhpLiteralParseError 'syntax error, unexpected token "&"' ([long]$state.TokenLines[$state.Pos])
+                        $expSuffix = if ($expectedAfter.Length -gt 0) { ', expecting ' + $expectedAfter } else { '' }
+                        Throw-PhpLiteralParseError ('syntax error, unexpected token "&"' + $expSuffix) $ampLine
                     }
                     $sawPlainAmp = $true
                     [void](Next-Token)
@@ -4833,7 +5115,8 @@
                     $typeText += '&' + $part
                 } else {
                     if ($sawPlainAmp -or $prefix.Length -gt 0) {
-                        Throw-PhpLiteralParseError 'syntax error, unexpected token "|"' ([long]$state.TokenLines[$state.Pos])
+                        $expSuffixP = if ($expectedAfter.Length -gt 0) { ', expecting ' + $expectedAfter } else { '' }
+                        Throw-PhpLiteralParseError ('syntax error, unexpected token "|"' + $expSuffixP) ([long]$state.TokenLines[$state.Pos])
                     }
                     $sawUnionPipe = $true
                     [void](Next-Token)
@@ -4843,7 +5126,7 @@
                     } else {
                         $part = Next-Token
                         if ($part -cnotmatch '^[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff\\]*$') {
-                            Throw-PhpLiteralParseError ('syntax error, unexpected token "' + $part + '"') ([long]$state.TokenLines[$state.Pos])
+                            Throw-PhpLiteralParseError ('syntax error, unexpected token "' + $part + '"') ([long]$state.TokenLines[$state.Pos - 1])
                         }
                         $typeText += '|' + $part
                     }
@@ -4902,7 +5185,7 @@
                     }
                     $typeName = ''
                     if (Test-PhpStartsTypeAnnotation) {
-                        $typeName=Read-PhpTypeAnnotation
+                        $typeName=Read-PhpTypeAnnotation 'variable'
                     }
                     $byRef = $false
                     if ((Peek-Token) -ceq '&') {
@@ -5023,12 +5306,13 @@
             if ((Peek-Token) -ceq ':') {
                 [void](Next-Token)
                 $compilerReturnTypePosition=[long]$state.Pos
-                $returnType=Read-PhpTypeAnnotation
+                $retExpAfter = if ($declarationOnly) { '";"' } else { '"{"' }
+                $returnType=Read-PhpTypeAnnotation $retExpAfter
             }
             $body=$null
             $fnEndLine=$phpStrictDefinitionLine
             if ($declarationOnly) {
-                if ($classOwner.Length -gt 0 -and $methodVisibility -eq 'private') {
+                if ($classOwner.Length -gt 0 -and $methodVisibility -eq 'private' -and -not [bool]$state['ParseClassIsTrait']) {
                     Throw-PhpStrictCompileError ('Abstract function ' + (Format-PhpClassDisplayName $classOwner) + '::' + $name + '() cannot be declared private') $phpStrictDefinitionLine 'ALL PHP: Abstract methods cannot be private'
                 }
                 if ((Peek-Token) -ceq '{' -and $interfaceOwner.Length -gt 0) {
@@ -5343,7 +5627,10 @@
             $context=Enter-PhpSourceUnitContext $compiled.SourceUnit
             $state.Flow=@{Returned=$false;ReturnedWithExpr=$false;Value=$null;RefCell=$null;LoopControl=$null;LoopDepth=0}
             $state.ReturnByRef=$false;$state.LoadedUnitBody=$true
-            [void]$state.CallStack.Add([pscustomobject]@{Name=$construct;Line=$context.Line;SourcePath=$context.ScriptName;Args=@()})
+            $unitTraceArgs = if (-not $isEval -and $null -ne $compiled.SourceUnit -and -not [string]::IsNullOrEmpty([string]$compiled.SourceUnit.SourcePath)) {
+                @((To-PhpBytes ([string]$compiled.SourceUnit.SourcePath)))
+            } else { @() }
+            [void]$state.CallStack.Add([pscustomobject]@{Name=$construct;Line=$context.Line;SourcePath=$context.ScriptName;Args=$unitTraceArgs})
             try {
                 foreach($warning in $compiled.CompileArtifacts.LiteralWarnings) {
                     $state.Line=$warning.Line;Write-PhpDiagnostic $warning.Level $warning.Message
@@ -5417,16 +5704,31 @@
                                 }
                                 if (-not $depsOk) { continue }
                                 if ($decl.PSObject.Properties['Line'] -and $null -ne $decl.Line -and [long]$decl.Line -gt 0) { $state.Line = [long]$decl.Line }
+                                $state['PendingHoistWarnings'] = [System.Collections.Generic.List[object]]::new()
                                 try {
                                     Invoke-PhpStatement $decl
                                     $decl | Add-Member -NotePropertyName Hoisted -NotePropertyValue $true -Force
+                                    if ($state.ContainsKey('PendingHoistWarnings') -and $null -ne $state['PendingHoistWarnings'] -and $state['PendingHoistWarnings'].Count -gt 0) {
+                                        foreach ($hw in $state['PendingHoistWarnings']) {
+                                            $state.Line = [long]$hw.Line
+                                            Write-PhpDiagnostic ([long]$hw.Level) ([string]$hw.Message)
+                                        }
+                                        $state['PendingHoistWarnings'].Clear()
+                                    }
                                     $hProg = $true
                                 } catch {
+                                    if ($state.ContainsKey('PendingHoistWarnings') -and $null -ne $state['PendingHoistWarnings']) { $state['PendingHoistWarnings'].Clear() }
                                     if ($decl.Kind -in @('classdef','enumdef') -and $state.Classes.ContainsKey($decl.Name)) { [void]$state.Classes.Remove($decl.Name) }
                                     if ($decl.Kind -ceq 'interfacedef' -and $state.Interfaces.ContainsKey($decl.Name)) { [void]$state.Interfaces.Remove($decl.Name) }
                                     if ($decl.Kind -ceq 'traitdef' -and $state.Traits.ContainsKey($decl.Name)) { [void]$state.Traits.Remove($decl.Name) }
                                     if ($null -ne $state.SourceCompileDiagnostic) {
-                                        if ($decl.Kind -ceq 'classdef' -and $decl.Interfaces.Count -eq 0 -and $decl.Traits.Count -eq 0) { throw }
+                                        $hasTraitChainLoaded = ($decl.Traits.Count -gt 0)
+                                        if (-not $hasTraitChainLoaded -and $decl.Kind -ceq 'classdef' -and $null -ne $decl.Parent -and $state.Classes.ContainsKey($decl.Parent)) {
+                                            foreach ($pChL in (Get-PhpClassChain $decl.Parent)) {
+                                                if ($pChL.PSObject.Properties['Traits'] -and $null -ne $pChL.Traits -and $pChL.Traits.Count -gt 0) { $hasTraitChainLoaded = $true; break }
+                                            }
+                                        }
+                                        if ($decl.Kind -ceq 'classdef' -and $decl.Interfaces.Count -eq 0 -and -not $hasTraitChainLoaded) { throw }
                                         $state.SourceCompileDiagnostic = $null
                                         if ($isCli -and $CliContext.Contains('CompileError')) { [void]$CliContext.Remove('CompileError') }
                                     }
@@ -5437,6 +5739,7 @@
                         $state['InTypeHoist'] = $prevInHoist
                         $state.Line = $oldLoadedHoistLine
                     }
+                    Resolve-PhpDelayedVarianceObligations $false $null
                 }
                 Invoke-PhpStatementList $compiled.Statements
                 if($state.Flow.Returned){return (Copy-PhpValue $state.Flow.Value)}
@@ -5609,6 +5912,10 @@
                 if ($candidate.Length -ge 2 -and $firstChar -ceq '\' -and $candidate.IndexOf('\', 1) -lt 0) {
                     $prevTokScan = if ($scan -gt 0) { $state.Tokens[$scan - 1] } else { '' }
                     if ($prevTokScan -notin @('class','interface','trait','enum','function','const','namespace','use')) {
+                        $fastSub = $candidate.Substring(1)
+                        if ($fastSub -iin @('int','float','bool','string','iterable','object','mixed','void','never','null','false','true','static','self','parent')) {
+                            $needsNameResolution = $true; break
+                        }
                         [void]$fastLeadingSlashIndices.Add($scan)
                         continue
                     }

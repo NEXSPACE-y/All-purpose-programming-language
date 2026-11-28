@@ -237,7 +237,14 @@
             return (Get-PhpTypedDisplayName $definition)
         }
         function Register-PhpParameterTypeCompileEvent([string]$text,[long]$line,[long]$position) {
-            [void]$state.ParameterTypeCompileEvents.Add([pscustomobject]@{Text=$text;Line=$line;Position=$position})
+            $evtClass = if ($state.ContainsKey('ParseClassName')) { [string]$state.ParseClassName } else { '' }
+            $evtParent = if ($state.ContainsKey('ParseClassParent')) { [string]$state['ParseClassParent'] } else { '' }
+            $evtIsTrait = ($state.ContainsKey('ParseClassIsTrait') -and [bool]$state['ParseClassIsTrait'])
+            $evtIsInterface = ($state.ContainsKey('ParseClassIsInterface') -and [bool]$state['ParseClassIsInterface'])
+            [void]$state.ParameterTypeCompileEvents.Add([pscustomobject]@{
+                Text=$text; Line=$line; Position=$position
+                ClassName=$evtClass; ClassParent=$evtParent; IsTrait=$evtIsTrait; IsInterface=$evtIsInterface
+            })
         }
         function Prepare-PhpEffectiveParameterTypes($definition) {
             $lastRequired=-1
@@ -306,6 +313,9 @@
             if(-not(Test-PhpStaticCategoryFits $category ([string]$property.TypeName) $false)) {
                 $dispType=Get-PhpDeclaredTypeDisplay $property.TypeName
                 if($category-ceq'null') {
+                    if ($dispType.Contains('&') -and -not $dispType.Contains('|') -and -not $dispType.Contains('(')) {
+                        Throw-PhpStrictCompileError ('Cannot use null as default value for property ' + (Format-PhpClassDisplayName $property.Owner) + '::$' + $property.Name + ' of type ' + $dispType) ([long]$property.DefinitionLine) ('ALL PHP: Type mismatch at property '+$property.Name+' (expected '+$property.TypeName+')')
+                    }
                     $nullableSuggestion=if($dispType.Contains('|')-or$dispType.Contains('&')){$dispType+'|null'}else{'?'+$dispType}
                     Throw-PhpStrictCompileError ('Default value for property of type '+$dispType+' may not be null. Use the nullable type '+$nullableSuggestion+' to allow null default value') ([long]$property.DefinitionLine) ('ALL PHP: Type mismatch at property '+$property.Name+' (expected '+$property.TypeName+')')
                 }
@@ -542,7 +552,7 @@
             })
             foreach($event in $events) {
                 switch($event.Kind) {
-                    'type_annotation' {Assert-PhpTypeDeclaration $event.Value.Text $event.Value.Line;break}
+                    'type_annotation' {Assert-PhpTypeDeclaration $event.Value.Text $event.Value.Line $event.Value.ClassName $event.Value.ClassParent $event.Value.IsTrait $event.Value.IsInterface;break}
                     'strict_declare' {Test-PhpDeclareNode $event.Value;break}
                     'parameter' {Test-PhpOrderedParameterDefault $event.Owner $event.Value;break}
                     'property_default' {Test-PhpOrderedPropertyDefault $event.Value;break}
@@ -780,6 +790,8 @@
                             Throw-PhpStrictCompileError 'Cannot use "self" when no class scope is active' $ct.Line
                         } elseif ($tLow -ceq 'parent') {
                             Throw-PhpStrictCompileError 'Cannot use "parent" when no class scope is active' $ct.Line
+                        } elseif ($tLow -ceq 'static') {
+                            Throw-PhpStrictCompileError 'Cannot use "static" when no class scope is active' $ct.Line
                         }
                     }
                 }
@@ -1174,6 +1186,9 @@
                 }
                 return ($ordered -join '|')
             }
+            if ($body -ieq 'iterable') {
+                return $(if ($nullablePrefix) { 'Traversable|array|null' } else { 'Traversable|array' })
+            }
             $builder=[Text.StringBuilder]::new();$position=0
             foreach($match in [Text.RegularExpressions.Regex]::Matches($typeName,'[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff\\]*')) {
                 [void]$builder.Append($typeName.Substring($position,$match.Index-$position))
@@ -1184,7 +1199,7 @@
             [void]$builder.Append($typeName.Substring($position));return $builder.ToString()
         }
         function New-PhpPropertyTypedContext($declared) {
-            return [pscustomobject]@{Display=([string]$declared.Owner+'::$'+[string]$declared.Name);Role='property';Policy=$null}
+            return [pscustomobject]@{Display=((Format-PhpClassDisplayName ([string]$declared.Owner))+'::$'+[string]$declared.Name);Role='property';Policy=$null}
         }
         function Get-PhpStrictUnionActualType($value) {
             # Zend's generated enum/exit union argument errors distinguish the
@@ -1235,13 +1250,23 @@
             } elseif (-not [string]::IsNullOrEmpty([string]$state.ClassContext)) {
                 $ownerClsForDisp = [string]$state.ClassContext
             }
-            if ($ownerClsForDisp.Length -gt 0) {
-                $resolvedDispType = [regex]::Replace($typeName, '(?<![A-Za-z0-9_\\])(self|parent)(?![A-Za-z0-9_\\])', {
+            $inTrStaticChk = ($state.ContainsKey('InTraitStaticTypeCheck') -and [bool]$state['InTraitStaticTypeCheck'])
+            if (-not $inTrStaticChk -and ($ownerClsForDisp.Length -gt 0 -or $context.Role -ceq 'return')) {
+                $staticClsForDisp = ''
+                if ($context.Role -ceq 'return') {
+                    $calledNow = if ($state.ContainsKey('CalledClass')) { [string]$state['CalledClass'] } else { '' }
+                    if ($calledNow.Length -gt 0) { $staticClsForDisp = $calledNow }
+                    elseif ($ownerClsForDisp.Length -gt 0) { $staticClsForDisp = $ownerClsForDisp }
+                }
+                $resolvedDispType = [regex]::Replace($typeName, '(?<![A-Za-z0-9_\\])(self|parent|static)(?![A-Za-z0-9_\\])', {
                     param($m)
                     $kw = $m.Value.ToLowerInvariant()
-                    if ($kw -ceq 'self') { return (Format-PhpClassDisplayName $ownerClsForDisp) }
-                    if ($state.Classes.ContainsKey($ownerClsForDisp) -and $null -ne $state.Classes[$ownerClsForDisp].Parent) {
+                    if ($kw -ceq 'self' -and $ownerClsForDisp.Length -gt 0) { return (Format-PhpClassDisplayName $ownerClsForDisp) }
+                    if ($kw -ceq 'parent' -and $ownerClsForDisp.Length -gt 0 -and $state.Classes.ContainsKey($ownerClsForDisp) -and $null -ne $state.Classes[$ownerClsForDisp].Parent) {
                         return (Format-PhpClassDisplayName ([string]$state.Classes[$ownerClsForDisp].Parent))
+                    }
+                    if ($kw -ceq 'static' -and $context.Role -ceq 'return' -and $staticClsForDisp.Length -gt 0) {
+                        return (Format-PhpClassDisplayName $staticClsForDisp)
                     }
                     return $m.Value
                 }, [Text.RegularExpressions.RegexOptions]::IgnoreCase)
@@ -1250,12 +1275,23 @@
                 $typeName=Get-PhpDeclaredTypeDisplay $typeName
             }
             $actual=Get-PhpBuiltinTypeName $value
+            if ($value -is [bool]) {
+                $actual = if ($value) { 'true' } else { 'false' }
+            }
             if($context.Role-ceq'return'){$message=$context.Display+'(): Return value must be of type '+$typeName+', '+$actual+' returned'}
             elseif($context.Role-ceq'property'){$message='Cannot assign '+$actual+' to property '+$context.Display+' of type '+$typeName}
             elseif($context.Role-ceq'property_ref'){$message='Cannot assign '+$actual+' to reference held by property '+$context.Display+' of type '+$typeName}
+            elseif($context.Role-ceq'property_auto_array'){$message='Cannot auto-initialize an array inside property '+$context.Display+' of type '+$typeName}
+            elseif($context.Role-ceq'property_ref_auto_array'){$message='Cannot auto-initialize an array inside a reference held by property '+$context.Display+' of type '+$typeName}
+            elseif($context.Role-ceq'unset_prop_get'){$message='Value of type '+$actual+' returned from '+$context.GetterDisplay+'() must be compatible with unset property '+$context.Display+' of type '+$typeName}
+            elseif($context.Role-ceq'class_const'){$message='Cannot assign '+$actual+' to class constant '+$context.Display+' of type '+$typeName}
             else {
+                $argDispName = $context.Display
+                if ($null -ne $context.Definition -and $context.Definition.PSObject.Properties['Owner'] -and ([string]$context.Definition.Owner).IndexOf([char]0) -ge 0) {
+                    $argDispName = Format-PhpClassDisplayName ([string]$context.Definition.Owner)
+                }
                 $parameterLabel=if([string]::IsNullOrEmpty([string]$context.Parameter)){''}else{' ($'+$context.Parameter+')'}
-                $message=$context.Display+'(): Argument #'+$context.Number+$parameterLabel+' must be of type '+$typeName+', '+$actual+' given'
+                $message=$argDispName+'(): Argument #'+$context.Number+$parameterLabel+' must be of type '+$typeName+', '+$actual+' given'
                 $defUnit = if ($null -ne $context.Definition) { Get-PhpDefinitionUnit $context.Definition } else { $null }
                 $isInternalDef = ($null -ne $defUnit -and [object]::ReferenceEquals($defUnit, $state.InternalSourceUnit))
                 if(-not $isInternalDef -and $null-ne$context.Policy-and$context.Policy.Kind-cne'InternalCallback'){$message+=', called in '+$context.Policy.CallerPath+' on line '+$context.Policy.CallerLine}
@@ -1331,6 +1367,8 @@
                 CurrentCallable = $null
                 ReturnByRef = $false
                 ClassContext = $null
+                UnlinkedClasses = [System.Collections.Generic.Dictionary[string,object]]::new([AllPhp.ValidTextSymbols.Comparers]::Ascii)
+                DelayedVarianceObligations = [System.Collections.Generic.List[object]]::new()
                 TraitContext = ''
                 CurrentFunctionName = ''
                 CurrentMethodName = ''
@@ -1767,6 +1805,7 @@
             $cachedConstants['JSON_UNESCAPED_SLASHES'] = [long]64
             $cachedConstants['JSON_PRETTY_PRINT'] = [long]128
             $cachedConstants['JSON_UNESCAPED_UNICODE'] = [long]256
+            $cachedConstants['JSON_PRESERVE_ZERO_FRACTION'] = [long]1024
             $cachedConstants['JSON_ERROR_NONE'] = [long]0
             $cachedConstants['JSON_ERROR_DEPTH'] = [long]1
             $cachedConstants['JSON_ERROR_STATE_MISMATCH'] = [long]2
@@ -1811,7 +1850,7 @@
                 'array_key_first','array_key_last','array_first','array_last','in_array',
                 'str_contains','str_starts_with','str_ends_with','strpos','strstr','strchr','stristr','substr','str_replace',
                 'explode','implode','join','print_r','define','defined','constant','assert','clone',
-                'error_reporting','error_get_last','ini_set','ini_get','ini_parse_quantity','parse_ini_string','assert_options','set_error_handler','restore_error_handler','get_error_handler',
+                'error_reporting','error_get_last','error_clear_last','ini_set','ini_get','ini_parse_quantity','parse_ini_string','assert_options','set_error_handler','restore_error_handler','get_error_handler',
                 'set_exception_handler','restore_exception_handler','get_exception_handler','php_ini_loaded_file','php_ini_scanned_files',
                 'extension_loaded','get_loaded_extensions','trigger_error','user_error','headers_sent',
                 'str_repeat','function_exists','call_user_func','call_user_func_array','forward_static_call','forward_static_call_array','get_class','get_called_class',
@@ -1823,7 +1862,7 @@
                 'rand','mt_rand','random_int','random_bytes','srand','mt_srand',
                 'md5','sha1','crc32','hash','levenshtein','soundex','str_rot13','str_shuffle',
                 'sprintf','printf','vsprintf','number_format','ord','chr','hex2bin','nl2br',
-                'urlencode','urldecode','rawurlencode','rawurldecode','htmlspecialchars','htmlentities','htmlspecialchars_decode',
+                'urlencode','urldecode','rawurlencode','rawurldecode','parse_str','htmlspecialchars','htmlentities','htmlspecialchars_decode',
                 'ucfirst','lcfirst','ucwords','strrev','str_pad','str_split','stripos','strrpos','strripos','str_ireplace',
                 'ltrim','rtrim','chop','substr_count','substr_replace','strcmp','strcasecmp','strncmp','strncasecmp','chunk_split','wordwrap','quotemeta','addslashes','addcslashes','stripslashes',
                 'array_map','array_filter','array_reduce','array_unique','array_search','array_combine','array_chunk','array_column',

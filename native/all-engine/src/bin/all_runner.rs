@@ -24,6 +24,7 @@ pub struct PhptCase {
     pub expect_regex: Option<String>,
     pub skipif: Option<String>,
     pub ini: Option<String>,
+    pub env: Option<String>,
     pub args: Option<String>,
     pub stdin: Option<String>,
     pub clean: Option<String>,
@@ -125,6 +126,7 @@ pub fn parse_phpt(path: &Path) -> Option<PhptCase> {
         expect_regex: sections.get("EXPECTREGEX").cloned(),
         skipif,
         ini: sections.get("INI").cloned(),
+        env: sections.get("ENV").cloned(),
         args: sections.get("ARGS").cloned(),
         stdin: sections.get("STDIN").cloned(),
         clean: sections.get("CLEAN").cloned(),
@@ -1109,7 +1111,22 @@ function Parse-PhptArgs([string]$argsText) {
     return @($list.ToArray())
 }
 
-function Invoke-PhptSnippet([string]$code, [string]$sourcePath, $iniMap, [string[]]$scriptArgs, [string]$stdinText = '') {
+function Parse-PhptEnv([string]$envText) {
+    $tbl = @{}
+    if ([string]::IsNullOrWhiteSpace($envText)) { return $tbl }
+    foreach ($rawLine in ($envText -split "`r?`n")) {
+        $line = $rawLine.Trim()
+        if ($line.Length -eq 0 -or $line.StartsWith('#') -or $line.StartsWith(';')) { continue }
+        $eq = $line.IndexOf('=')
+        if ($eq -le 0) { continue }
+        $k = $line.Substring(0, $eq).Trim()
+        $v = $line.Substring($eq + 1)
+        if ($k.Length -gt 0) { $tbl[$k] = $v }
+    }
+    return $tbl
+}
+
+function Invoke-PhptSnippet([string]$code, [string]$sourcePath, $iniMap, [string[]]$scriptArgs, [string]$stdinText = '', $envMap = $null) {
     $mem = [System.IO.MemoryStream]::new()
     $swOut = [System.IO.StringWriter]::new([System.Globalization.CultureInfo]::InvariantCulture)
     $swErr = [System.IO.StringWriter]::new([System.Globalization.CultureInfo]::InvariantCulture)
@@ -1117,6 +1134,13 @@ function Invoke-PhptSnippet([string]$code, [string]$sourcePath, $iniMap, [string
     $oldErr = [Console]::Error
     $oldIn = [Console]::In
     $oldLoc = Get-Location
+    $savedEnv = @{}
+    if ($null -ne $envMap) {
+        foreach ($ek in @($envMap.Keys)) {
+            $savedEnv[$ek] = [Environment]::GetEnvironmentVariable([string]$ek)
+            [Environment]::SetEnvironmentVariable([string]$ek, [string]$envMap[$ek])
+        }
+    }
     $ctx = @{
         SourceMode = 'file'
         SourcePath = $sourcePath
@@ -1144,6 +1168,11 @@ function Invoke-PhptSnippet([string]$code, [string]$sourcePath, $iniMap, [string
     } catch {
         $errMsg = $_.Exception.Message
     } finally {
+        if ($null -ne $envMap) {
+            foreach ($ek in @($savedEnv.Keys)) {
+                [Environment]::SetEnvironmentVariable([string]$ek, $savedEnv[$ek])
+            }
+        }
         [Console]::SetIn($oldIn)
         [Console]::SetOut($oldOut)
         [Console]::SetError($oldErr)
@@ -1184,13 +1213,15 @@ foreach ($c in @($cases)) {
     }
     $iniText = if ($c.ini_b64) { [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([string]$c.ini_b64)) } else { '' }
     $iniMap = Parse-PhptIni $iniText
+    $envText = if ($c.env_b64) { [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([string]$c.env_b64)) } else { '' }
+    $envMap = Parse-PhptEnv $envText
     $argsText = if ($c.args_b64) { [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([string]$c.args_b64)) } else { '' }
     $extraArgs = Parse-PhptArgs $argsText
     $scriptArgs = [string[]]@(@($sourcePath) + @($extraArgs))
 
     $skipifCode = if ($c.skipif_b64) { [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([string]$c.skipif_b64)) } else { '' }
     if ($skipifCode.Length -gt 0) {
-        $skipRes = Invoke-PhptSnippet $skipifCode $sourcePath $iniMap $scriptArgs
+        $skipRes = Invoke-PhptSnippet $skipifCode $sourcePath $iniMap $scriptArgs '' $envMap
         $trimmedSkip = $skipRes.Output.Trim()
         if ($trimmedSkip -imatch '^skip') {
             $obj = @{ index=$idx; status='skipif'; output_b64=''; error_b64=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($trimmedSkip)) }
@@ -1216,7 +1247,7 @@ foreach ($c in @($cases)) {
         } catch {}
     }
     try {
-        $runRes = Invoke-PhptSnippet $fileCode $sourcePath $iniMap $scriptArgs $stdinText
+        $runRes = Invoke-PhptSnippet $fileCode $sourcePath $iniMap $scriptArgs $stdinText $envMap
     } finally {
         if ($createdTempPhp) {
             try { [System.IO.File]::Delete($sourcePath) } catch {}
@@ -1224,7 +1255,7 @@ foreach ($c in @($cases)) {
     }
     $cleanCode = if ($c.clean_b64) { [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([string]$c.clean_b64)) } else { '' }
     if ($cleanCode.Length -gt 0) {
-        [void](Invoke-PhptSnippet $cleanCode $sourcePath $iniMap $scriptArgs '')
+        [void](Invoke-PhptSnippet $cleanCode $sourcePath $iniMap $scriptArgs '' $envMap)
     }
     $outB64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($runRes.Output))
     if ($null -ne $runRes.Error) {
@@ -1405,6 +1436,11 @@ fn run_worker_batch(
                 .as_deref()
                 .map(|s| base64_encode(s.as_bytes()))
                 .unwrap_or_default();
+            let env_b64 = case
+                .env
+                .as_deref()
+                .map(|s| base64_encode(s.as_bytes()))
+                .unwrap_or_default();
             let args_b64 = case
                 .args
                 .as_deref()
@@ -1424,12 +1460,13 @@ fn run_worker_batch(
             let unsup_sec = case.unsupported_section.as_deref().unwrap_or("");
 
             manifest.push_str(&format!(
-                "  {{\"index\":{},\"source_path\":{},\"unsupported_section\":{},\"skipif_b64\":{},\"ini_b64\":{},\"args_b64\":{},\"stdin_b64\":{},\"clean_b64\":{},\"code_b64\":{}}}",
+                "  {{\"index\":{},\"source_path\":{},\"unsupported_section\":{},\"skipif_b64\":{},\"ini_b64\":{},\"env_b64\":{},\"args_b64\":{},\"stdin_b64\":{},\"clean_b64\":{},\"code_b64\":{}}}",
                 orig_idx,
                 json_escape(&source_path.to_string_lossy()),
                 json_escape(unsup_sec),
                 json_escape(&skipif_b64),
                 json_escape(&ini_b64),
+                json_escape(&env_b64),
                 json_escape(&args_b64),
                 json_escape(&stdin_b64),
                 json_escape(&clean_b64),

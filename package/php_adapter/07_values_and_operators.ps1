@@ -130,7 +130,11 @@
             if ($null -eq $value) { return 'NULL' }
             if ($value -is [bool]) { if ($value) { return 'true' }; return 'false' }
             if ($value -is [long]) { return $value.ToString([System.Globalization.CultureInfo]::InvariantCulture) }
-            if ($value -is [double]) { return (Format-PhpFloat $value 0) }
+            if ($value -is [double]) {
+                $ftStr = Format-PhpFloat $value 0
+                if ($ftStr -cnotmatch '[\.E]' -and $ftStr -cne 'NAN' -and $ftStr -cnotmatch 'INF$') { $ftStr += '.0' }
+                return $ftStr
+            }
             if (Is-PhpStringValue $value) { return (Format-PhpDiagnosticString $value (Get-PhpDiagnosticStringLimit)) }
             if (Is-PhpArray $value) { return 'Array' }
             if (Is-PhpObject $value) {
@@ -295,7 +299,7 @@
                 } else {
                     Set-PhpArrayItem $entry 'function' (To-PhpBytes $rawName) $false
                 }
-                if (($opts -band 2) -eq 0 -and $rawName -cnotin @('eval','include','include_once','require','require_once')) {
+                if (($opts -band 2) -eq 0 -and $rawName -cne 'eval') {
                     $argsArr = New-PhpArray
                     $pDefs = if ($frame.PSObject.Properties['ParamDefs'] -and $null -ne $frame.ParamDefs) { @($frame.ParamDefs) } else { @() }
                     $hasLocals = ($frame.PSObject.Properties['LocalVars'] -and $null -ne $frame.LocalVars)
@@ -665,6 +669,12 @@
             if ($relSelfLower -in @('self','parent','static')) {
                 if ([string]::IsNullOrEmpty([string]$state.ClassContext)) {
                     Throw-PhpInvalidValueCallable ('Cannot access "' + $relSelfLower + '" when no class scope is active') ('cannot access "' + $relSelfLower + '" when no class scope is active') $callbackFunction
+                }
+                if ($relSelfLower -ceq 'parent') {
+                    $curParentChk = if ($state.Classes.ContainsKey($state.ClassContext)) { $state.Classes[$state.ClassContext] } else { $null }
+                    if ($null -eq $curParentChk -or $null -eq $curParentChk.Parent) {
+                        Throw-PhpInvalidValueCallable 'Cannot access "parent" when current class scope has no parent' 'cannot access "parent" when current class scope has no parent' $callbackFunction
+                    }
                 }
                 Write-PhpDiagnostic 8192 ('Use of "' + $relSelfLower + '" in callables is deprecated')
                 if ($relSelfLower -in @('self','parent')) {
@@ -1449,6 +1459,9 @@
                             if ($pv -is [pscustomobject]) { $stack.Push($pv) }
                         }
                     }
+                    if ($cur.PSObject.Properties['LazyState'] -and $null -ne $cur.LazyState -and $cur.LazyState.Mode -ceq 'proxy' -and [bool]$cur.LazyState.Initialized -and $null -ne $cur.LazyState.RealInstance) {
+                        $stack.Push($cur.LazyState.RealInstance)
+                    }
                     continue
                 }
                 if ($cur.PSObject.Properties['PhpType'] -and $cur.PhpType -ceq 'closure') {
@@ -1881,10 +1894,53 @@
             }
             return $false
         }
-        function Set-PhpRefCellValue($cell, $value, [bool]$strict = ([bool](Get-PhpDirectCallPolicy).ArgumentStrict)) {
-            $coerced = Copy-PhpValue $value
+        function Test-PhpTypeSpecMatchesDirect($value, [string]$typeName) {
+            if ([string]::IsNullOrEmpty($typeName)) { return $true }
+            $body = $typeName
+            if ($body.StartsWith('?')) {
+                if ($null -eq $value) { return $true }
+                $body = $body.Substring(1)
+            }
+            foreach ($variant in $body.Split([char]'|')) {
+                $vClean = $variant.Trim()
+                if ($vClean.StartsWith('(') -and $vClean.EndsWith(')')) {
+                    $vClean = $vClean.Substring(1, $vClean.Length - 2)
+                }
+                $all = $true
+                foreach ($part in $vClean.Split([char]'&')) {
+                    if (-not (Test-PhpTypeAtom $value $part)) { $all = $false; break }
+                }
+                if ($all) { return $true }
+            }
+            return $false
+        }
+        function Test-PhpStrictSameTypedValue($a, $b) {
+            if ($null -eq $a -and $null -eq $b) { return $true }
+            if ($null -eq $a -or $null -eq $b) { return $false }
+            if ($a -is [bool] -and $b -is [bool]) { return ($a -eq $b) }
+            if ($a -is [long] -and $b -is [long]) { return ($a -eq $b) }
+            if ($a -is [double] -and $b -is [double]) {
+                if ([double]::IsNaN($a) -and [double]::IsNaN($b)) { return $true }
+                return ($a -eq $b)
+            }
+            if ((Is-PhpStringValue $a) -and (Is-PhpStringValue $b)) {
+                return ((Get-PhpHostText (To-PhpBytes $a)) -ceq (Get-PhpHostText (To-PhpBytes $b)))
+            }
+            if ((Is-PhpObject $a) -and (Is-PhpObject $b)) { return [object]::ReferenceEquals($a, $b) }
+            if ((Is-PhpArray $a) -and (Is-PhpArray $b)) {
+                if ([object]::ReferenceEquals($a, $b)) { return $true }
+                if ($a.Items.Count -ne $b.Items.Count) { return $false }
+                return ((Compare-Values $a $b) -eq 0)
+            }
+            if ((Get-PhpBuiltinTypeName $a) -cne (Get-PhpBuiltinTypeName $b)) { return $false }
+            return ($a -eq $b)
+        }
+        function Set-PhpRefCellValue($cell, $value, [bool]$strict = ([bool](Get-PhpDirectCallPolicy).ArgumentStrict), [string]$roleOverride = 'property_ref') {
+            $origVal = Copy-PhpValue $value
+            $coerced = $origVal
             $hasActiveTypedTarget = $false
             if ($cell.PSObject.Properties['TypedTargets'] -and $null -ne $cell.TypedTargets -and $cell.TypedTargets.Count -gt 0) {
+                $activeTargets = [System.Collections.Generic.List[object]]::new()
                 for ($ti = $cell.TypedTargets.Count - 1; $ti -ge 0; $ti--) {
                     $tt = $cell.TypedTargets[$ti]
                     $stillBound = if ($tt.Store -is [System.Collections.Specialized.OrderedDictionary]) {
@@ -1894,18 +1950,43 @@
                     }
                     if (-not $stillBound) {
                         $cell.TypedTargets.RemoveAt($ti)
-                        continue
                     }
-                    $hasActiveTypedTarget = $true
-                    $propCtx = [pscustomobject]@{
-                        Role = 'property_ref'
-                        Display = ((Format-PhpClassDisplayName ([string]$tt.Declared.Owner)) + '::$' + [string]$tt.Declared.Name)
-                        Owner = [string]$tt.Declared.Owner
-                        ParameterName = [string]$tt.Declared.Name
-                    }
-                    $coerced = Copy-PhpValue (Convert-PhpTypedValue $coerced ([string]$tt.Declared.TypeName) ('property ' + $tt.Declared.Name) $strict $propCtx)
                 }
-                foreach ($tt in $cell.TypedTargets) { $tt.Initialized = $true }
+                foreach ($tt in $cell.TypedTargets) { [void]$activeTargets.Add($tt) }
+                if ($activeTargets.Count -gt 0) {
+                    $hasActiveTypedTarget = $true
+                    $candValues = [System.Collections.Generic.List[object]]::new()
+                    foreach ($tt in $activeTargets) {
+                        $propCtx = [pscustomobject]@{
+                            Role = $roleOverride
+                            Display = ((Format-PhpClassDisplayName ([string]$tt.Declared.Owner)) + '::$' + [string]$tt.Declared.Name)
+                            Owner = [string]$tt.Declared.Owner
+                            ParameterName = [string]$tt.Declared.Name
+                        }
+                        $cv = Copy-PhpValue (Convert-PhpTypedValue $origVal ([string]$tt.Declared.TypeName) ('property ' + $tt.Declared.Name) $strict $propCtx)
+                        [void]$candValues.Add($cv)
+                    }
+                    if ($candValues.Count -gt 1) {
+                        $firstCand = $candValues[0]
+                        for ($ci = 1; $ci -lt $candValues.Count; $ci++) {
+                            if (-not (Test-PhpStrictSameTypedValue $firstCand $candValues[$ci])) {
+                                $propDescs = [System.Collections.Generic.List[string]]::new()
+                                foreach ($tt in $activeTargets) {
+                                    [void]$propDescs.Add('property ' + (Format-PhpClassDisplayName ([string]$tt.Declared.Owner)) + '::$' + [string]$tt.Declared.Name + ' of type ' + (Get-PhpDeclaredTypeDisplay ([string]$tt.Declared.TypeName)))
+                                }
+                                $heldListStr = if ($propDescs.Count -eq 2) {
+                                    $propDescs[0] + ' and ' + $propDescs[1]
+                                } else {
+                                    ($propDescs[0..($propDescs.Count - 2)] -join ', ') + ' and ' + $propDescs[$propDescs.Count - 1]
+                                }
+                                $actualForIncompat = Get-PhpBuiltinTypeName $origVal
+                                Throw-PhpError 'TypeError' ('Cannot assign ' + $actualForIncompat + ' to reference held by ' + $heldListStr + ', as this would result in an inconsistent type conversion')
+                            }
+                        }
+                    }
+                    $coerced = $candValues[0]
+                    foreach ($tt in $activeTargets) { $tt.Initialized = $true }
+                }
             }
             $oldCellVal = $cell.Value
             if ($hasActiveTypedTarget) {
@@ -1921,13 +2002,13 @@
                 $cell.Value = $coerced
             }
         }
-        function Set-PhpVariableValue([string]$name, $value) {
+        function Set-PhpVariableValue([string]$name, $value, [bool]$strict = ([bool](Get-PhpDirectCallPolicy).ArgumentStrict), [string]$refRole = 'property_ref') {
             $slot=Get-PhpVariableSlot $name
             if ($slot.Store.ContainsKey($slot.Key)) {
                 $oldVarVal = $slot.Store[$slot.Key]
                 if (Is-PhpRefCell $oldVarVal) {
                     if ($oldVarVal.Value -is [pscustomobject]) { Add-PhpGcRootReleaseCount $oldVarVal.Value; Add-PhpGcPossibleRoot $oldVarVal.Value }
-                    Set-PhpRefCellValue $oldVarVal $value
+                    Set-PhpRefCellValue $oldVarVal $value $strict $refRole
                 } else {
                     if ($oldVarVal -is [pscustomobject]) { Add-PhpGcRootReleaseCount $oldVarVal; Add-PhpGcPossibleRoot $oldVarVal }
                     $slot.Store[$slot.Key]=Copy-PhpValue $value
@@ -2203,10 +2284,16 @@
                         if (-not [string]::IsNullOrEmpty([string]$declared.TypeName)) {
                             $inNestedRef = ($state.ContainsKey('InNestedDimRef') -and [bool]$state['InNestedDimRef'])
                             $isPropInit = ($present -and -not (Test-PhpTypedCellUninitialized $storageInfo.Store[$storageInfo.Key] $storageInfo.Store $storageInfo.Key) -and -not ((Test-PhpIsUninitializedLazy $storageObj) -and $null -ne $storageObj.LazyState.LazyProps -and $storageObj.LazyState.LazyProps.Contains($storageInfo.Key)))
-                            if (-not $forWriteRef -and -not $inNestedRef -and -not $isPropInit -and -not (Test-PhpParameterTypeAllowsNull ([string]$declared.TypeName))) {
-                                Throw-PhpError 'Error' ('Cannot access uninitialized non-nullable property ' + (Format-PhpClassDisplayName $declared.Owner) + '::$' + $propName + ' by reference')
+                            $unsetKeyRef = if ($declared.Visibility -eq 'private') { $declared.Owner + '::' + $propName } else { $propName }
+                            $wasUnsetRef = ($storageObj.PSObject.Properties['UnsetProps'] -and $null -ne $storageObj.UnsetProps -and $storageObj.UnsetProps.Contains($unsetKeyRef))
+                            $mGetTypedRef = Find-OptionalPhpMethod $object.Class '__get'
+                            $useUnsetTypedMagicRef = (-not $forWriteRef -and -not $inNestedRef -and -not $isPropInit -and $wasUnsetRef -and $null -ne $mGetTypedRef)
+                            if (-not $useUnsetTypedMagicRef) {
+                                if (-not $forWriteRef -and -not $inNestedRef -and -not $isPropInit -and -not (Test-PhpParameterTypeAllowsNull ([string]$declared.TypeName))) {
+                                    Throw-PhpError 'Error' ('Cannot access uninitialized non-nullable property ' + (Format-PhpClassDisplayName $declared.Owner) + '::$' + $propName + ' by reference')
+                                }
+                                return [pscustomobject]@{ Store=$storageInfo.Store; Key=$storageInfo.Key; TypedDecl=$declared; WasPresent=$isPropInit; TargetObj=$storageObj }
                             }
-                            return [pscustomobject]@{ Store=$storageInfo.Store; Key=$storageInfo.Key; TypedDecl=$declared; WasPresent=$isPropInit; TargetObj=$storageObj }
                         }
                     }
                 } elseif ($storageObj.Class -ne 'stdClass') {
@@ -2224,14 +2311,42 @@
                 }
                 $mGetDef = Find-OptionalPhpMethod $object.Class '__get'
                 if (-not $treatInaccessibleAsOverload) {
-                    $magicGetGuard = if (-not $present -and $null -ne $mGetDef) { Enter-PhpMagicGuard '__get' $object $propName } else { $null }
+                    $magicGetGuard = if ((-not $present -or $useUnsetTypedMagicRef) -and $null -ne $mGetDef) { Enter-PhpMagicGuard '__get' $object $propName } else { $null }
                 }
                 if ($null -ne $magicGetGuard) {
                     try {
                         if ($mGetDef.PSObject.Properties['ReturnByRef'] -and [bool]$mGetDef.ReturnByRef) {
-                            return (Invoke-PhpCallable $mGetDef @((To-PhpBytes $propName)) $object $mGetDef.Owner $null $true)
+                            $gRefRes = Invoke-PhpCallable $mGetDef @((To-PhpBytes $propName)) $object $mGetDef.Owner $null $true
+                            if ($null -ne $declared -and -not [string]::IsNullOrEmpty([string]$declared.TypeName)) {
+                                $magicUnitRef = Get-PhpDefinitionUnit $mGetDef
+                                $magicStrictRef = ($null -ne $magicUnitRef -and [bool]$magicUnitRef.StrictTypes)
+                                $ugRefCtx = [pscustomobject]@{
+                                    Role='unset_prop_get'
+                                    Display=((Format-PhpClassDisplayName ([string]$declared.Owner)) + '::$' + $propName)
+                                    GetterDisplay=((Format-PhpClassDisplayName ([string]$mGetDef.Owner)) + '::__get')
+                                    Definition=$null; Policy=$null
+                                }
+                                if (Is-PhpRefCell $gRefRes) {
+                                    $gConvRef = Convert-PhpTypedValue $gRefRes.Value ([string]$declared.TypeName) ('property ' + $propName) $magicStrictRef $ugRefCtx
+                                    $gRefRes.Value = Copy-PhpValue $gConvRef
+                                } else {
+                                    $gRefRes = Convert-PhpTypedValue $gRefRes ([string]$declared.TypeName) ('property ' + $propName) $magicStrictRef $ugRefCtx
+                                }
+                            }
+                            return $gRefRes
                         }
                         $gVal = Invoke-PhpMethod $object '__get' @($propName)
+                        if ($null -ne $declared -and -not [string]::IsNullOrEmpty([string]$declared.TypeName)) {
+                            $magicUnitRef2 = Get-PhpDefinitionUnit $mGetDef
+                            $magicStrictRef2 = ($null -ne $magicUnitRef2 -and [bool]$magicUnitRef2.StrictTypes)
+                            $ugRefCtx2 = [pscustomobject]@{
+                                Role='unset_prop_get'
+                                Display=((Format-PhpClassDisplayName ([string]$declared.Owner)) + '::$' + $propName)
+                                GetterDisplay=((Format-PhpClassDisplayName ([string]$mGetDef.Owner)) + '::__get')
+                                Definition=$null; Policy=$null
+                            }
+                            $gVal = Convert-PhpTypedValue $gVal ([string]$declared.TypeName) ('property ' + $propName) $magicStrictRef2 $ugRefCtx2
+                        }
                     } finally {
                         Exit-PhpMagicGuard '__get' $magicGetGuard
                     }
@@ -2332,6 +2447,10 @@
             [void]$state.ReferenceTemporaryRoots.Add($cell)
             try {
             if (-not (Is-PhpRefCell $cell)) { throw 'ALL PHP: Internal reference cell missing' }
+            if ($null -ne $target -and $target.PSObject.Properties['Kind'] -and $target.Kind -ceq 'variable' -and $state.CallDepth -gt 0 -and $state.StaticBindings.Contains([string]$target.Name)) {
+                [void]$state.StaticBindings.Remove([string]$target.Name)
+                [void]$state.Vars.Remove([string]$target.Name)
+            }
             $slot=Resolve-PhpLValueSlot $target $true
             if ($slot.PSObject.Properties['IsOverloadedRefTarget'] -and [bool]$slot.IsOverloadedRefTarget) {
                 Throw-PhpError 'Error' 'Cannot assign by reference to overloaded object' 'ALL PHP: Cannot assign by reference to overloaded object'
@@ -2341,15 +2460,48 @@
             }
             if ($slot.PSObject.Properties['TypedDecl'] -and $null -ne $slot.TypedDecl) {
                 $strictMode = ([bool](Get-PhpDirectCallPolicy).ArgumentStrict)
-                $coerced = Convert-PhpTypedValue $cell.Value ([string]$slot.TypedDecl.TypeName) ('property ' + $slot.TypedDecl.Name) $strictMode (New-PhpPropertyTypedContext $slot.TypedDecl)
-                Set-PhpRefCellValue $cell $coerced $strictMode
+                $liveExistingTargets = [System.Collections.Generic.List[object]]::new()
+                $alreadyInCell = $false
+                if ($cell.PSObject.Properties['TypedTargets'] -and $null -ne $cell.TypedTargets -and $cell.TypedTargets.Count -gt 0) {
+                    for ($eti = $cell.TypedTargets.Count - 1; $eti -ge 0; $eti--) {
+                        $ett = $cell.TypedTargets[$eti]
+                        $eBound = if ($ett.Store -is [System.Collections.Specialized.OrderedDictionary]) {
+                            $ett.Store.Contains($ett.Key) -and [object]::ReferenceEquals($ett.Store[$ett.Key], $cell)
+                        } else {
+                            $ett.Store.ContainsKey($ett.Key) -and [object]::ReferenceEquals($ett.Store[$ett.Key], $cell)
+                        }
+                        if (-not $eBound) {
+                            $cell.TypedTargets.RemoveAt($eti)
+                        } else {
+                            if ([object]::ReferenceEquals($ett.Store, $slot.Store) -and $ett.Key -ceq [string]$slot.Key) {
+                                $alreadyInCell = $true
+                            }
+                        }
+                    }
+                    foreach ($ett in $cell.TypedTargets) { [void]$liveExistingTargets.Add($ett) }
+                }
+                if ($liveExistingTargets.Count -gt 0 -and -not $alreadyInCell) {
+                    if (-not (Test-PhpTypeSpecMatchesDirect $cell.Value ([string]$slot.TypedDecl.TypeName))) {
+                        [void](Convert-PhpTypedValue $cell.Value ([string]$slot.TypedDecl.TypeName) ('property ' + $slot.TypedDecl.Name) $strictMode (New-PhpPropertyTypedContext $slot.TypedDecl))
+                        $firstExisting = $liveExistingTargets[0]
+                        $curRefActualType = Get-PhpBuiltinTypeName $cell.Value
+                        $heldDisp = (Format-PhpClassDisplayName ([string]$firstExisting.Declared.Owner)) + '::$' + [string]$firstExisting.Declared.Name + ' of type ' + (Get-PhpDeclaredTypeDisplay ([string]$firstExisting.Declared.TypeName))
+                        $newDisp = (Format-PhpClassDisplayName ([string]$slot.TypedDecl.Owner)) + '::$' + [string]$slot.TypedDecl.Name + ' of type ' + (Get-PhpDeclaredTypeDisplay ([string]$slot.TypedDecl.TypeName))
+                        Throw-PhpError 'TypeError' ('Reference with value of type ' + $curRefActualType + ' held by property ' + $heldDisp + ' is not compatible with property ' + $newDisp)
+                    }
+                } else {
+                    $coerced = Convert-PhpTypedValue $cell.Value ([string]$slot.TypedDecl.TypeName) ('property ' + $slot.TypedDecl.Name) $strictMode (New-PhpPropertyTypedContext $slot.TypedDecl)
+                    Set-PhpRefCellValue $cell $coerced $strictMode
+                }
                 if (-not $cell.PSObject.Properties['TypedTargets'] -or $null -eq $cell.TypedTargets) {
                     $cell | Add-Member -NotePropertyName TypedTargets -NotePropertyValue ([System.Collections.Generic.List[object]]::new()) -Force
                 }
-                [void]$cell.TypedTargets.Add([pscustomobject]@{
-                    Store = $slot.Store; Key = [string]$slot.Key
-                    Declared = $slot.TypedDecl; Initialized = $true
-                })
+                if (-not $alreadyInCell) {
+                    [void]$cell.TypedTargets.Add([pscustomobject]@{
+                        Store = $slot.Store; Key = [string]$slot.Key
+                        Declared = $slot.TypedDecl; Initialized = $true
+                    })
+                }
                 if ($slot.PSObject.Properties['TargetObj'] -and $null -ne $slot.TargetObj -and $slot.TargetObj.PSObject.Properties['UnsetProps'] -and $null -ne $slot.TargetObj.UnsetProps) {
                     $utk = if ($slot.TypedDecl.Visibility -eq 'private') { $slot.TypedDecl.Owner + '::' + $slot.TypedDecl.Name } else { [string]$slot.TypedDecl.Name }
                     [void]$slot.TargetObj.UnsetProps.Remove($utk)
@@ -2872,7 +3024,9 @@
             if($value -is [long]){return $value.ToString([Globalization.CultureInfo]::InvariantCulture)}
             if($value -is [double]){
                 if([double]::IsNaN($value)-or[double]::IsInfinity($value)){Throw-PhpJsonFailure 7 'Inf and NaN cannot be JSON encoded'}
-                return (Format-PhpFloat $value (Get-PhpSerializePrecision)).Replace('E','e')
+                $jsonFloat = (Format-PhpFloat $value (Get-PhpSerializePrecision)).Replace('E','e')
+                if ((($flags -band 1024) -ne 0) -and $jsonFloat -cnotmatch '[\.e]') { $jsonFloat += '.0' }
+                return $jsonFloat
             }
             if(Is-PhpStringValue $value){return (Encode-JsonQuoted $value $flags)}
             $array=Is-PhpArray $value
@@ -4159,11 +4313,35 @@
                     if (-not (Is-PhpObject $value)) { return $false }
                     $className=$type
                     if ($type -in @('self','parent','static')) {
+                        if ($state.ContainsKey('InTraitStaticTypeCheck') -and [bool]$state['InTraitStaticTypeCheck']) {
+                            return $false
+                        }
+                        if ($type -ieq 'static' -and $null -eq $state.ClassContext -and [string]::IsNullOrEmpty([string]$state['CalledClass'])) {
+                            return $false
+                        }
                         $className=Resolve-PhpClass $type
                     }
                     return (Test-PhpInstanceOf $value.Class $className)
                 }
             }
+        }
+        function Test-PhpTypeSpecAcceptsFloat([string]$typeSpec) {
+            if ([string]::IsNullOrEmpty($typeSpec)) { return $true }
+            foreach ($atom in ($typeSpec -split '[\?\s\|&\(\)]+')) {
+                $aLow = $atom.Trim().ToLowerInvariant()
+                if ($aLow -ceq 'float' -or $aLow -ceq 'mixed') { return $true }
+            }
+            return $false
+        }
+        function Write-PhpTypedArgumentDeprecation([string]$msg, $typeContext) {
+            if ($null -ne $typeContext -and ($typeContext.Role -ceq 'argument' -or $typeContext.Role -ceq 'parameter') -and
+                $null -ne $typeContext.Definition -and $typeContext.Definition.PSObject.Properties['DefinitionLine'] -and $null -ne $typeContext.Definition.DefinitionLine) {
+                $savedLineDep = $state.Line
+                $state.Line = [long]$typeContext.Definition.DefinitionLine
+                try { Write-PhpDiagnostic 8192 $msg } finally { $state.Line = $savedLineDep }
+                return
+            }
+            Write-PhpDiagnostic 8192 $msg
         }
         function Convert-PhpTypedValue($value, [string]$typeName, [string]$location, [bool]$strict=$false, $typeContext=$null) {
             $value=ConvertTo-PhpOwnedValue $value
@@ -4208,7 +4386,7 @@
                     if ($hasInt -and -not [double]::IsNaN($value) -and -not [double]::IsInfinity($value) -and
                         $value -ge -9223372036854775808.0 -and $value -lt 9223372036854775808.0) {
                         if (($isCli -or $PhpDiagnostics) -and [Math]::Truncate($value) -ne $value) {
-                            Write-PhpDiagnostic 8192 ('Implicit conversion from float ' + (Format-PhpFloat $value 0) + ' to int loses precision')
+                            Write-PhpTypedArgumentDeprecation ('Implicit conversion from float ' + (Format-PhpFloat $value 0) + ' to int loses precision') $typeContext
                         }
                         return (To-PhpInt $value)
                     }
@@ -4240,6 +4418,8 @@
                     if ($hasInt) { if ($value) { return [long]1 }; return [long]0 }
                     if ($hasFloat) { if ($value) { return [double]1 }; return [double]0 }
                     if ($hasString) { return (To-PhpBytes $value) }
+                } elseif ((Is-PhpObject $value) -and $hasString -and $null -ne (Find-OptionalPhpMethod $value.Class '__toString')) {
+                    return (To-PhpBytes $value)
                 }
             }
             # Weak PHP scalar conversions for a single primitive annotation.
@@ -4272,7 +4452,7 @@
                             -not [double]::IsInfinity($value) -and
                             $value -ge -9223372036854775808.0 -and $value -lt 9223372036854775808.0) {
                             if (($isCli -or $PhpDiagnostics) -and [Math]::Truncate($value) -ne $value) {
-                                Write-PhpDiagnostic 8192 ('Implicit conversion from float ' + (Format-PhpFloat $value 0) + ' to int loses precision')
+                                Write-PhpTypedArgumentDeprecation ('Implicit conversion from float ' + (Format-PhpFloat $value 0) + ' to int loses precision') $typeContext
                             }
                             return (To-PhpInt $value)
                         }
@@ -4283,7 +4463,7 @@
                                 -not [double]::IsInfinity($parsed) -and
                                 $parsed -ge -9223372036854775808.0 -and $parsed -lt 9223372036854775808.0) {
                                 if (($isCli -or $PhpDiagnostics) -and [Math]::Truncate($parsed) -ne $parsed) {
-                                    Write-PhpDiagnostic 8192 ('Implicit conversion from float-string "' + (Get-PhpHostText (To-PhpBytes $value)) + '" to int loses precision')
+                                    Write-PhpTypedArgumentDeprecation ('Implicit conversion from float-string "' + (Get-PhpHostText (To-PhpBytes $value)) + '" to int loses precision') $typeContext
                                 }
                                 return (To-PhpInt $parsed)
                             }
@@ -4321,125 +4501,304 @@
             }
             throw "ALL PHP: Type mismatch at property $propertyName (expected $typeName)"
         }
-        function Copy-PhpTraitMethod($method, [string]$newName, [string]$visibility) {
+        function Copy-PhpTraitMethod($method, [string]$newName, [string]$visibility, [bool]$isFinal = $false) {
             if ([string]::IsNullOrEmpty($visibility)) { $visibility=$method.Visibility }
             $traitOwner = if ($method.PSObject.Properties['TraitOwner'] -and -not [string]::IsNullOrEmpty([string]$method.TraitOwner)) { [string]$method.TraitOwner } else { [string]$method.Owner }
             $origMethodName = if ($method.PSObject.Properties['OrigMethodName'] -and -not [string]::IsNullOrEmpty([string]$method.OrigMethodName)) { [string]$method.OrigMethodName } else { [string]$method.Name }
+            $origAst = if ($method.PSObject.Properties['OriginAst'] -and $null -ne $method.OriginAst) { $method.OriginAst } else { $method }
+            $srcPath = if ($method.PSObject.Properties['SourcePath'] -and -not [string]::IsNullOrEmpty([string]$method.SourcePath)) { [string]$method.SourcePath } elseif (-not [string]::IsNullOrEmpty($traitOwner) -and $state.Traits.ContainsKey($traitOwner) -and $state.Traits[$traitOwner].PSObject.Properties['SourcePath']) { [string]$state.Traits[$traitOwner].SourcePath } else { [string]$state.ScriptName }
+            $endLn = if ($method.PSObject.Properties['EndLine']) { $method.EndLine } else { $method.DefinitionLine }
             return [pscustomobject]@{
                 Kind='functiondef'; Name=$newName; OrigMethodName=$origMethodName
                 Params=$method.Params; Body=$method.Body; Expr=$method.Expr
                 Visibility=$visibility; Static=$method.Static
-                Owner=$method.Owner; TraitOwner=$traitOwner; Abstract=$method.Abstract; Final=$method.Final
+                Owner=$method.Owner; TraitOwner=$traitOwner; Abstract=$method.Abstract; Final=([bool]$method.Final -or $isFinal)
                 ReturnByRef=$method.ReturnByRef; ReturnType=$method.ReturnType
                 Attributes=$(if($method.PSObject.Properties['Attributes']){$method.Attributes}else{@()})
                 IsGenerator=$(if($method.PSObject.Properties['IsGenerator']){$method.IsGenerator}else{$false})
                 StrictSourceUnit=(Get-PhpDefinitionUnit $method); DefinitionLine=$method.DefinitionLine
+                EndLine=$endLn; SourcePath=$srcPath; OriginAst=$origAst
+            }
+        }
+        function Evaluate-PhpTraitConstExpr($expr, [string]$ownerScope) {
+            $prevConst = ($state.ContainsKey('InConstExpr') -and [bool]$state['InConstExpr'])
+            $prevCtx = $state.ClassContext
+            $state['InConstExpr'] = $true
+            if (-not [string]::IsNullOrEmpty($ownerScope)) { $state.ClassContext = $ownerScope }
+            try {
+                return (Invoke-PhpExpr $expr)
+            } finally {
+                $state.ClassContext = $prevCtx
+                $state['InConstExpr'] = $prevConst
+            }
+        }
+        function Test-PhpTraitDefaultExpressionsCompatible($expr1, [string]$ctx1, $expr2, [string]$ctx2) {
+            if ($null -eq $expr1 -and $null -eq $expr2) { return $true }
+            if ($null -eq $expr1 -or $null -eq $expr2) { return $false }
+            $s1 = Format-PhpAstExpression $expr1
+            $s2 = Format-PhpAstExpression $expr2
+            if ($s1 -ceq $s2) { return $true }
+            if ($state.ParsingInternalPrelude) { return $false }
+            $v1 = Evaluate-PhpTraitConstExpr $expr1 $ctx1
+            $v2 = Evaluate-PhpTraitConstExpr $expr2 $ctx2
+            return (Is-StrictEqual $v1 $v2)
+        }
+        function Test-PhpTraitConstantsCompatible($c1, [string]$ctx1, $c2, [string]$ctx2, [string]$ownerClassName) {
+            $v1 = if ($c1.PSObject.Properties['Visibility']) { [string]$c1.Visibility } else { 'public' }
+            $v2 = if ($c2.PSObject.Properties['Visibility']) { [string]$c2.Visibility } else { 'public' }
+            if ($v1 -cne $v2) { return $false }
+            $f1 = ($c1.PSObject.Properties['Final'] -and [bool]$c1.Final)
+            $f2 = ($c2.PSObject.Properties['Final'] -and [bool]$c2.Final)
+            if ($f1 -ne $f2) { return $false }
+            $t1 = if ($c1.PSObject.Properties['TypeName']) { [string]$c1.TypeName } else { '' }
+            $t2 = if ($c2.PSObject.Properties['TypeName']) { [string]$c2.TypeName } else { '' }
+            if (-not (Test-PhpPropertyTypesInvariant $t1 $t2 $ownerClassName $ownerClassName)) { return $false }
+            $e1 = if ($c1.PSObject.Properties['Expr'] -and $null -ne $c1.Expr) { $c1.Expr } else { $c1.Value }
+            $e2 = if ($c2.PSObject.Properties['Expr'] -and $null -ne $c2.Expr) { $c2.Expr } else { $c2.Value }
+            return (Test-PhpTraitDefaultExpressionsCompatible $e1 $ctx1 $e2 $ctx2)
+        }
+        function Assert-PhpRuleTraitName([string]$traitName, [long]$ruleLine, [string]$ownerDisp, $useNames, $allClassTraits) {
+            if (-not $state.Traits.ContainsKey($traitName) -and -not $state.Classes.ContainsKey($traitName) -and -not $state.Interfaces.ContainsKey($traitName)) {
+                [void](Invoke-PhpAutoload $traitName)
+            }
+            if ($state.Classes.ContainsKey($traitName) -or $state.Interfaces.ContainsKey($traitName)) {
+                Throw-PhpStrictCompileError ('Class ' + (Format-PhpClassDisplayName $traitName) + " is not a trait, Only traits may be used in 'as' and 'insteadof' statements") $ruleLine
+            }
+            if (-not $state.Traits.ContainsKey($traitName)) {
+                Throw-PhpStrictCompileError ('Could not find trait ' + (Format-PhpClassDisplayName $traitName)) $ruleLine
+            }
+            if ((-not (Test-PhpNameIn $traitName $useNames)) -and (-not (Test-PhpNameIn $traitName $allClassTraits))) {
+                Throw-PhpStrictCompileError ('Required Trait ' + (Format-PhpClassDisplayName $traitName) + " wasn't added to " + $ownerDisp) $ruleLine
             }
         }
         function Get-PhpTraitComposition($declaration) {
-            $resultMethods=[System.Collections.Generic.Dictionary[string,object]]::new(
-                [AllPhp.ValidTextSymbols.Comparers]::Ascii)
+            $ownerName = [string]$declaration.Name
+            $ownerDisp = Format-PhpClassDisplayName $ownerName
+            $compLine = if ($declaration.PSObject.Properties['Line'] -and $null -ne $declaration.Line) { [long]$declaration.Line } else { [long]$state.Line }
+            $isInHoist = ($state.ContainsKey('InTypeHoist') -and [bool]$state['InTypeHoist'])
+            $resultMethods=[System.Collections.Generic.Dictionary[string,object]]::new([AllPhp.ValidTextSymbols.Comparers]::Ascii)
+            $abstractFallbacks=[System.Collections.Generic.Dictionary[string,object]]::new([AllPhp.ValidTextSymbols.Comparers]::Ascii)
+            $abstractRequirements=[System.Collections.Generic.List[object]]::new()
             $resultProperties=[System.Collections.Generic.List[object]]::new()
             $resultConstants=[System.Collections.Generic.List[object]]::new()
+            $traitAliases=[System.Collections.Generic.Dictionary[string,string]]::new([System.StringComparer]::Ordinal)
+            $ownMethodNames=[System.Collections.Generic.HashSet[string]]::new([AllPhp.ValidTextSymbols.Comparers]::Ascii)
+            if ($declaration.PSObject.Properties['Methods'] -and $null -ne $declaration.Methods) {
+                foreach ($ownM in @($declaration.Methods)) { [void]$ownMethodNames.Add([string]$ownM.Name) }
+            }
             $allClassTraits = @($declaration.Traits)
-            $excluded=[System.Collections.Generic.HashSet[string]]::new(
-                [AllPhp.ValidTextSymbols.Comparers]::Ascii)
+            $uniqueUsedTraits = [System.Collections.Generic.List[string]]::new()
+            $seenTraitSet = [System.Collections.Generic.HashSet[string]]::new([AllPhp.ValidTextSymbols.Comparers]::Ascii)
             foreach ($use in $declaration.TraitUses) {
                 foreach ($traitName in $use.Names) {
                     if (-not $state.Traits.ContainsKey($traitName)) {
                         throw "ALL PHP: Undefined trait '$traitName'"
                     }
-                }
-                foreach ($rule in $use.Adaptations) {
-                    if ($rule.Kind -ne 'insteadof') { continue }
-                    if ((-not (Test-PhpNameIn $rule.Trait $use.Names)) -and (-not (Test-PhpNameIn $rule.Trait $allClassTraits))) {
-                        throw 'ALL PHP: Trait selection names a trait not used in this group'
-                    }
-                    $winner=$state.Traits[$rule.Trait]
-                    $winnerMethod=@($winner.Methods | Where-Object { (Test-PhpNameEqual $_.Name $rule.Method) })
-                    if ($winnerMethod.Count -eq 0) {
-                        throw "ALL PHP: Trait method '$($rule.Method)' not defined"
-                    }
-                    foreach ($loserName in $rule.Excluded) {
-                        if ((-not (Test-PhpNameIn $loserName $allClassTraits)) -or (Test-PhpNameEqual $loserName $rule.Trait)) {
-                            throw 'ALL PHP: Invalid insteadof trait selection'
-                        }
-                        [void]$excluded.Add(($rule.Method + '|' + $loserName))
+                    if ($seenTraitSet.Add([string]$traitName)) {
+                        [void]$uniqueUsedTraits.Add([string]$traitName)
                     }
                 }
             }
+            $excluded=[System.Collections.Generic.HashSet[string]]::new([AllPhp.ValidTextSymbols.Comparers]::Ascii)
             foreach ($use in $declaration.TraitUses) {
-                $selected=[System.Collections.Generic.Dictionary[string,object]]::new(
-                    [AllPhp.ValidTextSymbols.Comparers]::Ascii)
-                $aliasOrigins = [System.Collections.Generic.Dictionary[string,string]]::new([AllPhp.ValidTextSymbols.Comparers]::Ascii)
+                foreach ($rule in $use.Adaptations) {
+                    if ($rule.Kind -ne 'insteadof') { continue }
+                    $rLine = if ($rule.PSObject.Properties['Line'] -and $null -ne $rule.Line) { [long]$rule.Line } else { $compLine }
+                    Assert-PhpRuleTraitName ([string]$rule.Trait) $rLine $ownerDisp $use.Names $allClassTraits
+                    $winner=$state.Traits[$rule.Trait]
+                    $winnerMethod=@($winner.Methods | Where-Object { (Test-PhpNameEqual $_.Name $rule.Method) })
+                    if ($winnerMethod.Count -eq 0) {
+                        Throw-PhpStrictCompileError ('A precedence rule was defined for ' + (Format-PhpClassDisplayName $rule.Trait) + '::' + $rule.Method + ' but this method does not exist') $rLine
+                    }
+                    foreach ($loserName in $rule.Excluded) {
+                        Assert-PhpRuleTraitName ([string]$loserName) $rLine $ownerDisp $use.Names $allClassTraits
+                        if (Test-PhpNameEqual $loserName $rule.Trait) {
+                            Throw-PhpStrictCompileError ('Inconsistent insteadof definition. The method ' + $rule.Method + ' is to be used from ' + (Format-PhpClassDisplayName $rule.Trait) + ', but ' + (Format-PhpClassDisplayName $rule.Trait) + ' is also on the exclude list') $rLine
+                        }
+                        $exKey = $rule.Method + '|' + $loserName
+                        if (-not $excluded.Add($exKey)) {
+                            Throw-PhpStrictCompileError ('Failed to evaluate a trait precedence (' + $rule.Method + '). Method of trait ' + (Format-PhpClassDisplayName $loserName) + ' was defined to be excluded multiple times') $rLine
+                        }
+                    }
+                }
+            }
+            $modOverrides=[System.Collections.Generic.Dictionary[string,object]]::new([AllPhp.ValidTextSymbols.Comparers]::Ascii)
+            $aliasedList=[System.Collections.Generic.List[object]]::new()
+            foreach ($use in $declaration.TraitUses) {
                 foreach ($rule in $use.Adaptations) {
                     if ($rule.Kind -ne 'alias') { continue }
-                    if ($null -eq $rule.Alias) { continue }
+                    $rLine = if ($rule.PSObject.Properties['Line'] -and $null -ne $rule.Line) { [long]$rule.Line } else { $compLine }
+                    $rHasFinal = ($rule.PSObject.Properties['Final'] -and [bool]$rule.Final)
                     $origin=$null
                     $originTrait=''
-                    foreach ($traitName in $use.Names) {
-                        if ($null -ne $rule.Trait -and (-not (Test-PhpNameEqual $rule.Trait $traitName))) { continue }
-                        foreach ($method in $state.Traits[$traitName].Methods) {
-                            if ((-not (Test-PhpNameEqual $method.Name $rule.Method))) { continue }
-                            if ($null -ne $origin) {
-                                throw 'ALL PHP: Ambiguous unqualified trait alias'
+                    if ($null -ne $rule.Trait) {
+                        Assert-PhpRuleTraitName ([string]$rule.Trait) $rLine $ownerDisp $use.Names $allClassTraits
+                        foreach ($method in $state.Traits[$rule.Trait].Methods) {
+                            if (Test-PhpNameEqual $method.Name $rule.Method) {
+                                $origin = $method
+                                $originTrait = [string]$rule.Trait
+                                break
                             }
-                            $origin=$method
-                            $originTrait=$traitName
                         }
-                    }
-                    if ($null -eq $origin) { throw 'ALL PHP: Trait alias method not found' }
-                    if ($resultMethods.ContainsKey($rule.Alias)) {
-                        throw "ALL PHP: Conflicting trait method '$($rule.Alias)'"
-                    }
-                    $resultMethods[$rule.Alias]=Copy-PhpTraitMethod $origin $rule.Alias $rule.Visibility
-                    $aliasOrigins[$rule.Alias]=($originTrait + '|' + $origin.Name)
-                }
-                foreach ($traitName in $use.Names) {
-                    $trait=$state.Traits[$traitName]
-                    foreach ($method in $trait.Methods) {
-                        if ($excluded.Contains(($method.Name + '|' + $traitName))) { continue }
-                        $methodCopy=Copy-PhpTraitMethod $method $method.Name ''
-                        foreach ($rule in $use.Adaptations) {
-                            if ($rule.Kind -ne 'alias' -or $null -ne $rule.Alias) { continue }
-                            if ((-not (Test-PhpNameEqual $rule.Method $method.Name))) { continue }
-                            if ($null -ne $rule.Trait -and (-not (Test-PhpNameEqual $rule.Trait $traitName))) { continue }
-                            $methodCopy.Visibility=$rule.Visibility
+                        if ($null -eq $origin) {
+                            Throw-PhpStrictCompileError ('An alias was defined for ' + (Format-PhpClassDisplayName $rule.Trait) + '::' + $rule.Method + ' but this method does not exist') $rLine
                         }
-                        if ($resultMethods.ContainsKey($method.Name)) {
-                            $selfAliasKey = $traitName + '|' + $method.Name
-                            if ($aliasOrigins.ContainsKey($method.Name) -and $aliasOrigins[$method.Name] -ceq $selfAliasKey) {
-                                continue
-                            }
-                            throw "ALL PHP: Conflicting trait method '$($method.Name)'"
-                        }
-                        $resultMethods[$method.Name]=$methodCopy
-                    }
-                    foreach ($prop in $trait.Properties) {
-                        $matchedCompatible = $false
-                        foreach ($prior in $resultProperties) {
-                            if ((Test-PhpRawNameEqual $prior.Name $prop.Name)) {
-                                $p1SetVis = if ($prior.PSObject.Properties['SetVisibility']) { [string]$prior.SetVisibility } else { '' }
-                                $p2SetVis = if ($prop.PSObject.Properties['SetVisibility']) { [string]$prop.SetVisibility } else { '' }
-                                $p1DefStr = if ($null -eq $prior.Default) { '<NONE>' } else { Format-PhpAstExpression $prior.Default }
-                                $p2DefStr = if ($null -eq $prop.Default) { '<NONE>' } else { Format-PhpAstExpression $prop.Default }
-                                $sameVis = ($prior.Visibility -ceq $prop.Visibility -and $p1SetVis -ceq $p2SetVis -and [bool]$prior.Static -eq [bool]$prop.Static -and [bool]$prior.Readonly -eq [bool]$prop.Readonly)
-                                $sameType = Test-PhpPropertyTypesInvariant ([string]$prior.TypeName) ([string]$prop.TypeName) ([string]$declaration.Name) ([string]$declaration.Name)
-                                if ($sameVis -and $sameType -and $p1DefStr -ceq $p2DefStr) {
-                                    $matchedCompatible = $true
-                                    break
+                    } else {
+                        $matchesFound = [System.Collections.Generic.List[object]]::new()
+                        foreach ($traitName in $uniqueUsedTraits) {
+                            foreach ($method in $state.Traits[$traitName].Methods) {
+                                if (-not (Test-PhpNameEqual $method.Name $rule.Method)) { continue }
+                                $mOrigAst = if ($method.PSObject.Properties['OriginAst'] -and $null -ne $method.OriginAst) { $method.OriginAst } else { $method }
+                                $dupAst = $false
+                                foreach ($mf in $matchesFound) {
+                                    $mfAst = if ($mf.Method.PSObject.Properties['OriginAst'] -and $null -ne $mf.Method.OriginAst) { $mf.Method.OriginAst } else { $mf.Method }
+                                    if ([object]::ReferenceEquals($mfAst, $mOrigAst)) { $dupAst = $true; break }
                                 }
-                                $priorTrait = if ($prior.PSObject.Properties['TraitSourceName'] -and -not [string]::IsNullOrEmpty([string]$prior.TraitSourceName)) { [string]$prior.TraitSourceName } else { [string]$prior.Owner }
-                                $compLine = if ($declaration.PSObject.Properties['Line'] -and $null -ne $declaration.Line) { [long]$declaration.Line } else { [long]$state.Line }
-                                Throw-PhpStrictCompileError ((Format-PhpClassDisplayName $priorTrait) + ' and ' + (Format-PhpClassDisplayName $traitName) + ' define the same property ($' + $prop.Name + ') in the composition of ' + (Format-PhpClassDisplayName $declaration.Name) + '. However, the definition differs and is considered incompatible. Class was composed') $compLine "ALL PHP: Conflicting trait property '$($prop.Name)'"
+                                if (-not $dupAst) {
+                                    [void]$matchesFound.Add([pscustomobject]@{ Trait=$traitName; Method=$method })
+                                }
                             }
                         }
-                        if (-not $matchedCompatible) {
-                            $prop | Add-Member -NotePropertyName TraitSourceName -NotePropertyValue $traitName -Force
-                            [void]$resultProperties.Add($prop)
+                        if ($matchesFound.Count -eq 0) {
+                            if ($null -ne $rule.Alias) {
+                                Throw-PhpStrictCompileError ('An alias (' + $rule.Alias + ') was defined for method ' + $rule.Method + '(), but this method does not exist') $rLine
+                            }
+                            Throw-PhpStrictCompileError ('The modifiers of the trait method ' + $rule.Method + '() are changed, but this method does not exist. Error') $rLine
+                        }
+                        if ($matchesFound.Count -gt 1) {
+                            $t1Disp = Format-PhpClassDisplayName ([string]$matchesFound[0].Trait)
+                            $t2Disp = Format-PhpClassDisplayName ([string]$matchesFound[1].Trait)
+                            Throw-PhpStrictCompileError ('An alias was defined for method ' + $rule.Method + '(), which exists in both ' + $t1Disp + ' and ' + $t2Disp + '. Use ' + $t1Disp + '::' + $rule.Method + ' or ' + $t2Disp + '::' + $rule.Method + ' to resolve the ambiguity') $rLine
+                        }
+                        $origin = $matchesFound[0].Method
+                        $originTrait = [string]$matchesFound[0].Trait
+                    }
+                    $effVis = if ($null -ne $rule.Visibility) { [string]$rule.Visibility } else { [string]$origin.Visibility }
+                    $targetAliasName = if ($null -ne $rule.Alias) { [string]$rule.Alias } else { [string]$origin.Name }
+                    if ($rHasFinal -and $effVis -ceq 'private' -and $targetAliasName -ine '__construct') {
+                        if ($isInHoist) {
+                            if (-not $state.ContainsKey('PendingHoistWarnings') -or $null -eq $state['PendingHoistWarnings']) {
+                                $state['PendingHoistWarnings'] = [System.Collections.Generic.List[object]]::new()
+                            }
+                            [void]$state['PendingHoistWarnings'].Add([pscustomobject]@{
+                                Level=[long]2; Message='Private methods cannot be final as they are never overridden by other classes'; Line=$rLine
+                            })
+                        } else {
+                            $savedWarnLine = $state.Line
+                            $state.Line = $rLine
+                            try { Write-PhpDiagnostic 2 'Private methods cannot be final as they are never overridden by other classes' }
+                            finally { $state.Line = $savedWarnLine }
                         }
                     }
-                    foreach ($tc in @($trait.Constants)) {
+                    if ($null -eq $rule.Alias) {
+                        $modKey = $originTrait + '|' + $origin.Name
+                        if ($modOverrides.ContainsKey($modKey)) {
+                            $prevMod = $modOverrides[$modKey]
+                            if ($null -ne $rule.Visibility) { $prevMod.Visibility = [string]$rule.Visibility }
+                            if ($rHasFinal) { $prevMod.Final = $true }
+                        } else {
+                            $modOverrides[$modKey] = [pscustomobject]@{ Visibility=$rule.Visibility; Final=$rHasFinal }
+                        }
+                    } else {
+                        [void]$aliasedList.Add([pscustomobject]@{
+                            Method=$origin; OriginTrait=$originTrait; Alias=[string]$rule.Alias
+                            Visibility=$effVis; Final=([bool]$origin.Final -or $rHasFinal)
+                        })
+                        $tAliSrc = if ($origin.PSObject.Properties['TraitOwner'] -and -not [string]::IsNullOrEmpty([string]$origin.TraitOwner)) { [string]$origin.TraitOwner } else { $originTrait }
+                        $origNm = if ($origin.PSObject.Properties['OrigMethodName'] -and -not [string]::IsNullOrEmpty([string]$origin.OrigMethodName)) { [string]$origin.OrigMethodName } else { [string]$origin.Name }
+                        $traitAliases[[string]$rule.Alias] = (Format-PhpClassDisplayName $tAliSrc) + '::' + $origNm
+                    }
+                }
+            }
+            $registerConcreteOrAbstract = {
+                param($methodCopy, [string]$srcTraitName)
+                if ([bool]$methodCopy.Abstract) {
+                    [void]$abstractRequirements.Add($methodCopy)
+                    if (-not $abstractFallbacks.ContainsKey($methodCopy.Name)) {
+                        $abstractFallbacks[$methodCopy.Name] = $methodCopy
+                    }
+                    return
+                }
+                if ($ownMethodNames.Contains($methodCopy.Name)) {
+                    return
+                }
+                if ($resultMethods.ContainsKey($methodCopy.Name)) {
+                    $existing = $resultMethods[$methodCopy.Name]
+                    $exAst = if ($existing.PSObject.Properties['OriginAst'] -and $null -ne $existing.OriginAst) { $existing.OriginAst } else { $existing }
+                    $newAst = if ($methodCopy.PSObject.Properties['OriginAst'] -and $null -ne $methodCopy.OriginAst) { $methodCopy.OriginAst } else { $methodCopy }
+                    if ([object]::ReferenceEquals($exAst, $newAst) -and
+                        ([string]$existing.Visibility -ceq [string]$methodCopy.Visibility) -and
+                        ([bool]$existing.Final -eq [bool]$methodCopy.Final)) {
+                        return
+                    }
+                    $exTraitDisp = Format-PhpClassDisplayName $(if ($existing.PSObject.Properties['TraitOwner'] -and -not [string]::IsNullOrEmpty([string]$existing.TraitOwner)) { [string]$existing.TraitOwner } else { [string]$existing.Owner })
+                    $newTraitDisp = Format-PhpClassDisplayName $(if ($methodCopy.PSObject.Properties['TraitOwner'] -and -not [string]::IsNullOrEmpty([string]$methodCopy.TraitOwner)) { [string]$methodCopy.TraitOwner } else { $srcTraitName })
+                    $exAppliedM = [string]$existing.Name
+                    $newOrigM = if ($methodCopy.PSObject.Properties['OrigMethodName'] -and -not [string]::IsNullOrEmpty([string]$methodCopy.OrigMethodName)) { [string]$methodCopy.OrigMethodName } else { [string]$methodCopy.Name }
+                    Throw-PhpStrictCompileError ('Trait method ' + $newTraitDisp + '::' + $newOrigM + ' has not been applied as ' + $ownerDisp + '::' + $methodCopy.Name + ', because of collision with ' + $exTraitDisp + '::' + $exAppliedM) $compLine
+                }
+                $resultMethods[$methodCopy.Name] = $methodCopy
+            }
+            foreach ($traitName in $uniqueUsedTraits) {
+                $trait = $state.Traits[$traitName]
+                foreach ($method in $trait.Methods) {
+                    if ($excluded.Contains(($method.Name + '|' + $traitName))) { continue }
+                    $modVis = ''
+                    $modFin = $false
+                    $modKey = $traitName + '|' + $method.Name
+                    if ($modOverrides.ContainsKey($modKey)) {
+                        $mo = $modOverrides[$modKey]
+                        if ($null -ne $mo.Visibility) { $modVis = [string]$mo.Visibility }
+                        $modFin = [bool]$mo.Final
+                    }
+                    $methodCopy = Copy-PhpTraitMethod $method $method.Name $modVis $modFin
+                    & $registerConcreteOrAbstract $methodCopy $traitName
+                }
+                foreach ($alItem in $aliasedList) {
+                    if (-not (Test-PhpNameEqual ([string]$alItem.OriginTrait) $traitName)) { continue }
+                    $alCopy = Copy-PhpTraitMethod $alItem.Method $alItem.Alias $alItem.Visibility ([bool]$alItem.Final)
+                    & $registerConcreteOrAbstract $alCopy $alItem.OriginTrait
+                }
+                foreach ($prop in $trait.Properties) {
+                    $matchedCompatible = $false
+                    $propSrc = if ($prop.PSObject.Properties['TraitSourceName'] -and -not [string]::IsNullOrEmpty([string]$prop.TraitSourceName)) { [string]$prop.TraitSourceName } else { $traitName }
+                    foreach ($prior in $resultProperties) {
+                        if ((Test-PhpRawNameEqual $prior.Name $prop.Name)) {
+                            $p1SetVis = if ($prior.PSObject.Properties['SetVisibility']) { [string]$prior.SetVisibility } else { '' }
+                            $p2SetVis = if ($prop.PSObject.Properties['SetVisibility']) { [string]$prop.SetVisibility } else { '' }
+                            $priorTrait = if ($prior.PSObject.Properties['TraitSourceName'] -and -not [string]::IsNullOrEmpty([string]$prior.TraitSourceName)) { [string]$prior.TraitSourceName } else { [string]$prior.Owner }
+                            $sameVis = ($prior.Visibility -ceq $prop.Visibility -and $p1SetVis -ceq $p2SetVis -and [bool]$prior.Static -eq [bool]$prop.Static -and [bool]$prior.Readonly -eq [bool]$prop.Readonly)
+                            $sameType = Test-PhpPropertyTypesInvariant ([string]$prior.TypeName) ([string]$prop.TypeName) $ownerName $ownerName
+                            $sameDef = $false
+                            if ($sameVis -and $sameType) {
+                                $sameDef = Test-PhpTraitDefaultExpressionsCompatible $prior.Default $priorTrait $prop.Default $propSrc
+                            }
+                            if ($sameVis -and $sameType -and $sameDef) {
+                                $matchedCompatible = $true
+                                break
+                            }
+                            Throw-PhpStrictCompileError ((Format-PhpClassDisplayName $priorTrait) + ' and ' + (Format-PhpClassDisplayName $traitName) + ' define the same property ($' + $prop.Name + ') in the composition of ' + $ownerDisp + '. However, the definition differs and is considered incompatible. Class was composed') $compLine "ALL PHP: Conflicting trait property '$($prop.Name)'"
+                        }
+                    }
+                    if (-not $matchedCompatible) {
+                        $prop | Add-Member -NotePropertyName TraitSourceName -NotePropertyValue $propSrc -Force
+                        [void]$resultProperties.Add($prop)
+                    }
+                }
+                foreach ($tc in @($trait.Constants)) {
+                    $tcSrc = if ($tc.PSObject.Properties['TraitOwner'] -and -not [string]::IsNullOrEmpty([string]$tc.TraitOwner)) { [string]$tc.TraitOwner } else { $traitName }
+                    $matchedConst = $false
+                    foreach ($priorC in $resultConstants) {
+                        if ((Test-PhpRawNameEqual $priorC.Name $tc.Name)) {
+                            $priorCOwner = if ($priorC.PSObject.Properties['TraitOwner'] -and -not [string]::IsNullOrEmpty([string]$priorC.TraitOwner)) { [string]$priorC.TraitOwner } else { $traitName }
+                            if (Test-PhpTraitConstantsCompatible $priorC $priorCOwner $tc $tcSrc $ownerName) {
+                                $matchedConst = $true
+                                break
+                            }
+                            Throw-PhpStrictCompileError ((Format-PhpClassDisplayName $priorCOwner) + ' and ' + (Format-PhpClassDisplayName $traitName) + ' define the same constant (' + $tc.Name + ') in the composition of ' + $ownerDisp + '. However, the definition differs and is considered incompatible. Class was composed') $compLine
+                        }
+                    }
+                    if (-not $matchedConst) {
                         [void]$resultConstants.Add([pscustomobject]@{
                             Name=$tc.Name; Value=$tc.Value; Visibility=$tc.Visibility
                             Final=$(if($tc.PSObject.Properties['Final']){[bool]$tc.Final}else{$false})
@@ -4447,13 +4806,22 @@
                             Attributes=$(if($tc.PSObject.Properties['Attributes']){$tc.Attributes}else{@()})
                             Line=$(if($tc.PSObject.Properties['Line']){$tc.Line}else{$null})
                             DocComment=$(if($tc.PSObject.Properties['DocComment']){[string]$tc.DocComment}else{''})
-                            TraitOwner=$traitName
+                            TraitOwner=$tcSrc
                         })
                     }
                 }
             }
+            foreach ($absK in $abstractFallbacks.Keys) {
+                if (-not $resultMethods.ContainsKey($absK)) {
+                    $resultMethods[$absK] = $abstractFallbacks[$absK]
+                }
+            }
             return [pscustomobject]@{
-                Methods=@($resultMethods.Values); Properties=$resultProperties.ToArray(); Constants=$resultConstants.ToArray()
+                Methods=@($resultMethods.Values)
+                AbstractRequirements=$abstractRequirements.ToArray()
+                Properties=$resultProperties.ToArray()
+                Constants=$resultConstants.ToArray()
+                TraitAliases=$traitAliases
             }
         }
         function Test-PhpValidAutoloadClassName([string]$name) {

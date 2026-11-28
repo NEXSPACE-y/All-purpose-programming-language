@@ -940,6 +940,26 @@
             }
             return ,$found
         }
+        function Clear-PhpObjectTypedTargetBindings($obj) {
+            if ($null -eq $obj) { return }
+            foreach ($storePropName in @('Props','PrivateProps')) {
+                if (-not $obj.PSObject.Properties[$storePropName]) { continue }
+                $st = $obj.$storePropName
+                if ($null -eq $st -or $st.Count -eq 0) { continue }
+                foreach ($kv in @($st.Keys)) {
+                    $v = $st[$kv]
+                    if (-not (Is-PhpRefCell $v)) { continue }
+                    if ($v.PSObject.Properties['TypedTargets'] -and $null -ne $v.TypedTargets) {
+                        for ($ti = $v.TypedTargets.Count - 1; $ti -ge 0; $ti--) {
+                            $tt = $v.TypedTargets[$ti]
+                            if ([object]::ReferenceEquals($tt.Store, $st) -and $tt.Key -ceq [string]$kv) {
+                                $v.TypedTargets.RemoveAt($ti)
+                            }
+                        }
+                    }
+                }
+            }
+        }
         function Reclaim-PhpUnreachableObjects($extraRoot1 = $null, $extraRoot2 = $null, [bool]$collectCycles = $false, [bool]$isAutomatic = $false, [bool]$sweepOnly = $false, [bool]$skipVarsRootScan = $false) {
             $hasTrackedObjs = ($null -ne $state -and $state.ContainsKey('TrackedObjects') -and $state.TrackedObjects.Count -gt 0)
             $hasTrackedArrs = ($null -ne $state -and $state.ContainsKey('TrackedArrays') -and $state.TrackedArrays.Count -gt 0)
@@ -1236,6 +1256,7 @@
                                 & $reclaimOne $targetHid
                             }
                         }
+                        Clear-PhpObjectTypedTargetBindings $dObj
                         if ($dObj.PSObject.Properties['Id'] -and [long]$dObj.Id -gt 0 -and $dObj.PhpType -in @('object','closure','first_class_callable')) {
                             $state.FreeObjectIds.Push([long]$dObj.Id)
                         }
@@ -1618,6 +1639,7 @@
                             }
                         }
                     }
+                    Clear-PhpObjectTypedTargetBindings $immObj
                     if ($immObj.PSObject.Properties['Id'] -and [long]$immObj.Id -gt 0 -and ((Is-PhpObject $immObj) -or ($immObj.PSObject.Properties['PhpType'] -and $immObj.PhpType -in @('closure','first_class_callable')))) {
                         $state.FreeObjectIds.Push([long]$immObj.Id)
                     }

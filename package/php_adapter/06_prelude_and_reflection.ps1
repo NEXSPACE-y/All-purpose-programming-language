@@ -184,6 +184,7 @@ class ReflectionParameter {
     public function isVariadic() { return __all_internal_dispatch('ReflectionParameter::isVariadic', $this); }
     public function isPromoted() { return __all_internal_dispatch('ReflectionParameter::isPromoted', $this); }
     public function getClass(): ?ReflectionClass { return __all_internal_dispatch('ReflectionParameter::getClass', $this); }
+    public function isCallable(): bool { return __all_internal_dispatch('ReflectionParameter::isCallable', $this); }
     public function getAttributes($name = null, int $flags = 0) { return __all_internal_dispatch('ReflectionParameter::getAttributes', $this, $name, $flags); }
     public function __toString(): string { return __all_internal_dispatch('ReflectionParameter::__toString', $this); }
 }
@@ -293,6 +294,8 @@ class ReflectionClass {
     public function isUserDefined(): bool { return __all_internal_dispatch('ReflectionClass::isUserDefined', $this); }
     public function getParentClass() { return __all_internal_dispatch('ReflectionClass::getParentClass', $this); }
     public function getInterfaceNames() { return __all_internal_dispatch('ReflectionClass::getInterfaceNames', $this); }
+    public function getTraitNames(): array { return __all_internal_dispatch('ReflectionClass::getTraitNames', $this); }
+    public function getTraitAliases(): array { return __all_internal_dispatch('ReflectionClass::getTraitAliases', $this); }
     public function implementsInterface(ReflectionClass|string $interface) { return __all_internal_dispatch('ReflectionClass::implementsInterface', $this, $interface); }
     public function hasMethod(string $name) { return __all_internal_dispatch('ReflectionClass::hasMethod', $this, $name); }
     public function getMethod(string $name) { return __all_internal_dispatch('ReflectionClass::getMethod', $this, $name); }
@@ -300,6 +303,7 @@ class ReflectionClass {
     public function hasProperty(string $name) { return __all_internal_dispatch('ReflectionClass::hasProperty', $this, $name); }
     public function getProperty(string $name) { return __all_internal_dispatch('ReflectionClass::getProperty', $this, $name); }
     public function getProperties() { return __all_internal_dispatch('ReflectionClass::getProperties', $this); }
+    public function getDefaultProperties(): array { return __all_internal_dispatch('ReflectionClass::getDefaultProperties', $this); }
     public function hasConstant(string $name) { return __all_internal_dispatch('ReflectionClass::hasConstant', $this, $name); }
     public function getConstant(string $name) { return __all_internal_dispatch('ReflectionClass::getConstant', $this, $name); }
     public function getConstants() { return __all_internal_dispatch('ReflectionClass::getConstants', $this); }
@@ -5005,6 +5009,37 @@ class stdClass {}
                     }
                     return $out
                 }
+                'ReflectionClass::getDefaultProperties' {
+                    $c = [string]$self.TargetClass
+                    $out = New-PhpArray
+                    $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+                    if ($state.Classes.ContainsKey($c)) {
+                        foreach ($cls in (Get-PhpClassChain $c)) {
+                            $isOwnCls = ($cls.Name -ieq $c)
+                            foreach ($p in $cls.Properties) {
+                                if (-not $isOwnCls -and $p.Visibility -ceq 'private') { continue }
+                                if (-not $seen.Add([string]$p.Name)) { continue }
+                                $hasType = (-not [string]::IsNullOrEmpty([string]$p.TypeName))
+                                if ($null -ne $p.Default) {
+                                    $prevDefCtx = $state.ClassContext
+                                    $state.ClassContext = [string]$p.Owner
+                                    $prevDefInConst = ($state.ContainsKey('InConstExpr') -and [bool]$state['InConstExpr'])
+                                    $state['InConstExpr'] = $true
+                                    try {
+                                        $defVal = Invoke-PhpExpr $p.Default
+                                    } finally {
+                                        $state.ClassContext = $prevDefCtx
+                                        $state['InConstExpr'] = $prevDefInConst
+                                    }
+                                    Set-PhpArrayItem $out ([string]$p.Name) (Copy-PhpValue $defVal) $false
+                                } elseif (-not $hasType) {
+                                    Set-PhpArrayItem $out ([string]$p.Name) $null $false
+                                }
+                            }
+                        }
+                    }
+                    return $out
+                }
                 'ReflectionClass::hasConstant' {
                     $c = [string]$self.TargetClass
                     $kName = Get-PhpHostText $evalArgs[2]
@@ -5043,8 +5078,40 @@ class stdClass {}
                         foreach ($iface in (Get-PhpInterfaceChain $c)) {
                             if ($iface.Constants.ContainsKey($kName)) { return (Evaluate-PhpLazyConstantEntry $iface.Constants[$kName] $kName) }
                         }
+                    } elseif ($state.Traits.ContainsKey($c)) {
+                        $trDefC = $state.Traits[$c]
+                        if ($trDefC.PSObject.Properties['ConstantEntries'] -and $trDefC.ConstantEntries.ContainsKey($kName)) {
+                            return (Evaluate-PhpLazyConstantEntry $trDefC.ConstantEntries[$kName] $kName)
+                        }
                     }
                     return $false
+                }
+                'ReflectionClass::getTraitNames' {
+                    $c = [string]$self.TargetClass
+                    $out = New-PhpArray
+                    if ($state.Classes.ContainsKey($c) -and $state.Classes[$c].PSObject.Properties['Traits'] -and $null -ne $state.Classes[$c].Traits) {
+                        foreach ($tn in @($state.Classes[$c].Traits)) {
+                            $tDisp = if ($state.Traits.ContainsKey($tn)) { [string]$state.Traits[$tn].Name } else { [string]$tn }
+                            Set-PhpArrayItem $out $null (To-PhpBytes $tDisp) $true
+                        }
+                    } elseif ($state.Traits.ContainsKey($c) -and $state.Traits[$c].PSObject.Properties['Traits'] -and $null -ne $state.Traits[$c].Traits) {
+                        foreach ($tn in @($state.Traits[$c].Traits)) {
+                            $tDisp = if ($state.Traits.ContainsKey($tn)) { [string]$state.Traits[$tn].Name } else { [string]$tn }
+                            Set-PhpArrayItem $out $null (To-PhpBytes $tDisp) $true
+                        }
+                    }
+                    return $out
+                }
+                'ReflectionClass::getTraitAliases' {
+                    $c = [string]$self.TargetClass
+                    $out = New-PhpArray
+                    if ($state.Classes.ContainsKey($c) -and $state.Classes[$c].PSObject.Properties['TraitAliases'] -and $null -ne $state.Classes[$c].TraitAliases) {
+                        $taMap = $state.Classes[$c].TraitAliases
+                        foreach ($ak in @($taMap.Keys)) {
+                            Set-PhpArrayItem $out ([string]$ak) (To-PhpBytes ([string]$taMap[$ak])) $false
+                        }
+                    }
+                    return $out
                 }
                 'ReflectionClass::getConstants' {
                     $c = [string]$self.TargetClass
@@ -5069,6 +5136,13 @@ class stdClass {}
                         foreach ($iface in (Get-PhpInterfaceChain $c)) {
                             foreach ($k in $iface.Constants.Keys) {
                                 Set-PhpArrayItem $out $k (Evaluate-PhpLazyConstantEntry $iface.Constants[$k] $k) $false
+                            }
+                        }
+                    } elseif ($state.Traits.ContainsKey($c)) {
+                        $trDefC = $state.Traits[$c]
+                        if ($trDefC.PSObject.Properties['ConstantEntries']) {
+                            foreach ($k in $trDefC.ConstantEntries.Keys) {
+                                Set-PhpArrayItem $out $k (Evaluate-PhpLazyConstantEntry $trDefC.ConstantEntries[$k] $k) $false
                             }
                         }
                     }
@@ -5100,6 +5174,11 @@ class stdClass {}
                     } elseif ($state.Interfaces.ContainsKey($c)) {
                         foreach ($iface in (Get-PhpInterfaceChain $c)) {
                             if ($iface.Constants.ContainsKey($kName)) { $found = $true; break }
+                        }
+                    } elseif ($state.Traits.ContainsKey($c)) {
+                        $trDefC = $state.Traits[$c]
+                        if ($trDefC.PSObject.Properties['ConstantEntries'] -and $trDefC.ConstantEntries.ContainsKey($kName)) {
+                            $found = $true
                         }
                     }
                     if (-not $found) { return $false }
@@ -5167,6 +5246,23 @@ class stdClass {}
                                         Kind='new'; Name='ReflectionClassConstant'
                                         Args=@(
                                             [pscustomobject]@{Kind='literal'; Value=(To-PhpBytes ([string]$iface.Name))},
+                                            [pscustomobject]@{Kind='literal'; Value=(To-PhpBytes ([string]$k))}
+                                        )
+                                    })
+                                    Set-PhpArrayItem $out $null $rcc $true
+                                }
+                            }
+                        }
+                    } elseif ($state.Traits.ContainsKey($c)) {
+                        $trDefC = $state.Traits[$c]
+                        if ($trDefC.PSObject.Properties['ConstantEntries']) {
+                            foreach ($k in $trDefC.ConstantEntries.Keys) {
+                                $ce = $trDefC.ConstantEntries[$k]
+                                if ($seen.Add([string]$k) -and (& $matchFilter $ce)) {
+                                    $rcc = Invoke-PhpExpr ([pscustomobject]@{
+                                        Kind='new'; Name='ReflectionClassConstant'
+                                        Args=@(
+                                            [pscustomobject]@{Kind='literal'; Value=(To-PhpBytes ([string]$trDefC.Name))},
                                             [pscustomobject]@{Kind='literal'; Value=(To-PhpBytes ([string]$k))}
                                         )
                                     })
@@ -6324,6 +6420,15 @@ class stdClass {}
                 'ReflectionParameter::isPassedByReference' { return [bool]$self.ParamDef.ByRef }
                 'ReflectionParameter::isVariadic' { return [bool]$self.ParamDef.Variadic }
                 'ReflectionParameter::isPromoted' { return [bool]$self.ParamDef.Promoted }
+                'ReflectionParameter::isCallable' {
+                    Write-PhpDiagnostic 8192 'Method ReflectionParameter::isCallable() is deprecated since 8.0, use ReflectionParameter::getType() instead'
+                    $rawT = ([string]$self.ParamDef.TypeName).TrimStart('?')
+                    if ([string]::IsNullOrEmpty($rawT)) { return $false }
+                    foreach ($pt in @($rawT.Split([char]'|') | ForEach-Object { $_.Trim().TrimStart('\').ToLowerInvariant() })) {
+                        if ($pt -ceq 'callable') { return $true }
+                    }
+                    return $false
+                }
                 'ReflectionParameter::getClass' {
                     Write-PhpDiagnostic 8192 'Method ReflectionParameter::getClass() is deprecated since 8.0, use ReflectionParameter::getType() instead'
                     $rawT = ([string]$self.ParamDef.TypeName).TrimStart('?')
@@ -6368,7 +6473,7 @@ class stdClass {}
                     if (-not $state.Classes.ContainsKey($className) -and -not $state.Interfaces.ContainsKey($className) -and -not $state.Traits.ContainsKey($className)) {
                         [void](Invoke-PhpAutoload $className)
                     }
-                    if (-not $state.Classes.ContainsKey($className) -and -not $state.Interfaces.ContainsKey($className)) {
+                    if (-not $state.Classes.ContainsKey($className) -and -not $state.Interfaces.ContainsKey($className) -and -not $state.Traits.ContainsKey($className)) {
                         Throw-PhpError 'ReflectionException' ('Class "' + $className + '" does not exist')
                     }
                     $entry = $null
@@ -6394,6 +6499,11 @@ class stdClass {}
                     } elseif ($state.Interfaces.ContainsKey($className)) {
                         foreach ($iface in (Get-PhpInterfaceChain $className)) {
                             if ($iface.Constants.ContainsKey($kName)) { $entry = $iface.Constants[$kName]; break }
+                        }
+                    } elseif ($state.Traits.ContainsKey($className)) {
+                        $trDefC = $state.Traits[$className]
+                        if ($trDefC.PSObject.Properties['ConstantEntries'] -and $trDefC.ConstantEntries.ContainsKey($kName)) {
+                            $entry = $trDefC.ConstantEntries[$kName]
                         }
                     }
                     if ($null -eq $entry) {
@@ -6673,6 +6783,9 @@ class stdClass {}
                     $src = if ($evalArgs.Count -ge 3) { $evalArgs[2] } else { New-PhpArray }
                     if (Is-PhpObject $src) {
                         Write-PhpDiagnostic 8192 'ArrayIterator::__construct(): Using an object as a backing array for ArrayIterator is deprecated, as it allows violating class constraints and invariants'
+                        $self | Add-Member -NotePropertyName BackingObject -NotePropertyValue $src -Force
+                    } else {
+                        $self | Add-Member -NotePropertyName BackingObject -NotePropertyValue $null -Force
                     }
                     $arr = ConvertTo-PhpContainerArray $src 'ArrayIterator::__construct'
                     $self | Add-Member -NotePropertyName ArrayData -NotePropertyValue $arr -Force
