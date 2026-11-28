@@ -3281,7 +3281,7 @@
                 if ([int]::TryParse(([string]$state.Ini['precision']).Trim(), [ref]$p)) {
                     if ($p -lt 0) { return 0 }
                     if ($p -eq 0) { return 1 }
-                    return [Math]::Min($p, 53)
+                    return [Math]::Min($p, 200)
                 }
             }
             return 14
@@ -3292,14 +3292,14 @@
                 if ([int]::TryParse(([string]$state.Ini['serialize_precision']).Trim(), [ref]$sp)) {
                     if ($sp -lt 0) { return 0 }
                     if ($sp -eq 0) { return 1 }
-                    return [Math]::Min($sp, 53)
+                    return [Math]::Min($sp, 200)
                 }
             }
             return 0
         }
         # $precision 14 = PHP "precision" ini default (echo, string conversion).
         # $precision 0  = shortest round-trip form (serialize_precision=-1: var_dump, json_encode).
-        function Format-PhpFloat([double]$d, [int]$precision) {
+        function Format-PhpFloat([double]$d, [int]$precision, [bool]$forceScientific = $false) {
             if ([double]::IsNaN($d)) { return 'NAN' }
             if ([double]::IsPositiveInfinity($d)) { return 'INF' }
             if ([double]::IsNegativeInfinity($d)) { return '-INF' }
@@ -3323,7 +3323,7 @@
             }
             $dg = $r.Digits
             $pt = $r.Point
-            if ($pt -lt -3 -or $pt -gt $limit) {
+            if ($forceScientific -or $pt -lt -3 -or $pt -gt $limit) {
                 $e = $pt - 1
                 $mant = $dg.Substring(0, 1) + '.'
                 if ($dg.Length -gt 1) { $mant += $dg.Substring(1) } else { $mant += '0' }

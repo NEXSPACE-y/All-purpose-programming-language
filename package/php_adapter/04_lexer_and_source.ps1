@@ -1818,6 +1818,10 @@
             $cachedConstants['ENT_COMPAT'] = [long]2
             $cachedConstants['ENT_QUOTES'] = [long]3
             $cachedConstants['ENT_NOQUOTES'] = [long]0
+            $cachedConstants['ENT_HTML401'] = [long]0
+            $cachedConstants['ENT_XML1'] = [long]16
+            $cachedConstants['ENT_XHTML'] = [long]32
+            $cachedConstants['ENT_HTML5'] = [long]48
             $cachedConstants['PREG_SPLIT_NO_EMPTY'] = [long]1
             $cachedConstants['PREG_SPLIT_DELIM_CAPTURE'] = [long]2
             $cachedConstants['PHP_OUTPUT_HANDLER_START'] = [long]1
@@ -1932,7 +1936,8 @@
                 'class_exists','interface_exists','trait_exists','enum_exists','class_alias','class_implements','class_parents','method_exists','property_exists',
                 'is_a','is_subclass_of','get_parent_class','get_class_methods','get_class_vars','get_object_vars','get_mangled_object_vars','spl_object_id','spl_object_hash',
                 'spl_autoload_register','spl_autoload_unregister','spl_autoload_functions','spl_autoload_call','spl_autoload','spl_autoload_extensions',
-                'basename','fwrite','is_resource','escapeshellarg','exec','strtr','var_export','serialize','unserialize','func_num_args','func_get_args','func_get_arg','version_compare',
+                'basename','fwrite','is_resource','escapeshellarg','exec','shell_exec','strtr','var_export','serialize','unserialize','func_num_args','func_get_args','func_get_arg','version_compare',
+                'html_entity_decode','header_register_callback','stream_context_create','stream_filter_append','sleep','usleep','proc_open','proc_get_status','proc_terminate','proc_close','dl','fsockopen',
                 'all_eval','all_call','__all_inline_exec'
             )) { [void]$builtNames.Add($builtinName) }
             if ($isCli) {

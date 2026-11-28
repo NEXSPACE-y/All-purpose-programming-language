@@ -1087,6 +1087,72 @@ namespace AllPhp.FiberRuntime
 }
 '@
         }
+        if (-not ('AllPhp.ProcessIo.ProcessPipeHelper' -as [type])) {
+            Import-AllPhpCachedTypeBlock 'procio' @'
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Threading;
+namespace AllPhp.ProcessIo
+{
+    public static class ProcessPipeHelper
+    {
+        public static Process StartWithFileLog(string fileName, string arguments, string workDir, string logPath)
+        {
+            var psi = new ProcessStartInfo();
+            psi.FileName = fileName;
+            psi.Arguments = arguments;
+            psi.UseShellExecute = false;
+            psi.RedirectStandardOutput = true;
+            psi.RedirectStandardError = true;
+            psi.CreateNoWindow = true;
+            if (!string.IsNullOrEmpty(workDir) && Directory.Exists(workDir))
+                psi.WorkingDirectory = workDir;
+            var proc = Process.Start(psi);
+            if (proc == null) return null;
+            var sync = new object();
+            Action<Stream> pump = (src) => {
+                var buf = new byte[4096];
+                try {
+                    int n;
+                    while ((n = src.Read(buf, 0, buf.Length)) > 0) {
+                        if (!string.IsNullOrEmpty(logPath)) {
+                            lock (sync) {
+                                using (var fs = new FileStream(logPath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete)) {
+                                    fs.Write(buf, 0, n);
+                                    fs.Flush();
+                                }
+                            }
+                        }
+                    }
+                } catch { }
+            };
+            var t1 = new Thread(() => pump(proc.StandardOutput.BaseStream)) { IsBackground = true };
+            var t2 = new Thread(() => pump(proc.StandardError.BaseStream)) { IsBackground = true };
+            t1.Start();
+            t2.Start();
+            return proc;
+        }
+        public static void KillProcessTree(Process proc)
+        {
+            if (proc == null) return;
+            try {
+                if (!proc.HasExited && Path.DirectorySeparatorChar == '\\') {
+                    var tk = new ProcessStartInfo("taskkill", "/T /F /PID " + proc.Id);
+                    tk.UseShellExecute = false;
+                    tk.CreateNoWindow = true;
+                    tk.RedirectStandardOutput = true;
+                    tk.RedirectStandardError = true;
+                    var tp = Process.Start(tk);
+                    if (tp != null) tp.WaitForExit(1500);
+                }
+            } catch { }
+            try { if (!proc.HasExited) proc.Kill(); } catch { }
+        }
+    }
+}
+'@
+        }
         if ($null -eq $script:ALLPhpFiberBaseFnNames) {
             $baseFns = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
             foreach ($fnItem in (Get-ChildItem -Path 'function:' -ErrorAction SilentlyContinue)) {

@@ -6138,8 +6138,40 @@
             if ($state.Ini.ContainsKey('error_reporting')) {
                 $state.ErrorReporting = [long]$state.Ini['error_reporting']
             }
+            if ($state.Ini.ContainsKey('max_memory_limit')) {
+                $maxMemRaw = [string]$state.Ini['max_memory_limit']
+                $maxMemBytes = Parse-PhpQuantity $maxMemRaw
+                $state['MaxMemoryLimitRaw'] = $maxMemRaw
+                $state['MaxMemoryLimitBytes'] = $maxMemBytes
+            }
             if ($state.Ini.ContainsKey('memory_limit')) {
-                $state.MemoryLimitBytes = Parse-PhpQuantity ([string]$state.Ini['memory_limit'])
+                $reqMemBytes = Parse-PhpQuantity ([string]$state.Ini['memory_limit'])
+                $state.MemoryLimitBytes = $reqMemBytes
+            }
+            if ($state.ContainsKey('MaxMemoryLimitBytes') -and [long]$state['MaxMemoryLimitBytes'] -ge 0) {
+                $maxCap = [long]$state['MaxMemoryLimitBytes']
+                if ($state.MemoryLimitBytes -lt 0 -or $state.MemoryLimitBytes -gt $maxCap) {
+                    if ($state.MemoryLimitBytes -gt $maxCap) {
+                        $svSn = $state.ScriptName; $svLn = $state.Line
+                        $state.ScriptName = 'Unknown'; $state.Line = [long]0
+                        try {
+                            Write-PhpDiagnostic 2 ('Failed to set memory_limit to ' + $state.MemoryLimitBytes + ' bytes. Setting to max_memory_limit instead (currently: ' + $maxCap + ' bytes)')
+                        } finally {
+                            $state.ScriptName = $svSn; $state.Line = $svLn
+                        }
+                    }
+                    $state.MemoryLimitBytes = $maxCap
+                    $state.Ini['memory_limit'] = [string]$state['MaxMemoryLimitRaw']
+                }
+            }
+            if ($CliContext['InitialIni'].ContainsKey('report_memleaks')) {
+                $svSn = $state.ScriptName; $svLn = $state.Line
+                $state.ScriptName = 'Unknown'; $state.Line = [long]0
+                try {
+                    Write-PhpDiagnostic 8192 "PHP Startup: Directive 'report_memleaks' is deprecated"
+                } finally {
+                    $state.ScriptName = $svSn; $state.Line = $svLn
+                }
             }
             if ($state.Ini.ContainsKey('fiber.stack_size')) {
                 $initFs = Parse-PhpQuantity ([string]$state.Ini['fiber.stack_size'])
@@ -6156,6 +6188,18 @@
                 $gcOn = ($gcRaw -notin @('0','false','off','no',''))
                 $state.GcEnabled = $gcOn
                 $state.Ini['zend.enable_gc'] = if ($gcOn) { '1' } else { '0' }
+            }
+        }
+        if (-not $state.Ini.ContainsKey('default_charset')) { $state.Ini['default_charset'] = 'UTF-8' }
+        if (-not $state.Ini.ContainsKey('input_encoding')) { $state.Ini['input_encoding'] = '' }
+        if (-not $state.Ini.ContainsKey('internal_encoding')) { $state.Ini['internal_encoding'] = '' }
+        if (-not $state.Ini.ContainsKey('output_encoding')) { $state.Ini['output_encoding'] = '' }
+        if (-not $state.Ini.ContainsKey('variables_order')) { $state.Ini['variables_order'] = 'EGPCS' }
+        if (-not $state.Ini.ContainsKey('enable_post_data_reading')) { $state.Ini['enable_post_data_reading'] = '1' }
+        if ($isCli) {
+            $allBinPath = [Environment]::GetEnvironmentVariable('ALL_PHP_BINARY')
+            if (-not [string]::IsNullOrEmpty($allBinPath)) {
+                $state.Constants['PHP_BINARY'] = To-PhpBytes $allBinPath
             }
         }
         $state['InitialEnvCwd'] = [Environment]::CurrentDirectory

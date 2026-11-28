@@ -41,7 +41,20 @@
             }
             throw 'ALL PHP byte migration: unsupported PHP string conversion source'
         }
+        function Invoke-PhpHeaderCallbackIfNeeded {
+            if ($null -eq $state -or [bool]$state['HeadersSent']) { return }
+            $state['HeadersSent'] = $true
+            if ($null -ne $state['HeaderCallback'] -and -not [bool]$state['HeaderCallbackRan']) {
+                $state['HeaderCallbackRan'] = $true
+                $hcb = $state['HeaderCallback']
+                $state['HeaderCallback'] = $null
+                [void](Invoke-PhpValueCallable $hcb @() 'header_register_callback' (New-PhpInternalCallPolicy))
+            }
+        }
         function Write-PhpBytesDirect([AllPhp.ByteValues.PhpBytes]$bytes, [bool]$ErrorStream=$false) {
+            if (-not $ErrorStream -and $bytes.Length -gt 0) {
+                Invoke-PhpHeaderCallbackIfNeeded
+            }
             $stream=$null
             if ($isCli) {
                 $key=if($ErrorStream){'ErrorByteStream'}else{'OutputByteStream'}

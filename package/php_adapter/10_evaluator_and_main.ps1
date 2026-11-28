@@ -5873,6 +5873,7 @@
                             try {
                                 [void](Invoke-PhpMethod $objIter 'rewind' @())
                                 while (-not $state.Flow.Returned -and $null -eq $state.Flow['GotoLabel'] -and (Is-Truthy (Invoke-PhpMethod $objIter 'valid' @()))) {
+                                    Check-PhpExecutionTimeout
                                     if ($node.ByReference) {
                                         if ($isArrayIterByRef) {
                                             $aiKeyRaw = Invoke-PhpMethod $objIter 'key' @()
@@ -6203,25 +6204,42 @@
             }
             throw 'ALL PHP: Internal statement error'
         }
-        if ($isCli -and ($CliContext.Keys -contains 'ScriptArguments')) {
-            $scriptArguments = @($CliContext['ScriptArguments'])
-            $argumentArray = New-PhpArray
-            foreach ($argument in $scriptArguments) {
-                Set-PhpArrayItem $argumentArray $null ([string]$argument) $true
-            }
-            $state.Globals['argc'] = [long]$scriptArguments.Count
-            $state.Globals['argv'] = $argumentArray
-            $server = New-PhpArray
-            Set-PhpArrayItem $server 'argc' ([long]$scriptArguments.Count) $false
-            Set-PhpArrayItem $server 'argv' $argumentArray $false
-            $state.Globals['_SERVER'] = $server
-        }
-        foreach ($sgInitName in @('_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST')) {
+        $varsOrderIni = if ($state.Ini.ContainsKey('variables_order')) { [string]$state.Ini['variables_order'] } else { 'EGPCS' }
+        foreach ($sgInitName in @('_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','_SERVER')) {
             if (-not $state.Globals.ContainsKey($sgInitName)) {
                 $state.Globals[$sgInitName] = New-PhpArray
             }
         }
-        $varsOrderIni = if ($state.Ini.ContainsKey('variables_order')) { [string]$state.Ini['variables_order'] } else { 'GPCS' }
+        if ($isCli -and ($varsOrderIni -cmatch '[Ss]')) {
+            $server = $state.Globals['_SERVER']
+            foreach ($evEntry in ([System.Environment]::GetEnvironmentVariables()).GetEnumerator()) {
+                Set-PhpArrayItem $server ([string]$evEntry.Key) (To-PhpBytes ([string]$evEntry.Value)) $false
+            }
+            if ($CliContext.Keys -contains 'ServerVars' -and $null -ne $CliContext['ServerVars']) {
+                foreach ($sk in $CliContext['ServerVars'].Keys) {
+                    Set-PhpArrayItem $server ([string]$sk) (To-PhpBytes ([string]$CliContext['ServerVars'][$sk])) $false
+                }
+            }
+            if ($CliContext.Keys -contains 'ScriptArguments') {
+                $scriptArguments = @($CliContext['ScriptArguments'])
+                $argumentArray = New-PhpArray
+                foreach ($argument in $scriptArguments) {
+                    Set-PhpArrayItem $argumentArray $null ([string]$argument) $true
+                }
+                $state.Globals['argc'] = [long]$scriptArguments.Count
+                $state.Globals['argv'] = $argumentArray
+                Set-PhpArrayItem $server 'argc' ([long]$scriptArguments.Count) $false
+                Set-PhpArrayItem $server 'argv' $argumentArray $false
+                $phpSelfVal = if ($scriptArguments.Count -gt 0 -and -not [string]::IsNullOrEmpty([string]$scriptArguments[0])) { [string]$scriptArguments[0] } else { [string]$state.ScriptName }
+            } else {
+                $phpSelfVal = [string]$state.ScriptName
+            }
+            if (-not [string]::IsNullOrEmpty($phpSelfVal)) {
+                Set-PhpArrayItem $server 'PHP_SELF' (To-PhpBytes $phpSelfVal) $false
+                Set-PhpArrayItem $server 'SCRIPT_NAME' (To-PhpBytes $phpSelfVal) $false
+                Set-PhpArrayItem $server 'SCRIPT_FILENAME' (To-PhpBytes $phpSelfVal) $false
+            }
+        }
         if ($varsOrderIni -cmatch '[Ee]') {
             $envInitArr = $state.Globals['_ENV']
             foreach ($evEntry in ([System.Environment]::GetEnvironmentVariables()).GetEnumerator()) {
@@ -6468,6 +6486,7 @@
                 return
             }
             Invoke-PhpStatementList $statements
+            Invoke-PhpHeaderCallbackIfNeeded
             Invoke-PhpShutdownFunctions
             Invoke-PhpObjectDestructors
             Flush-PhpOutputBuffers
@@ -6700,6 +6719,13 @@
             }
         } finally {
             Dispose-AllPhpFibers
+            if ($null -ne $state -and $state.ContainsKey('SpawnedProcesses') -and $null -ne $state['SpawnedProcesses']) {
+                foreach ($sp in $state['SpawnedProcesses']) {
+                    [AllPhp.ProcessIo.ProcessPipeHelper]::KillProcessTree($sp)
+                    try { $sp.Dispose() } catch {}
+                }
+                $state['SpawnedProcesses'].Clear()
+            }
             if ($null -ne $state -and $state.ContainsKey('InitialEnvCwd') -and -not [string]::IsNullOrEmpty([string]$state['InitialEnvCwd'])) {
                 try { [Environment]::CurrentDirectory = [string]$state['InitialEnvCwd'] } catch {}
             }

@@ -753,6 +753,48 @@ class IteratorIterator implements OuterIterator {
     public function key(): mixed { return __all_internal_dispatch('IteratorIterator::key', $this); }
     public function next(): void { __all_internal_dispatch('IteratorIterator::next', $this); }
 }
+class InfiniteIterator extends IteratorIterator {
+    public function next(): void {
+        parent::next();
+        if (!$this->valid()) {
+            $this->rewind();
+        }
+    }
+}
+class SplFileInfo {
+    private string $pathname;
+    public function __construct(string $filename) { $this->pathname = $filename; }
+    public function getPathname(): string { return $this->pathname; }
+    public function getRealPath(): string|false { return realpath($this->pathname); }
+    public function isDir(): bool { return is_dir($this->pathname); }
+    public function __toString(): string { return $this->pathname; }
+}
+class RecursiveDirectoryIterator extends SplFileInfo implements RecursiveIterator {
+    public const SKIP_DOTS = 4096;
+    private string $dirPath;
+    private int $flags;
+    private array $entries = [];
+    private int $pos = 0;
+    public function __construct(string $directory, int $flags = 0) {
+        parent::__construct($directory);
+        $this->dirPath = $directory;
+        $this->flags = $flags;
+        $raw = scandir($directory);
+        if (is_array($raw)) {
+            foreach ($raw as $e) {
+                if (($flags & self::SKIP_DOTS) && ($e === '.' || $e === '..')) continue;
+                $this->entries[] = rtrim($directory, "\\/") . DIRECTORY_SEPARATOR . $e;
+            }
+        }
+    }
+    public function rewind(): void { $this->pos = 0; }
+    public function valid(): bool { return isset($this->entries[$this->pos]); }
+    public function key(): mixed { return $this->valid() ? $this->entries[$this->pos] : null; }
+    public function current(): mixed { return $this->valid() ? new SplFileInfo($this->entries[$this->pos]) : null; }
+    public function next(): void { $this->pos++; }
+    public function hasChildren(bool $allow_links = false): bool { return $this->valid() && is_dir($this->entries[$this->pos]); }
+    public function getChildren(): RecursiveDirectoryIterator { return new RecursiveDirectoryIterator($this->entries[$this->pos], $this->flags); }
+}
 abstract class FilterIterator extends IteratorIterator {
     public function __construct(Iterator $iterator) {
         parent::__construct($iterator);
@@ -951,7 +993,7 @@ class Directory {
                 'DomainException','InvalidArgumentException','LengthException','OutOfRangeException',
                 'OutOfBoundsException','OverflowException','RangeException','UnderflowException',
                 'UnexpectedValueException','JsonException','TypeError','ArgumentCountError','ValueError',
-                'ArithmeticError','DivisionByZeroError','AssertionError','UnhandledMatchError','Traversable','Iterator','EmptyIterator','OuterIterator','RecursiveIterator','IteratorAggregate','Countable','JsonSerializable','ArrayAccess','Serializable','__PHP_Incomplete_Class','Attribute','AllowDynamicProperties','Deprecated','NoDiscard','Override','DelayedTargetValidation','ReturnTypeWillChange','SensitiveParameter','SensitiveParameterValue','WeakReference','WeakMap','WeakMapIterator','MultipleIterator','Random\Engine','Random\Engine\Secure','Random\Engine\Xoshiro256StarStar','Random\IntervalBoundary','Generator','ClosedGeneratorException','Fiber','FiberError','ReflectionException','ReflectionType','ReflectionNamedType','ReflectionUnionType','ReflectionIntersectionType','ReflectionAttribute','ReflectionParameter','ReflectionProperty','ReflectionFunction','ReflectionMethod','ReflectionClass','ReflectionObject','ReflectionConstant','ReflectionClassConstant','UnitEnum','BackedEnum','PropertyHookType','RoundingMode','ReflectionEnum','ReflectionEnumUnitCase','ReflectionEnumBackedCase','SplObjectStorage','ArrayIterator','ArrayObject','IteratorIterator','FilterIterator','CallbackFilterIterator','RegexIterator','RecursiveArrayIterator','RecursiveIteratorIterator','SplDoublyLinkedList','SplStack','SplFixedArray','SplObserver','SplSubject','Closure','DateTimeInterface','DateInterval','DateTimeZone','DateTime','DateTimeImmutable','Uri\UriComparisonMode','Uri\UriError','Uri\UriException','Uri\InvalidUriException','Uri\Rfc3986\Uri','Uri\WhatWg\UrlValidationErrorType','Uri\WhatWg\UrlValidationError','Uri\WhatWg\InvalidUrlException','Uri\WhatWg\Url','Directory','dir','yield')) {
+                'ArithmeticError','DivisionByZeroError','AssertionError','UnhandledMatchError','Traversable','Iterator','EmptyIterator','OuterIterator','RecursiveIterator','IteratorAggregate','Countable','JsonSerializable','ArrayAccess','Serializable','__PHP_Incomplete_Class','Attribute','AllowDynamicProperties','Deprecated','NoDiscard','Override','DelayedTargetValidation','ReturnTypeWillChange','SensitiveParameter','SensitiveParameterValue','WeakReference','WeakMap','WeakMapIterator','MultipleIterator','Random\Engine','Random\Engine\Secure','Random\Engine\Xoshiro256StarStar','Random\IntervalBoundary','Generator','ClosedGeneratorException','Fiber','FiberError','ReflectionException','ReflectionType','ReflectionNamedType','ReflectionUnionType','ReflectionIntersectionType','ReflectionAttribute','ReflectionParameter','ReflectionProperty','ReflectionFunction','ReflectionMethod','ReflectionClass','ReflectionObject','ReflectionConstant','ReflectionClassConstant','UnitEnum','BackedEnum','PropertyHookType','RoundingMode','ReflectionEnum','ReflectionEnumUnitCase','ReflectionEnumBackedCase','SplObjectStorage','ArrayIterator','ArrayObject','IteratorIterator','InfiniteIterator','SplFileInfo','RecursiveDirectoryIterator','FilterIterator','CallbackFilterIterator','RegexIterator','RecursiveArrayIterator','RecursiveIteratorIterator','SplDoublyLinkedList','SplStack','SplFixedArray','SplObserver','SplSubject','Closure','DateTimeInterface','DateInterval','DateTimeZone','DateTime','DateTimeImmutable','Uri\UriComparisonMode','Uri\UriError','Uri\UriException','Uri\InvalidUriException','Uri\Rfc3986\Uri','Uri\WhatWg\UrlValidationErrorType','Uri\WhatWg\UrlValidationError','Uri\WhatWg\InvalidUrlException','Uri\WhatWg\Url','Directory','dir','yield')) {
                 [void]$triggers.Add($word)
             }
             $script:ALLPhpPreludeTriggersV18 = $triggers
