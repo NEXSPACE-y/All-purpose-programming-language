@@ -1733,17 +1733,9 @@ namespace AllPhp.FiberRuntime
             $chainEx = $null
             if ($state.TrackedObjects.Count -gt 0) {
                 try {
-                    foreach ($vk in @($state.Vars.Keys)) {
-                        if ($vk -cnotin @('_GET','_POST','_COOKIE','_FILES','_SERVER','_ENV','_REQUEST')) { [void]$state.Vars.Remove($vk) }
-                    }
-                    if (-not [object]::ReferenceEquals($state.Globals, $state.Vars)) {
-                        foreach ($vk in @($state.Globals.Keys)) {
-                            if ($vk -cnotin @('_GET','_POST','_COOKIE','_FILES','_SERVER','_ENV','_REQUEST')) { [void]$state.Globals.Remove($vk) }
-                        }
-                    }
                     $state.Flow['Value'] = $null
                     $state.Flow['RefCell'] = $null
-                    Reclaim-PhpUnreachableObjects $null $null $false $false
+                    Reclaim-PhpUnreachableObjects $null $null $false $false $false $true
                 } catch {
                     if ($isCli -and (Test-PhpCliExit $_)) { $state.DestructorsRan = $true; return }
                     $initDtorEx = Get-PhpThrown $_
@@ -2090,7 +2082,7 @@ namespace AllPhp.FiberRuntime
             }
             return ,$found
         }
-        function Reclaim-PhpUnreachableObjects($extraRoot1 = $null, $extraRoot2 = $null, [bool]$collectCycles = $false, [bool]$isAutomatic = $false, [bool]$sweepOnly = $false) {
+        function Reclaim-PhpUnreachableObjects($extraRoot1 = $null, $extraRoot2 = $null, [bool]$collectCycles = $false, [bool]$isAutomatic = $false, [bool]$sweepOnly = $false, [bool]$skipVarsRootScan = $false) {
             $hasTrackedObjs = ($null -ne $state -and $state.ContainsKey('TrackedObjects') -and $state.TrackedObjects.Count -gt 0)
             $hasTrackedArrs = ($null -ne $state -and $state.ContainsKey('TrackedArrays') -and $state.TrackedArrays.Count -gt 0)
             if (-not $hasTrackedObjs -and (-not $collectCycles -or -not $hasTrackedArrs)) {
@@ -2146,9 +2138,11 @@ namespace AllPhp.FiberRuntime
                     }
                     $rootStack = [System.Collections.Generic.Stack[object]]::new()
                     $seenRootArr = [System.Collections.Generic.HashSet[int]]::new()
-                    foreach ($v in $state.Vars.Values) { if ($null -ne $v -and $v -is [pscustomobject]) { $rootStack.Push($v) } }
-                    if (-not [object]::ReferenceEquals($state.Globals, $state.Vars)) {
-                        foreach ($v in $state.Globals.Values) { if ($null -ne $v -and $v -is [pscustomobject]) { $rootStack.Push($v) } }
+                    if (-not $skipVarsRootScan) {
+                        foreach ($v in $state.Vars.Values) { if ($null -ne $v -and $v -is [pscustomobject]) { $rootStack.Push($v) } }
+                        if (-not [object]::ReferenceEquals($state.Globals, $state.Vars)) {
+                            foreach ($v in $state.Globals.Values) { if ($null -ne $v -and $v -is [pscustomobject]) { $rootStack.Push($v) } }
+                        }
                     }
                     foreach ($v in $state.FunctionStatics.Values) { if ($null -ne $v -and $v -is [pscustomobject]) { $rootStack.Push($v) } }
                     if ($null -ne $state.Flow) {
@@ -12485,7 +12479,7 @@ namespace AllPhp.FiberRuntime
         function Get-PhpSourceIncludePath {
             if($state.Ini.ContainsKey('include_path')){return (Get-PhpHostText (To-PhpBytes $state.Ini['include_path']))}
             if([IO.Path]::PathSeparator-ceq';'){return '.;C:\php\pear'}
-            Throw-PhpSourceUnsupported 'Linux build-default include_path configuration'
+            return '.:/usr/local/lib/php'
         }
         function Add-PhpIncludedSource([string]$identity) {
             if($state.SourceFilesSet.Add($identity)){[void]$state.SourceFilesList.Add($identity)}
@@ -36492,7 +36486,8 @@ class stdClass {}
             } else {
                 Throw-PhpError 'Error' ('Class "' + $className + '" not found') "ALL PHP: Undefined class '$className'"
             }
-            $errRefName = if ($refLabel -cmatch '^(?i)(self|parent|static)::') { $Matches[1].ToLowerInvariant() + '::' + $constName } else { (Format-PhpClassDisplayName $className) + '::' + $constName }
+            $inConstEval = ($state.ContainsKey('InConstExpr') -and [bool]$state['InConstExpr'])
+            $errRefName = if ($inConstEval -and $refLabel -cmatch '^(?i)(self|parent|static)::') { $Matches[1].ToLowerInvariant() + '::' + $constName } else { (Format-PhpClassDisplayName $className) + '::' + $constName }
             Throw-PhpError 'Error' ('Undefined constant ' + $errRefName) "ALL PHP: Undefined class constant '$constName'"
         }
         function Resolve-PhpFunctionNodeName($node) {

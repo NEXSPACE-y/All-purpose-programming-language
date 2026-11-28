@@ -71,6 +71,31 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\package\ALL_PHP_v3_17_
 
 [統合検証・残件](reports/v3_19-validation-20261112/INTEGRATION_REVIEW.md)。PHP全体・native拡張全体・Web/Linuxは未完成で、第2段階も未着手です。
 
+## 2026-11-28 Phase 0 基盤整備・最新到達点
+
+2026-11-28 付の所有者決裁（[COMPAT_TARGET.md](docs/COMPAT_TARGET.md) 第 2.1 節）に基づき、2 段階マイルストーン完了定義・ハイブリッド段階移行（PS モジュール分割＋Rust VM 主系化）・Google Colab 並列検証・Docker Linux x64 検証基盤を整備しました。
+
+### 主な整備・実測結果（2026-11-28 実測）
+- **`Zend/tests/attributes` 全件 100% 合格（Windows 11 x64 ＆ Docker Linux x64 両実機）**：
+  - Windows 11 x64（HP ProBook 635 Aero G7 / Ryzen 5 4500U / RAM 32 GB）：`pass=196, fail=0, skipif=8, unsupported=0`（100.0%）
+  - Docker Linux x64（`all-linux-dev:php8512` / Debian 12 Bookworm / `php:8.5.12-zts-bookworm` ベース）：`pass=196, fail=0, skipif=8, unsupported=0`（100.0%、`linux_preflight.py` ＆ Linux 版 `cargo test` 全合格確認済み）
+- **既存回帰・追加コア領域の合格（2026-11-28 実測）**：
+  - `tests/classes`：`283/283 PASS`（既存失敗 2 件 `constants_visibility_004.phpt`, `destructor_and_globals.phpt` を解消済み）
+  - `Zend/tests/constants`：`93/93 PASS`（`skipif=2`）、`Zend/tests/gc`：`73/73 PASS`（`skipif=3`）、`Zend/tests/objects`：`33/33 PASS`
+- **並列 PHPT ランナー拡張（[all_runner.rs](native/all-engine/src/bin/all_runner.rs)）**：
+  - `--shard <K>/<N>`（分散並列実行）および `--engine <hybrid|rust|ps>`（ハイブリッド / Rust VM 単体 / PS 単体の検証切替）と OS 非依存アダプタ解決を追加。
+- **Docker / Google Colab 検証入口**：
+  - Docker Linux x64 環境：[tools/docker/README.md](tools/docker/README.md)（`tools/docker/docker-compose.test.yml`）
+  - Google Colab シャーディング検証ハーネス：`tools/colab/pack_for_colab.py`、`tools/colab/run_phpt_colab.py`、`tools/colab/merge_reports.py`、`tools/colab/all_phpt_runner.ipynb`
+
+```powershell
+# ローカル 並列 PHPT 検証例
+& '.\native\all-engine\target\release\all_runner.exe' run-phpt '.\oracle\php-8.5.12-tests\Zend\tests\attributes' --adapter '.\package\ALL_PHP_v3_12_adapter.ps1' --workers 4 --timeout 180
+
+# Docker Linux x64 実機ビルド＆PHPT 検証例
+docker compose -f .\tools\docker\docker-compose.test.yml run --rm linux-dev
+```
+
 ## 完了条件と開発順序
 
 [所有者の対象決定](docs/COMPAT_TARGET.md)はPHP8.5.12、Windows11x64/Linuxx64、CLI・内蔵Web・CGI/FastCGI・Apache・LinuxFPM、標準拡張と既存ネイティブ拡張バイナリを含みます。

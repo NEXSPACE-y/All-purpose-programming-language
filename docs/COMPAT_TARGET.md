@@ -44,6 +44,20 @@
 
 （注：Linux x64 実機検証および Apache / Web SAPI / 実アプリ検証の実行証跡がすべて揃うまでは、引き続き `NOT_COMPLETE` / `PHP_FULL_COMPATIBLE = false` として厳密管理する。）
 
+## 2.1 2026-11-28 追加決裁記録（Phase 0〜7 一気通貫計画決裁）
+
+2026-11-28、新 PC 移行および一気通貫完了プラン（Phase 0〜Phase 7）の着工にあたり、所有者（豆虎さん）により以下が決裁された：
+
+| 項目 | 決裁内容 |
+|---|---|
+| 完了定義（Q1） | **案 B（2 段階マイルストーン完了定義）**。Milestone 1（ソースレベル実用完全互換：`Zend/`・`tests/`・`ext/reflection`・`ext/spl`・`ext/standard`・主要標準拡張・`Sapi/cli`・無改変 `composer.phar`）、Milestone 2（外部 DB/LDAP 等・無改変ネイティブ拡張 C-ABI・Web 4種・Linux 実機・実 Web アプリ・`tools/requirements/check_completion.py` 全通過） |
+| 実装移行方針（Q2） | **案 1（ハイブリッド段階移行）**。Phase 1 で `package/ALL_PHP_v3_12_adapter.ps1` を責務別モジュールへ分割しつつ、並行して `native/all-engine/src/vm` の Rust VM を機能単位で主系へ昇格（ゼロリグレッション維持） |
+| 外部クレート／C ライブラリ（Q3） | **案 1（許可）**。パーミッシブライセンス（MIT / Apache-2.0 / BSD / Zlib 等）の成熟 Rust クレートおよび OS / Docker 同梱の標準 C ライブラリへの FFI 接続を許可（新規導入一覧は都度記録。本家 `php.exe` / `php8ts.dll` への実行委譲は引き続き厳禁） |
+| 無改変ネイティブ拡張 C-ABI（Q4） | 2026-11-12 事前決裁通り（Phase 5 で Windows 36 DLL / Linux `.so` を実施） |
+| Google Colab 同期（Q5） | **案 1（Google Drive 経由同期）**。`tools/colab/pack_for_colab.py` 等で再現可能アーカイブ＋SHA-256 マニフェストを生成して同期・検証 |
+| 個別テスト扱い・進行運用（Q6） | ① `Zend/tests/lazy_objects/jit_assign_obj_op_dynamic.phpt` は対象外除外、② `tests/classes` 既存失敗 2 件（`constants_visibility_004.phpt`, `destructor_and_globals.phpt`）を修正対象へ追加、③ 各 Phase 完了時に `README.md` 更新・フィーチャーブランチ `git push`・`main` マージ＆`git push` までを実施して最終 Phase まで連続進行 |
+| 実測ローカル開発環境 | HP ProBook 635 Aero G7 / AMD Ryzen 5 4500U（6コア/6スレッド）/ RAM 32 GB（認識 31.33 GB）/ Windows 11 Pro x64 / Docker 29.9.3（Linux コンテナ 6 CPU）/ MSVC 14.44.35207 (`cl.exe` x64) ＆ Windows SDK `10.0.26100.0` 導入済み確認 |
+
 ## 3. オラクル（照合用の公式 PHP）
 
 公式 PHP は照合専用であり、ALL の PHP 互換処理系が実行を委譲することはない。

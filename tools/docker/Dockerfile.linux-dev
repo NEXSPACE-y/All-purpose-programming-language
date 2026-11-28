@@ -1,0 +1,40 @@
+FROM php:8.5.12-zts-bookworm
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    RUSTUP_HOME=/usr/local/rustup \
+    CARGO_HOME=/usr/local/cargo \
+    PATH=/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        curl \
+        wget \
+        git \
+        python3 \
+        python3-venv \
+        build-essential \
+        cmake \
+        pkg-config \
+        binutils \
+        gnupg \
+        apt-transport-https \
+        libssl-dev \
+        libsqlite3-dev \
+        libxml2-dev \
+        libicu-dev \
+        libcurl4-openssl-dev \
+        zlib1g-dev \
+        libonig-dev \
+    && wget -q https://packages.microsoft.com/config/debian/12/packages-microsoft-prod.deb -O /tmp/packages-microsoft-prod.deb \
+    && dpkg -i /tmp/packages-microsoft-prod.deb \
+    && rm -f /tmp/packages-microsoft-prod.deb \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends powershell \
+    && curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path \
+    && chmod -R a+rX /usr/local/rustup /usr/local/cargo \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN printf 'export PATH="/usr/local/cargo/bin:$PATH"\n' > /etc/profile.d/rust.sh \
+    && ln -sf /usr/local/cargo/bin/* /usr/local/bin/
+
+WORKDIR /workspace

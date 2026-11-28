@@ -1247,19 +1247,47 @@ struct WorkerCaseResult {
 }
 
 fn default_adapter_path() -> PathBuf {
-    if let Ok(exe) = env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            let candidate = dir.join("languages").join("php.ps1");
-            if candidate.exists() {
-                return candidate;
+    if let Ok(cwd) = env::current_dir() {
+        for rel in [
+            Path::new("package").join("ALL_PHP_v3_12_adapter.ps1"),
+            Path::new("languages").join("php.ps1"),
+        ] {
+            let cand = cwd.join(&rel);
+            if cand.exists() {
+                return cand;
             }
         }
     }
-    let d_candidate = PathBuf::from(r"D:\ALL\languages\php.ps1");
-    if d_candidate.exists() {
-        return d_candidate;
+    if let Ok(exe) = env::current_exe() {
+        let mut cur = exe.parent();
+        for _ in 0..4 {
+            if let Some(dir) = cur {
+                for rel in [
+                    Path::new("languages").join("php.ps1"),
+                    Path::new("package").join("ALL_PHP_v3_12_adapter.ps1"),
+                ] {
+                    let cand = dir.join(&rel);
+                    if cand.exists() {
+                        return cand;
+                    }
+                }
+                cur = dir.parent();
+            } else {
+                break;
+            }
+        }
     }
-    PathBuf::from(r"C:\Users\rinpa\ALL\languages\php.ps1")
+    for fixed in [
+        "/workspace/package/ALL_PHP_v3_12_adapter.ps1",
+        r"D:\ALL\languages\php.ps1",
+        r"C:\Users\rinpa\ALL\languages\php.ps1",
+    ] {
+        let p = PathBuf::from(fixed);
+        if p.exists() {
+            return p;
+        }
+    }
+    PathBuf::from("package/ALL_PHP_v3_12_adapter.ps1")
 }
 
 fn run_oracle_php(oracle: &Path, case: &PhptCase, tmp_dir: &Path, id: usize) -> Option<String> {
@@ -1947,15 +1975,55 @@ fn try_execute_phpt_native(idx: usize, case: &PhptCase) -> Option<WorkerCaseResu
     None
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EngineMode {
+    Hybrid,
+    Rust,
+    Ps,
+}
+
+impl EngineMode {
+    fn as_str(&self) -> &'static str {
+        match self {
+            EngineMode::Hybrid => "hybrid",
+            EngineMode::Rust => "rust",
+            EngineMode::Ps => "ps",
+        }
+    }
+}
+
+fn parse_shard_spec(spec: &str) -> Result<(usize, usize), String> {
+    let (k_str, n_str) = spec
+        .split_once('/')
+        .ok_or_else(|| format!("Invalid --shard '{}': expected <K>/<N>", spec))?;
+    let k: usize = k_str
+        .trim()
+        .parse()
+        .map_err(|_| format!("Invalid --shard index in '{}'", spec))?;
+    let n: usize = n_str
+        .trim()
+        .parse()
+        .map_err(|_| format!("Invalid --shard total in '{}'", spec))?;
+    if n == 0 || k == 0 || k > n {
+        return Err(format!(
+            "Invalid --shard '{}': require 1 <= K <= N and N >= 1",
+            spec
+        ));
+    }
+    Ok((k, n))
+}
+
 fn cmd_run_phpt(args: &[String]) {
     if args.is_empty() {
-        eprintln!("Usage: all_runner run-phpt <phpt-dir> [--filter <substr>] [--limit <N>] [--adapter <php.ps1>] [--oracle <php.exe>] [--report <out.json>] [--workers <N>] [--timeout <sec>]");
+        eprintln!("Usage: all_runner run-phpt <phpt-dir> [--filter <substr>] [--limit <N>] [--shard <K>/<N>] [--engine <hybrid|rust|ps>] [--adapter <php.ps1>] [--oracle <php.exe>] [--report <out.json>] [--workers <N>] [--timeout <sec>]");
         std::process::exit(2);
     }
 
     let root = PathBuf::from(&args[0]);
     let mut filter: Option<String> = None;
     let mut limit: Option<usize> = None;
+    let mut shard: Option<(usize, usize)> = None;
+    let mut engine_mode = EngineMode::Hybrid;
     let mut adapter_path = default_adapter_path();
     let mut oracle_path: Option<PathBuf> = None;
     let mut report_path: Option<PathBuf> = None;
@@ -1973,6 +2041,28 @@ fn cmd_run_phpt(args: &[String]) {
             }
             "--limit" if i + 1 < args.len() => {
                 limit = args[i + 1].parse::<usize>().ok();
+                i += 2;
+            }
+            "--shard" if i + 1 < args.len() => {
+                match parse_shard_spec(&args[i + 1]) {
+                    Ok(s) => shard = Some(s),
+                    Err(e) => {
+                        eprintln!("{}", e);
+                        std::process::exit(2);
+                    }
+                }
+                i += 2;
+            }
+            "--engine" if i + 1 < args.len() => {
+                engine_mode = match args[i + 1].trim().to_ascii_lowercase().as_str() {
+                    "hybrid" => EngineMode::Hybrid,
+                    "rust" => EngineMode::Rust,
+                    "ps" => EngineMode::Ps,
+                    other => {
+                        eprintln!("Invalid --engine '{}': expected hybrid|rust|ps", other);
+                        std::process::exit(2);
+                    }
+                };
                 i += 2;
             }
             "--adapter" if i + 1 < args.len() => {
@@ -2009,7 +2099,7 @@ fn cmd_run_phpt(args: &[String]) {
         }
     }
 
-    if !adapter_path.exists() {
+    if engine_mode != EngineMode::Rust && !adapter_path.exists() {
         eprintln!("Adapter not found: {}", adapter_path.display());
         std::process::exit(1);
     }
@@ -2017,12 +2107,21 @@ fn cmd_run_phpt(args: &[String]) {
     let start = Instant::now();
     let mut files = Vec::new();
     collect_phpt_files(&root, &mut files);
+    files.sort();
     if let Some(ref f) = filter {
         let fl = f.to_lowercase();
         files.retain(|p| p.to_string_lossy().to_lowercase().contains(&fl));
     }
     if let Some(lim) = limit {
         files.truncate(lim);
+    }
+    if let Some((k, n)) = shard {
+        files = files
+            .into_iter()
+            .enumerate()
+            .filter(|(idx, _)| idx % n == k - 1)
+            .map(|(_, p)| p)
+            .collect();
     }
 
     let mut cases: Vec<PhptCase> = Vec::with_capacity(files.len());
@@ -2040,40 +2139,59 @@ fn cmd_run_phpt(args: &[String]) {
     // Tier 1: Fast parallel in-process Rust PHP VM pass (zero-regression: fallback on Unsupported or expectation mismatch)
     let native_results = Arc::new(Mutex::new(Vec::<WorkerCaseResult>::with_capacity(total_cases)));
     let fallback_cases = Arc::new(Mutex::new(Vec::<(usize, PhptCase)>::new()));
-    let mut native_buckets: Vec<Vec<(usize, PhptCase)>> = vec![Vec::new(); actual_workers];
-    for (idx, c) in cases.iter().enumerate() {
-        native_buckets[idx % actual_workers].push((idx, c.clone()));
-    }
-    let mut native_handles = Vec::new();
-    for bucket in native_buckets {
-        if bucket.is_empty() {
-            continue;
+    if engine_mode == EngineMode::Ps {
+        let mut fb = fallback_cases.lock().unwrap();
+        for (idx, c) in cases.iter().enumerate() {
+            fb.push((idx, c.clone()));
         }
-        let nres_arc = Arc::clone(&native_results);
-        let fb_arc = Arc::clone(&fallback_cases);
-        native_handles.push(thread::spawn(move || {
-            let mut local_ok = Vec::new();
-            let mut local_fb = Vec::new();
-            for (idx, case) in bucket {
-                if let Some(res) = try_execute_phpt_native(idx, &case) {
-                    local_ok.push(res);
-                } else {
-                    local_fb.push((idx, case));
+    } else {
+        let mut native_buckets: Vec<Vec<(usize, PhptCase)>> = vec![Vec::new(); actual_workers];
+        for (idx, c) in cases.iter().enumerate() {
+            native_buckets[idx % actual_workers].push((idx, c.clone()));
+        }
+        let mut native_handles = Vec::new();
+        for bucket in native_buckets {
+            if bucket.is_empty() {
+                continue;
+            }
+            let nres_arc = Arc::clone(&native_results);
+            let fb_arc = Arc::clone(&fallback_cases);
+            let is_rust_only = engine_mode == EngineMode::Rust;
+            native_handles.push(thread::spawn(move || {
+                let mut local_ok = Vec::new();
+                let mut local_fb = Vec::new();
+                for (idx, case) in bucket {
+                    if let Some(res) = try_execute_phpt_native(idx, &case) {
+                        local_ok.push(res);
+                    } else if is_rust_only {
+                        local_ok.push(WorkerCaseResult {
+                            index: idx,
+                            status: "unsupported".to_string(),
+                            output: String::new(),
+                            error: "Rust VM unsupported or mismatch (--engine rust)".to_string(),
+                        });
+                    } else {
+                        local_fb.push((idx, case));
+                    }
                 }
-            }
-            if !local_ok.is_empty() {
-                nres_arc.lock().unwrap().extend(local_ok);
-            }
-            if !local_fb.is_empty() {
-                fb_arc.lock().unwrap().extend(local_fb);
-            }
-        }));
-    }
-    for h in native_handles {
-        let _ = h.join();
+                if !local_ok.is_empty() {
+                    nres_arc.lock().unwrap().extend(local_ok);
+                }
+                if !local_fb.is_empty() {
+                    fb_arc.lock().unwrap().extend(local_fb);
+                }
+            }));
+        }
+        for h in native_handles {
+            let _ = h.join();
+        }
     }
 
-    let mut pending_fallback = fallback_cases.lock().unwrap().drain(..).collect::<Vec<_>>();
+    let mut pending_fallback = if engine_mode == EngineMode::Rust {
+        Vec::new()
+    } else {
+        fallback_cases.lock().unwrap().drain(..).collect::<Vec<_>>()
+    };
     pending_fallback.sort_by_key(|(idx, _)| *idx);
 
     let all_results = Arc::new(Mutex::new(
@@ -2221,10 +2339,16 @@ fn cmd_run_phpt(args: &[String]) {
         0.0
     };
 
+    let shard_str = match shard {
+        Some((k, n)) => format!("{}/{}", k, n),
+        None => "all".to_string(),
+    };
     let mut report = String::new();
     report.push_str("{\n");
     report.push_str(&format!("  \"phpt_dir\": {},\n", json_escape(&root.to_string_lossy())));
     report.push_str(&format!("  \"adapter\": {},\n", json_escape(&adapter_path.to_string_lossy())));
+    report.push_str(&format!("  \"engine\": {},\n", json_escape(engine_mode.as_str())));
+    report.push_str(&format!("  \"shard\": {},\n", json_escape(&shard_str)));
     report.push_str(&format!("  \"workers\": {},\n", actual_workers));
     report.push_str(&format!("  \"total_files\": {},\n", files.len()));
     report.push_str(&format!("  \"valid_cases\": {},\n", total_cases));
@@ -2319,5 +2443,20 @@ fn main() {
     } else {
         eprintln!("Unknown command: {}", cmd);
         std::process::exit(2);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_shard_spec() {
+        assert_eq!(parse_shard_spec("1/4").unwrap(), (1, 4));
+        assert_eq!(parse_shard_spec(" 2 / 2 ").unwrap(), (2, 2));
+        assert!(parse_shard_spec("0/4").is_err());
+        assert!(parse_shard_spec("5/4").is_err());
+        assert!(parse_shard_spec("1/0").is_err());
+        assert!(parse_shard_spec("abc").is_err());
     }
 }

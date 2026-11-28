@@ -39,7 +39,11 @@
     ],
     "native_abi_design": "DesignA approved: isolated ALL-owned native ABI layer and reviewed value/call boundary integration; not stock runtime forwarding",
     "scope_authority": "Owner decisions2026-11-12; docs/COMPAT_TARGET.md. Historical CLI subset is not scope exclusion.",
-    "native_execution_core_design": "Owner approved Phase 8-2 promotion of ALL-owned Rust engine (native/all-engine) to full PHP 8.5 bytecode VM without stock PHP delegation (2026-11-19)."
+    "native_execution_core_design": "Owner approved Phase 8-2 promotion of ALL-owned Rust engine (native/all-engine) to full PHP 8.5 bytecode VM without stock PHP delegation (2026-11-19).",
+    "milestone_model": "Milestone 1: Source-level practical PHP 8.5.12 parity (Zend, tests, reflection, spl, standard, major core extensions, CLI, unmodified composer.phar); Milestone 2: External service extensions via Docker, unchanged native extension C-ABI, 4 Web SAPIs, Linux runtime, real PHP app, check_completion.py Stage-1 pass.",
+    "excluded_phpt_tests": [
+      "Zend/tests/lazy_objects/jit_assign_obj_op_dynamic.phpt"
+    ]
   },
   "state_definitions": {
     "NOT_IMPLEMENTED": "No implementing path mapped or current source/docs explicitly reject/ignore behavior; not an exhaustive proof over repository text.",
@@ -282,6 +286,13 @@
       "path": "docs/PHP_PHPT_INVENTORY_SUMMARY_8_5_12.json",
       "sha256": "32d08a2889e50b40f1af11020669d5213546d3b2c119202d06f8640aa24bab4a",
       "quality": "Complete 22,280-file SHA-256 verified PHPT inventory across Zend, tests, ext, and Sapi."
+    },
+    {
+      "id": "OWNER-DECISIONS-20261128",
+      "kind": "owner_decision",
+      "path": "docs/COMPAT_TARGET.md",
+      "sha256": "a95ed64897a19ec41900cd8731f48fa704c09ca9c915835f3e287f8628081d34",
+      "quality": "Owner approved 2-milestone Stage-1 definition (Q1=B), hybrid PS-split + Rust VM promotion (Q2=1), permissive crates + OS/Docker C libs FFI (Q3=1), prior Phase 5 ABI plan (Q4), Google Drive Colab sync (Q5=1), exclusion of Zend/tests/lazy_objects/jit_assign_obj_op_dynamic.phpt & inclusion of 2 tests/classes fixes & per-phase README/push/merge cadence (Q6)."
     }
   ],
   "requirements": [
@@ -3169,7 +3180,7 @@
       "stage": 1,
       "kind": "leaf",
       "required": true,
-      "applicability": "Required; no exclusion granted.",
+      "applicability": "Required except owner-excluded JIT-specific test Zend/tests/lazy_objects/jit_assign_obj_op_dynamic.phpt (approved 2026-11-28).",
       "title": "Lazy objects and Reflection lifecycle",
       "state": "NOT_IMPLEMENTED",
       "sources": [
@@ -3219,7 +3230,8 @@
       ],
       "dependencies": [],
       "remaining_work": [
-        "ReflectionClass/lazy-object runtime not mapped; all 229 selected lazy-object records are ALL_ERROR."
+        "ReflectionClass/lazy-object runtime not mapped; all 229 selected lazy-object records are ALL_ERROR.",
+        "Excluded by owner decision 2026-11-28: Zend/tests/lazy_objects/jit_assign_obj_op_dynamic.phpt (JIT-specific)."
       ]
     },
     {
