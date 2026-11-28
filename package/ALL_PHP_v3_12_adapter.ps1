@@ -2958,7 +2958,7 @@ namespace AllPhp.FiberRuntime
                 if ($null -eq $at) { continue }
                 $aName = [string]$at.Name
                 $aStr = '#[' + $aName
-                $aArgs = if ($at.PSObject.Properties['Args'] -and $null -ne $at.Args) { @($at.Args) } else { @() }
+                $aArgs = @(if ($at.PSObject.Properties['Args'] -and $null -ne $at.Args) { $at.Args })
                 if ($aArgs.Count -gt 0) {
                     $state['AstExportInAttribute'] = $true
                     try { $aStr += '(' + (Format-PhpAstArgList $aArgs) + ')' }
@@ -3063,18 +3063,34 @@ namespace AllPhp.FiberRuntime
                     }
                     return [string]::Join("`n", $bLines.ToArray())
                 }
-                { $_ -in @('class','classdef') } {
+                { $_ -in @('class','classdef','interfacedef','traitdef') } {
                     $sb = [System.Text.StringBuilder]::new()
-                    $prefix = ''
-                    if ($stmt.PSObject.Properties['Final'] -and [bool]$stmt.Final) { $prefix += 'final ' }
-                    if ($stmt.PSObject.Properties['Abstract'] -and [bool]$stmt.Abstract) { $prefix += 'abstract ' }
-                    if ($stmt.PSObject.Properties['Readonly'] -and [bool]$stmt.Readonly) { $prefix += 'readonly ' }
-                    $hdr = $indent + $prefix + 'class ' + [string]$stmt.Name
-                    if ($stmt.PSObject.Properties['Parent'] -and -not [string]::IsNullOrEmpty([string]$stmt.Parent)) {
-                        $hdr += ' extends ' + [string]$stmt.Parent
+                    $skipTopClsAttrs = ($state.ContainsKey('AstExportSkipClassAttributes') -and [bool]$state['AstExportSkipClassAttributes'])
+                    $state['AstExportSkipClassAttributes'] = $false
+                    if (-not $skipTopClsAttrs -and $stmt.PSObject.Properties['Attributes'] -and $null -ne $stmt.Attributes -and @($stmt.Attributes).Count -gt 0) {
+                        foreach ($aN in @($stmt.Attributes)) {
+                            [void]$sb.Append($indent + (Format-PhpAstAttributes @($aN)) + "`n")
+                        }
                     }
-                    if ($stmt.PSObject.Properties['Interfaces'] -and $null -ne $stmt.Interfaces -and @($stmt.Interfaces).Count -gt 0) {
-                        $hdr += ' implements ' + [string]::Join(', ', @($stmt.Interfaces))
+                    $prefix = ''
+                    if ($stmt.Kind -ceq 'interfacedef') {
+                        $hdr = $indent + 'interface ' + [string]$stmt.Name
+                        if ($stmt.PSObject.Properties['Parents'] -and $null -ne $stmt.Parents -and @($stmt.Parents).Count -gt 0) {
+                            $hdr += ' extends ' + [string]::Join(', ', @($stmt.Parents))
+                        }
+                    } elseif ($stmt.Kind -ceq 'traitdef') {
+                        $hdr = $indent + 'trait ' + [string]$stmt.Name
+                    } else {
+                        if ($stmt.PSObject.Properties['Final'] -and [bool]$stmt.Final) { $prefix += 'final ' }
+                        if ($stmt.PSObject.Properties['Abstract'] -and [bool]$stmt.Abstract) { $prefix += 'abstract ' }
+                        if ($stmt.PSObject.Properties['Readonly'] -and [bool]$stmt.Readonly) { $prefix += 'readonly ' }
+                        $hdr = $indent + $prefix + 'class ' + [string]$stmt.Name
+                        if ($stmt.PSObject.Properties['Parent'] -and -not [string]::IsNullOrEmpty([string]$stmt.Parent)) {
+                            $hdr += ' extends ' + [string]$stmt.Parent
+                        }
+                        if ($stmt.PSObject.Properties['Interfaces'] -and $null -ne $stmt.Interfaces -and @($stmt.Interfaces).Count -gt 0) {
+                            $hdr += ' implements ' + [string]::Join(', ', @($stmt.Interfaces))
+                        }
                     }
                     [void]$sb.Append($hdr + " {`n")
                     $mIndent = $indent + '    '
@@ -3833,7 +3849,10 @@ namespace AllPhp.FiberRuntime
                         if ($ac.PSObject.Properties['Interfaces'] -and $null -ne $ac.Interfaces -and @($ac.Interfaces).Count -gt 0) {
                             $acHdr += ' implements ' + [string]::Join(', ', @($ac.Interfaces))
                         }
-                        $acBody = Format-PhpAstStatement $ac ''
+                        $prevSkipAcAttrs = ($state.ContainsKey('AstExportSkipClassAttributes') -and [bool]$state['AstExportSkipClassAttributes'])
+                        $state['AstExportSkipClassAttributes'] = $true
+                        try { $acBody = Format-PhpAstStatement $ac '' }
+                        finally { $state['AstExportSkipClassAttributes'] = $prevSkipAcAttrs }
                         $braceIdx = $acBody.IndexOf('{')
                         if ($braceIdx -ge 0) {
                             return ($acHdr + ' ' + $acBody.Substring($braceIdx).TrimEnd("`n"))
@@ -4063,7 +4082,7 @@ namespace AllPhp.FiberRuntime
                 Throw-PhpError 'Error' ('Class "' + $rawCls + '" not found')
             }
             try {
-                $v = Get-PhpClassConstant $resolvedCls $rawConst
+                $v = Get-PhpClassConstant $resolvedCls $rawConst '' $forDefined
                 if ($forDefined) { return $true }
                 return $v
             } catch {
@@ -5601,7 +5620,10 @@ namespace AllPhp.FiberRuntime
             Assert-PhpGlobalFunctionScopeTypes $nodes
             Validate-PhpGotoInRoots $roots
             $unit=New-PhpSourceUnit ([bool]$state.CompiledStrictTypes) $state.ScriptName
-            foreach($node in $nodes){if(-not$node.PSObject.Properties['StrictSourceUnit']){$node.PSObject.Properties.Add([System.Management.Automation.PSNoteProperty]::new('StrictSourceUnit',$unit))}}
+            foreach($node in $nodes){
+                if(-not$node.PSObject.Properties['StrictSourceUnit']){$node.PSObject.Properties.Add([System.Management.Automation.PSNoteProperty]::new('StrictSourceUnit',$unit))}
+                if($node.PSObject.Properties['StrictTypes'] -and $node.PSObject.Properties['Args'] -and $node.PSObject.Properties['File']){$node.StrictTypes=[bool]$state.CompiledStrictTypes}
+            }
             $state.ActiveSourceUnit=$unit
         }
         function Assert-PhpMagicMethodReturnTypes($nodes) {
@@ -9150,14 +9172,17 @@ namespace AllPhp.FiberRuntime
                 if ((Peek-Token) -eq 'use') {
                     [void](Next-Token)
                     $usedNames=[System.Collections.Generic.List[string]]::new()
+                    $usedNameLines=[System.Collections.Generic.List[long]]::new()
                     $adaptations=[System.Collections.Generic.List[object]]::new()
                     while ($true) {
+                        $traitNameLine=[long]$state.TokenLines[$state.Pos]
                         $traitName=Next-Token
                         if ($traitName -cnotmatch '^[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff\\]*$') {
                             throw 'ALL PHP: Expected trait name'
                         }
                         [void]$traits.Add($traitName)
                         [void]$usedNames.Add($traitName)
+                        [void]$usedNameLines.Add($traitNameLine)
                         if ((Peek-Token) -cne ',') { break }
                         [void](Next-Token)
                     }
@@ -9231,7 +9256,7 @@ namespace AllPhp.FiberRuntime
                         Expect-Token '}'
                     } else { Expect-Token ';' }
                     [void]$traitUses.Add([pscustomobject]@{
-                        Names=$usedNames.ToArray(); Adaptations=$adaptations.ToArray()
+                        Names=$usedNames.ToArray(); NameLines=$usedNameLines.ToArray(); Adaptations=$adaptations.ToArray()
                     })
                     continue
                 }
@@ -11246,14 +11271,17 @@ namespace AllPhp.FiberRuntime
                     if ((Peek-Token) -eq 'use') {
                         [void](Next-Token)
                         $usedNames=[System.Collections.Generic.List[string]]::new()
+                        $usedNameLines=[System.Collections.Generic.List[long]]::new()
                         $adaptations=[System.Collections.Generic.List[object]]::new()
                         while ($true) {
+                            $traitNameLine=[long]$state.TokenLines[$state.Pos]
                             $traitName=Next-Token
                             if ($traitName -cnotmatch '^[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff\\]*$') {
                                 throw 'ALL PHP: Expected trait name'
                             }
                             [void]$enumTraits.Add($traitName)
                             [void]$usedNames.Add($traitName)
+                            [void]$usedNameLines.Add($traitNameLine)
                             if ((Peek-Token) -cne ',') { break }
                             [void](Next-Token)
                         }
@@ -11284,7 +11312,7 @@ namespace AllPhp.FiberRuntime
                             }
                             Expect-Token '}'
                         } else { Expect-Token ';' }
-                        [void]$enumTraitUses.Add([pscustomobject]@{ Names=$usedNames.ToArray(); Adaptations=$adaptations.ToArray() })
+                        [void]$enumTraitUses.Add([pscustomobject]@{ Names=$usedNames.ToArray(); NameLines=$usedNameLines.ToArray(); Adaptations=$adaptations.ToArray() })
                         continue
                     }
                     $enumMemberAttrs = @()
@@ -12691,13 +12719,24 @@ namespace AllPhp.FiberRuntime
                                 if ($decl.Kind -ceq 'interfacedef') {
                                     foreach ($p in @($decl.Parents)) { if (-not $state.Interfaces.ContainsKey($p)) { $depsOk = $false; break } }
                                 } elseif ($decl.Kind -ceq 'traitdef') {
-                                    foreach ($t in @($decl.Traits)) { if (-not $state.Traits.ContainsKey($t)) { $depsOk = $false; break } }
+                                    foreach ($t in @($decl.Traits)) {
+                                        if (-not $state.Traits.ContainsKey($t) -or (Test-PhpHasAttrName $state.Traits[$t].Attributes 'Deprecated')) { $depsOk = $false; break }
+                                    }
                                 } elseif ($decl.Kind -ceq 'enumdef') {
                                     foreach ($i in @($decl.Interfaces)) { if (-not $state.Interfaces.ContainsKey($i)) { $depsOk = $false; break } }
+                                    if ($depsOk) {
+                                        foreach ($t in @($decl.Traits)) {
+                                            if (-not $state.Traits.ContainsKey($t) -or (Test-PhpHasAttrName $state.Traits[$t].Attributes 'Deprecated')) { $depsOk = $false; break }
+                                        }
+                                    }
                                 } elseif ($decl.Kind -ceq 'classdef') {
                                     if ($null -ne $decl.Parent -and -not $state.Classes.ContainsKey($decl.Parent)) { $depsOk = $false }
                                     if ($depsOk) { foreach ($i in @($decl.Interfaces)) { if (-not $state.Interfaces.ContainsKey($i)) { $depsOk = $false; break } } }
-                                    if ($depsOk) { foreach ($t in @($decl.Traits)) { if (-not $state.Traits.ContainsKey($t)) { $depsOk = $false; break } } }
+                                    if ($depsOk) {
+                                        foreach ($t in @($decl.Traits)) {
+                                            if (-not $state.Traits.ContainsKey($t) -or (Test-PhpHasAttrName $state.Traits[$t].Attributes 'Deprecated')) { $depsOk = $false; break }
+                                        }
+                                    }
                                     if ($depsOk -and -not [bool]$decl.Abstract) {
                                         foreach ($hoistIfaceName in @($decl.Interfaces)) {
                                             if ($state.Interfaces.ContainsKey($hoistIfaceName)) {
@@ -13019,10 +13058,11 @@ namespace AllPhp.FiberRuntime
                     $state.ActiveBuiltinFrame=$null
                     $pushedBuiltin=$true
                 }
+                $isInternalErrFrame = $pushedBuiltin -or ($state.ContainsKey('InExceptionHandler') -and [bool]$state['InExceptionHandler'])
                 $savedNextInternalFrame = $state.NextCallbackInternalFrame
-                $state.NextCallbackInternalFrame = $pushedBuiltin
+                $state.NextCallbackInternalFrame = $isInternalErrFrame
                 $errHandlerPolicy = New-PhpInternalCallPolicy $false
-                $errHandlerPolicy | Add-Member -NotePropertyName InternalFrame -NotePropertyValue $pushedBuiltin -Force
+                $errHandlerPolicy | Add-Member -NotePropertyName InternalFrame -NotePropertyValue $isInternalErrFrame -Force
                 try { $handled=Invoke-PhpValueCallable $state.ErrorHandler $handlerArgs '' $errHandlerPolicy }
                 finally {
                     $state.NextCallbackInternalFrame = $savedNextInternalFrame
@@ -13312,7 +13352,7 @@ interface IteratorAggregate extends Traversable {
     public function getIterator();
 }
 interface Countable {
-    public function count();
+    public function count(): int;
 }
 interface JsonSerializable {
     public function jsonSerialize(): mixed;
@@ -13412,6 +13452,7 @@ class ReflectionParameter {
     public function isPromoted() { return __all_internal_dispatch('ReflectionParameter::isPromoted', $this); }
     public function getClass(): ?ReflectionClass { return __all_internal_dispatch('ReflectionParameter::getClass', $this); }
     public function getAttributes($name = null, int $flags = 0) { return __all_internal_dispatch('ReflectionParameter::getAttributes', $this, $name, $flags); }
+    public function __toString(): string { return __all_internal_dispatch('ReflectionParameter::__toString', $this); }
 }
 class ReflectionProperty {
     public string $name = '';
@@ -13456,6 +13497,7 @@ class ReflectionFunction {
     public function getClosure(): Closure { return __all_internal_dispatch('ReflectionFunction::getClosure', $this); }
     public function isClosure() { return __all_internal_dispatch('ReflectionFunction::isClosure', $this); }
     public function isGenerator() { return __all_internal_dispatch('ReflectionFunction::isGenerator', $this); }
+    public function isDeprecated(): bool { return __all_internal_dispatch('ReflectionFunction::isDeprecated', $this); }
     public function getNumberOfParameters() { return __all_internal_dispatch('ReflectionFunction::getNumberOfParameters', $this); }
     public function getNumberOfRequiredParameters() { return __all_internal_dispatch('ReflectionFunction::getNumberOfRequiredParameters', $this); }
     public function getParameters() { return __all_internal_dispatch('ReflectionFunction::getParameters', $this); }
@@ -13483,6 +13525,7 @@ class ReflectionMethod {
     public function isFinal() { return __all_internal_dispatch('ReflectionMethod::isFinal', $this); }
     public function isConstructor() { return __all_internal_dispatch('ReflectionMethod::isConstructor', $this); }
     public function isGenerator() { return __all_internal_dispatch('ReflectionMethod::isGenerator', $this); }
+    public function isDeprecated(): bool { return __all_internal_dispatch('ReflectionMethod::isDeprecated', $this); }
     public function getNumberOfParameters() { return __all_internal_dispatch('ReflectionMethod::getNumberOfParameters', $this); }
     public function getNumberOfRequiredParameters() { return __all_internal_dispatch('ReflectionMethod::getNumberOfRequiredParameters', $this); }
     public function getParameters() { return __all_internal_dispatch('ReflectionMethod::getParameters', $this); }
@@ -13564,6 +13607,7 @@ class ReflectionClassConstant {
     public function getDocComment(): string|false { return __all_internal_dispatch('ReflectionClassConstant::getDocComment', $this); }
     public function getDeclaringClass(): ReflectionClass { return __all_internal_dispatch('ReflectionClassConstant::getDeclaringClass', $this); }
     public function getAttributes(?string $name = null, int $flags = 0): array { return __all_internal_dispatch('ReflectionClassConstant::getAttributes', $this, $name, $flags); }
+    public function __toString(): string { return __all_internal_dispatch('ReflectionClassConstant::__toString', $this); }
 }
 class ReflectionConstant {
     public string $name = '';
@@ -16567,6 +16611,69 @@ class stdClass {}
             }
             Throw-PhpError 'TypeError' ($caller + '(): Argument #1 ($array) must be of type array|object, ' + (Get-PhpBuiltinTypeName $src) + ' given')
         }
+        function Format-PhpReflectionConstantLine($constEntry, [string]$constName) {
+            $kvVal = Evaluate-PhpLazyConstantEntry $constEntry $constName
+            $kvTxt = To-PhpText $kvVal
+            $kvType = Get-PhpBuiltinTypeName $kvVal
+            $cFin = if ($constEntry.PSObject.Properties['Final'] -and [bool]$constEntry.Final) { 'final ' } else { '' }
+            return ('Constant [ ' + $cFin + [string]$constEntry.Visibility + ' ' + $kvType + ' ' + $constName + ' ] { ' + $kvTxt + ' }')
+        }
+        function Format-PhpReflectionPropertyLine($p) {
+            if ($p.PSObject.Properties['IsDynamic'] -and [bool]$p.IsDynamic) {
+                return ('Property [ <dynamic> public $' + $p.Name + ' ]')
+            }
+            $parts = [System.Collections.Generic.List[string]]::new()
+            [void]$parts.Add([string]$p.Visibility)
+            if ($p.PSObject.Properties['SetVisibility'] -and -not [string]::IsNullOrEmpty([string]$p.SetVisibility)) {
+                [void]$parts.Add([string]$p.SetVisibility + '(set)')
+            }
+            if ([bool]$p.Static) { [void]$parts.Add('static') }
+            if ([bool]$p.Readonly) { [void]$parts.Add('readonly') }
+            $isVirt = Test-PhpPropertyIsVirtual $p
+            if ($isVirt) { [void]$parts.Add('virtual') }
+            if (-not [string]::IsNullOrEmpty([string]$p.TypeName)) {
+                [void]$parts.Add((Get-PhpDeclaredTypeDisplay ([string]$p.TypeName)))
+            }
+            $defPart = ''
+            if (-not $isVirt -and -not [bool]$p.Readonly) {
+                if ($null -ne $p.Default) {
+                    $dv = Invoke-PhpExpr $p.Default
+                    if ($null -eq $dv) { $defPart = ' = NULL' }
+                    elseif ($dv -is [bool]) { $defPart = if ($dv) { ' = true' } else { ' = false' } }
+                    elseif ($dv -is [long] -or $dv -is [double]) { $defPart = ' = ' + $dv.ToString([Globalization.CultureInfo]::InvariantCulture) }
+                    elseif (Is-PhpStringValue $dv) { $defPart = " = '" + (To-PhpText $dv).Replace('\', '\\').Replace("'", "\'") + "'" }
+                    elseif (Is-PhpArray $dv) { $defPart = ' = Array' }
+                    else { $defPart = ' = NULL' }
+                } elseif ([string]::IsNullOrEmpty([string]$p.TypeName)) {
+                    $defPart = ' = NULL'
+                }
+            }
+            $hkPart = ''
+            $hasG = ($p.PSObject.Properties['GetHook'] -and $null -ne $p.GetHook)
+            $hasS = ($p.PSObject.Properties['SetHook'] -and $null -ne $p.SetHook)
+            if ($hasG -or $hasS) {
+                $hkItems = [System.Collections.Generic.List[string]]::new()
+                if ($hasG) {
+                    $gRef = if ($p.GetHook.PSObject.Properties['ReturnByRef'] -and [bool]$p.GetHook.ReturnByRef) { '&' } else { '' }
+                    [void]$hkItems.Add($gRef + 'get;')
+                }
+                if ($hasS) { [void]$hkItems.Add('set;') }
+                $hkPart = ' { ' + ($hkItems -join ' ') + ' }'
+            }
+            return ('Property [ ' + ($parts -join ' ') + ' $' + $p.Name + $defPart + $hkPart + ' ]')
+        }
+        function Format-PhpReflectionParameterLine($p, [int]$pi) {
+            $pOpt = ($null -ne $p.Default -or ($p.PSObject.Properties['Optional'] -and [bool]$p.Optional) -or [bool]$p.Variadic)
+            $reqStr = if ($pOpt) { '<optional>' } else { '<required>' }
+            $tStr = if (-not [string]::IsNullOrEmpty([string]$p.TypeName)) { (Get-PhpDeclaredTypeDisplay ([string]$p.TypeName)) + ' ' } else { '' }
+            $refStr = if ([bool]$p.ByRef) { '&' } else { '' }
+            $varStr = if ([bool]$p.Variadic) { '...' } else { '' }
+            $defStr = ''
+            if ($pOpt -and -not [bool]$p.Variadic -and $null -ne $p.Default) {
+                $defStr = ' = ' + (Format-PhpAstExpression $p.Default)
+            }
+            return ('Parameter #' + $pi + ' [ ' + $reqStr + ' ' + $tStr + $refStr + $varStr + '$' + [string]$p.Name + $defStr + ' ]')
+        }
         function Build-PhpReflectionAttributes($attrNodes, $filterName = $null, [long]$flags = 0, [string]$scopeClass = '', [string]$targetKind = '', [string]$propName = '', [string]$targetCallableName = '', [string]$reflectorClass = 'ReflectionClass', [string]$declSubKind = '', [string]$declName = '') {
             Ensure-PhpPrelude
             if ($flags -ne 0 -and $flags -ne 2) {
@@ -17844,8 +17951,8 @@ class stdClass {}
                     $oldAttrNewProp = $state.CurrentPropertyName
                     $oldAttrNewCallable = $state.CurrentCallable
                     $prevAttrNewConst = ($state.ContainsKey('InConstExpr') -and [bool]$state['InConstExpr'])
-                    $attrFile = if ($self.AttrNode.PSObject.Properties['File'] -and -not [string]::IsNullOrEmpty([string]$self.AttrNode.File)) { [string]$self.AttrNode.File } else { [string]$state.ScriptName }
-                    $attrStrict = ($self.AttrNode.PSObject.Properties['StrictTypes'] -and [bool]$self.AttrNode.StrictTypes)
+                    $attrFile = if ($self.AttrNode.PSObject.Properties['StrictSourceUnit'] -and $null -ne $self.AttrNode.StrictSourceUnit) { [string]$self.AttrNode.StrictSourceUnit.SourcePath } elseif ($self.AttrNode.PSObject.Properties['File'] -and -not [string]::IsNullOrEmpty([string]$self.AttrNode.File)) { [string]$self.AttrNode.File } else { [string]$state.ScriptName }
+                    $attrStrict = if ($self.AttrNode.PSObject.Properties['StrictSourceUnit'] -and $null -ne $self.AttrNode.StrictSourceUnit) { [bool]$self.AttrNode.StrictSourceUnit.StrictTypes } else { ($self.AttrNode.PSObject.Properties['StrictTypes'] -and [bool]$self.AttrNode.StrictTypes) }
                     $attrUnit = New-PhpSourceUnit $attrStrict $attrFile
                     $savedAttrFileCtx = Enter-PhpSourceUnitContext $attrUnit
                     $savedAttrScript = [string]$state.ScriptName
@@ -17856,6 +17963,8 @@ class stdClass {}
                     }
                     if ($self.PSObject.Properties['ScopeClass'] -and -not [string]::IsNullOrEmpty([string]$self.ScopeClass)) {
                         $state.ClassContext = [string]$self.ScopeClass
+                    } else {
+                        $state.ClassContext = ''
                     }
                     if ($self.PSObject.Properties['PropertyName'] -and -not [string]::IsNullOrEmpty([string]$self.PropertyName)) {
                         $state.CurrentPropertyName = [string]$self.PropertyName
@@ -18480,42 +18589,9 @@ class stdClass {}
                 'ReflectionClass::__toString' {
                     $c = [string]$self.TargetClass
                     $isObjRef = ($self.Class -ieq 'ReflectionObject' -or (Test-PhpInstanceOf $self.Class 'ReflectionObject'))
-                    $hdrKind = if ($isObjRef) { 'Object of class' } elseif ($state.Interfaces.ContainsKey($c)) { 'Interface' } elseif ($state.Traits.ContainsKey($c)) { 'Trait' } else { 'Class' }
-                    $sbRc = [System.Text.StringBuilder]::new()
                     $clsMeta = if ($state.Classes.ContainsKey($c)) { $state.Classes[$c] } elseif ($state.Interfaces.ContainsKey($c)) { $state.Interfaces[$c] } elseif ($state.Traits.ContainsKey($c)) { $state.Traits[$c] } else { $null }
-                    $isInternalCls = ($null -ne $clsMeta -and $clsMeta.PSObject.Properties['IsInternalPrelude'] -and [bool]$clsMeta.IsInternalPrelude)
-                    $flagsParts = [System.Collections.Generic.List[string]]::new()
-                    [void]$flagsParts.Add($(if ($isInternalCls) { '<internal>' } else { '<user>' }))
-                    $hdrDesc = [System.Collections.Generic.List[string]]::new()
-                    if ($hdrKind -ceq 'Class' -and $null -ne $clsMeta) {
-                        if ($clsMeta.PSObject.Properties['Final'] -and [bool]$clsMeta.Final) { [void]$hdrDesc.Add('final') }
-                        if ($clsMeta.PSObject.Properties['Abstract'] -and [bool]$clsMeta.Abstract) { [void]$hdrDesc.Add('abstract') }
-                        if ($clsMeta.PSObject.Properties['Readonly'] -and [bool]$clsMeta.Readonly) { [void]$hdrDesc.Add('readonly') }
-                        [void]$hdrDesc.Add('class')
-                    } elseif ($hdrKind -ceq 'Interface') {
-                        [void]$hdrDesc.Add('interface')
-                    } elseif ($hdrKind -ceq 'Trait') {
-                        [void]$hdrDesc.Add('trait')
-                    }
-                    [void]$hdrDesc.Add((Format-PhpClassDisplayName $c))
-                    if ($null -ne $clsMeta -and $clsMeta.PSObject.Properties['Parent'] -and -not [string]::IsNullOrEmpty([string]$clsMeta.Parent)) {
-                        [void]$hdrDesc.Add('extends ' + (Format-PhpClassDisplayName ([string]$clsMeta.Parent)))
-                    }
-                    if ($null -ne $clsMeta -and $clsMeta.PSObject.Properties['Interfaces'] -and @($clsMeta.Interfaces).Count -gt 0) {
-                        $ifDisp = @($clsMeta.Interfaces | ForEach-Object { Format-PhpClassDisplayName ([string]$_) })
-                        [void]$hdrDesc.Add('implements ' + ($ifDisp -join ', '))
-                    }
-                    [void]$sbRc.Append($hdrKind + ' [ ' + ($flagsParts -join ' ') + ' ' + ($hdrDesc -join ' ') + " ] {`n")
-                    $clsMetaLine = if ($null -ne $clsMeta -and $clsMeta.PSObject.Properties['DefinitionLine'] -and [long]$clsMeta.DefinitionLine -gt 0) {
-                        [long]$clsMeta.DefinitionLine
-                    } elseif ($null -ne $clsMeta -and $clsMeta.PSObject.Properties['Line'] -and [long]$clsMeta.Line -gt 0) {
-                        [long]$clsMeta.Line
-                    } else { [long]0 }
-                    if (-not $isInternalCls -and $clsMetaLine -gt 0) {
-                        $cSrc = if ($clsMeta.PSObject.Properties['SourcePath'] -and -not [string]::IsNullOrEmpty([string]$clsMeta.SourcePath)) { [string]$clsMeta.SourcePath } else { [string]$state.ScriptName }
-                        $cEnd = if ($clsMeta.PSObject.Properties['EndLine'] -and [long]$clsMeta.EndLine -gt 0) { [long]$clsMeta.EndLine } else { $clsMetaLine }
-                        [void]$sbRc.Append("  @@ " + $cSrc + " " + $clsMetaLine + "-" + $cEnd + "`n")
-                    }
+                    $isEnumCls = ($null -ne $clsMeta -and $clsMeta.PSObject.Properties['Enum'] -and [bool]$clsMeta.Enum)
+                    $hdrKind = if ($isObjRef) { 'Object of class' } elseif ($isEnumCls) { 'Enum' } elseif ($state.Interfaces.ContainsKey($c)) { 'Interface' } elseif ($state.Traits.ContainsKey($c)) { 'Trait' } else { 'Class' }
                     $instProps = [System.Collections.Generic.List[object]]::new()
                     $statProps = [System.Collections.Generic.List[object]]::new()
                     $instMethods = [System.Collections.Generic.List[object]]::new()
@@ -18550,12 +18626,55 @@ class stdClass {}
                             }
                         }
                     }
+                    $sbRc = [System.Text.StringBuilder]::new()
+                    $isInternalCls = ($null -ne $clsMeta -and $clsMeta.PSObject.Properties['IsInternalPrelude'] -and [bool]$clsMeta.IsInternalPrelude)
+                    $flagsParts = [System.Collections.Generic.List[string]]::new()
+                    [void]$flagsParts.Add($(if ($isInternalCls) { '<internal>' } else { '<user>' }))
+                    if ($hdrKind -ceq 'Class' -and $state.Classes.ContainsKey($c)) {
+                        $hasHookedProp = $false
+                        foreach ($ipChk in $instProps) {
+                            if (($ipChk.PSObject.Properties['GetHook'] -and $null -ne $ipChk.GetHook) -or ($ipChk.PSObject.Properties['SetHook'] -and $null -ne $ipChk.SetHook)) {
+                                $hasHookedProp = $true; break
+                            }
+                        }
+                        $isIterCls = $hasHookedProp -or ($state.Interfaces.ContainsKey('Traversable') -and (Test-PhpImplements $c 'Traversable'))
+                        if ($isIterCls) { [void]$flagsParts.Add('<iterateable>') }
+                    }
+                    $hdrDesc = [System.Collections.Generic.List[string]]::new()
+                    if ($hdrKind -ceq 'Enum') {
+                        [void]$hdrDesc.Add('enum')
+                    } elseif ($hdrKind -ceq 'Class' -and $null -ne $clsMeta) {
+                        if ($clsMeta.PSObject.Properties['Final'] -and [bool]$clsMeta.Final) { [void]$hdrDesc.Add('final') }
+                        if ($clsMeta.PSObject.Properties['Abstract'] -and [bool]$clsMeta.Abstract) { [void]$hdrDesc.Add('abstract') }
+                        if ($clsMeta.PSObject.Properties['Readonly'] -and [bool]$clsMeta.Readonly) { [void]$hdrDesc.Add('readonly') }
+                        [void]$hdrDesc.Add('class')
+                    } elseif ($hdrKind -ceq 'Interface') {
+                        [void]$hdrDesc.Add('interface')
+                    } elseif ($hdrKind -ceq 'Trait') {
+                        [void]$hdrDesc.Add('trait')
+                    }
+                    [void]$hdrDesc.Add((Format-PhpClassDisplayName $c))
+                    if ($null -ne $clsMeta -and $clsMeta.PSObject.Properties['Parent'] -and -not [string]::IsNullOrEmpty([string]$clsMeta.Parent)) {
+                        [void]$hdrDesc.Add('extends ' + (Format-PhpClassDisplayName ([string]$clsMeta.Parent)))
+                    }
+                    if ($null -ne $clsMeta -and $clsMeta.PSObject.Properties['Interfaces'] -and @($clsMeta.Interfaces).Count -gt 0) {
+                        $ifDisp = @($clsMeta.Interfaces | ForEach-Object { Format-PhpClassDisplayName ([string]$_) })
+                        [void]$hdrDesc.Add('implements ' + ($ifDisp -join ', '))
+                    }
+                    [void]$sbRc.Append($hdrKind + ' [ ' + ($flagsParts -join ' ') + ' ' + ($hdrDesc -join ' ') + " ] {`n")
+                    $clsMetaLine = if ($null -ne $clsMeta -and $clsMeta.PSObject.Properties['DefinitionLine'] -and [long]$clsMeta.DefinitionLine -gt 0) {
+                        [long]$clsMeta.DefinitionLine
+                    } elseif ($null -ne $clsMeta -and $clsMeta.PSObject.Properties['Line'] -and [long]$clsMeta.Line -gt 0) {
+                        [long]$clsMeta.Line
+                    } else { [long]0 }
+                    if (-not $isInternalCls -and $clsMetaLine -gt 0) {
+                        $cSrc = if ($clsMeta.PSObject.Properties['SourcePath'] -and -not [string]::IsNullOrEmpty([string]$clsMeta.SourcePath)) { [string]$clsMeta.SourcePath } else { [string]$state.ScriptName }
+                        $cEnd = if ($clsMeta.PSObject.Properties['EndLine'] -and [long]$clsMeta.EndLine -gt 0) { [long]$clsMeta.EndLine } else { $clsMetaLine }
+                        [void]$sbRc.Append("  @@ " + $cSrc + " " + $clsMetaLine + "-" + $cEnd + "`n")
+                    }
                     [void]$sbRc.Append("`n  - Constants [" + $constList.Count + "] {`n")
                     foreach ($ck in $constList) {
-                        $kvVal = Evaluate-PhpLazyConstantEntry $ck.Entry $ck.Name
-                        $kvTxt = To-PhpText $kvVal
-                        $cTypePart = if ($ck.Entry.PSObject.Properties['TypeName'] -and -not [string]::IsNullOrEmpty([string]$ck.Entry.TypeName)) { (Get-PhpDeclaredTypeDisplay ([string]$ck.Entry.TypeName)) + ' ' } else { '' }
-                        [void]$sbRc.Append("    Constant [ " + [string]$ck.Entry.Visibility + " " + $cTypePart + $ck.Name + " ] { " + $kvTxt + " }`n")
+                        [void]$sbRc.Append("    " + (Format-PhpReflectionConstantLine $ck.Entry $ck.Name) + "`n")
                     }
                     [void]$sbRc.Append("  }`n")
                     [void]$sbRc.Append("`n  - Static properties [" + $statProps.Count + "] {`n")
@@ -18622,25 +18741,16 @@ class stdClass {}
                                 $mEndLn = if ($im.PSObject.Properties['EndLine'] -and [long]$im.EndLine -ge $mLn) { [long]$im.EndLine } else { $mLn }
                                 [void]$sbRc.Append("      @@ " + $mSrc + " " + $mLn + " - " + $mEndLn + "`n")
                             }
-                            $mps = @($im.Params)
-                            if ($mps.Count -gt 0) {
+                            [object[]]$mps = @(if ($null -ne $im.Params) { $im.Params })
+                            $hasRcRet = ($im.PSObject.Properties['ReturnType'] -and -not [string]::IsNullOrEmpty([string]$im.ReturnType))
+                            if ($mps.Count -gt 0 -or $hasRcRet) {
                                 [void]$sbRc.Append("`n      - Parameters [" + $mps.Count + "] {`n")
                                 for ($pi = 0; $pi -lt $mps.Count; $pi++) {
-                                    $mp = $mps[$pi]
-                                    $pOpt = ($null -ne $mp.Default -or [bool]$mp.Variadic)
-                                    $reqStr = if ($pOpt) { '<optional>' } else { '<required>' }
-                                    $tStr = if (-not [string]::IsNullOrEmpty([string]$mp.TypeName)) { (Get-PhpDeclaredTypeDisplay ([string]$mp.TypeName)) + ' ' } else { '' }
-                                    $refStr = if ([bool]$mp.ByRef) { '&' } else { '' }
-                                    $varStr = if ([bool]$mp.Variadic) { '...' } else { '' }
-                                    $defStr = ''
-                                    if ($pOpt -and -not [bool]$mp.Variadic -and $null -ne $mp.Default) {
-                                        $defStr = ' = ' + (Format-PhpAstExpression $mp.Default)
-                                    }
-                                    [void]$sbRc.Append("        Parameter #" + $pi + " [ " + $reqStr + " " + $tStr + $refStr + $varStr + '$' + [string]$mp.Name + $defStr + " ]`n")
+                                    [void]$sbRc.Append("        " + (Format-PhpReflectionParameterLine $mps[$pi] $pi) + "`n")
                                 }
                                 [void]$sbRc.Append("      }`n")
                             }
-                            if ($im.PSObject.Properties['ReturnType'] -and -not [string]::IsNullOrEmpty([string]$im.ReturnType)) {
+                            if ($hasRcRet) {
                                 [void]$sbRc.Append("      - Return [ " + (Get-PhpDeclaredTypeDisplay ([string]$im.ReturnType)) + " ]`n")
                             }
                             [void]$sbRc.Append("    }`n")
@@ -18651,12 +18761,7 @@ class stdClass {}
                     [void]$sbRc.Append("  }`n")
                     [void]$sbRc.Append("`n  - Properties [" + $instProps.Count + "] {`n")
                     foreach ($ip in $instProps) {
-                        $ipParts = [System.Collections.Generic.List[string]]::new()
-                        [void]$ipParts.Add([string]$ip.Visibility)
-                        if ($ip.PSObject.Properties['SetVisibility'] -and -not [string]::IsNullOrEmpty([string]$ip.SetVisibility)) { [void]$ipParts.Add([string]$ip.SetVisibility + '(set)') }
-                        if ([bool]$ip.Readonly) { [void]$ipParts.Add('readonly') }
-                        if (-not [string]::IsNullOrEmpty([string]$ip.TypeName)) { [void]$ipParts.Add((Get-PhpDeclaredTypeDisplay ([string]$ip.TypeName))) }
-                        [void]$sbRc.Append("    Property [ " + ($ipParts -join ' ') + " `$" + [string]$ip.Name + " ]`n")
+                        [void]$sbRc.Append("    " + (Format-PhpReflectionPropertyLine $ip) + "`n")
                     }
                     [void]$sbRc.Append("  }`n")
                     [void]$sbRc.Append("`n  - Methods [" + $instMethods.Count + "] {`n")
@@ -18740,6 +18845,9 @@ class stdClass {}
                 }
                 'ReflectionFunction::isGenerator' {
                     return ($null -ne $self.TargetDef -and [bool]$self.TargetDef.PSObject.Properties['IsGenerator'] -and [bool]$self.TargetDef.IsGenerator)
+                }
+                'ReflectionFunction::isDeprecated' {
+                    return ($null -ne $self.TargetDef -and $self.TargetDef.PSObject.Properties['Attributes'] -and (Test-PhpHasAttrName $self.TargetDef.Attributes 'Deprecated'))
                 }
                 'ReflectionFunction::getNumberOfParameters' {
                     return [long]@($self.TargetDef.Params).Count
@@ -18843,23 +18951,17 @@ class stdClass {}
                         $ln = [long]$def.DefinitionLine
                         [void]$sbRf.Append("  @@ " + $srcP + " " + $ln + " - " + $ln + "`n")
                     }
-                    $ps = if ($null -ne $def -and $null -ne $def.Params) { @($def.Params) } else { @() }
-                    if ($ps.Count -gt 0) {
+                    [object[]]$ps = @(if ($null -ne $def -and $null -ne $def.Params) { $def.Params })
+                    $hasFnRet = ($null -ne $def -and $def.PSObject.Properties['ReturnType'] -and -not [string]::IsNullOrEmpty([string]$def.ReturnType))
+                    if ($ps.Count -gt 0 -or $hasFnRet) {
                         [void]$sbRf.Append("`n  - Parameters [" + $ps.Count + "] {`n")
                         for ($pi = 0; $pi -lt $ps.Count; $pi++) {
-                            $p = $ps[$pi]
-                            $pOpt = ($null -ne $p.Default -or ($p.PSObject.Properties['Optional'] -and [bool]$p.Optional) -or [bool]$p.Variadic)
-                            $reqStr = if ($pOpt) { '<optional>' } else { '<required>' }
-                            $tStr = if (-not [string]::IsNullOrEmpty([string]$p.TypeName)) { (Get-PhpDeclaredTypeDisplay ([string]$p.TypeName)) + ' ' } else { '' }
-                            $refStr = if ([bool]$p.ByRef) { '&' } else { '' }
-                            $varStr = if ([bool]$p.Variadic) { '...' } else { '' }
-                            $defStr = ''
-                            if ($pOpt -and -not [bool]$p.Variadic -and $null -ne $p.Default) {
-                                $defStr = ' = ' + (Format-PhpAstExpression $p.Default)
-                            }
-                            [void]$sbRf.Append("    Parameter #" + $pi + " [ " + $reqStr + " " + $tStr + $refStr + $varStr + '$' + [string]$p.Name + $defStr + " ]`n")
+                            [void]$sbRf.Append("    " + (Format-PhpReflectionParameterLine $ps[$pi] $pi) + "`n")
                         }
                         [void]$sbRf.Append("  }`n")
+                    }
+                    if ($hasFnRet) {
+                        [void]$sbRf.Append("  - Return [ " + (Get-PhpDeclaredTypeDisplay ([string]$def.ReturnType)) + " ]`n")
                     }
                     [void]$sbRf.Append("}`n")
                     return (To-PhpBytes $sbRf.ToString())
@@ -18947,6 +19049,9 @@ class stdClass {}
                 'ReflectionMethod::isFinal' { return [bool]$self.TargetDef.Final }
                 'ReflectionMethod::isConstructor' { return (Test-PhpNameEqual ([string]$self.TargetDef.Name) '__construct') }
                 'ReflectionMethod::isGenerator' { return ([bool]$self.TargetDef.PSObject.Properties['IsGenerator'] -and [bool]$self.TargetDef.IsGenerator) }
+                'ReflectionMethod::isDeprecated' {
+                    return ($null -ne $self.TargetDef -and $self.TargetDef.PSObject.Properties['Attributes'] -and (Test-PhpHasAttrName $self.TargetDef.Attributes 'Deprecated'))
+                }
                 'ReflectionMethod::getNumberOfParameters' { return [long]@($self.TargetDef.Params).Count }
                 'ReflectionMethod::getNumberOfRequiredParameters' {
                     $req = [long]0
@@ -18988,7 +19093,10 @@ class stdClass {}
                 'ReflectionMethod::__toString' {
                     $def = $self.TargetDef
                     $isInternal = ($null -ne $def -and $def.PSObject.Properties['IsInternal'] -and [bool]$def.IsInternal)
-                    $origKind = if ($isInternal) { '<internal>' } else { '<user>' }
+                    $origKind = if ($isInternal) { 'internal' } else { 'user' }
+                    $mTagParts = [System.Collections.Generic.List[string]]::new()
+                    [void]$mTagParts.Add($origKind)
+                    if ($null -ne $def -and [string]$def.Name -ieq '__construct') { [void]$mTagParts.Add('ctor') }
                     $mModifiers = [System.Collections.Generic.List[string]]::new()
                     if ($def.PSObject.Properties['Final'] -and [bool]$def.Final) { [void]$mModifiers.Add('final') }
                     if ($def.PSObject.Properties['Abstract'] -and [bool]$def.Abstract) { [void]$mModifiers.Add('abstract') }
@@ -18996,7 +19104,7 @@ class stdClass {}
                     $mVis = if ($def.PSObject.Properties['Visibility'] -and -not [string]::IsNullOrEmpty([string]$def.Visibility)) { [string]$def.Visibility } else { 'public' }
                     [void]$mModifiers.Add($mVis)
                     $sbRm = [System.Text.StringBuilder]::new()
-                    [void]$sbRm.Append('Method [ ' + $origKind + ' ' + ($mModifiers -join ' ') + ' method ' + [string]$def.Name + " ] {`n")
+                    [void]$sbRm.Append('Method [ <' + ($mTagParts -join ', ') + '> ' + ($mModifiers -join ' ') + ' method ' + [string]$def.Name + " ] {`n")
                     $mOwner = if ($def.PSObject.Properties['Owner']) { [string]$def.Owner } else { '' }
                     if (-not $isInternal -and $null -ne $def -and $def.PSObject.Properties['DefinitionLine'] -and [long]$def.DefinitionLine -gt 0) {
                         $mSrc = if ($def.PSObject.Properties['SourcePath'] -and -not [string]::IsNullOrEmpty([string]$def.SourcePath)) {
@@ -19012,27 +19120,16 @@ class stdClass {}
                         $endLn = if ($def.PSObject.Properties['EndLine'] -and [long]$def.EndLine -ge $ln) { [long]$def.EndLine } else { $ln }
                         [void]$sbRm.Append("  @@ " + $mSrc + " " + $ln + " - " + $endLn + "`n")
                     }
-                    $ps = if ($null -ne $def -and $null -ne $def.Params) { @($def.Params) } else { @() }
-                    if ($ps.Count -gt 0) {
+                    [object[]]$ps = @(if ($null -ne $def -and $null -ne $def.Params) { $def.Params })
+                    $hasRmRet = ($null -ne $def -and $def.PSObject.Properties['ReturnType'] -and -not [string]::IsNullOrEmpty([string]$def.ReturnType))
+                    if ($ps.Count -gt 0 -or $hasRmRet) {
                         [void]$sbRm.Append("`n  - Parameters [" + $ps.Count + "] {`n")
                         for ($pi = 0; $pi -lt $ps.Count; $pi++) {
-                            $p = $ps[$pi]
-                            $pOpt = ($null -ne $p.Default -or ($p.PSObject.Properties['Optional'] -and [bool]$p.Optional) -or [bool]$p.Variadic)
-                            $reqStr = if ($pOpt) { '<optional>' } else { '<required>' }
-                            $tStr = if (-not [string]::IsNullOrEmpty([string]$p.TypeName)) { (Get-PhpDeclaredTypeDisplay ([string]$p.TypeName)) + ' ' } else { '' }
-                            $refStr = if ([bool]$p.ByRef) { '&' } else { '' }
-                            $varStr = if ([bool]$p.Variadic) { '...' } else { '' }
-                            $defStr = ''
-                            if ($pOpt -and -not [bool]$p.Variadic -and $null -ne $p.Default) {
-                                $defStr = ' = ' + (Format-PhpAstExpression $p.Default)
-                            }
-                            [void]$sbRm.Append("    Parameter #" + $pi + " [ " + $reqStr + " " + $tStr + $refStr + $varStr + '$' + [string]$p.Name + $defStr + " ]`n")
+                            [void]$sbRm.Append("    " + (Format-PhpReflectionParameterLine $ps[$pi] $pi) + "`n")
                         }
                         [void]$sbRm.Append("  }`n")
-                    } else {
-                        [void]$sbRm.Append("`n  - Parameters [0] {`n  }`n")
                     }
-                    if ($null -ne $def -and $def.PSObject.Properties['ReturnType'] -and -not [string]::IsNullOrEmpty([string]$def.ReturnType)) {
+                    if ($hasRmRet) {
                         [void]$sbRm.Append("  - Return [ " + (Get-PhpDeclaredTypeDisplay ([string]$def.ReturnType)) + " ]`n")
                     }
                     [void]$sbRm.Append("}`n")
@@ -19087,7 +19184,18 @@ class stdClass {}
                         Throw-PhpError 'ReflectionException' ('Class "' + $className + '" does not exist')
                     }
                     $propDef = $null
-                    if ($className -ine 'stdClass') {
+                    if ($state.Traits.ContainsKey($className)) {
+                        $trObj = $state.Traits[$className]
+                        $trOwner = [string]$trObj.Name
+                        foreach ($tp in @($trObj.Properties)) {
+                            if (Test-PhpRawNameEqual $tp.Name $propName) {
+                                if (-not $tp.PSObject.Properties['Owner'] -or [string]::IsNullOrEmpty([string]$tp.Owner)) {
+                                    $tp | Add-Member -NotePropertyName Owner -NotePropertyValue $trOwner -Force
+                                }
+                                $propDef = $tp; break
+                            }
+                        }
+                    } elseif ($className -ine 'stdClass') {
                         foreach ($cls in (Get-PhpClassChain $className)) {
                             $isOwnCls = ($cls.Name -ieq $className)
                             foreach ($cp in $cls.Properties) {
@@ -19392,49 +19500,7 @@ class stdClass {}
                     return $null
                 }
                 'ReflectionProperty::__toString' {
-                    $p = $self.TargetProp
-                    if ($p.PSObject.Properties['IsDynamic'] -and [bool]$p.IsDynamic) {
-                        return (To-PhpBytes ('Property [ <dynamic> public $' + $p.Name + " ]`n"))
-                    }
-                    $parts = [System.Collections.Generic.List[string]]::new()
-                    [void]$parts.Add([string]$p.Visibility)
-                    if ($p.PSObject.Properties['SetVisibility'] -and -not [string]::IsNullOrEmpty([string]$p.SetVisibility)) {
-                        [void]$parts.Add([string]$p.SetVisibility + '(set)')
-                    }
-                    if ([bool]$p.Static) { [void]$parts.Add('static') }
-                    if ([bool]$p.Readonly) { [void]$parts.Add('readonly') }
-                    $isVirt = Test-PhpPropertyIsVirtual $p
-                    if ($isVirt) { [void]$parts.Add('virtual') }
-                    if (-not [string]::IsNullOrEmpty([string]$p.TypeName)) {
-                        [void]$parts.Add((Get-PhpDeclaredTypeDisplay ([string]$p.TypeName)))
-                    }
-                    $defPart = ''
-                    if (-not $isVirt -and -not [bool]$p.Readonly) {
-                        if ($null -ne $p.Default) {
-                            $dv = Invoke-PhpExpr $p.Default
-                            if ($null -eq $dv) { $defPart = ' = NULL' }
-                            elseif ($dv -is [bool]) { $defPart = if ($dv) { ' = true' } else { ' = false' } }
-                            elseif ($dv -is [long] -or $dv -is [double]) { $defPart = ' = ' + $dv.ToString([Globalization.CultureInfo]::InvariantCulture) }
-                            elseif (Is-PhpStringValue $dv) { $defPart = " = '" + (To-PhpText $dv).Replace('\', '\\').Replace("'", "\'") + "'" }
-                            elseif (Is-PhpArray $dv) { $defPart = ' = Array' }
-                            else { $defPart = ' = NULL' }
-                        } elseif ([string]::IsNullOrEmpty([string]$p.TypeName)) {
-                            $defPart = ' = NULL'
-                        }
-                    }
-                    $hkPart = ''
-                    $hasG = ($p.PSObject.Properties['GetHook'] -and $null -ne $p.GetHook)
-                    $hasS = ($p.PSObject.Properties['SetHook'] -and $null -ne $p.SetHook)
-                    if ($hasG -or $hasS) {
-                        $hkItems = [System.Collections.Generic.List[string]]::new()
-                        if ($hasG) {
-                            $gRef = if ($p.GetHook.PSObject.Properties['ReturnByRef'] -and [bool]$p.GetHook.ReturnByRef) { '&' } else { '' }
-                            [void]$hkItems.Add($gRef + 'get;')
-                        }
-                        if ($hasS) { [void]$hkItems.Add('set;') }
-                        $hkPart = ' { ' + ($hkItems -join ' ') + ' }'
-                    }
-                    return (To-PhpBytes ('Property [ ' + ($parts -join ' ') + ' $' + $p.Name + $defPart + $hkPart + " ]`n"))
+                    return (To-PhpBytes ((Format-PhpReflectionPropertyLine $self.TargetProp) + "`n"))
                 }
                 'ReflectionProperty::getAttributes' {
                     $attrs = if ($self.TargetProp.PSObject.Properties['Attributes']) { $self.TargetProp.Attributes } else { @() }
@@ -19558,6 +19624,9 @@ class stdClass {}
                     $paramPropName = if ($self.PSObject.Properties['PropertyName']) { [string]$self.PropertyName } else { '' }
                     return (Build-PhpReflectionAttributes $attrs $filter $flags $paramScope 'parameter' $paramPropName '' 'ReflectionParameter')
                 }
+                'ReflectionParameter::__toString' {
+                    return (To-PhpBytes (Format-PhpReflectionParameterLine $self.ParamDef ([int]$self.Position)))
+                }
                 'ReflectionClassConstant::__construct' {
                     $first = $evalArgs[2]
                     $kName = Get-PhpHostText $evalArgs[3]
@@ -19630,6 +19699,9 @@ class stdClass {}
                     $cScope = if ($self.TargetConst.PSObject.Properties['Owner']) { [string]$self.TargetConst.Owner } else { Get-PhpHostText $self.Props['class'] }
                     return (Build-PhpReflectionAttributes $attrs $filter $flags $cScope 'class_constant' '' '' 'ReflectionClassConstant')
                 }
+                'ReflectionClassConstant::__toString' {
+                    return (To-PhpBytes ((Format-PhpReflectionConstantLine $self.TargetConst ([string]$self.ConstName)) + "`n"))
+                }
                 'ReflectionConstant::__construct' {
                     $cName = (Get-PhpHostText $evalArgs[2]).TrimStart('\')
                     $found = $false; $cVal = $null
@@ -19663,6 +19735,10 @@ class stdClass {}
                     $filter = if ($evalArgs.Count -ge 3) { $evalArgs[2] } else { $null }
                     $flags = if ($evalArgs.Count -ge 4) { [long]$evalArgs[3] } else { [long]0 }
                     return (Build-PhpReflectionAttributes $attrs $filter $flags '' 'constant' '' '' 'ReflectionConstant')
+                }
+                'ReflectionConstant::isDeprecated' {
+                    $attrs = if ($state.ConstantAttributes.ContainsKey($self.ConstName)) { $state.ConstantAttributes[$self.ConstName] } else { @() }
+                    return [bool](Test-PhpHasAttrName $attrs 'Deprecated')
                 }
                 'ReflectionConstant::__toString' {
                     $valType = Get-PhpBuiltinTypeName $self.ConstValue
@@ -28475,6 +28551,84 @@ class stdClass {}
                 CalledClass=$newCalled
             }))
         }
+        function Invoke-PhpDeprecatedAttributeEmit($attributes, $definitionUnit, [string]$subjectLabel, [string]$scopeClass = '', [string]$guardKey = '') {
+            if ($null -eq $attributes -or @($attributes).Count -eq 0) { return }
+            if ($state.ParsingInternalPrelude) { return }
+            $depGuard = $null
+            if ($guardKey.Length -gt 0) {
+                if (-not $state.ContainsKey('ActiveDeprecatedConstGuard') -or $null -eq $state['ActiveDeprecatedConstGuard']) {
+                    $state['ActiveDeprecatedConstGuard'] = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+                }
+                $depGuard = $state['ActiveDeprecatedConstGuard']
+                if ($depGuard.Contains($guardKey)) { return }
+            }
+            foreach ($attr in @($attributes)) {
+                $an = ([string]$attr.Name).TrimStart([char]92)
+                if (-not (Test-PhpNameEqual $an 'Deprecated')) { continue }
+                Ensure-PhpPrelude
+                $addedGuard = $false
+                if ($null -ne $depGuard -and $guardKey.Length -gt 0) {
+                    $addedGuard = $depGuard.Add($guardKey)
+                }
+                $savedUnit = $state.ActiveSourceUnit
+                $savedPolicy = $state.BuiltinCallPolicy
+                $savedCtx = $state.ClassContext
+                $savedConstExpr = ($state.ContainsKey('InConstExpr') -and [bool]$state['InConstExpr'])
+                try {
+                    if ($null -ne $definitionUnit) { $state.ActiveSourceUnit = $definitionUnit; $state.BuiltinCallPolicy = $null }
+                    $state.ClassContext = $scopeClass
+                    $state['InConstExpr'] = $true
+                    $depObj = Invoke-PhpExpr ([pscustomobject]@{ Kind='new'; Name='Deprecated'; Args=@($attr.Args) })
+                } finally {
+                    $state.ActiveSourceUnit = $savedUnit
+                    $state.BuiltinCallPolicy = $savedPolicy
+                    $state.ClassContext = $savedCtx
+                    $state['InConstExpr'] = $savedConstExpr
+                    if ($addedGuard) { [void]$depGuard.Remove($guardKey) }
+                }
+                $depMsg = $subjectLabel + ' is deprecated'
+                if ($depObj.Props.ContainsKey('since') -and $null -ne $depObj.Props['since']) {
+                    $sTxt = Get-PhpHostText $depObj.Props['since']
+                    if ($sTxt.Length -gt 0) { $depMsg += ' since ' + $sTxt }
+                }
+                if ($depObj.Props.ContainsKey('message') -and $null -ne $depObj.Props['message']) {
+                    $mTxt = Get-PhpHostText $depObj.Props['message']
+                    if ($mTxt.Length -gt 0) { $depMsg += ', ' + $mTxt }
+                }
+                $depCode = if ($null -ne $definitionUnit -and [object]::ReferenceEquals($definitionUnit, $state.InternalSourceUnit)) { [long]8192 } else { [long]16384 }
+                Write-PhpDiagnostic $depCode $depMsg
+                break
+            }
+        }
+        function Invoke-PhpDirectTraitUseDeprecations($declaration, [long]$fallbackLine = 0) {
+            if ($null -eq $declaration -or -not $declaration.PSObject.Properties['TraitUses']) { return }
+            foreach ($tu in @($declaration.TraitUses)) {
+                $tNames = @($tu.Names)
+                $tLines = if ($tu.PSObject.Properties['NameLines'] -and $null -ne $tu.NameLines) { @($tu.NameLines) } else { @() }
+                for ($ti = 0; $ti -lt $tNames.Count; $ti++) {
+                    $tn = [string]$tNames[$ti]
+                    if (-not $state.Traits.ContainsKey($tn)) { continue }
+                    $trObj = $state.Traits[$tn]
+                    if (-not ($trObj.PSObject.Properties['Attributes'] -and $null -ne $trObj.Attributes -and @($trObj.Attributes).Count -gt 0 -and (Test-PhpHasAttrName $trObj.Attributes 'Deprecated'))) { continue }
+                    $tuLine = if ($ti -lt $tLines.Count -and $null -ne $tLines[$ti] -and [long]$tLines[$ti] -gt 0) { [long]$tLines[$ti] } else { $fallbackLine }
+                    $prevTuLine = $state.Line
+                    if ($tuLine -gt 0) { $state.Line = $tuLine }
+                    try {
+                        $trUnit = if ($trObj.PSObject.Properties['IsInternalPrelude'] -and [bool]$trObj.IsInternalPrelude) {
+                            $state.InternalSourceUnit
+                        } elseif ($trObj.PSObject.Properties['StrictSourceUnit']) {
+                            $trObj.StrictSourceUnit
+                        } else {
+                            $null
+                        }
+                        $depSubject = 'Trait ' + (Format-PhpClassDisplayName ([string]$trObj.Name)) + ' used by ' + (Format-PhpClassDisplayName ([string]$declaration.Name))
+                        Invoke-PhpDeprecatedAttributeEmit $trObj.Attributes $trUnit $depSubject '' ''
+                    } finally {
+                        $state.Line = $prevTuLine
+                    }
+                }
+            }
+        }
         function Invoke-PhpCallableAttributesCheck($definition, $definitionUnit, [string]$calledOwner, $closure, [bool]$discardResult, [string]$overrideNoDiscardLabel = '') {
             if ($null -eq $definition -or -not $definition.PSObject.Properties['Attributes'] -or $null -eq $definition.Attributes -or $definition.Attributes.Count -eq 0) {
                 return
@@ -28496,29 +28650,18 @@ class stdClass {}
             } else {
                 'function ' + [string]$definition.Name + '()'
             }
-            foreach ($attr in @($definition.Attributes)) {
-                $an = ([string]$attr.Name).TrimStart([char]92)
-                if (Test-PhpNameEqual $an 'Deprecated') {
-                    $savedUnit = $state.ActiveSourceUnit
-                    $savedPolicy = $state.BuiltinCallPolicy
-                    try {
-                        if ($null -ne $definitionUnit) { $state.ActiveSourceUnit = $definitionUnit; $state.BuiltinCallPolicy = $null }
-                        $depObj = Invoke-PhpExpr ([pscustomobject]@{ Kind='new'; Name='Deprecated'; Args=@($attr.Args) })
-                    } finally {
-                        $state.ActiveSourceUnit = $savedUnit
-                        $state.BuiltinCallPolicy = $savedPolicy
-                    }
-                    $depPrefix = if ($calledOwner.Length -gt 0) { 'Method ' + (Format-PhpClassDisplayName $calledOwner) + '::' + [string]$definition.Name + '()' } elseif ($null -ne $closure) { 'Function ' + (Get-PhpClosureDisplayName $closure $definition) + '()' } else { 'Function ' + [string]$definition.Name + '()' }
-                    $depMsg = $depPrefix + ' is deprecated'
-                    if ($depObj.Props.ContainsKey('since') -and $null -ne $depObj.Props['since']) {
-                        $depMsg += ' since ' + (Get-PhpHostText $depObj.Props['since'])
-                    }
-                    if ($depObj.Props.ContainsKey('message') -and $null -ne $depObj.Props['message']) {
-                        $depMsg += ', ' + (Get-PhpHostText $depObj.Props['message'])
-                    }
-                    $depCode = if ($null -ne $definitionUnit -and [object]::ReferenceEquals($definitionUnit, $state.InternalSourceUnit)) { [long]8192 } else { [long]16384 }
-                    Write-PhpDiagnostic $depCode $depMsg
+            if ($hasDeprecated) {
+                $depPrefix = if ($overrideNoDiscardLabel.Length -gt 0) {
+                    $overrideNoDiscardLabel.Substring(0, 1).ToUpperInvariant() + $overrideNoDiscardLabel.Substring(1)
+                } elseif ($calledOwner.Length -gt 0) {
+                    'Method ' + (Format-PhpClassDisplayName $calledOwner) + '::' + [string]$definition.Name + '()'
+                } elseif ($null -ne $closure) {
+                    'Function ' + (Get-PhpClosureDisplayName $closure $definition) + '()'
+                } else {
+                    'Function ' + [string]$definition.Name + '()'
                 }
+                $depScopeClass = if ($definition.PSObject.Properties['Owner'] -and -not [string]::IsNullOrEmpty([string]$definition.Owner)) { [string]$definition.Owner } else { $calledOwner }
+                Invoke-PhpDeprecatedAttributeEmit $definition.Attributes $definitionUnit $depPrefix $depScopeClass ''
             }
             if ($hasNoDiscard -and $discardResult) {
                 foreach ($attr in @($definition.Attributes)) {
@@ -30457,7 +30600,12 @@ class stdClass {}
                         $null -ne $state.SourceUnitArtifacts[$state.ActiveSourceUnit].CompilerHaltOffset) {
                         return [long]$state.SourceUnitArtifacts[$state.ActiveSourceUnit].CompilerHaltOffset
                     }
-                    if ($state.Constants.ContainsKey($constName)) { return (ConvertTo-PhpOwnedValue $state.Constants[$constName]) }
+                    if ($state.Constants.ContainsKey($constName)) {
+                        if ($state.ConstantAttributes.ContainsKey($constName)) {
+                            Invoke-PhpDeprecatedAttributeEmit $state.ConstantAttributes[$constName] $null ('Constant ' + $constName) '' ('const:' + $constName)
+                        }
+                        return (ConvertTo-PhpOwnedValue $state.Constants[$constName])
+                    }
                     if ($phpConstants.ContainsKey($constName)) { return (ConvertTo-PhpOwnedValue $phpConstants[$constName]) }
                     Throw-PhpError 'Error' ('Undefined constant "' + $constName + '"')
                 }
@@ -36263,7 +36411,7 @@ class stdClass {}
                 $state['InConstExpr'] = $prevConstExpr
             }
         }
-        function Get-PhpClassConstant([string]$className, [string]$constName, [string]$refLabel = '') {
+        function Get-PhpClassConstant([string]$className, [string]$constName, [string]$refLabel = '', [bool]$suppressDeprecated = $false) {
             $className=Resolve-PhpClass $className
             if (Test-PhpNameEqual $constName 'class') { return (To-PhpBytes $className) }
             if ($phpPreludeTriggers.Contains($className)) { Ensure-PhpPrelude }
@@ -36284,6 +36432,19 @@ class stdClass {}
                             continue
                         }
                         Assert-PhpVisibility $entry.Visibility $entry.Owner 'constant' $constName
+                        if (-not $suppressDeprecated -and $entry.PSObject.Properties['Attributes'] -and $null -ne $entry.Attributes -and @($entry.Attributes).Count -gt 0) {
+                            $cOwnerMeta = if ($state.Classes.ContainsKey($entry.Owner)) { $state.Classes[$entry.Owner] } elseif ($state.Interfaces.ContainsKey($entry.Owner)) { $state.Interfaces[$entry.Owner] } else { $null }
+                            $cDefUnit = if ($null -ne $cOwnerMeta -and $cOwnerMeta.PSObject.Properties['IsInternalPrelude'] -and [bool]$cOwnerMeta.IsInternalPrelude) {
+                                $state.InternalSourceUnit
+                            } elseif ($entry.PSObject.Properties['Expr'] -and $null -ne $entry.Expr -and $entry.Expr.PSObject.Properties['StrictSourceUnit']) {
+                                $entry.Expr.StrictSourceUnit
+                            } else {
+                                $null
+                            }
+                            $cKindPrefix = if ($entry.PSObject.Properties['IsEnumCase'] -and [bool]$entry.IsEnumCase) { 'Enum case ' } else { 'Constant ' }
+                            $cSubject = $cKindPrefix + (Format-PhpClassDisplayName ([string]$entry.Owner)) + '::' + $constName
+                            Invoke-PhpDeprecatedAttributeEmit $entry.Attributes $cDefUnit $cSubject ([string]$entry.Owner) ('classconst:' + [string]$entry.Owner + '::' + $constName)
+                        }
                         return (Evaluate-PhpLazyConstantEntry $entry $constName $refLabel)
                     }
                 }
@@ -36291,7 +36452,19 @@ class stdClass {}
                     foreach ($name in $cls.Interfaces) {
                         foreach ($iface in (Get-PhpInterfaceChain $name)) {
                             if ($iface.Constants.ContainsKey($constName)) {
-                                return (Evaluate-PhpLazyConstantEntry $iface.Constants[$constName] $constName $refLabel)
+                                $ifEntry = $iface.Constants[$constName]
+                                if (-not $suppressDeprecated -and $ifEntry.PSObject.Properties['Attributes'] -and $null -ne $ifEntry.Attributes -and @($ifEntry.Attributes).Count -gt 0) {
+                                    $ifUnit = if ($iface.PSObject.Properties['IsInternalPrelude'] -and [bool]$iface.IsInternalPrelude) {
+                                        $state.InternalSourceUnit
+                                    } elseif ($ifEntry.PSObject.Properties['Expr'] -and $null -ne $ifEntry.Expr -and $ifEntry.Expr.PSObject.Properties['StrictSourceUnit']) {
+                                        $ifEntry.Expr.StrictSourceUnit
+                                    } else {
+                                        $null
+                                    }
+                                    $ifSubject = 'Constant ' + (Format-PhpClassDisplayName ([string]$ifEntry.Owner)) + '::' + $constName
+                                    Invoke-PhpDeprecatedAttributeEmit $ifEntry.Attributes $ifUnit $ifSubject ([string]$ifEntry.Owner) ('classconst:' + [string]$ifEntry.Owner + '::' + $constName)
+                                }
+                                return (Evaluate-PhpLazyConstantEntry $ifEntry $constName $refLabel)
                             }
                         }
                     }
@@ -36299,7 +36472,19 @@ class stdClass {}
             } elseif ($state.Interfaces.ContainsKey($className)) {
                 foreach ($iface in (Get-PhpInterfaceChain $className)) {
                     if ($iface.Constants.ContainsKey($constName)) {
-                        return (Evaluate-PhpLazyConstantEntry $iface.Constants[$constName] $constName $refLabel)
+                        $ifEntry = $iface.Constants[$constName]
+                        if (-not $suppressDeprecated -and $ifEntry.PSObject.Properties['Attributes'] -and $null -ne $ifEntry.Attributes -and @($ifEntry.Attributes).Count -gt 0) {
+                            $ifUnit = if ($iface.PSObject.Properties['IsInternalPrelude'] -and [bool]$iface.IsInternalPrelude) {
+                                $state.InternalSourceUnit
+                            } elseif ($ifEntry.PSObject.Properties['Expr'] -and $null -ne $ifEntry.Expr -and $ifEntry.Expr.PSObject.Properties['StrictSourceUnit']) {
+                                $ifEntry.Expr.StrictSourceUnit
+                            } else {
+                                $null
+                            }
+                            $ifSubject = 'Constant ' + (Format-PhpClassDisplayName ([string]$ifEntry.Owner)) + '::' + $constName
+                            Invoke-PhpDeprecatedAttributeEmit $ifEntry.Attributes $ifUnit $ifSubject ([string]$ifEntry.Owner) ('classconst:' + [string]$ifEntry.Owner + '::' + $constName)
+                        }
+                        return (Evaluate-PhpLazyConstantEntry $ifEntry $constName $refLabel)
                     }
                 }
             } elseif ($state.Traits.ContainsKey($className)) {
@@ -36572,6 +36757,7 @@ class stdClass {}
                     }
                 }
             }
+            Invoke-PhpDirectTraitUseDeprecations $node $clsErrLine
             $prevRegClassInReg = if ($state.ContainsKey('RegisteringClass')) { $state['RegisteringClass'] } else { $null }
             $prevDeferredInhDeps = if ($state.ContainsKey('DeferredInheritanceDeprecations')) { $state['DeferredInheritanceDeprecations'] } else { $null }
             $deferredInhDeps = [System.Collections.Generic.List[object]]::new()
@@ -36781,6 +36967,9 @@ class stdClass {}
                         if ($inherited.Visibility -ne 'private' -and
                             ($method.Name -ine '__construct' -or $inherited.Abstract)) {
                             Assert-PhpMethodSignature $imported $inherited $method.Name
+                        }
+                        if ($imported.Abstract -and -not $inherited.Abstract) {
+                            continue
                         }
                     }
                 }
@@ -36998,6 +37187,13 @@ class stdClass {}
                                 if ($ovIfObj.Methods.ContainsKey($ovM.Name)) { $hasParentMethod = $true; break }
                             }
                             if ($hasParentMethod) { break }
+                        }
+                    }
+                    if (-not $hasParentMethod -and (-not [bool]$ovM.Abstract)) {
+                        foreach ($cm in @($composition.Methods)) {
+                            if ([bool]$cm.Abstract -and (Test-PhpNameEqual ([string]$cm.Name) ([string]$ovM.Name))) {
+                                $hasParentMethod = $true; break
+                            }
                         }
                     }
                     if (-not $hasParentMethod) {
@@ -37840,7 +38036,12 @@ class stdClass {}
                             $null -ne $state.SourceUnitArtifacts[$state.ActiveSourceUnit].CompilerHaltOffset) {
                             return [long]$state.SourceUnitArtifacts[$state.ActiveSourceUnit].CompilerHaltOffset
                         }
-                        if ($state.Constants.ContainsKey($constantName)) { return (ConvertTo-PhpOwnedValue $state.Constants[$constantName]) }
+                        if ($state.Constants.ContainsKey($constantName)) {
+                            if ($state.ConstantAttributes.ContainsKey($constantName)) {
+                                Invoke-PhpDeprecatedAttributeEmit $state.ConstantAttributes[$constantName] $null ('Constant ' + $constantName) '' ('const:' + $constantName)
+                            }
+                            return (ConvertTo-PhpOwnedValue $state.Constants[$constantName])
+                        }
                         if ($phpConstants.ContainsKey($constantName)) { return (ConvertTo-PhpOwnedValue $phpConstants[$constantName]) }
                         if ($isCli -or $PhpDiagnostics) {
                             Throw-PhpError 'Error' ('Undefined constant "' + $constantName + '"') ("ALL PHP: Undefined constant '$constantName'")
@@ -40233,6 +40434,7 @@ class stdClass {}
                             }
                         }
                     }
+                    Invoke-PhpDirectTraitUseDeprecations $node $clsErrLine
                     $methods=[System.Collections.Generic.Dictionary[string,object]]::new(
                         [AllPhp.ValidTextSymbols.Comparers]::Ascii)
                     foreach ($method in $node.Methods) {
@@ -40362,7 +40564,7 @@ class stdClass {}
                     }
                     $enumProps = [System.Collections.Generic.List[object]]::new()
                     [void]$enumProps.Add([pscustomobject]@{
-                        Name='name'; Default=$null; Visibility='public'; SetVisibility=''; Static=$false
+                        Name='name'; Default=$null; Visibility='public'; SetVisibility='protected'; Static=$false
                         Owner=$node.Name; TypeName='string'; Readonly=$true; GetHook=$null; SetHook=$null
                         HookBacked=$true; Attributes=@(); Promoted=$false
                     })
@@ -40617,7 +40819,17 @@ class stdClass {}
                     if ($null -ne $node.Parent -or $node.Interfaces.Count -gt 0) {
                         throw "ALL PHP: Expected '{' after trait name; traits cannot extend classes or implement interfaces"
                     }
+                    $traitUses = if ($node.PSObject.Properties['TraitUses']) { @($node.TraitUses) } else { @() }
+                    foreach ($tu in $traitUses) {
+                        foreach ($tn in @($tu.Names)) {
+                            if (-not $state.Traits.ContainsKey($tn)) { [void](Invoke-PhpAutoload $tn) }
+                            if (-not $state.Traits.ContainsKey($tn)) {
+                                Throw-PhpError 'Error' ('Trait "' + $tn + '" not found') "ALL PHP: Undefined trait '$tn'"
+                            }
+                        }
+                    }
                     if ($node.Traits.Count -gt 0) {
+                        Invoke-PhpDirectTraitUseDeprecations $node $trErrLine
                         $composition=Get-PhpTraitComposition $node
                         $names=[System.Collections.Generic.HashSet[string]]::new(
                             [AllPhp.ValidTextSymbols.Comparers]::Ascii)
@@ -41948,11 +42160,16 @@ class stdClass {}
                                 }
                             } elseif ($decl.Kind -ceq 'traitdef') {
                                 foreach ($t in @($decl.Traits)) {
-                                    if (-not $state.Traits.ContainsKey($t)) { $depsReady = $false; break }
+                                    if (-not $state.Traits.ContainsKey($t) -or (Test-PhpHasAttrName $state.Traits[$t].Attributes 'Deprecated')) { $depsReady = $false; break }
                                 }
                             } elseif ($decl.Kind -ceq 'enumdef') {
                                 foreach ($i in @($decl.Interfaces)) {
                                     if (-not $state.Interfaces.ContainsKey($i)) { $depsReady = $false; break }
+                                }
+                                if ($depsReady) {
+                                    foreach ($t in @($decl.Traits)) {
+                                        if (-not $state.Traits.ContainsKey($t) -or (Test-PhpHasAttrName $state.Traits[$t].Attributes 'Deprecated')) { $depsReady = $false; break }
+                                    }
                                 }
                             } elseif ($decl.Kind -ceq 'classdef') {
                                 if ($null -ne $decl.Parent -and -not $state.Classes.ContainsKey($decl.Parent)) {
@@ -41965,7 +42182,7 @@ class stdClass {}
                                 }
                                 if ($depsReady) {
                                     foreach ($t in @($decl.Traits)) {
-                                        if (-not $state.Traits.ContainsKey($t)) { $depsReady = $false; break }
+                                        if (-not $state.Traits.ContainsKey($t) -or (Test-PhpHasAttrName $state.Traits[$t].Attributes 'Deprecated')) { $depsReady = $false; break }
                                     }
                                 }
                                 if ($depsReady -and -not [bool]$decl.Abstract) {
@@ -42099,6 +42316,12 @@ class stdClass {}
                     $modBefore = [long]$state.ExceptionHandlerModSeq
                     if ($isCli) {
                         $handlerFailed = $false
+                        $prevExHandlerScript = $state.ScriptName
+                        $prevExHandlerLine = $state.Line
+                        $prevInExHandler = ($state.ContainsKey('InExceptionHandler') -and [bool]$state['InExceptionHandler'])
+                        $state.ScriptName = 'Unknown'
+                        $state.Line = [long]0
+                        $state['InExceptionHandler'] = $true
                         try { [void](Invoke-PhpValueCallable $handler @($uncaught) '' (New-PhpInternalCallPolicy)) }
                         catch
                         {
@@ -42112,6 +42335,10 @@ class stdClass {}
                             if ($null -eq $replacement) { throw }
                             $uncaught = $replacement
                             $handlerFailed = $true
+                        } finally {
+                            $state.ScriptName = $prevExHandlerScript
+                            $state.Line = $prevExHandlerLine
+                            $state['InExceptionHandler'] = $prevInExHandler
                         }
                         if (-not $handlerFailed) {
                             if ([long]$state.ExceptionHandlerModSeq -eq $modBefore) {
@@ -42135,7 +42362,18 @@ class stdClass {}
                         }
                         if ([long]$state.ExceptionHandlerModSeq -eq $modBefore -or $null -eq $state.ExceptionHandler) { break }
                     } else {
-                        [void](Invoke-PhpValueCallable $handler @($uncaught) '' (New-PhpInternalCallPolicy))
+                        $prevExHandlerScript = $state.ScriptName
+                        $prevExHandlerLine = $state.Line
+                        $prevInExHandler = ($state.ContainsKey('InExceptionHandler') -and [bool]$state['InExceptionHandler'])
+                        $state.ScriptName = 'Unknown'
+                        $state.Line = [long]0
+                        $state['InExceptionHandler'] = $true
+                        try { [void](Invoke-PhpValueCallable $handler @($uncaught) '' (New-PhpInternalCallPolicy)) }
+                        finally {
+                            $state.ScriptName = $prevExHandlerScript
+                            $state.Line = $prevExHandlerLine
+                            $state['InExceptionHandler'] = $prevInExHandler
+                        }
                         return
                     }
                 }
