@@ -1183,29 +1183,44 @@
         function Write-PhpBytes($value, [bool]$ErrorStream=$false) {
             if ($null -ne $state -and $state.ContainsKey('GeneratorReplayMute') -and $state.GeneratorReplayMute -gt 0) { return }
             $bytes=To-PhpBytes $value
+            if (-not $ErrorStream -and $null -ne $state -and [bool]$state['InObHandler']) {
+                $state['ObHandlerSideOutput'] = $true
+                return
+            }
             if (-not $ErrorStream -and $null -ne $state -and $state.ContainsKey('OutputBuffers') -and $state.OutputBuffers.Count -gt 0) {
                 Add-PhpMemoryAllocation $bytes.Length
                 $obIdx = $state.OutputBuffers.Count - 1
                 $topOb = $state.OutputBuffers[$obIdx]
                 $topOb.Builder.Append($bytes)
-                if ($topOb.ChunkSize -gt 0 -and $topOb.Builder.ToPhpBytes().Length -ge $topOb.ChunkSize) {
+                if (-not ($topOb.PSObject.Properties['Disabled'] -and [bool]$topOb.Disabled) -and
+                    $topOb.ChunkSize -gt 0 -and $topOb.Builder.ToPhpBytes().Length -ge $topOb.ChunkSize) {
                     $chunk = $topOb.Builder.ToPhpBytes()
                     $topOb.Builder = [AllPhp.ByteValues.PhpByteBuilder]::new()
+                    $outBytes = $chunk
+                    $hadSideChunk = $false
                     try {
-                        $out = Invoke-PhpObHandler $topOb $chunk ([long]0)
+                        $hRes = Invoke-PhpObHandler $topOb $chunk ([long]0) ''
+                        if ($hRes -is [AllPhp.ByteValues.PhpBytes]) { $outBytes = $hRes }
+                        else { $outBytes = $hRes.Bytes; $hadSideChunk = [bool]$hRes.HadSideOutput }
                     } catch {
+                        if ($isCli -and (Test-PhpCliExit $_)) { throw }
+                        $topOb | Add-Member -NotePropertyName Disabled -NotePropertyValue $true -Force
+                        if ($topOb.PSObject.Properties['Flags']) {
+                            $topOb.Flags = ([long]$topOb.Flags -bor [long]8192)
+                        }
                         if ($obIdx -gt 0 -and ($obIdx - 1) -lt $state.OutputBuffers.Count) {
                             $state.OutputBuffers[$obIdx - 1].Builder.Append($chunk)
                         } else {
                             Write-PhpBytesDirect $chunk $false
                         }
-                        if ($obIdx -lt $state.OutputBuffers.Count -and [object]::ReferenceEquals($state.OutputBuffers[$obIdx], $topOb)) {
-                            $state.OutputBuffers.RemoveAt($obIdx)
-                        }
                         throw
                     }
-                    if ($obIdx -gt 0) { $state.OutputBuffers[$obIdx - 1].Builder.Append($out) }
-                    else { Write-PhpBytesDirect $out $false }
+                    try {
+                        Test-PhpObOutputDeprecation $topOb '' $hadSideChunk
+                    } finally {
+                        if ($obIdx -gt 0 -and ($obIdx - 1) -lt $state.OutputBuffers.Count) { $state.OutputBuffers[$obIdx - 1].Builder.Append($outBytes) }
+                        else { Write-PhpBytesDirect $outBytes $false }
+                    }
                 }
                 return
             }

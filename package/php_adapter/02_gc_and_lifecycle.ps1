@@ -65,18 +65,58 @@
             $raw=if($ErrorStream){[Console]::OpenStandardError()}else{[Console]::OpenStandardOutput()}
             $bytes.WriteTo($raw);$raw.Flush()
         }
-        function Invoke-PhpObHandler($ob, [AllPhp.ByteValues.PhpBytes]$raw, [long]$flags) {
-            if ($null -eq $ob.Callback) { return $raw }
+        function Invoke-PhpObHandler($ob, [AllPhp.ByteValues.PhpBytes]$raw, [long]$flags, [string]$caller = '') {
+            if ($null -eq $ob.Callback -or ($ob.PSObject.Properties['Disabled'] -and [bool]$ob.Disabled)) { return $raw }
             $callFlags = $flags
             if (-not $ob.Started) {
                 $callFlags = $callFlags -bor [long]1
                 $ob.Started = $true
             }
-            $res = Invoke-PhpValueCallable $ob.Callback @($raw, $callFlags) '' (New-PhpInternalCallPolicy)
-            if ($false -ceq $res) { return $raw }
-            return (To-PhpBytes $res)
+            if ($ob.PSObject.Properties['Flags']) {
+                $ob.Flags = ([long]$ob.Flags -bor [long]4096)
+            }
+            $prevInOb = [bool]$state['InObHandler']
+            $prevObCaller = [string]$state['ObActiveCaller']
+            $prevSideOut = $state['ObHandlerSideOutput']
+            $prevObCb = $state['ActiveObCallback']
+            $state['InObHandler'] = $true
+            $state['ObActiveCaller'] = $caller
+            $state['ObHandlerSideOutput'] = $false
+            $state['ActiveObCallback'] = $ob.Callback
+            $res = $null
+            $handlerErr = $null
+            try {
+                $res = Invoke-PhpValueCallable $ob.Callback @($raw, $callFlags) '' (New-PhpInternalCallPolicy)
+                if ($ob.PSObject.Properties['Flags']) {
+                    $ob.Flags = ([long]$ob.Flags -bor [long]16384)
+                }
+            } catch {
+                $ob | Add-Member -NotePropertyName Disabled -NotePropertyValue $true -Force
+                if ($ob.PSObject.Properties['Flags']) {
+                    $ob.Flags = ([long]$ob.Flags -bor [long]8192)
+                }
+                $handlerErr = $_
+            } finally {
+                $hadSideOut = [bool]$state['ObHandlerSideOutput']
+                $state['InObHandler'] = $prevInOb
+                $state['ObActiveCaller'] = $prevObCaller
+                $state['ObHandlerSideOutput'] = $prevSideOut
+                $state['ActiveObCallback'] = $prevObCb
+            }
+            if ($null -ne $handlerErr) { throw $handlerErr }
+            $outBytes = if ($res -is [bool] -and -not $res) { $raw } elseif ($null -eq $res) { [AllPhp.ByteValues.PhpBytes]::Empty } else { To-PhpBytes $res }
+            return [pscustomobject]@{ Bytes=$outBytes; HadSideOutput=$hadSideOut }
+        }
+        function Test-PhpObOutputDeprecation($ob, [string]$caller, [bool]$hadSideOutput) {
+            if ($hadSideOutput -and -not [string]::IsNullOrEmpty($caller)) {
+                $hName = if ($ob.PSObject.Properties['Name'] -and -not [string]::IsNullOrEmpty([string]$ob.Name)) { [string]$ob.Name } else { 'default output handler' }
+                Write-PhpDiagnostic 8192 ($caller + '(): Producing output from user output handler ' + $hName + ' is deprecated')
+            }
         }
         function Pop-PhpOutputBuffer([bool]$isFlush, [bool]$returnRaw, [string]$caller) {
+            if ($null -ne $state -and [bool]$state['InObHandler'] -and -not [string]::IsNullOrEmpty($caller)) {
+                Trigger-PhpObReentrantFatal $caller
+            }
             if ($null -eq $state -or -not $state.ContainsKey('OutputBuffers') -or $state.OutputBuffers.Count -eq 0) {
                 if (-not [string]::IsNullOrEmpty($caller) -and -not $returnRaw) {
                     $verb = if ($isFlush) { 'delete and flush buffer. No buffer to delete or flush' } else { 'delete buffer. No buffer to delete' }
@@ -86,17 +126,69 @@
             }
             $idx = $state.OutputBuffers.Count - 1
             $ob = $state.OutputBuffers[$idx]
-            $state.OutputBuffers.RemoveAt($idx)
+            $obFlags = if ($ob.PSObject.Properties['Flags']) { [long]$ob.Flags } else { [long]112 }
+            $hName = if ($ob.PSObject.Properties['Name'] -and -not [string]::IsNullOrEmpty([string]$ob.Name)) { [string]$ob.Name } else { 'default output handler' }
+            $hStatusIdx = if ($ob.PSObject.Properties['HandlerIndex']) { [long]$ob.HandlerIndex } else { [long]0 }
             $raw = $ob.Builder.ToPhpBytes()
+            if (-not [string]::IsNullOrEmpty($caller)) {
+                if ($isFlush -and (($obFlags -band 32) -eq 0 -or ($obFlags -band 64) -eq 0)) {
+                    Write-PhpDiagnostic 8 ($caller + '(): Failed to send buffer of ' + $hName + ' (' + $hStatusIdx + ')')
+                    if ($returnRaw) {
+                        Write-PhpDiagnostic 8 ($caller + '(): Failed to delete buffer of ' + $hName + ' (' + $hStatusIdx + ')')
+                        return $raw
+                    }
+                    return $false
+                }
+                if (-not $isFlush -and (($obFlags -band 16) -eq 0 -or ($obFlags -band 64) -eq 0)) {
+                    Write-PhpDiagnostic 8 ($caller + '(): Failed to discard buffer of ' + $hName + ' (' + $hStatusIdx + ')')
+                    if ($returnRaw) {
+                        Write-PhpDiagnostic 8 ($caller + '(): Failed to delete buffer of ' + $hName + ' (' + $hStatusIdx + ')')
+                        return $raw
+                    }
+                    return $false
+                }
+            }
+            $state.OutputBuffers.RemoveAt($idx)
             Free-PhpMemoryAllocation $raw.Length
             $flags = if ($isFlush) { [long](4 -bor 8) } else { [long](2 -bor 8) }
-            $out = Invoke-PhpObHandler $ob $raw $flags
-            if ($isFlush) { Write-PhpBytes $out }
+            if ($ob.PSObject.Properties['Disabled'] -and [bool]$ob.Disabled) {
+                $outBytes = $raw
+                $hadSide = $false
+            } else {
+                try {
+                    $hRes = Invoke-PhpObHandler $ob $raw $flags $caller
+                    if ($hRes -is [AllPhp.ByteValues.PhpBytes]) { $outBytes = $hRes; $hadSide = $false }
+                    else { $outBytes = $hRes.Bytes; $hadSide = [bool]$hRes.HadSideOutput }
+                } catch {
+                    if (-not ($isCli -and (Test-PhpCliExit $_)) -and $isFlush) {
+                        if ($state.OutputBuffers.Count -gt 0) { $state.OutputBuffers[$state.OutputBuffers.Count - 1].Builder.Append($raw) }
+                        else { Write-PhpBytesDirect $raw $false }
+                    }
+                    throw
+                }
+            }
+            try {
+                Test-PhpObOutputDeprecation $ob $caller $hadSide
+            } finally {
+                if ($isFlush) {
+                    if ($state.OutputBuffers.Count -gt 0) { $state.OutputBuffers[$state.OutputBuffers.Count - 1].Builder.Append($outBytes) }
+                    else { Write-PhpBytesDirect $outBytes $false }
+                }
+            }
             if ($returnRaw) { return $raw }
             return $true
         }
         function Flush-PhpOutputBuffers {
             while ($null -ne $state -and $state.ContainsKey('OutputBuffers') -and $state.OutputBuffers.Count -gt 0) {
+                $obTop = $state.OutputBuffers[$state.OutputBuffers.Count - 1]
+                if ($obTop.PSObject.Properties['Disabled'] -and [bool]$obTop.Disabled) {
+                    $state.OutputBuffers.RemoveAt($state.OutputBuffers.Count - 1)
+                    $rawRem = $obTop.Builder.ToPhpBytes()
+                    Free-PhpMemoryAllocation $rawRem.Length
+                    if ($state.OutputBuffers.Count -gt 0) { $state.OutputBuffers[$state.OutputBuffers.Count - 1].Builder.Append($rawRem) }
+                    else { Write-PhpBytesDirect $rawRem $false }
+                    continue
+                }
                 [void](Pop-PhpOutputBuffer $true $false '')
             }
         }
@@ -1017,7 +1109,14 @@
                     $rootStack = [System.Collections.Generic.Stack[object]]::new()
                     $seenRootArr = [System.Collections.Generic.HashSet[int]]::new()
                     if (-not $skipVarsRootScan) {
-                        foreach ($v in $state.Vars.Values) { if ($null -ne $v -and $v -is [pscustomobject]) { $rootStack.Push($v) } }
+                        $inObClean = [bool]$state['InObReentrantCleanup']
+                        $obCbRef = $state['ActiveObCallback']
+                        foreach ($v in $state.Vars.Values) {
+                            if ($null -ne $v -and $v -is [pscustomobject]) {
+                                if ($inObClean -and [object]::ReferenceEquals($v, $obCbRef)) { continue }
+                                $rootStack.Push($v)
+                            }
+                        }
                         if (-not [object]::ReferenceEquals($state.Globals, $state.Vars)) {
                             foreach ($v in $state.Globals.Values) { if ($null -ne $v -and $v -is [pscustomobject]) { $rootStack.Push($v) } }
                         }
@@ -1028,13 +1127,23 @@
                         if ($state.Flow.ContainsKey('RefCell') -and $null -ne $state.Flow['RefCell']) { $rootStack.Push($state.Flow['RefCell']) }
                     }
                     foreach ($ownerFrame in $state.ReferenceOwnerFrames) {
-                        foreach ($v in $ownerFrame.Vars.Values) { if ($null -ne $v -and $v -is [pscustomobject]) { $rootStack.Push($v) } }
+                        foreach ($v in $ownerFrame.Vars.Values) {
+                            if ($null -ne $v -and $v -is [pscustomobject]) {
+                                if ($inObClean -and [object]::ReferenceEquals($v, $obCbRef)) { continue }
+                                $rootStack.Push($v)
+                            }
+                        }
                         if ($null -ne $ownerFrame.Flow) {
                             if ($ownerFrame.Flow.ContainsKey('Value') -and $null -ne $ownerFrame.Flow['Value'] -and $ownerFrame.Flow['Value'] -is [pscustomobject]) { $rootStack.Push($ownerFrame.Flow['Value']) }
                             if ($ownerFrame.Flow.ContainsKey('RefCell') -and $null -ne $ownerFrame.Flow['RefCell']) { $rootStack.Push($ownerFrame.Flow['RefCell']) }
                         }
                     }
-                    foreach ($tmpRoot in $state.ReferenceTemporaryRoots) { if ($null -ne $tmpRoot -and $tmpRoot -is [pscustomobject]) { $rootStack.Push($tmpRoot) } }
+                    foreach ($tmpRoot in $state.ReferenceTemporaryRoots) {
+                        if ($null -ne $tmpRoot -and $tmpRoot -is [pscustomobject]) {
+                            if ([bool]$state['InObReentrantCleanup'] -and [object]::ReferenceEquals($tmpRoot, $state['ActiveObCallback'])) { continue }
+                            $rootStack.Push($tmpRoot)
+                        }
+                    }
                     if ($null -ne $state.ActiveGenerator -and $state.ActiveGenerator.PSObject.Properties['GenObject'] -and $null -ne $state.ActiveGenerator.GenObject) { $rootStack.Push($state.ActiveGenerator.GenObject) }
                     Push-PhpActiveFiberRootContexts $rootStack $true
                     foreach ($ac in $state.ActiveClosureStack) { $rootStack.Push($ac) }
@@ -1291,7 +1400,14 @@
                 $stack = [System.Collections.Generic.Stack[object]]::new()
                 $seenArr = [System.Collections.Generic.HashSet[int]]::new()
                 $liveObjIds = [System.Collections.Generic.HashSet[int]]::new()
-                foreach ($v in $state.Vars.Values) { if ($null -ne $v -and $v -is [pscustomobject]) { $stack.Push($v) } }
+                $inObCleanCyc = [bool]$state['InObReentrantCleanup']
+                $obCbRefCyc = $state['ActiveObCallback']
+                foreach ($v in $state.Vars.Values) {
+                    if ($null -ne $v -and $v -is [pscustomobject]) {
+                        if ($inObCleanCyc -and [object]::ReferenceEquals($v, $obCbRefCyc)) { continue }
+                        $stack.Push($v)
+                    }
+                }
                 if (-not [object]::ReferenceEquals($state.Globals, $state.Vars)) {
                     foreach ($v in $state.Globals.Values) { if ($null -ne $v -and $v -is [pscustomobject]) { $stack.Push($v) } }
                 }
@@ -1301,13 +1417,23 @@
                     if ($state.Flow.ContainsKey('RefCell') -and $null -ne $state.Flow['RefCell']) { $stack.Push($state.Flow['RefCell']) }
                 }
                 foreach ($ownerFrame in $state.ReferenceOwnerFrames) {
-                    foreach ($v in $ownerFrame.Vars.Values) { if ($null -ne $v -and $v -is [pscustomobject]) { $stack.Push($v) } }
+                    foreach ($v in $ownerFrame.Vars.Values) {
+                        if ($null -ne $v -and $v -is [pscustomobject]) {
+                            if ($inObCleanCyc -and [object]::ReferenceEquals($v, $obCbRefCyc)) { continue }
+                            $stack.Push($v)
+                        }
+                    }
                     if ($null -ne $ownerFrame.Flow) {
                         if ($ownerFrame.Flow.ContainsKey('Value') -and $null -ne $ownerFrame.Flow['Value'] -and $ownerFrame.Flow['Value'] -is [pscustomobject]) { $stack.Push($ownerFrame.Flow['Value']) }
                         if ($ownerFrame.Flow.ContainsKey('RefCell') -and $null -ne $ownerFrame.Flow['RefCell']) { $stack.Push($ownerFrame.Flow['RefCell']) }
                     }
                 }
-                foreach ($tmpRoot in $state.ReferenceTemporaryRoots) { if ($null -ne $tmpRoot -and $tmpRoot -is [pscustomobject]) { $stack.Push($tmpRoot) } }
+                foreach ($tmpRoot in $state.ReferenceTemporaryRoots) {
+                    if ($null -ne $tmpRoot -and $tmpRoot -is [pscustomobject]) {
+                        if ([bool]$state['InObReentrantCleanup'] -and [object]::ReferenceEquals($tmpRoot, $state['ActiveObCallback'])) { continue }
+                        $stack.Push($tmpRoot)
+                    }
+                }
                 if ($null -ne $state.ActiveGenerator -and $state.ActiveGenerator.PSObject.Properties['GenObject'] -and $null -ne $state.ActiveGenerator.GenObject) { $stack.Push($state.ActiveGenerator.GenObject) }
                 Push-PhpActiveFiberRootContexts $stack $true
                 foreach ($ac in $state.ActiveClosureStack) { $stack.Push($ac) }
@@ -1772,6 +1898,20 @@
                 $plural = if ($maxSec -eq 1) { '' } else { 's' }
                 Throw-PhpRuntimeFatalError ('Maximum execution time of ' + $maxSec + ' second' + $plural + ' exceeded')
             }
+        }
+        function Trigger-PhpObReentrantFatal([string]$caller) {
+            $state['ObDeactivated'] = $true
+            $state['InObHandler'] = $false
+            if ($state.ContainsKey('OutputBuffers')) {
+                $state.OutputBuffers.Clear()
+            }
+            if ($state.TrackedObjects.Count -gt 0) {
+                $prevObClean = [bool]$state['InObReentrantCleanup']
+                $state['InObReentrantCleanup'] = $true
+                try { [void](Reclaim-PhpUnreachableObjects $null $null $true $false) }
+                finally { $state['InObReentrantCleanup'] = $prevObClean }
+            }
+            Throw-PhpRuntimeFatalError ($caller + '(): Cannot use output buffering in output buffering display handlers')
         }
         function Throw-PhpRuntimeFatalError([string]$message, [string]$legacyText = '') {
             if (-not $isCli) {

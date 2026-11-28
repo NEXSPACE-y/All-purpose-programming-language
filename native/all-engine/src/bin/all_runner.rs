@@ -27,6 +27,7 @@ pub struct PhptCase {
     pub env: Option<String>,
     pub args: Option<String>,
     pub stdin: Option<String>,
+    pub capture_stdio: Option<String>,
     pub clean: Option<String>,
     pub conflicts: bool,
     pub unsupported_section: Option<String>,
@@ -47,9 +48,35 @@ const UNSUPPORTED_SECTIONS: &[&str] = &[
     "DEFLATE_POST",
 ];
 
+fn decode_phpt_bytes(raw: &[u8]) -> String {
+    match std::str::from_utf8(raw) {
+        Ok(s) => s.to_string(),
+        Err(_) => raw.iter().map(|&b| b as char).collect(),
+    }
+}
+
+fn normalize_lexical_path(p: &Path) -> PathBuf {
+    let abs = if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        env::current_dir().map(|cwd| cwd.join(p)).unwrap_or_else(|_| p.to_path_buf())
+    };
+    let mut out = PathBuf::new();
+    for comp in abs.components() {
+        match comp {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            c => out.push(c.as_os_str()),
+        }
+    }
+    out
+}
+
 pub fn parse_phpt(path: &Path) -> Option<PhptCase> {
     let raw = fs::read(path).ok()?;
-    let text = String::from_utf8_lossy(&raw).replace("\r\n", "\n");
+    let text = decode_phpt_bytes(&raw).replace("\r\n", "\n");
     let mut current_sec = String::new();
     let mut sections: HashMap<String, String> = HashMap::new();
     let mut has_lines: HashMap<String, bool> = HashMap::new();
@@ -125,7 +152,7 @@ pub fn parse_phpt(path: &Path) -> Option<PhptCase> {
         }
         let ext_path = path.parent()?.join(rel);
         let bytes = fs::read(&ext_path).ok()?;
-        Some(String::from_utf8_lossy(&bytes).replace("\r\n", "\n"))
+        Some(decode_phpt_bytes(&bytes).replace("\r\n", "\n"))
     };
     let expect = sections.get("EXPECT").cloned().or_else(|| read_external("EXPECT_EXTERNAL"));
     let expectf = sections.get("EXPECTF").cloned().or_else(|| read_external("EXPECTF_EXTERNAL"));
@@ -157,6 +184,7 @@ pub fn parse_phpt(path: &Path) -> Option<PhptCase> {
         env: sections.get("ENV").cloned(),
         args: sections.get("ARGS").cloned(),
         stdin,
+        capture_stdio: sections.get("CAPTURE_STDIO").cloned(),
         clean: sections.get("CLEAN").cloned(),
         conflicts: has_conflicts,
         unsupported_section,
@@ -194,6 +222,7 @@ enum ExpectToken {
     UnsignedInt,
     Hex,
     Float,
+    InlineRegex(Vec<RxInst>),
 }
 
 fn compile_expectf(pattern: &str) -> Vec<ExpectToken> {
@@ -212,6 +241,24 @@ fn compile_expectf(pattern: &str) -> Vec<ExpectToken> {
         if chars[i] == '%' && i + 1 < chars.len() {
             let next = chars[i + 1];
             match next {
+                'r' => {
+                    if let Some(end_r) = (i + 2..chars.len().saturating_sub(1))
+                        .find(|&j| chars[j] == '%' && chars[j + 1] == 'r')
+                    {
+                        flush_lit(&mut lit, &mut tokens);
+                        let inner = &chars[i + 2..end_r];
+                        let mut rpos = 0usize;
+                        let mut rprog = Vec::new();
+                        if compile_regex_seq(inner, &mut rpos, &mut rprog, false, false) {
+                            rprog.push(RxInst::Match);
+                            tokens.push(ExpectToken::InlineRegex(rprog));
+                        }
+                        i = end_r + 2;
+                    } else {
+                        lit.push('%');
+                        i += 1;
+                    }
+                }
                 '%' => {
                     lit.push('%');
                     i += 2;
@@ -368,6 +415,9 @@ fn normalize_diag_newlines(s: &str) -> String {
                 if prev_byte != b'\n'
                     && prev_byte != b'"'
                     && prev_byte != b'\''
+                    && prev_byte != b'|'
+                    && prev_byte != b'('
+                    && (before.matches("%r").count() % 2 == 0)
                     && !before.ends_with("PHP ")
                 {
                     rebuilt.push('\n');
@@ -406,7 +456,25 @@ pub fn match_expectf(pattern: &str, actual: &str) -> bool {
             norm_act = stripped.trim_end();
         }
     }
+    if match_expectf_tokens(norm_pat, norm_act) {
+        return true;
+    }
+    if norm_pat.contains("%r") {
+        let raw_act_owned = actual.replace("\r\n", "\n");
+        let mut raw_act = raw_act_owned.trim();
+        if !norm_pat.contains("Stack trace:") {
+            if let Some(stripped) = raw_act.strip_suffix("\nStack trace:\n#0 {main}") {
+                raw_act = stripped.trim_end();
+            }
+        }
+        if match_expectf_tokens(norm_pat, raw_act) {
+            return true;
+        }
+    }
+    false
+}
 
+fn match_expectf_tokens(norm_pat: &str, norm_act: &str) -> bool {
     let tokens = compile_expectf(norm_pat);
     let chars: Vec<char> = norm_act.chars().collect();
     let tlen = tokens.len();
@@ -504,10 +572,72 @@ pub fn match_expectf(pattern: &str, actual: &str) -> bool {
                     stack.push((ti + 1, end));
                 }
             }
+            ExpectToken::InlineRegex(prog) => {
+                for end in run_inline_regex_ends(prog, &chars, ci) {
+                    stack.push((ti + 1, end));
+                }
+            }
         }
     }
 
     false
+}
+
+fn run_inline_regex_ends(prog: &[RxInst], chars: &[char], start_ci: usize) -> Vec<usize> {
+    let plen = prog.len();
+    let clen = chars.len();
+    let rem_stride = (clen - start_ci) + 1;
+    let total = plen.saturating_mul(rem_stride);
+    let mut visited = if total <= 20_000_000 { Some(vec![false; total]) } else { None };
+    let mut visited_set = if visited.is_none() { Some(std::collections::HashSet::new()) } else { None };
+    let mut ends: Vec<usize> = Vec::new();
+    let mut seen_ends = std::collections::HashSet::new();
+    let mut stack: Vec<(usize, usize)> = Vec::with_capacity(64);
+    stack.push((0, start_ci));
+
+    while let Some((pc, ci)) = stack.pop() {
+        if let Some(ref mut v) = visited {
+            let idx = pc * rem_stride + (ci - start_ci);
+            if v[idx] {
+                continue;
+            }
+            v[idx] = true;
+        } else if let Some(ref mut s) = visited_set {
+            if !s.insert((pc, ci)) {
+                continue;
+            }
+        }
+        match &prog[pc] {
+            RxInst::Match => {
+                if seen_ends.insert(ci) {
+                    ends.push(ci);
+                }
+            }
+            RxInst::Jmp(target) => {
+                stack.push((*target, ci));
+            }
+            RxInst::Split(a, b) => {
+                stack.push((*b, ci));
+                stack.push((*a, ci));
+            }
+            RxInst::StartAnchor => {
+                if ci == 0 || chars[ci - 1] == '\n' {
+                    stack.push((pc + 1, ci));
+                }
+            }
+            RxInst::EndAnchor => {
+                if ci == clen || chars[ci] == '\n' {
+                    stack.push((pc + 1, ci));
+                }
+            }
+            RxInst::Class(cls) => {
+                if ci < clen && cls.matches(chars[ci]) {
+                    stack.push((pc + 1, ci + 1));
+                }
+            }
+        }
+    }
+    ends
 }
 
 #[derive(Debug, Clone)]
@@ -1159,7 +1289,7 @@ function Parse-PhptEnv([string]$envText) {
     return $tbl
 }
 
-function Invoke-PhptSnippet([string]$code, [string]$sourcePath, $iniMap, [string[]]$scriptArgs, [string]$stdinText = '', $envMap = $null) {
+function Invoke-PhptSnippet([string]$code, [string]$sourcePath, $iniMap, [string[]]$scriptArgs, [string]$stdinText = '', $envMap = $null, [string]$captureStdio = '') {
     $mem = [System.IO.MemoryStream]::new()
     $swOut = [System.IO.StringWriter]::new([System.Globalization.CultureInfo]::InvariantCulture)
     $swErr = [System.IO.StringWriter]::new([System.Globalization.CultureInfo]::InvariantCulture)
@@ -1184,6 +1314,9 @@ function Invoke-PhptSnippet([string]$code, [string]$sourcePath, $iniMap, [string
     }
     if ($stdinText.Length -gt 0) {
         $ctx['StdinText'] = $stdinText
+    }
+    if ($captureStdio.Length -gt 0) {
+        $ctx['CaptureStdio'] = $captureStdio
     }
     $errMsg = $null
     try {
@@ -1217,11 +1350,20 @@ function Invoke-PhptSnippet([string]$code, [string]$sourcePath, $iniMap, [string
     $consoleErr = $swErr.ToString()
     $swOut.Dispose()
     $swErr.Dispose()
+    $allBytes = $rawBytes
+    if ($consoleOut.Length -gt 0 -or $consoleErr.Length -gt 0) {
+        $extraB = [System.Text.Encoding]::UTF8.GetBytes($consoleOut + $consoleErr)
+        $joined = [byte[]]::new($rawBytes.Length + $extraB.Length)
+        [Array]::Copy($rawBytes, 0, $joined, 0, $rawBytes.Length)
+        [Array]::Copy($extraB, 0, $joined, $rawBytes.Length, $extraB.Length)
+        $allBytes = $joined
+    }
     $combined = [System.Text.Encoding]::UTF8.GetString($rawBytes)
     if ($consoleOut.Length -gt 0) { $combined += $consoleOut }
     if ($consoleErr.Length -gt 0) { $combined += $consoleErr }
     return [pscustomobject]@{
         Output = $combined
+        OutputBytes = $allBytes
         Error = $errMsg
     }
 }
@@ -1280,8 +1422,9 @@ foreach ($c in @($cases)) {
             $createdTempPhp = $true
         } catch {}
     }
+    $capStdio = if ($c.capture_stdio) { [string]$c.capture_stdio } else { '' }
     try {
-        $runRes = Invoke-PhptSnippet $fileCode $sourcePath $iniMap $scriptArgs $stdinText $envMap
+        $runRes = Invoke-PhptSnippet $fileCode $sourcePath $iniMap $scriptArgs $stdinText $envMap $capStdio
     } finally {
         if ($createdTempPhp) {
             try { [System.IO.File]::Delete($sourcePath) } catch {}
@@ -1291,7 +1434,7 @@ foreach ($c in @($cases)) {
     if ($cleanCode.Length -gt 0) {
         [void](Invoke-PhptSnippet $cleanCode $sourcePath @{} $scriptArgs '' $envMap)
     }
-    $outB64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($runRes.Output))
+    $outB64 = [Convert]::ToBase64String($runRes.OutputBytes)
     if ($null -ne $runRes.Error) {
         $errB64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($runRes.Error))
         $obj = @{ index=$idx; status='unsupported'; output_b64=$outB64; error_b64=$errB64 }
@@ -1492,12 +1635,14 @@ fn run_worker_batch(
                 .unwrap_or_default();
             let code_b64 = base64_encode(case.code.as_bytes());
             let unsup_sec = case.unsupported_section.as_deref().unwrap_or("");
+            let cap_stdio = case.capture_stdio.as_deref().unwrap_or("");
 
             manifest.push_str(&format!(
-                "  {{\"index\":{},\"source_path\":{},\"unsupported_section\":{},\"skipif_b64\":{},\"ini_b64\":{},\"env_b64\":{},\"args_b64\":{},\"stdin_b64\":{},\"clean_b64\":{},\"code_b64\":{}}}",
+                "  {{\"index\":{},\"source_path\":{},\"unsupported_section\":{},\"capture_stdio\":{},\"skipif_b64\":{},\"ini_b64\":{},\"env_b64\":{},\"args_b64\":{},\"stdin_b64\":{},\"clean_b64\":{},\"code_b64\":{}}}",
                 orig_idx,
                 json_escape(&source_path.to_string_lossy()),
                 json_escape(unsup_sec),
+                json_escape(cap_stdio),
                 json_escape(&skipif_b64),
                 json_escape(&ini_b64),
                 json_escape(&env_b64),
@@ -1562,8 +1707,7 @@ fn run_worker_batch(
                                             .unwrap_or_default();
                                         let err_b64 = extract_json_str_field(json_part, "error_b64")
                                             .unwrap_or_default();
-                                        let output = String::from_utf8_lossy(&base64_decode(&out_b64))
-                                            .into_owned();
+                                        let output = decode_phpt_bytes(&base64_decode(&out_b64));
                                         let error = String::from_utf8_lossy(&base64_decode(&err_b64))
                                             .into_owned();
                                         let _ = tx.send(WorkerEvent::Result(WorkerCaseResult {
@@ -2116,7 +2260,7 @@ fn cmd_run_phpt(args: &[String]) {
         std::process::exit(2);
     }
 
-    let root = PathBuf::from(&args[0]);
+    let root = normalize_lexical_path(Path::new(&args[0]));
     let mut filter: Option<String> = None;
     let mut limit: Option<usize> = None;
     let mut shard: Option<(usize, usize)> = None;

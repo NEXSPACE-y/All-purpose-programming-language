@@ -6652,13 +6652,18 @@
             if ($thrFileBytes.Length -eq 0) { $thrFileBytes = To-PhpBytes 'Unknown' }
             $thrLineBytes = To-PhpBytes $uncaught.Props['line']
             if ($useHtmlFatal) {
-                $thrStr = To-PhpText $thrBytes
-                $thrFile = To-PhpText $thrFileBytes
-                $thrLine = To-PhpText $thrLineBytes
-                $fatalBuilder.AppendUtf8("<br />`n<b>Fatal error</b>:  Uncaught " + (Encode-PhpHtmlCompat $thrStr) + "`n  thrown in <b>" + (Encode-PhpHtmlCompat $thrFile) + '</b> on line <b>' + $thrLine + "</b><br />`n")
+                $fatalBuilder.AppendUtf8("<br />`n<b>Fatal error</b>:  Uncaught ")
+                $fatalBuilder.Append((ConvertTo-PhpHtmlEscapedBytes $thrBytes))
+                $fatalBuilder.AppendUtf8("`n  thrown in <b>")
+                $fatalBuilder.Append((ConvertTo-PhpHtmlEscapedBytes $thrFileBytes))
+                $fatalBuilder.AppendUtf8('</b> on line <b>')
+                $fatalBuilder.Append((ConvertTo-PhpHtmlEscapedBytes $thrLineBytes))
+                $fatalBuilder.AppendUtf8("</b><br />`n")
                 Write-PhpBytes ($fatalBuilder.ToPhpBytes()) $false
             } else {
                 # Same text the PHP CLI writes with display_errors=1 and html_errors=0.
+                $diagErrStderr = ($isCli -and $state.Ini.ContainsKey('display_errors') -and ([string]$state.Ini['display_errors']).Trim().ToLowerInvariant() -ceq 'stderr')
+                $routeFatalToErr = ($isCli -and ($diagErrStderr -or $state.OutputBuffers.Count -eq 0))
                 $mergedCliFatal = ($isCli -and ($CliContext.Keys -contains 'OutputByteStream') -and ($CliContext.Keys -contains 'ErrorByteStream') -and $null -ne $CliContext['OutputByteStream'] -and [object]::ReferenceEquals($CliContext['OutputByteStream'], $CliContext['ErrorByteStream']))
                 if (-not $isCli -or $mergedCliFatal) { $fatalBuilder.AppendUtf8("`n") }
                 $fatalBuilder.AppendUtf8('Fatal error: Uncaught ')
@@ -6668,7 +6673,7 @@
                 $fatalBuilder.AppendUtf8(' on line ')
                 $fatalBuilder.Append($thrLineBytes)
                 $fatalBuilder.AppendUtf8("`n")
-                Write-PhpBytes ($fatalBuilder.ToPhpBytes()) $isCli
+                Write-PhpBytes ($fatalBuilder.ToPhpBytes()) $routeFatalToErr
             }
             if ($isCli) {
                 $CliContext['ExitCode'] = [long]255

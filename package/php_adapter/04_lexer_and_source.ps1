@@ -1406,6 +1406,12 @@
                 ParseHookKind = ''
                 InAssertArgDepth = [int]0
                 OutputBuffers = [System.Collections.Generic.List[object]]::new()
+                InObHandler = $false
+                ObDeactivated = $false
+                ObImplicitFlush = $false
+                ObActiveCaller = ''
+                ObHandlerSideOutput = $false
+                Vt100State = @{ 1 = $false; 2 = $false; 3 = $false }
                 AnonymousClassSeq = 0
                 MaxSteps = if ($isCli -and ($CliContext.Keys -contains 'MaxSteps') -and [long]$CliContext['MaxSteps'] -gt 0) { [long]$CliContext['MaxSteps'] } else { [long]::MaxValue }
                 MemoryBytes = [long]393216
@@ -1784,6 +1790,9 @@
             $cachedConstants['PHP_VERSION_ID'] = [long]80512
             $cachedConstants['PHP_OS'] = 'WINNT'
             $cachedConstants['PHP_OS_FAMILY'] = 'Windows'
+            $cachedConstants['PHP_WINDOWS_VERSION_MAJOR'] = [long][Environment]::OSVersion.Version.Major
+            $cachedConstants['PHP_WINDOWS_VERSION_MINOR'] = [long][Environment]::OSVersion.Version.Minor
+            $cachedConstants['PHP_WINDOWS_VERSION_BUILD'] = [long][Environment]::OSVersion.Version.Build
             $cachedConstants['DIRECTORY_SEPARATOR'] = '\'
             $cachedConstants['PATH_SEPARATOR'] = ';'
             $cachedConstants['PHP_MAXPATHLEN'] = if ([IO.Path]::PathSeparator -ceq ';') { [long]2048 } else { [long]4096 }
@@ -1822,6 +1831,9 @@
             $cachedConstants['PHP_OUTPUT_HANDLER_FLUSHABLE'] = [long]32
             $cachedConstants['PHP_OUTPUT_HANDLER_REMOVABLE'] = [long]64
             $cachedConstants['PHP_OUTPUT_HANDLER_STDFLAGS'] = [long]112
+            $cachedConstants['PHP_OUTPUT_HANDLER_STARTED'] = [long]4096
+            $cachedConstants['PHP_OUTPUT_HANDLER_DISABLED'] = [long]8192
+            $cachedConstants['PHP_OUTPUT_HANDLER_PROCESSED'] = [long]16384
             $cachedConstants['DEBUG_BACKTRACE_PROVIDE_OBJECT'] = [long]1
             $cachedConstants['DEBUG_BACKTRACE_IGNORE_ARGS'] = [long]2
             $cachedConstants['LC_ALL'] = [long]0
@@ -1904,7 +1916,7 @@
                 'array_pad','array_product','array_replace','array_splice','array_is_list','array_find','array_find_key','array_any','array_all',
                 'array_change_key_case','array_count_values','range','sort','rsort','asort','arsort','ksort','krsort','usort','uasort','uksort','array_multisort',
                 'current','pos','key','next','prev','reset','end','array_walk','array_walk_recursive',
-                'ob_start','ob_get_contents','ob_end_clean','ob_get_clean','ob_clean','ob_flush','ob_end_flush','ob_get_flush','ob_get_length','ob_get_level',
+                'ob_start','ob_get_contents','ob_end_clean','ob_get_clean','ob_clean','ob_flush','ob_end_flush','ob_get_flush','ob_get_length','ob_get_level','ob_get_status','ob_list_handlers','flush','ob_implicit_flush','output_add_rewrite_var','phpcredits','stream_isatty','sapi_windows_vt100_support',
                 'get_declared_classes','get_declared_interfaces','get_declared_traits','get_defined_functions','get_defined_constants','get_defined_vars',
                 'zend_version','php_sapi_name','debug_backtrace','debug_print_backtrace','set_time_limit','register_shutdown_function','register_tick_function','unregister_tick_function',
                 'memory_get_usage','memory_get_peak_usage','gc_collect_cycles','gc_enable','gc_disable','gc_enabled','gc_status',
@@ -1920,7 +1932,7 @@
                 'class_exists','interface_exists','trait_exists','enum_exists','class_alias','class_implements','class_parents','method_exists','property_exists',
                 'is_a','is_subclass_of','get_parent_class','get_class_methods','get_class_vars','get_object_vars','get_mangled_object_vars','spl_object_id','spl_object_hash',
                 'spl_autoload_register','spl_autoload_unregister','spl_autoload_functions','spl_autoload_call','spl_autoload','spl_autoload_extensions',
-                'basename','fwrite','is_resource','escapeshellarg','exec','strtr','var_export','serialize','unserialize','func_num_args','func_get_args','func_get_arg',
+                'basename','fwrite','is_resource','escapeshellarg','exec','strtr','var_export','serialize','unserialize','func_num_args','func_get_args','func_get_arg','version_compare',
                 'all_eval','all_call','__all_inline_exec'
             )) { [void]$builtNames.Add($builtinName) }
             if ($isCli) {

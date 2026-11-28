@@ -6033,6 +6033,19 @@
             if ([string]::IsNullOrEmpty($s)) { return '' }
             return $s.Replace('&','&amp;').Replace('<','&lt;').Replace('>','&gt;').Replace('"','&quot;')
         }
+        function ConvertTo-PhpHtmlEscapedBytes([AllPhp.ByteValues.PhpBytes]$b) {
+            if ($null -eq $b -or $b.Length -eq 0) { return [AllPhp.ByteValues.PhpBytes]::Empty }
+            $raw = $b.ToArray()
+            $out = [System.Collections.Generic.List[byte]]::new($raw.Length + 16)
+            foreach ($by in $raw) {
+                if ($by -eq 38) { foreach ($c in [byte[]]@(38,97,109,112,59)) { [void]$out.Add($c) } }
+                elseif ($by -eq 60) { foreach ($c in [byte[]]@(38,108,116,59)) { [void]$out.Add($c) } }
+                elseif ($by -eq 62) { foreach ($c in [byte[]]@(38,103,116,59)) { [void]$out.Add($c) } }
+                elseif ($by -eq 34) { foreach ($c in [byte[]]@(38,113,117,111,116,59)) { [void]$out.Add($c) } }
+                else { [void]$out.Add($by) }
+            }
+            return [AllPhp.ByteValues.PhpBytes]::FromBytes($out.ToArray())
+        }
         function Format-PhpHtmlDiagnosticMessage([string]$rawMsg) {
             $docrefRoot = if ($state.Ini.ContainsKey('docref_root')) { [string]$state.Ini['docref_root'] } else { '' }
             $docrefExt = if ($state.Ini.ContainsKey('docref_ext') -and ([string]$state.Ini['docref_ext']).Length -gt 0) { [string]$state.Ini['docref_ext'] } else { '.html' }

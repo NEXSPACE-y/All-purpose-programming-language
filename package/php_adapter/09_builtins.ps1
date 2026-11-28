@@ -427,7 +427,7 @@
                             $hasNamed = $true; break
                         }
                     }
-                    if (-not $hasNamed) {
+                    if (-not $hasNamed -and -not [bool]$state['InObHandler'] -and -not [bool]$state['ObDeactivated']) {
                         if ($fnLow -ceq 'dechex' -and $argCnt -eq 1 -and $callArgs[0] -is [long]) {
                             $state['DiscardPendingCall'] = $false
                             return ([AllPhp.ByteValues.PhpBytes]::FromUtf8([Convert]::ToString([long]$callArgs[0], 16)))
@@ -436,14 +436,16 @@
                             $state['DiscardPendingCall'] = $false
                             [void]$state.OutputBuffers.Add([pscustomobject]@{
                                 Builder=[AllPhp.ByteValues.PhpByteBuilder]::new(); Callback=$null
-                                ChunkSize=[long]0; Flags=[long]112; Started=$false
+                                Name='default output handler'; HandlerType=[long]0; HandlerIndex=[long]0
+                                ChunkSize=[long]0; BufferSize=[long]16384; Flags=[long]112; Started=$false; Disabled=$false
                             })
                             return $true
                         }
                         if ($fnLow -ceq 'ob_get_clean' -and $argCnt -eq 0 -and $state.ContainsKey('OutputBuffers') -and $state.OutputBuffers.Count -gt 0) {
                             $obLastIdx = $state.OutputBuffers.Count - 1
                             $obLast = $state.OutputBuffers[$obLastIdx]
-                            if ($null -eq $obLast.Callback) {
+                            $obLastFlags = if ($obLast.PSObject.Properties['Flags']) { [long]$obLast.Flags } else { [long]112 }
+                            if ($null -eq $obLast.Callback -and ($obLastFlags -band 16) -ne 0 -and ($obLastFlags -band 64) -ne 0) {
                                 $state['DiscardPendingCall'] = $false
                                 $state.OutputBuffers.RemoveAt($obLastIdx)
                                 $rawOb = $obLast.Builder.ToPhpBytes()
@@ -459,12 +461,15 @@
                             return $state.OutputBuffers[$state.OutputBuffers.Count - 1].Builder.ToPhpBytes()
                         }
                         if ($fnLow -ceq 'ob_clean' -and $argCnt -eq 0 -and $state.ContainsKey('OutputBuffers') -and $state.OutputBuffers.Count -gt 0 -and $null -eq $state.OutputBuffers[$state.OutputBuffers.Count - 1].Callback) {
-                            $state['DiscardPendingCall'] = $false
                             $obCur = $state.OutputBuffers[$state.OutputBuffers.Count - 1]
-                            $curBytes = $obCur.Builder.ToPhpBytes()
-                            if ($state.MemoryLimitBytes -ge 0 -and $curBytes.Length -gt 0) { Free-PhpMemoryAllocation $curBytes.Length }
-                            $obCur.Builder = [AllPhp.ByteValues.PhpByteBuilder]::new()
-                            return $true
+                            $obCurFlags = if ($obCur.PSObject.Properties['Flags']) { [long]$obCur.Flags } else { [long]112 }
+                            if (($obCurFlags -band 16) -ne 0) {
+                                $state['DiscardPendingCall'] = $false
+                                $curBytes = $obCur.Builder.ToPhpBytes()
+                                if ($state.MemoryLimitBytes -ge 0 -and $curBytes.Length -gt 0) { Free-PhpMemoryAllocation $curBytes.Length }
+                                $obCur.Builder = [AllPhp.ByteValues.PhpByteBuilder]::new()
+                                return $true
+                            }
                         }
                         if ($fnLow -ceq 'var_dump' -and $argCnt -ge 1) {
                             $state['DiscardPendingCall'] = $false
@@ -5448,17 +5453,139 @@
                 }
                 'ob_start' {
                     if ($callArgs.Count -gt 3) { Throw-PhpError 'ArgumentCountError' ('ob_start() expects at most 3 arguments, ' + $callArgs.Count + ' given') }
+                    if ([bool]$state['InObHandler']) {
+                        Trigger-PhpObReentrantFatal 'ob_start'
+                    }
+                    if ([bool]$state['ObDeactivated']) {
+                        Write-PhpDiagnostic 8 'ob_start(): Failed to create buffer'
+                        return $false
+                    }
                     $cb = $null
+                    $hName = 'default output handler'
+                    $hType = [long]0
                     if ($callArgs.Count -ge 1 -and $null -ne $callArgs[0]) {
-                        if (-not ((Is-PhpStringValue $callArgs[0]) -and (To-PhpText $callArgs[0]).Length -eq 0)) {
-                            $cb = Assert-PhpValueCallable $callArgs[0]
+                        $cbRaw = $callArgs[0]
+                        if (Is-PhpRefCell $cbRaw) { $cbRaw = $cbRaw.Value }
+                        if ((Is-PhpStringValue $cbRaw) -and (To-PhpText $cbRaw).Length -eq 0) {
+                            $cb = $null
+                        } elseif ($cbRaw -is [pscustomobject] -and $cbRaw.PSObject.Properties['PhpType'] -and $cbRaw.PhpType -ceq 'closure') {
+                            $cb = $cbRaw
+                            $hName = Get-PhpDefaultCallableName $cbRaw.Definition
+                            $hType = [long]1
+                        } elseif ($cbRaw -is [pscustomobject] -and $cbRaw.PSObject.Properties['PhpType'] -and $cbRaw.PhpType -ceq 'first_class_callable') {
+                            $cb = Assert-PhpValueCallable $cbRaw
+                            $hName = 'Closure::__invoke'
+                            $hType = [long]1
+                        } elseif (Is-PhpStringValue $cbRaw) {
+                            $cbText = (Get-PhpHostText $cbRaw).TrimStart('\')
+                            if ($cbText.Contains('::')) {
+                                $sp = $cbText.Split(@('::'), 2, [StringSplitOptions]::None)
+                                $cName = $sp[0]; $mName = $sp[1]
+                                if (-not $state.Classes.ContainsKey($cName)) {
+                                    Write-PhpDiagnostic 2 ('ob_start(): class "' + $cName + '" not found')
+                                    Write-PhpDiagnostic 8 'ob_start(): Failed to create buffer'
+                                    return $false
+                                }
+                                $mDef = Find-OptionalPhpMethod $cName $mName
+                                if ($null -eq $mDef) {
+                                    Write-PhpDiagnostic 2 ('ob_start(): class ' + (Format-PhpClassDisplayName $cName) + ' does not have a method "' + $mName + '"')
+                                    Write-PhpDiagnostic 8 'ob_start(): Failed to create buffer'
+                                    return $false
+                                }
+                                if (-not [bool]$mDef.Static) {
+                                    Write-PhpDiagnostic 2 ('ob_start(): non-static method ' + (Format-PhpClassDisplayName $cName) + '::' + $mName + '() cannot be called statically')
+                                    Write-PhpDiagnostic 8 'ob_start(): Failed to create buffer'
+                                    return $false
+                                }
+                                $cb = $cbRaw
+                                $hName = (Format-PhpClassDisplayName $cName) + '::' + $mDef.Name
+                                $hType = [long]1
+                            } elseif (-not ($state.Functions.ContainsKey($cbText) -or $phpBuiltinNames.Contains($cbText))) {
+                                Write-PhpDiagnostic 2 ('ob_start(): function "' + $cbText + '" not found or invalid function name')
+                                Write-PhpDiagnostic 8 'ob_start(): Failed to create buffer'
+                                return $false
+                            } else {
+                                $cb = $cbRaw
+                                $hName = $cbText
+                                $hType = [long]1
+                            }
+                        } elseif (Is-PhpArray $cbRaw) {
+                            if ($cbRaw.Items.Count -ne 2) {
+                                Write-PhpDiagnostic 2 'ob_start(): array callback must have exactly two members'
+                                Write-PhpDiagnostic 8 'ob_start(): Failed to create buffer'
+                                return $false
+                            }
+                            $arrVals = @($cbRaw.Items.Values)
+                            $t0 = $arrVals[0]; if (Is-PhpRefCell $t0) { $t0 = $t0.Value }
+                            $t1 = $arrVals[1]; if (Is-PhpRefCell $t1) { $t1 = $t1.Value }
+                            if (-not (Is-PhpStringValue $t1)) {
+                                Write-PhpDiagnostic 2 'ob_start(): no array or string given'
+                                Write-PhpDiagnostic 8 'ob_start(): Failed to create buffer'
+                                return $false
+                            }
+                            $mName = Get-PhpHostText $t1
+                            if (Is-PhpObject $t0) {
+                                $mDef = Find-OptionalPhpMethod $t0.Class $mName
+                                if ($null -eq $mDef) {
+                                    Write-PhpDiagnostic 2 ('ob_start(): class ' + (Format-PhpClassDisplayName $t0.Class) + ' does not have a method "' + $mName + '"')
+                                    Write-PhpDiagnostic 8 'ob_start(): Failed to create buffer'
+                                    return $false
+                                }
+                                $cb = $cbRaw
+                                $hName = (Format-PhpClassDisplayName $t0.Class) + '::' + $mDef.Name
+                                $hType = [long]1
+                            } elseif (Is-PhpStringValue $t0) {
+                                $cName = (Get-PhpHostText $t0).TrimStart('\')
+                                if (-not $state.Classes.ContainsKey($cName)) {
+                                    Write-PhpDiagnostic 2 ('ob_start(): class "' + $cName + '" not found')
+                                    Write-PhpDiagnostic 8 'ob_start(): Failed to create buffer'
+                                    return $false
+                                }
+                                $mDef = Find-OptionalPhpMethod $cName $mName
+                                if ($null -eq $mDef) {
+                                    Write-PhpDiagnostic 2 ('ob_start(): class ' + (Format-PhpClassDisplayName $cName) + ' does not have a method "' + $mName + '"')
+                                    Write-PhpDiagnostic 8 'ob_start(): Failed to create buffer'
+                                    return $false
+                                }
+                                if (-not [bool]$mDef.Static) {
+                                    Write-PhpDiagnostic 2 ('ob_start(): non-static method ' + (Format-PhpClassDisplayName $cName) + '::' + $mName + '() cannot be called statically')
+                                    Write-PhpDiagnostic 8 'ob_start(): Failed to create buffer'
+                                    return $false
+                                }
+                                $cb = $cbRaw
+                                $hName = (Format-PhpClassDisplayName $cName) + '::' + $mDef.Name
+                                $hType = [long]1
+                            } else {
+                                Write-PhpDiagnostic 2 'ob_start(): no array or string given'
+                                Write-PhpDiagnostic 8 'ob_start(): Failed to create buffer'
+                                return $false
+                            }
+                        } elseif (Is-PhpObject $cbRaw) {
+                            $invDef = Find-OptionalPhpMethod $cbRaw.Class '__invoke'
+                            if ($null -eq $invDef) {
+                                Write-PhpDiagnostic 2 'ob_start(): no array or string given'
+                                Write-PhpDiagnostic 8 'ob_start(): Failed to create buffer'
+                                return $false
+                            }
+                            $cb = $cbRaw
+                            $hName = (Format-PhpClassDisplayName $cbRaw.Class) + '::__invoke'
+                            $hType = [long]1
+                        } else {
+                            Write-PhpDiagnostic 2 'ob_start(): no array or string given'
+                            Write-PhpDiagnostic 8 'ob_start(): Failed to create buffer'
+                            return $false
                         }
                     }
                     $chunkSize = if ($callArgs.Count -ge 2) { ConvertTo-PhpBuiltinInteger $callArgs[1] 'ob_start' 2 'chunk_size' } else { [long]0 }
-                    $flags = if ($callArgs.Count -ge 3) { ConvertTo-PhpBuiltinInteger $callArgs[2] 'ob_start' 3 'flags' } else { [long]112 }
+                    if ($chunkSize -lt 0) { $chunkSize = [long]0 }
+                    $rawFlags = if ($callArgs.Count -ge 3) { ConvertTo-PhpBuiltinInteger $callArgs[2] 'ob_start' 3 'flags' } else { [long]112 }
+                    $effFlags = ($rawFlags -band [long]112) -bor $hType
+                    $bufSize = if ($chunkSize -le 0) { [long]16384 } elseif ($chunkSize -eq 1) { [long]4096 } else { [long]([Math]::Ceiling($chunkSize / 4096.0) * 4096) }
+                    $hIdx = [long]$state.OutputBuffers.Count
                     [void]$state.OutputBuffers.Add([pscustomobject]@{
                         Builder=[AllPhp.ByteValues.PhpByteBuilder]::new(); Callback=$cb
-                        ChunkSize=$chunkSize; Flags=$flags; Started=$false
+                        Name=$hName; HandlerType=$hType; HandlerIndex=$hIdx
+                        ChunkSize=$chunkSize; BufferSize=$bufSize; Flags=$effFlags; Started=$false; Disabled=$false
                     })
                     return $true
                 }
@@ -5478,30 +5605,73 @@
                 }
                 'ob_clean' {
                     if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('ob_clean() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    if ([bool]$state['InObHandler']) { Trigger-PhpObReentrantFatal 'ob_clean' }
                     if ($state.OutputBuffers.Count -eq 0) {
                         Write-PhpDiagnostic 8 'ob_clean(): Failed to delete buffer. No buffer to delete'
                         return $false
                     }
-                    $ob = $state.OutputBuffers[$state.OutputBuffers.Count - 1]
+                    $idx = $state.OutputBuffers.Count - 1
+                    $ob = $state.OutputBuffers[$idx]
+                    $obFlags = if ($ob.PSObject.Properties['Flags']) { [long]$ob.Flags } else { [long]112 }
+                    $hName = if ($ob.PSObject.Properties['Name']) { [string]$ob.Name } else { 'default output handler' }
+                    if (($obFlags -band 16) -eq 0) {
+                        Write-PhpDiagnostic 8 ('ob_clean(): Failed to delete buffer of ' + $hName + ' (' + $idx + ')')
+                        return $false
+                    }
                     $raw = $ob.Builder.ToPhpBytes()
                     Free-PhpMemoryAllocation $raw.Length
                     $ob.Builder = [AllPhp.ByteValues.PhpByteBuilder]::new()
-                    if ($null -ne $ob.Callback) { [void](Invoke-PhpObHandler $ob $raw ([long]2)) }
+                    if ($null -ne $ob.Callback -and -not ($ob.PSObject.Properties['Disabled'] -and [bool]$ob.Disabled)) {
+                        $hRes = Invoke-PhpObHandler $ob $raw ([long]2) 'ob_clean'
+                        $hadSide = if ($hRes -is [pscustomobject] -and $hRes.PSObject.Properties['HadSideOutput']) { [bool]$hRes.HadSideOutput } else { $false }
+                        Test-PhpObOutputDeprecation $ob 'ob_clean' $hadSide
+                    }
                     return $true
                 }
                 'ob_flush' {
                     if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('ob_flush() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    if ([bool]$state['InObHandler']) { Trigger-PhpObReentrantFatal 'ob_flush' }
                     if ($state.OutputBuffers.Count -eq 0) {
                         Write-PhpDiagnostic 8 'ob_flush(): Failed to flush buffer. No buffer to flush'
                         return $false
                     }
                     $idx = $state.OutputBuffers.Count - 1
                     $ob = $state.OutputBuffers[$idx]
+                    $obFlags = if ($ob.PSObject.Properties['Flags']) { [long]$ob.Flags } else { [long]112 }
+                    $hName = if ($ob.PSObject.Properties['Name']) { [string]$ob.Name } else { 'default output handler' }
+                    if (($obFlags -band 32) -eq 0) {
+                        Write-PhpDiagnostic 8 ('ob_flush(): Failed to flush buffer of ' + $hName + ' (' + $idx + ')')
+                        return $false
+                    }
                     $raw = $ob.Builder.ToPhpBytes()
                     $ob.Builder = [AllPhp.ByteValues.PhpByteBuilder]::new()
-                    $out = Invoke-PhpObHandler $ob $raw ([long]4)
-                    if ($idx -gt 0) { $state.OutputBuffers[$idx - 1].Builder.Append($out) }
-                    else { Write-PhpBytesDirect $out $false }
+                    $outBytes = $raw
+                    $hadSide = $false
+                    if ($ob.PSObject.Properties['Disabled'] -and [bool]$ob.Disabled) {
+                        $outBytes = $raw
+                    } else {
+                        try {
+                            $hRes = Invoke-PhpObHandler $ob $raw ([long]4) 'ob_flush'
+                            if ($hRes -is [AllPhp.ByteValues.PhpBytes]) { $outBytes = $hRes }
+                            else { $outBytes = $hRes.Bytes; $hadSide = [bool]$hRes.HadSideOutput }
+                        } catch {
+                            if ($isCli -and (Test-PhpCliExit $_)) { throw }
+                            if ($idx -gt 0) { $state.OutputBuffers[$idx - 1].Builder.Append($raw) }
+                            else { Write-PhpBytesDirect $raw $false }
+                            throw
+                        }
+                    }
+                    $state.OutputBuffers.RemoveAt($idx)
+                    try {
+                        try {
+                            Test-PhpObOutputDeprecation $ob 'ob_flush' $hadSide
+                        } finally {
+                            if ($state.OutputBuffers.Count -gt 0) { $state.OutputBuffers[$state.OutputBuffers.Count - 1].Builder.Append($outBytes) }
+                            else { Write-PhpBytesDirect $outBytes $false }
+                        }
+                    } finally {
+                        $state.OutputBuffers.Insert([Math]::Min($idx, $state.OutputBuffers.Count), $ob)
+                    }
                     return $true
                 }
                 'ob_end_clean' {
@@ -5519,6 +5689,143 @@
                 'ob_get_flush' {
                     if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('ob_get_flush() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
                     return (Pop-PhpOutputBuffer $true $true 'ob_get_flush')
+                }
+                'ob_list_handlers' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('ob_list_handlers() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    $arr = New-PhpArray
+                    foreach ($ob in $state.OutputBuffers) {
+                        $hn = if ($ob.PSObject.Properties['Name']) { [string]$ob.Name } else { 'default output handler' }
+                        Set-PhpArrayItem $arr $null (To-PhpBytes $hn) $true
+                    }
+                    return $arr
+                }
+                'ob_get_status' {
+                    if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('ob_get_status() expects at most 1 argument, ' + $callArgs.Count + ' given') }
+                    $full = if ($callArgs.Count -ge 1) { ConvertTo-PhpBuiltinBoolean $callArgs[0] 'ob_get_status' 1 'full_status' } else { $false }
+                    $buildStatusEntry = {
+                        param($ob, [long]$lvl)
+                        $st = New-PhpArray
+                        $hn = if ($ob.PSObject.Properties['Name']) { [string]$ob.Name } else { 'default output handler' }
+                        $ht = if ($ob.PSObject.Properties['HandlerType']) { [long]$ob.HandlerType } else { [long]0 }
+                        $hf = if ($ob.PSObject.Properties['Flags']) { [long]$ob.Flags } else { [long]112 }
+                        $hcs = if ($ob.PSObject.Properties['ChunkSize']) { [long]$ob.ChunkSize } else { [long]0 }
+                        $hbs = if ($ob.PSObject.Properties['BufferSize']) { [long]$ob.BufferSize } else { [long]16384 }
+                        $hbu = [long]$ob.Builder.ToPhpBytes().Length
+                        Set-PhpArrayItem $st 'name' (To-PhpBytes $hn) $false
+                        Set-PhpArrayItem $st 'type' $ht $false
+                        Set-PhpArrayItem $st 'flags' $hf $false
+                        Set-PhpArrayItem $st 'level' $lvl $false
+                        Set-PhpArrayItem $st 'chunk_size' $hcs $false
+                        Set-PhpArrayItem $st 'buffer_size' $hbs $false
+                        Set-PhpArrayItem $st 'buffer_used' $hbu $false
+                        return $st
+                    }
+                    if ($full) {
+                        $all = New-PhpArray
+                        for ($oi = 0; $oi -lt $state.OutputBuffers.Count; $oi++) {
+                            Set-PhpArrayItem $all $null (& $buildStatusEntry $state.OutputBuffers[$oi] ([long]$oi)) $true
+                        }
+                        return $all
+                    }
+                    if ($state.OutputBuffers.Count -eq 0) { return (New-PhpArray) }
+                    $topIdx = $state.OutputBuffers.Count - 1
+                    return (& $buildStatusEntry $state.OutputBuffers[$topIdx] ([long]$topIdx))
+                }
+                'flush' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('flush() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    return $null
+                }
+                'ob_implicit_flush' {
+                    if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('ob_implicit_flush() expects at most 1 argument, ' + $callArgs.Count + ' given') }
+                    $en = if ($callArgs.Count -ge 1) { ConvertTo-PhpBuiltinBoolean $callArgs[0] 'ob_implicit_flush' 1 'enable' } else { $true }
+                    $state['ObImplicitFlush'] = $en
+                    return $null
+                }
+                'output_add_rewrite_var' {
+                    Assert-PhpStringBuiltinArity 'output_add_rewrite_var' $callArgs 2 2
+                    $rvName = ConvertTo-PhpBuiltinBytes $callArgs[0] 'output_add_rewrite_var' 1 'name'
+                    $rvVal = ConvertTo-PhpBuiltinBytes $callArgs[1] 'output_add_rewrite_var' 2 'value'
+                    Add-PhpMemoryAllocation (($rvName.Length + $rvVal.Length) * 2)
+                    return $true
+                }
+                'phpcredits' {
+                    Write-PhpBytes (To-PhpBytes "PHP Credits`n")
+                    return $true
+                }
+                'version_compare' {
+                    Assert-PhpStringBuiltinArity 'version_compare' $callArgs 2 3
+                    $v1Text = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'version_compare' 1 'version1')
+                    $v2Text = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'version_compare' 2 'version2')
+                    $tokenizeVer = {
+                        param([string]$v)
+                        $s = $v -replace '[-_+]', '.'
+                        $s = [regex]::Replace($s, '(?<=\d)(?=[^\d.])|(?<=[^\d.])(?=\d)', '.')
+                        $parts = $s.Split('.', [StringSplitOptions]::None) | Where-Object { $_ -ne '' }
+                        return ,@($parts)
+                    }
+                    $specialRank = {
+                        param([string]$tok)
+                        switch ($tok) {
+                            'dev' { return 0 }
+                            { $_ -ceq 'alpha' -or $_ -ceq 'a' } { return 1 }
+                            { $_ -ceq 'beta' -or $_ -ceq 'b' } { return 2 }
+                            { $_ -ceq 'RC' -or $_ -ceq 'rc' } { return 3 }
+                            { $_ -ceq 'pl' -or $_ -ceq 'p' } { return 5 }
+                            default { return 4 }
+                        }
+                    }
+                    $p1 = & $tokenizeVer $v1Text
+                    $p2 = & $tokenizeVer $v2Text
+                    $maxLen = [Math]::Max($p1.Count, $p2.Count)
+                    $cmp = [long]0
+                    for ($vi = 0; $vi -lt $maxLen; $vi++) {
+                        $t1 = if ($vi -lt $p1.Count) { [string]$p1[$vi] } else { $null }
+                        $t2 = if ($vi -lt $p2.Count) { [string]$p2[$vi] } else { $null }
+                        if ($null -eq $t1) {
+                            if ($t2 -match '^\d+$') { $cmp = -1; break }
+                            $r2 = & $specialRank $t2
+                            $cmp = if ($r2 -eq 5) { -1 } else { 1 }; break
+                        }
+                        if ($null -eq $t2) {
+                            if ($t1 -match '^\d+$') { $cmp = 1; break }
+                            $r1 = & $specialRank $t1
+                            $cmp = if ($r1 -eq 5) { 1 } else { -1 }; break
+                        }
+                        $d1 = ($t1 -match '^\d+$')
+                        $d2 = ($t2 -match '^\d+$')
+                        if ($d1 -and $d2) {
+                            $n1 = [System.Numerics.BigInteger]::Parse($t1)
+                            $n2 = [System.Numerics.BigInteger]::Parse($t2)
+                            $c = $n1.CompareTo($n2)
+                            if ($c -ne 0) { $cmp = [long]$c; break }
+                        } elseif (-not $d1 -and -not $d2) {
+                            $r1 = & $specialRank $t1
+                            $r2 = & $specialRank $t2
+                            if ($r1 -ne $r2) { $cmp = [long]($r1.CompareTo($r2)); break }
+                            if ($r1 -eq 4 -and $t1 -cne $t2) {
+                                $cmp = [long][Math]::Sign([string]::CompareOrdinal($t1, $t2)); break
+                            }
+                        } elseif ($d1) {
+                            $r2 = & $specialRank $t2
+                            $cmp = if ($r2 -eq 5) { -1 } else { 1 }; break
+                        } else {
+                            $r1 = & $specialRank $t1
+                            $cmp = if ($r1 -eq 5) { 1 } else { -1 }; break
+                        }
+                    }
+                    if ($callArgs.Count -ge 3 -and $null -ne $callArgs[2]) {
+                        $op = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[2] 'version_compare' 3 'operator')
+                        switch ($op) {
+                            { $_ -cin @('<', 'lt') } { return ($cmp -lt 0) }
+                            { $_ -cin @('<=', 'le') } { return ($cmp -le 0) }
+                            { $_ -cin @('>', 'gt') } { return ($cmp -gt 0) }
+                            { $_ -cin @('>=', 'ge') } { return ($cmp -ge 0) }
+                            { $_ -cin @('==', '=', 'eq') } { return ($cmp -eq 0) }
+                            { $_ -cin @('!=', '<>', 'ne') } { return ($cmp -ne 0) }
+                            default { return $null }
+                        }
+                    }
+                    return $cmp
                 }
                 'get_declared_classes' {
                     Ensure-PhpPrelude
@@ -6060,25 +6367,47 @@
                             StreamPath=$fileText; IsPhpResource=$true; StreamPos=[long]0
                         }
                     }
-                    if ($fileText -ieq 'php://stdin') {
+                    if ($fileText -ieq 'php://stdin' -or $fileText -ieq 'php://fd/0') {
                         return [pscustomobject]@{
                             PhpType='object'; Id=(New-PhpObjectId); ResourceId=[long]1; Class='stream'
                             Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
-                            StreamPath=$fileText; IsPhpResource=$true; StreamPos=[long]0
+                            StreamPath=$fileText; StreamKind='stdio'; IsPhpResource=$true; StreamPos=[long]0
                         }
                     }
-                    if ($fileText -ieq 'php://stdout' -or $fileText -ieq 'php://output') {
+                    if ($fileText -ieq 'php://stdout' -or $fileText -ieq 'php://output' -or $fileText -ieq 'php://fd/1') {
+                        $sKind = if ($fileText -ieq 'php://output') { 'output' } else { 'stdio' }
                         return [pscustomobject]@{
                             PhpType='object'; Id=(New-PhpObjectId); ResourceId=[long]2; Class='stream'
                             Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
-                            StreamPath=$fileText; IsPhpResource=$true; StreamPos=[long]0
+                            StreamPath=$fileText; StreamKind=$sKind; IsPhpResource=$true; StreamPos=[long]0
                         }
                     }
-                    if ($fileText -ieq 'php://stderr') {
+                    if ($fileText -ieq 'php://stderr' -or $fileText -ieq 'php://fd/2') {
                         return [pscustomobject]@{
                             PhpType='object'; Id=(New-PhpObjectId); ResourceId=[long]3; Class='stream'
                             Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
-                            StreamPath=$fileText; IsPhpResource=$true; StreamPos=[long]0
+                            StreamPath=$fileText; StreamKind='stdio'; IsPhpResource=$true; StreamPos=[long]0
+                        }
+                    }
+                    if ($fileText -ieq 'php://temp' -or $fileText -ieq 'php://memory' -or $fileText -ieq 'php://input') {
+                        return [pscustomobject]@{
+                            PhpType='object'; Id=(New-PhpObjectId); ResourceId=(New-PhpResourceId); Class='stream'
+                            Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                            StreamPath=$fileText; StreamKind='memory'; IsPhpResource=$true; StreamPos=[long]0
+                        }
+                    }
+                    if ($fileText -cmatch '^([A-Za-z][A-Za-z0-9+.-]*)://' -and $state.ContainsKey('StreamWrappers') -and $state['StreamWrappers'].ContainsKey($Matches[1])) {
+                        $swCls = [string]$state['StreamWrappers'][$Matches[1]]
+                        $wObj = Invoke-PhpExpr ([pscustomobject]@{ Kind='new'; Name=$swCls; Args=@() })
+                        if ($null -ne (Find-OptionalPhpMethod $swCls 'stream_open')) {
+                            $openedRef = [pscustomobject]@{ PhpType='refargument'; Cell=[pscustomobject]@{ PhpType='refcell'; Value=$null } }
+                            $okOpen = Invoke-PhpMethod $wObj 'stream_open' @((To-PhpBytes $fileText), (To-PhpBytes $modeText), [long]0, $openedRef)
+                            if (-not (Is-Truthy $okOpen)) { return $false }
+                        }
+                        return [pscustomobject]@{
+                            PhpType='object'; Id=(New-PhpObjectId); ResourceId=(New-PhpResourceId); Class='stream'
+                            Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                            StreamPath=$fileText; StreamKind='user'; WrapperObject=$wObj; IsPhpResource=$true; StreamPos=[long]0
                         }
                     }
                     if ([string]::IsNullOrEmpty($fileText) -or $fileText.IndexOf([char]0) -ge 0 -or $fileText -match '^[A-Za-z][A-Za-z0-9+.-]*://') {
@@ -7275,6 +7604,49 @@
                         return $true
                     }
                     return $true
+                }
+                'stream_isatty' {
+                    Assert-PhpStringBuiltinArity 'stream_isatty' $callArgs 1 1
+                    $stream = $callArgs[0]; if (Is-PhpRefCell $stream) { $stream = $stream.Value }
+                    if ($null -eq $stream -or -not ($stream -is [pscustomobject] -and (($stream.PSObject.Properties['IsPhpResource'] -and [bool]$stream.IsPhpResource) -or ($stream.PSObject.Properties['PhpType'] -and $stream.PhpType -ceq 'resource')))) {
+                        Throw-PhpError 'TypeError' ('stream_isatty(): Argument #1 ($stream) must be of type resource, ' + (Get-PhpBuiltinTypeName $stream) + ' given')
+                    }
+                    $resId = if ($stream.PSObject.Properties['ResourceId']) { [long]$stream.ResourceId } else { [long]0 }
+                    if ($resId -notin @([long]1,[long]2,[long]3)) { return $false }
+                    $capStr = if ($isCli -and ($CliContext.Keys -contains 'CaptureStdio')) { [string]$CliContext['CaptureStdio'] } else { '' }
+                    $capTokens = @($capStr -split '\s+' | Where-Object { $_.Length -gt 0 })
+                    $stdName = switch ($resId) { 1 {'STDIN'} 2 {'STDOUT'} 3 {'STDERR'} }
+                    return (-not ($capTokens -contains $stdName))
+                }
+                'sapi_windows_vt100_support' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 2) {
+                        Throw-PhpError 'ArgumentCountError' ('sapi_windows_vt100_support() expects between 1 and 2 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    $stream = $callArgs[0]; if (Is-PhpRefCell $stream) { $stream = $stream.Value }
+                    if ($null -eq $stream -or -not ($stream -is [pscustomobject] -and (($stream.PSObject.Properties['IsPhpResource'] -and [bool]$stream.IsPhpResource) -or ($stream.PSObject.Properties['PhpType'] -and $stream.PhpType -ceq 'resource')))) {
+                        Throw-PhpError 'TypeError' ('sapi_windows_vt100_support(): Argument #1 ($stream) must be of type resource, ' + (Get-PhpBuiltinTypeName $stream) + ' given')
+                    }
+                    $hasEnable = ($callArgs.Count -ge 2 -and $null -ne $callArgs[1])
+                    $enableVal = if ($hasEnable) { ConvertTo-PhpBuiltinBoolean $callArgs[1] 'sapi_windows_vt100_support' 2 'enable' } else { $false }
+                    $sKind = if ($stream.PSObject.Properties['StreamKind']) { [string]$stream.StreamKind } else { '' }
+                    $resId = if ($stream.PSObject.Properties['ResourceId']) { [long]$stream.ResourceId } else { [long]0 }
+                    if ($sKind -ceq 'memory' -or $sKind -ceq 'user') {
+                        if ($hasEnable) {
+                            Write-PhpDiagnostic 2 'sapi_windows_vt100_support(): not able to analyze the specified stream'
+                        }
+                        return $false
+                    }
+                    if ($resId -notin @([long]2, [long]3)) { return $false }
+                    $capStr = if ($isCli -and ($CliContext.Keys -contains 'CaptureStdio')) { [string]$CliContext['CaptureStdio'] } else { '' }
+                    $capTokens = @($capStr -split '\s+' | Where-Object { $_.Length -gt 0 })
+                    $stdName = if ($resId -eq 2) { 'STDOUT' } else { 'STDERR' }
+                    if ($capTokens -contains $stdName) { return $false }
+                    $vtMap = $state['Vt100State']
+                    if ($hasEnable) {
+                        $vtMap[[int]$resId] = $enableVal
+                        return $true
+                    }
+                    return [bool]$vtMap[[int]$resId]
                 }
             }
             if (-not $state.Functions.ContainsKey($name)) {
