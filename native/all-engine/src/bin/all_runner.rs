@@ -1057,18 +1057,22 @@ function Parse-PhptErrorReporting([string]$expr) {
     $val = [long]0
     if ([long]::TryParse($expr.Trim(), [ref]$val)) { return [string]$val }
     try {
-        $tokens = [regex]::Matches($expr, '[~&|^()]|[A-Za-z_0-9]+') | ForEach-Object { $_.Value }
+        $tokens = [regex]::Matches($expr, '[~!&|^()]|[A-Za-z_0-9]+') | ForEach-Object { $_.Value }
         $acc = [long]0
         $op = '|'
-        $neg = $false
+        $unaryOps = [System.Collections.Generic.List[string]]::new()
         foreach ($tok in $tokens) {
-            if ($tok -eq '~') { $neg = -not $neg; continue }
+            if ($tok -eq '~' -or $tok -eq '!') { [void]$unaryOps.Add($tok); continue }
             if ($tok -in @('&','|','^')) { $op = $tok; continue }
             if ($tok -in @('(',')')) { continue }
             $num = [long]0
             if ($map.ContainsKey($tok)) { $num = [long]$map[$tok] }
             elseif (-not [long]::TryParse($tok, [ref]$num)) { return '30719' }
-            if ($neg) { $num = -bnot $num; $neg = $false }
+            for ($ui = $unaryOps.Count - 1; $ui -ge 0; $ui--) {
+                if ($unaryOps[$ui] -eq '~') { $num = -bnot $num }
+                elseif ($unaryOps[$ui] -eq '!') { $num = if ($num -eq 0) { [long]1 } else { [long]0 } }
+            }
+            $unaryOps.Clear()
             if ($op -eq '|') { $acc = $acc -bor $num }
             elseif ($op -eq '&') { $acc = $acc -band $num }
             elseif ($op -eq '^') { $acc = $acc -bxor $num }
@@ -1755,7 +1759,7 @@ fn parse_phpt_error_reporting_rust(expr: &str) -> String {
     let mut i = 0usize;
     while i < chars.len() {
         let c = chars[i];
-        if matches!(c, '~' | '&' | '|' | '^' | '(' | ')') {
+        if matches!(c, '~' | '!' | '&' | '|' | '^' | '(' | ')') {
             tokens.push(c.to_string());
             i += 1;
         } else if c.is_ascii_alphanumeric() || c == '_' {
@@ -1771,10 +1775,10 @@ fn parse_phpt_error_reporting_rust(expr: &str) -> String {
 
     let mut acc: i64 = 0;
     let mut op = '|';
-    let mut neg = false;
+    let mut unary_ops: Vec<char> = Vec::new();
     for tok in tokens {
-        if tok == "~" {
-            neg = !neg;
+        if tok == "~" || tok == "!" {
+            unary_ops.push(tok.chars().next().unwrap());
             continue;
         }
         if tok == "&" || tok == "|" || tok == "^" {
@@ -1791,10 +1795,14 @@ fn parse_phpt_error_reporting_rust(expr: &str) -> String {
         } else {
             return "30719".to_string();
         };
-        if neg {
-            num = !num;
-            neg = false;
+        for u in unary_ops.iter().rev() {
+            match u {
+                '~' => num = !num,
+                '!' => num = if num == 0 { 1 } else { 0 },
+                _ => {}
+            }
         }
+        unary_ops.clear();
         match op {
             '|' => acc |= num,
             '&' => acc &= num,
@@ -1889,9 +1897,6 @@ fn try_execute_phpt_native(idx: usize, case: &PhptCase) -> Option<WorkerCaseResu
     if case.stdin.as_ref().is_some_and(|s| !s.is_empty()) {
         return None;
     }
-    if case.clean.as_ref().is_some_and(|s| !s.is_empty()) {
-        return None;
-    }
 
     let stem = case
         .path
@@ -1972,9 +1977,31 @@ fn try_execute_phpt_native(idx: usize, case: &PhptCase) -> Option<WorkerCaseResu
     })
     .ok()?;
 
+    let run_clean_in_rust = || -> bool {
+        let Some(ref clean_code) = case.clean else {
+            return true;
+        };
+        if clean_code.is_empty() {
+            return true;
+        }
+        let clean_res = std::panic::catch_unwind(|| {
+            all_engine::php_vm::execute_php_script(
+                clean_code,
+                &source_path_str,
+                &ini,
+                &script_args,
+                &[],
+            )
+        });
+        matches!(clean_res, Ok(all_engine::php_vm::PhpVmOutcome::Executed { .. }))
+    };
+
     if let all_engine::php_vm::PhpVmOutcome::Executed { output, .. } = main_res {
         let out_str = String::from_utf8_lossy(&output).into_owned();
         if match_phpt_output(&out_str, case) {
+            if !run_clean_in_rust() {
+                return None;
+            }
             return Some(WorkerCaseResult {
                 index: idx,
                 status: "executed".to_string(),
@@ -2000,6 +2027,9 @@ fn try_execute_phpt_native(idx: usize, case: &PhptCase) -> Option<WorkerCaseResu
     {
         let out_str = String::from_utf8_lossy(&combined_output).into_owned();
         if match_phpt_output(&out_str, case) {
+            if !run_clean_in_rust() {
+                return None;
+            }
             return Some(WorkerCaseResult {
                 index: idx,
                 status: "executed".to_string(),

@@ -2447,7 +2447,18 @@
             [void]$state.ReferenceTemporaryRoots.Add($cell)
             try {
             if (-not (Is-PhpRefCell $cell)) { throw 'ALL PHP: Internal reference cell missing' }
-            if ($null -ne $target -and $target.PSObject.Properties['Kind'] -and $target.Kind -ceq 'variable' -and $state.CallDepth -gt 0 -and $state.StaticBindings.Contains([string]$target.Name)) {
+            $isPendingNonRef = ($cell.PSObject.Properties['PendingNonRefNotice'] -and -not [string]::IsNullOrEmpty([string]$cell.PendingNonRefNotice))
+            if ($isPendingNonRef -and $null -ne $target -and $target.PSObject.Properties['Kind'] -and $target.Kind -ceq 'variable') {
+                $nvSlot = Get-PhpVariableSlot ([string]$target.Name)
+                if ($nvSlot.Store.ContainsKey($nvSlot.Key) -and (Is-PhpRefCell $nvSlot.Store[$nvSlot.Key])) {
+                    Set-PhpRefCellValue $nvSlot.Store[$nvSlot.Key] $cell.Value ([bool](Get-PhpDirectCallPolicy).ArgumentStrict) 'property_ref'
+                    return $nvSlot.Store[$nvSlot.Key].Value
+                }
+                $nvCopy = Copy-PhpValue $cell.Value
+                $nvSlot.Store[$nvSlot.Key] = $nvCopy
+                return $nvCopy
+            }
+            if (-not $isPendingNonRef -and $null -ne $target -and $target.PSObject.Properties['Kind'] -and $target.Kind -ceq 'variable' -and $state.CallDepth -gt 0 -and $state.StaticBindings.Contains([string]$target.Name)) {
                 [void]$state.StaticBindings.Remove([string]$target.Name)
                 [void]$state.Vars.Remove([string]$target.Name)
             }

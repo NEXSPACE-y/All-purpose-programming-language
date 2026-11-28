@@ -22,7 +22,7 @@
                 if (@($defaultExpr.Entries).Count -eq 0) { return '[]' }
                 return '[...]'
             }
-            if ($defaultExpr.Kind -in @('class_const','const')) {
+            if ($defaultExpr.Kind -ceq 'const' -or ($defaultExpr.Kind -ceq 'class_const' -and -not ($defaultExpr.PSObject.Properties['Name'] -and [string]$defaultExpr.Name -ieq 'class'))) {
                 return (Format-PhpAstExpression $defaultExpr)
             }
             $val = $null
@@ -1885,7 +1885,29 @@
                 'index' {
                     $base = if ($node.Base.Kind -ceq 'property' -and -not $node.Base.NullSafe) {
                         $ovTargetAst = Resolve-PhpPreEvaluatedTarget $node.Base
-                        $ovObj = if ($ovTargetAst.Base.Kind -ceq 'literal') { $ovTargetAst.Base.Value } else { Invoke-PhpExpr $ovTargetAst.Base }
+                        $ovObj = if ($ovTargetAst.Base.Kind -ceq 'literal') {
+                            $ovTargetAst.Base.Value
+                        } elseif ($ovTargetAst.Base.Kind -ceq 'property' -and -not $ovTargetAst.Base.NullSafe) {
+                            $ovOuterObj = Invoke-PhpExpr $ovTargetAst.Base.Base
+                            $ovOuterPropName = Resolve-PhpMemberNodeName $ovTargetAst.Base
+                            if ((Is-PhpObject $ovOuterObj) -and $ovOuterObj.Class -cne 'stdClass') {
+                                $ovOuterDecl = Find-PhpPropertyForScope $ovOuterObj.Class $ovOuterPropName $false
+                                if ($null -ne $ovOuterDecl -and (Test-PhpVisibilityAllowed $ovOuterDecl.Visibility $ovOuterDecl.Owner 'property' $ovOuterPropName)) {
+                                    $ovOuterSt = Get-PhpObjectPropertyStorage $ovOuterObj $ovOuterDecl $ovOuterPropName
+                                    $ovOuterRaw = if ($ovOuterSt.Store -is [System.Collections.Specialized.OrderedDictionary]) { $ovOuterSt.Store.Contains($ovOuterSt.Key) } else { $ovOuterSt.Store.ContainsKey($ovOuterSt.Key) }
+                                    $ovOuterPres = ($ovOuterRaw -and -not (Test-PhpTypedCellUninitialized $ovOuterSt.Store[$ovOuterSt.Key] $ovOuterSt.Store $ovOuterSt.Key))
+                                    if (-not $ovOuterPres) {
+                                        if ([bool]$ovOuterDecl.Readonly) {
+                                            Throw-PhpError 'Error' ('Cannot indirectly modify readonly property ' + (Format-PhpClassDisplayName ([string]$ovOuterDecl.Owner)) + '::$' + $ovOuterPropName) ("ALL PHP: Cannot indirectly modify readonly property '$ovOuterPropName'")
+                                        }
+                                        Assert-PhpSetVisibility $ovOuterDecl 'indirect'
+                                    }
+                                }
+                            }
+                            Get-LValue ([pscustomobject]@{ Kind='property'; Base=[pscustomobject]@{ Kind='literal'; Value=$ovOuterObj }; Name=$ovOuterPropName; NullSafe=$false })
+                        } else {
+                            Invoke-PhpExpr $ovTargetAst.Base
+                        }
                         $ovPropName = Resolve-PhpMemberNodeName $ovTargetAst
                         $ovHandled = $false
                         if ((Is-PhpObject $ovObj) -and $ovObj.Class -cne 'stdClass') {
@@ -4091,7 +4113,7 @@
                         if ($fkv.Value -is [pscustomobject]) {
                             Add-PhpGcRootReleaseCount $fkv.Value
                             [void]$objVarKeys.Add([string]$fkv.Key)
-                            if (-not $hasDroppedObjectRef -and $fkv.Value.PSObject.Properties['PhpType'] -and ($fkv.Value.PhpType -ceq 'object' -or $fkv.Value.PhpType -ceq 'closure' -or $fkv.Value.PhpType -ceq 'refcell')) {
+                            if (-not $hasDroppedObjectRef -and $fkv.Value.PSObject.Properties['PhpType'] -and ($fkv.Value.PhpType -ceq 'object' -or $fkv.Value.PhpType -ceq 'closure' -or $fkv.Value.PhpType -ceq 'first_class_callable' -or $fkv.Value.PhpType -ceq 'refcell')) {
                                 $hasDroppedObjectRef = $true
                             }
                         }
@@ -4104,7 +4126,7 @@
                             $allowStepFrameReclaim = $true
                         }
                     }
-                    if ($allowStepFrameReclaim -and $hasGcSensitive -and $objVarKeys.Count -gt 1 -and $state.TrackedObjects.Count -gt 0 -and $state.TrackedObjects.Count -le 64 -and -not [bool]$state.DestructorsRan) {
+                    if ($allowStepFrameReclaim -and ($hasGcSensitive -or $hasDroppedObjectRef) -and $objVarKeys.Count -gt 1 -and $state.TrackedObjects.Count -gt 0 -and $state.TrackedObjects.Count -le 64 -and -not [bool]$state.DestructorsRan) {
                         $stepDtorExList = [System.Collections.Generic.List[object]]::new()
                         $savedVarsInStep = $state.Vars
                         $stepCallerFrame = [pscustomobject]@{ Vars=$savedVarsInStep; Globals=$state.GlobalBindings; Statics=$state.StaticBindings; Flow=$state.Flow }

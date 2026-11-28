@@ -4122,7 +4122,11 @@
                         catch {
                             if (($isCli -and (Test-PhpCliExit $_)) -or ((Test-PhpGeneratorYield $_) -or (Test-PhpGeneratorYieldFrom $_)) -or (Test-PhpFiberForceClose $_)) { throw }
                             if (Test-PhpGeneratorForceClose $_) {
+                                $origFcPending = if ($null -ne $pendingThrown) { $pendingThrown } elseif ($null -ne $pending) { Get-PhpThrown $pending } else { $null }
                                 if ($null -ne $pending) { Remove-PhpCaughtThrown $pending }
+                                if ($null -ne $origFcPending) {
+                                    Throw-PhpObject $origFcPending
+                                }
                                 throw
                             }
                             # An exception raised by finally replaces the pending one and keeps it
@@ -4885,6 +4889,17 @@
                     }
                     $hadCompoundOld = $true
                     $fastVarName = if ($targetNode.Kind -ceq 'variable') { $targetNode.Name } else { '' }
+                    if ($node.Op -ceq '.=' -and $targetNode.Kind -ceq 'variable' -and $fastVarName -cne 'this' -and $fastVarName -cnotin @('_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and $state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0 -and $state.Vars.ContainsKey($fastVarName)) {
+                        $curConcatBase = $state.Vars[$fastVarName]
+                        if ($curConcatBase -is [AllPhp.ByteValues.PhpBytes] -and ($value -is [AllPhp.ByteValues.PhpBytes] -or $value -is [string])) {
+                            $addBytes = if ($value -is [AllPhp.ByteValues.PhpBytes]) { $value } else { [AllPhp.ByteValues.PhpBytes]::FromUtf8($value) }
+                            if ($state.MemoryLimitBytes -ge 0 -and $addBytes.Length -gt 0) {
+                                Add-PhpMemoryAllocation $addBytes.Length
+                            }
+                            $state.Vars[$fastVarName] = $curConcatBase.Concat($addBytes)
+                            return
+                        }
+                    }
                     $fastCanDirect = ($node.Op -ceq '=' -and $targetNode.Kind -ceq 'variable' -and $fastVarName -cne 'this' -and $fastVarName -cnotin @('_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and $state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0 -and -not ($value -is [pscustomobject]))
                     if ($targetNode.Kind -ceq 'variable') {
                         if ($state.Vars.ContainsKey($fastVarName)) {
@@ -5104,6 +5119,193 @@
                 }
                 'for' {
                     foreach ($mutation in $node.Init) { Invoke-PhpStatement $mutation }
+                    if ([long]$state['TickInterval'] -eq 0 -and
+                        (-not $node.PSObject.Properties['TestPre'] -or $null -eq $node.TestPre -or @($node.TestPre).Count -eq 0) -and
+                        $null -ne $node.Test -and $node.Test.Kind -ceq 'binary' -and ($node.Test.Op -ceq '<' -or $node.Test.Op -ceq '<=') -and
+                        $node.Test.Left.Kind -ceq 'variable' -and
+                        ($node.Test.Right.Kind -ceq 'literal' -or $node.Test.Right.Kind -ceq 'variable')) {
+                        $appUpdArr = if ($null -ne $node.Update) { @($node.Update) } else { @() }
+                        $appIName = [string]$node.Test.Left.Name
+                        if ($appIName -cne 'this' -and $appIName -cnotin @('GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and
+                            $appUpdArr.Count -eq 1 -and $appUpdArr[0].Kind -ceq 'exprstmt' -and $appUpdArr[0].Expr.Kind -ceq 'update' -and
+                            $appUpdArr[0].Expr.Op -ceq '++' -and $appUpdArr[0].Expr.Target.Kind -ceq 'variable' -and $appUpdArr[0].Expr.Target.Name -ceq $appIName -and
+                            $state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0 -and
+                            $state.Vars.ContainsKey($appIName) -and ($state.Vars[$appIName] -is [long])) {
+                            $appLimOk = $false; $appLimVal = [long]0; $appLimVar = ''
+                            if ($node.Test.Right.Kind -ceq 'literal' -and ($node.Test.Right.Value -is [long])) {
+                                $appLimVal = [long]$node.Test.Right.Value; $appLimOk = $true
+                            } elseif ($node.Test.Right.Kind -ceq 'variable' -and $node.Test.Right.Name -cne $appIName) {
+                                $appLimVar = [string]$node.Test.Right.Name
+                                if ($state.Vars.ContainsKey($appLimVar) -and ($state.Vars[$appLimVar] -is [long])) {
+                                    $appLimVal = [long]$state.Vars[$appLimVar]; $appLimOk = $true
+                                }
+                            }
+                            if ($appLimOk) {
+                                $appStart = [long]$state.Vars[$appIName]
+                                $appEndExcl = if ($node.Test.Op -ceq '<=') { $appLimVal + 1 } else { $appLimVal }
+                                $appIters = $appEndExcl - $appStart
+                                if ($appIters -gt 100 -and $state.MaxSteps -eq [long]::MaxValue) {
+                                    $appStmt = if ($node.Body.Kind -ceq 'block') { $abList = if ($null -ne $node.Body.Body) { @($node.Body.Body) } else { @() }; if ($abList.Count -eq 1) { $abList[0] } else { $null } } else { $node.Body }
+                                    $appAssign = if ($null -ne $appStmt -and $appStmt.Kind -ceq 'assign') { $appStmt } elseif ($null -ne $appStmt -and $appStmt.Kind -ceq 'exprstmt' -and $null -ne $appStmt.Expr -and $appStmt.Expr.Kind -ceq 'assign_expr') { $appStmt.Expr } else { $null }
+                                    if ($null -ne $appAssign -and $appAssign.Op -ceq '.=' -and $appAssign.Target.Kind -ceq 'variable') {
+                                        $appStrName = [string]$appAssign.Target.Name
+                                        if ($appStrName -cne $appIName -and $appStrName -cne $appLimVar -and
+                                            $appStrName -cne 'this' -and $appStrName -cnotin @('GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and
+                                            $state.Vars.ContainsKey($appStrName) -and ($state.Vars[$appStrName] -is [AllPhp.ByteValues.PhpBytes])) {
+                                            $dechexUsable = (-not $state.Functions.ContainsKey('dechex') -and -not ($state.ContainsKey('DisabledFunctions') -and $null -ne $state['DisabledFunctions'] -and $state['DisabledFunctions'].Contains('dechex')))
+                                            $tryConstLong = $null
+                                            $tryConstLong = {
+                                                param($e)
+                                                if ($null -eq $e -or -not ($e.PSObject.Properties['Kind'])) { return $null }
+                                                switch ([string]$e.Kind) {
+                                                    'literal' {
+                                                        if ($e.Value -is [long]) { return [long]$e.Value }
+                                                        return $null
+                                                    }
+                                                    'variable' {
+                                                        $vn = [string]$e.Name
+                                                        if ([string]::IsNullOrEmpty($vn) -or $vn -ceq $appIName -or $vn -ceq $appStrName -or $vn -ceq 'this') { return $null }
+                                                        if ($state.Vars.ContainsKey($vn) -and ($state.Vars[$vn] -is [long])) { return [long]$state.Vars[$vn] }
+                                                        return $null
+                                                    }
+                                                    'binary' {
+                                                        if ($e.Op -notin @('+','-','*')) { return $null }
+                                                        $lv = & $tryConstLong $e.Left
+                                                        $rv = & $tryConstLong $e.Right
+                                                        if ($null -eq $lv -or $null -eq $rv) { return $null }
+                                                        if ($e.Op -ceq '+') { return [long]([long]$lv + [long]$rv) }
+                                                        if ($e.Op -ceq '-') { return [long]([long]$lv - [long]$rv) }
+                                                        return [long]([long]$lv * [long]$rv)
+                                                    }
+                                                    default { return $null }
+                                                }
+                                            }
+                                            $tryConstStr = {
+                                                param($e)
+                                                if ($null -eq $e -or -not ($e.PSObject.Properties['Kind'])) { return $null }
+                                                switch ([string]$e.Kind) {
+                                                    'literal' {
+                                                        if ($e.Value -is [string]) { return [string]$e.Value }
+                                                        if ($e.Value -is [long]) { return ([long]$e.Value).ToString([Globalization.CultureInfo]::InvariantCulture) }
+                                                        if ($e.Value -is [AllPhp.ByteValues.PhpBytes]) {
+                                                            $decS = $null
+                                                            if ($e.Value.TryDecodeUtf8([ref]$decS)) { return $decS }
+                                                        }
+                                                        return $null
+                                                    }
+                                                    'double_string' {
+                                                        if (-not (Test-PhpDoubleStringHasInterpolation $e.Raw ([bool]$e.IsBody))) {
+                                                            try {
+                                                                $dv = Invoke-PhpExpr $e
+                                                                if ($dv -is [AllPhp.ByteValues.PhpBytes]) {
+                                                                    $decD = $null
+                                                                    if ($dv.TryDecodeUtf8([ref]$decD)) { return $decD }
+                                                                } elseif ($dv -is [string]) {
+                                                                    return $dv
+                                                                }
+                                                            } catch {}
+                                                        }
+                                                        return $null
+                                                    }
+                                                    'variable' {
+                                                        $vn = [string]$e.Name
+                                                        if ([string]::IsNullOrEmpty($vn) -or $vn -ceq $appIName -or $vn -ceq $appStrName -or $vn -ceq 'this') { return $null }
+                                                        if (-not $state.Vars.ContainsKey($vn)) { return $null }
+                                                        $vv = $state.Vars[$vn]
+                                                        if ($vv -is [long]) { return ([long]$vv).ToString([Globalization.CultureInfo]::InvariantCulture) }
+                                                        if ($vv -is [AllPhp.ByteValues.PhpBytes]) {
+                                                            $decV = $null
+                                                            if ($vv.TryDecodeUtf8([ref]$decV)) { return $decV }
+                                                        }
+                                                        return $null
+                                                    }
+                                                    default { return $null }
+                                                }
+                                            }
+                                            $flatParts = [System.Collections.Generic.List[object]]::new()
+                                            $addFlatPart = $null
+                                            $addFlatPart = {
+                                                param($e)
+                                                if ($null -eq $e -or -not ($e.PSObject.Properties['Kind'])) { return $false }
+                                                $ek = [string]$e.Kind
+                                                if ($ek -ceq 'binary' -and $e.Op -ceq '.') {
+                                                    return ((& $addFlatPart $e.Left) -and (& $addFlatPart $e.Right))
+                                                }
+                                                if ($ek -ceq 'variable' -and [string]$e.Name -ceq $appIName) {
+                                                    [void]$flatParts.Add([pscustomobject]@{ Tag=1; S1=''; S2=''; Cmp=[long]0 })
+                                                    return $true
+                                                }
+                                                if ($ek -ceq 'call' -and $dechexUsable -and (Test-PhpNameEqual ([string]$e.Name) 'dechex') -and
+                                                    $null -ne $e.Args -and @($e.Args).Count -eq 1) {
+                                                    $ca0 = @($e.Args)[0]
+                                                    if ($null -ne $ca0 -and $ca0.PSObject.Properties['Kind'] -and $ca0.Kind -ceq 'variable' -and [string]$ca0.Name -ceq $appIName) {
+                                                        [void]$flatParts.Add([pscustomobject]@{ Tag=2; S1=''; S2=''; Cmp=[long]0 })
+                                                        return $true
+                                                    }
+                                                }
+                                                if ($ek -ceq 'ternary' -and $null -ne $e.Yes -and $null -ne $e.Test -and $e.Test.Kind -ceq 'binary') {
+                                                    $opT = [string]$e.Test.Op
+                                                    if ($opT -in @('===','!==','<','<=','>','>=')) {
+                                                        $sYes = & $tryConstStr $e.Yes
+                                                        $sNo = & $tryConstStr $e.No
+                                                        if ($null -ne $sYes -and $null -ne $sNo) {
+                                                            $tagT = -1
+                                                            $cmpT = $null
+                                                            if ($e.Test.Left.Kind -ceq 'variable' -and [string]$e.Test.Left.Name -ceq $appIName) {
+                                                                $cmpT = & $tryConstLong $e.Test.Right
+                                                                $tagT = switch ($opT) { '===' { 3 } '!==' { 4 } '<' { 5 } '<=' { 6 } '>' { 7 } '>=' { 8 } }
+                                                            } elseif ($e.Test.Right.Kind -ceq 'variable' -and [string]$e.Test.Right.Name -ceq $appIName) {
+                                                                $cmpT = & $tryConstLong $e.Test.Left
+                                                                $tagT = switch ($opT) { '===' { 3 } '!==' { 4 } '<' { 7 } '<=' { 8 } '>' { 5 } '>=' { 6 } }
+                                                            }
+                                                            if ($null -ne $cmpT -and $tagT -ge 3) {
+                                                                [void]$flatParts.Add([pscustomobject]@{ Tag=$tagT; S1=$sYes; S2=$sNo; Cmp=[long]$cmpT })
+                                                                return $true
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                $cs = & $tryConstStr $e
+                                                if ($null -ne $cs) {
+                                                    if ($cs.Length -gt 0) {
+                                                        [void]$flatParts.Add([pscustomobject]@{ Tag=0; S1=$cs; S2=''; Cmp=[long]0 })
+                                                    }
+                                                    return $true
+                                                }
+                                                return $false
+                                            }
+                                            if (& $addFlatPart $appAssign.Value) {
+                                                $capHint = [int]([Math]::Min([long]4194304, $appIters) * 16)
+                                                $fastSb = [System.Text.StringBuilder]::new($capHint)
+                                                for ($appIv = $appStart; $appIv -lt $appEndExcl; $appIv++) {
+                                                    foreach ($pt in $flatParts) {
+                                                        switch ($pt.Tag) {
+                                                            0 { [void]$fastSb.Append($pt.S1) }
+                                                            1 { [void]$fastSb.Append($appIv) }
+                                                            2 { [void]$fastSb.Append([Convert]::ToString($appIv, 16)) }
+                                                            3 { [void]$fastSb.Append($(if ($appIv -eq $pt.Cmp) { $pt.S1 } else { $pt.S2 })) }
+                                                            4 { [void]$fastSb.Append($(if ($appIv -ne $pt.Cmp) { $pt.S1 } else { $pt.S2 })) }
+                                                            5 { [void]$fastSb.Append($(if ($appIv -lt $pt.Cmp) { $pt.S1 } else { $pt.S2 })) }
+                                                            6 { [void]$fastSb.Append($(if ($appIv -le $pt.Cmp) { $pt.S1 } else { $pt.S2 })) }
+                                                            7 { [void]$fastSb.Append($(if ($appIv -gt $pt.Cmp) { $pt.S1 } else { $pt.S2 })) }
+                                                            8 { [void]$fastSb.Append($(if ($appIv -ge $pt.Cmp) { $pt.S1 } else { $pt.S2 })) }
+                                                        }
+                                                    }
+                                                }
+                                                $deltaFastBytes = [AllPhp.ByteValues.PhpBytes]::FromUtf8($fastSb.ToString())
+                                                if ($state.MemoryLimitBytes -ge 0 -and $deltaFastBytes.Length -gt 0) {
+                                                    Add-PhpMemoryAllocation $deltaFastBytes.Length
+                                                }
+                                                $state.Vars[$appStrName] = ([AllPhp.ByteValues.PhpBytes]$state.Vars[$appStrName]).Concat($deltaFastBytes)
+                                                $state.Vars[$appIName] = [long]$appEndExcl
+                                                return
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     if ([long]$state['TickInterval'] -eq 0 -and
                         (-not $node.PSObject.Properties['TestPre'] -or $null -eq $node.TestPre -or @($node.TestPre).Count -eq 0) -and
                         $null -ne $node.Test -and $node.Test.Kind -ceq 'binary' -and ($node.Test.Op -ceq '<' -or $node.Test.Op -ceq '<=') -and

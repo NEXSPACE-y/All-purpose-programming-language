@@ -377,7 +377,6 @@ const UNSUPPORTED_KEYWORDS: &[&str] = &[
     "enum",
     "namespace",
     "use",
-    "include",
     "include_once",
     "require",
     "require_once",
@@ -827,17 +826,14 @@ fn tokenize(src: &str, short_open_tag: bool) -> LexOutcome {
         }
 
         let ch = bytes[pos] as char;
-        let single_ops = ['+', '-', '*', '/', '%', '.', '=', '<', '>', '!', '&', '|', '^', '~'];
+        let single_ops = ['+', '-', '*', '/', '%', '.', '=', '<', '>', '!', '&', '|', '^', '~', '@'];
         if single_ops.contains(&ch) {
             tokens.push(Token { kind: TokKind::Op(ch.to_string()), line });
             pos += 1;
             continue;
         }
-        let puncts = ['(', ')', '{', '}', '[', ']', ';', ',', ':', '?', '@'];
+        let puncts = ['(', ')', '{', '}', '[', ']', ';', ',', ':', '?'];
         if puncts.contains(&ch) {
-            if ch == '@' {
-                return LexOutcome::Unsupported("error control @".into());
-            }
             tokens.push(Token { kind: TokKind::Punct(ch), line });
             pos += 1;
             continue;
@@ -875,6 +871,7 @@ enum Expr {
     Call { name: String, args: Vec<Expr>, line: usize },
     Isset(Vec<Expr>),
     Empty(Box<Expr>),
+    Include(Box<Expr>, usize),
     Exit(Option<Box<Expr>>, usize),
 }
 
@@ -1415,6 +1412,7 @@ impl<'a> Parser<'a> {
         };
         self.expect_punct('(')?;
         let mut params = Vec::new();
+        let mut seen_params = HashSet::new();
         if !self.peek_punct(')') {
             loop {
                 if self.peek_op("&") {
@@ -1444,6 +1442,9 @@ impl<'a> Parser<'a> {
                     TokKind::Var(v) => v.clone(),
                     _ => return Err("expected param name".into()),
                 };
+                if !seen_params.insert(pname.clone()) {
+                    return Err("duplicate param".into());
+                }
                 let default = if self.peek_op("=") {
                     self.next();
                     Some(self.parse_expr()?)
@@ -1706,7 +1707,7 @@ impl<'a> Parser<'a> {
         let tok = self.peek().clone();
         if let TokKind::Op(op) = &tok.kind {
             match op.as_str() {
-                "!" | "+" | "-" | "~" => {
+                "!" | "+" | "-" | "~" | "@" => {
                     let op_str = op.clone();
                     self.next();
                     let arg = self.parse_unary()?;
@@ -1910,6 +1911,10 @@ impl<'a> Parser<'a> {
                         line: tok.line,
                     });
                 }
+                if low == "include" {
+                    let arg = self.parse_expr()?;
+                    return Ok(Expr::Include(Box::new(arg), tok.line));
+                }
                 if self.peek_punct('(') {
                     let args = self.parse_args()?;
                     return Ok(Expr::Call {
@@ -1947,7 +1952,7 @@ enum RuntimeSignal {
 }
 
 struct Vm<'a> {
-    script_path: &'a str,
+    script_path: String,
     ini: &'a HashMap<String, String>,
     argv: &'a [String],
     output: Vec<u8>,
@@ -2005,7 +2010,7 @@ impl<'a> Vm<'a> {
         globals.insert("argv".into(), PhpVal::Array(Rc::new(argv_arr)));
 
         Self {
-            script_path,
+            script_path: script_path.to_string(),
             ini,
             argv,
             output: Vec::new(),
@@ -2490,9 +2495,12 @@ impl<'a> Vm<'a> {
             Expr::MagicConst(low, line) => match low.as_str() {
                 "__file__" => Ok(PhpVal::Str(self.script_path.as_bytes().to_vec())),
                 "__dir__" => {
-                    let dir = Path::new(self.script_path)
+                    let dir = Path::new(&self.script_path)
                         .parent()
-                        .map(|p| p.to_string_lossy().into_owned())
+                        .map(|p| {
+                            let s = p.to_string_lossy().into_owned();
+                            if s.is_empty() { ".".to_string() } else { s }
+                        })
                         .unwrap_or_else(|| ".".into());
                     Ok(PhpVal::Str(dir.into_bytes()))
                 }
@@ -2502,6 +2510,30 @@ impl<'a> Vm<'a> {
             },
             Expr::Unary { op, arg, line } => {
                 self.line = *line;
+                if op == "@" {
+                    if let Expr::Call { name, args, .. } = arg.as_ref() {
+                        if name.eq_ignore_ascii_case("unlink") && args.len() == 1 {
+                            let pval = self.eval_expr(&args[0], vars)?;
+                            let pbytes = pval.to_bytes()?;
+                            let Ok(pstr) = std::str::from_utf8(&pbytes) else {
+                                return Err(RuntimeSignal::Unsupported("non-utf8 path".into()));
+                            };
+                            if pstr.is_empty() || pstr.contains('\0') || pstr.contains("://") {
+                                return Err(RuntimeSignal::Unsupported("unlink stream fallback".into()));
+                            }
+                            let cand = Path::new(pstr);
+                            let resolved = if cand.is_absolute() {
+                                cand.to_path_buf()
+                            } else {
+                                std::env::current_dir()
+                                    .unwrap_or_else(|_| Path::new(".").to_path_buf())
+                                    .join(cand)
+                            };
+                            return Ok(PhpVal::Bool(std::fs::remove_file(&resolved).is_ok()));
+                        }
+                    }
+                    return Err(RuntimeSignal::Unsupported("error control @".into()));
+                }
                 let v = self.eval_expr(arg, vars)?;
                 match op.as_str() {
                     "!" => Ok(PhpVal::Bool(!v.is_truthy())),
@@ -2727,6 +2759,77 @@ impl<'a> Vm<'a> {
                     }
                 }
                 Err(RuntimeSignal::Exit(code))
+            }
+            Expr::Include(path_expr, line) => {
+                self.line = *line;
+                if self.call_depth > 0 {
+                    return Err(RuntimeSignal::Unsupported("include inside function".into()));
+                }
+                let pv = self.eval_expr(path_expr, vars)?;
+                let pbytes = pv.to_bytes()?;
+                let Ok(pstr) = std::str::from_utf8(&pbytes) else {
+                    return Err(RuntimeSignal::Unsupported("non-utf8 include path".into()));
+                };
+                if pstr.is_empty() || pstr.contains('\0') || pstr.contains("://") {
+                    return Err(RuntimeSignal::Unsupported("include path fallback".into()));
+                }
+                let cand = Path::new(pstr);
+                let resolved = if cand.is_absolute() {
+                    cand.to_path_buf()
+                } else {
+                    Path::new(&self.script_path)
+                        .parent()
+                        .filter(|p| !p.as_os_str().is_empty())
+                        .unwrap_or_else(|| Path::new("."))
+                        .join(cand)
+                };
+                let Ok(inc_src) = std::fs::read_to_string(&resolved) else {
+                    return Err(RuntimeSignal::Unsupported("include read failed".into()));
+                };
+                let short_open = self
+                    .ini
+                    .get("short_open_tag")
+                    .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes"))
+                    .unwrap_or(false);
+                let inc_tokens = match tokenize(&inc_src, short_open) {
+                    LexOutcome::Tokens(t) => t,
+                    _ => return Err(RuntimeSignal::Unsupported("include lex fallback".into())),
+                };
+                let mut inc_parser = Parser::new(&inc_tokens);
+                let inc_stmts = inc_parser
+                    .parse_program()
+                    .map_err(|r| RuntimeSignal::Unsupported(format!("include parse: {}", r)))?;
+                for s in &inc_stmts {
+                    if let Stmt::FunctionDef(fd) = s {
+                        let low = fd.name.to_ascii_lowercase();
+                        if self.functions.contains_key(&low) || is_reserved_builtin(&low) {
+                            return Err(RuntimeSignal::Unsupported("duplicate/redeclared function in include".into()));
+                        }
+                        self.functions.insert(low, fd.clone());
+                    }
+                }
+                let old_script_path = std::mem::replace(
+                    &mut self.script_path,
+                    resolved.to_string_lossy().into_owned(),
+                );
+                let mut inc_res = Ok(PhpVal::Int(1));
+                let inc_globals = HashSet::new();
+                for s in &inc_stmts {
+                    if let Err(sig) = self.exec_stmt(s, vars, "{main}", &inc_globals) {
+                        match sig {
+                            RuntimeSignal::Return(v) => {
+                                inc_res = Ok(v);
+                                break;
+                            }
+                            other => {
+                                inc_res = Err(other);
+                                break;
+                            }
+                        }
+                    }
+                }
+                self.script_path = old_script_path;
+                inc_res
             }
             Expr::Call { name, args, line } => {
                 self.line = *line;
@@ -3826,6 +3929,63 @@ impl<'a> Vm<'a> {
                     Ok(PhpVal::Str(formatted))
                 }
             }
+            "dechex" => {
+                let [a] = expect_1(args, "dechex")?;
+                let n = a.to_int()?;
+                Ok(PhpVal::Str(format!("{:x}", n as u64).into_bytes()))
+            }
+            "file_put_contents" => {
+                if args.len() != 2 {
+                    return Err(RuntimeSignal::Unsupported("file_put_contents flags/context fallback".into()));
+                }
+                let pbytes = args[0].to_bytes()?;
+                let Ok(pstr) = std::str::from_utf8(&pbytes) else {
+                    return Err(RuntimeSignal::Unsupported("non-utf8 path".into()));
+                };
+                if pstr.is_empty() || pstr.contains('\0') || pstr.contains("://") {
+                    return Err(RuntimeSignal::Unsupported("file_put_contents stream fallback".into()));
+                }
+                let data = match &args[1] {
+                    PhpVal::Array(_) => return Err(RuntimeSignal::Unsupported("file_put_contents array fallback".into())),
+                    other => other.to_bytes()?,
+                };
+                let cand = Path::new(pstr);
+                let resolved = if cand.is_absolute() {
+                    cand.to_path_buf()
+                } else {
+                    std::env::current_dir()
+                        .unwrap_or_else(|_| Path::new(".").to_path_buf())
+                        .join(cand)
+                };
+                match std::fs::write(&resolved, &data) {
+                    Ok(()) => Ok(PhpVal::Int(data.len() as i64)),
+                    Err(_) => Err(RuntimeSignal::Unsupported("file_put_contents write failed".into())),
+                }
+            }
+            "unlink" => {
+                if args.len() != 1 {
+                    return Err(RuntimeSignal::Unsupported("unlink context fallback".into()));
+                }
+                let pbytes = args[0].to_bytes()?;
+                let Ok(pstr) = std::str::from_utf8(&pbytes) else {
+                    return Err(RuntimeSignal::Unsupported("non-utf8 path".into()));
+                };
+                if pstr.is_empty() || pstr.contains('\0') || pstr.contains("://") {
+                    return Err(RuntimeSignal::Unsupported("unlink stream fallback".into()));
+                }
+                let cand = Path::new(pstr);
+                let resolved = if cand.is_absolute() {
+                    cand.to_path_buf()
+                } else {
+                    std::env::current_dir()
+                        .unwrap_or_else(|_| Path::new(".").to_path_buf())
+                        .join(cand)
+                };
+                match std::fs::remove_file(&resolved) {
+                    Ok(()) => Ok(PhpVal::Bool(true)),
+                    Err(_) => Err(RuntimeSignal::Unsupported("unlink failed".into())),
+                }
+            }
             _ => Err(RuntimeSignal::Unsupported(format!("builtin/func '{}'", name))),
         }
     }
@@ -3914,6 +4074,7 @@ fn is_fast_vm_builtin(low: &str) -> bool {
             | "array_first" | "array_last" | "array_key_first" | "array_key_last" | "array_is_list"
             | "define" | "defined" | "constant" | "function_exists" | "extension_loaded"
             | "php_sapi_name" | "php_uname" | "getenv" | "ini_get" | "error_reporting" | "zend_version" | "microtime"
+            | "dechex" | "file_put_contents" | "unlink"
     )
 }
 

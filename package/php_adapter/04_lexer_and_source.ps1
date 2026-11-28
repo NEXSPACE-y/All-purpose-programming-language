@@ -205,6 +205,7 @@
                 if($null-eq$node-or$node-is[string]-or$node-is[ValueType]-or$node-is[AllPhp.ByteValues.PhpBytes]){continue}
                 if($node-is[System.Collections.IList]){for($i=$node.Count-1;$i-ge0;$i--){$pending.Push($node[$i])};continue}
                 if($node-isnot[pscustomobject]){continue}
+                if($node.PSObject.Properties['Kind']-and$node.Kind-ceq'literal'){continue}
                 # Identity hash buckets retain collision checks without a
                 # quadratic scan of every previously visited syntax node.
                 $identity=[Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($node)
@@ -214,7 +215,19 @@
                 if($already){continue};[void]$seen[$identity].Add($node)
                 [void]$nodes.Add($node)
                 $properties=@($node.PSObject.Properties)
-                for($i=$properties.Count-1;$i-ge0;$i--){if($properties[$i].Name-cne'StrictSourceUnit'){$pending.Push($properties[$i].Value)}}
+                for($i=$properties.Count-1;$i-ge0;$i--){
+                    $propItem = $properties[$i]
+                    if($propItem.Name-ceq'StrictSourceUnit'){continue}
+                    if($propItem.Name-ceq'Params' -and $null -ne $propItem.Value){
+                        foreach($prNode in @($propItem.Value)){
+                            if($null -ne $prNode -and (-not[string]::IsNullOrEmpty([string]$prNode.TypeName) -or $null -ne $prNode.Default -or [bool]$prNode.Promoted -or ($prNode.PSObject.Properties['GetHook'] -and $null -ne $prNode.GetHook) -or ($prNode.PSObject.Properties['SetHook'] -and $null -ne $prNode.SetHook) -or ($prNode.PSObject.Properties['Attributes'] -and @($prNode.Attributes).Count -gt 0))){
+                                $pending.Push($prNode)
+                            }
+                        }
+                        continue
+                    }
+                    $pending.Push($propItem.Value)
+                }
             }
             return ,($nodes.ToArray())
         }
@@ -254,6 +267,7 @@
             }
             for($i=0;$i-lt$definition.Params.Count;$i++) {
                 $parameter=$definition.Params[$i];$sourceType=[string]$parameter.TypeName;$sourceDefault=$parameter.Default
+                if($sourceType.Length-eq0 -and $null-eq$sourceDefault -and -not[bool]$parameter.Promoted){continue}
                 Set-PhpCompilerMetadata $parameter 'SourceTypeName' $sourceType
                 Set-PhpCompilerMetadata $parameter 'SourceDefault' $sourceDefault
                 $implicit=$false
@@ -351,6 +365,7 @@
                     continue
                 }
                 if ($item -isnot [pscustomobject]) { continue }
+                if ($item.PSObject.Properties['Kind'] -and $item.Kind -ceq 'literal') { continue }
                 $identity = [Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($item)
                 $already = $false
                 if ($visited.ContainsKey($identity)) {
@@ -388,7 +403,11 @@
                     if ($item.PSObject.Properties['Expr'] -and $null -ne $item.Expr) {
                         Assert-PhpStaticScopeUnique $item.Expr ([Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)) $true
                     }
-                    Assert-PhpStaticScopeUnique $item.Params $seen $insideFunction
+                    foreach ($stPrm in @($item.Params)) {
+                        if ($null -ne $stPrm -and ($null -ne $stPrm.Default -or ($stPrm.PSObject.Properties['GetHook'] -and $null -ne $stPrm.GetHook) -or ($stPrm.PSObject.Properties['SetHook'] -and $null -ne $stPrm.SetHook))) {
+                            Assert-PhpStaticScopeUnique $stPrm $seen $insideFunction
+                        }
+                    }
                     continue
                 }
                 $props = @($item.PSObject.Properties)
@@ -436,13 +455,18 @@
                 }
                 if ($node -isnot [pscustomobject]) { continue }
                 $kind = if ($node.PSObject.Properties['Kind']) { [string]$node.Kind } else { '' }
+                if ($kind -ceq 'literal') { continue }
                 if ($kind -ceq 'call' -and $node.PSObject.Properties['Name'] -and (Test-PhpNameEqual ([string]$node.Name) 'assert')) {
                     $curAssert = $true
                 }
                 if ($node.PSObject.Properties['Params']) {
                     $savedCurStack = $curStack
                     if ($null -ne $node.Params) {
-                        $work.Push([pscustomobject]@{ Act='visit'; Val=$node.Params; InAssert=$curAssert })
+                        foreach ($csPrm in @($node.Params)) {
+                            if ($null -ne $csPrm -and ($null -ne $csPrm.Default -or ($csPrm.PSObject.Properties['GetHook'] -and $null -ne $csPrm.GetHook) -or ($csPrm.PSObject.Properties['SetHook'] -and $null -ne $csPrm.SetHook))) {
+                                $work.Push([pscustomobject]@{ Act='visit'; Val=$csPrm; InAssert=$curAssert })
+                            }
+                        }
                     }
                     if ($node.PSObject.Properties['Expr'] -and $null -ne $node.Expr) {
                         $work.Push([pscustomobject]@{ Act='set_stack'; Stack=$savedCurStack })
@@ -526,6 +550,7 @@
                 if($node.PSObject.Properties['Params']) {
                     Prepare-PhpEffectiveParameterTypes $node
                     foreach($parameter in $node.Params) {
+                        if([string]::IsNullOrEmpty([string]$parameter.TypeName)-and$null-eq$parameter.Default-and-not[bool]$parameter.Promoted){continue}
                         Add-PhpOrderedCompileEvent $events $parameter.CompilerPosition 10 'parameter' $parameter $node
                     }
                 }
@@ -1439,7 +1464,7 @@
                 ExceptionHandlerStack = [System.Collections.Generic.List[object]]::new()
                 ExceptionHandlerModSeq = [long]0
                 LastError = $null
-                Ini = @{ 'zend.assertions' = '1'; 'assert.exception' = '1'; 'assert.warning' = '1'; 'assert.bail' = '0'; 'assert.active' = '1'; 'memory_limit' = '128M'; 'max_execution_time' = '0'; 'zend.enable_gc' = '1'; 'zend.exception_string_param_max_len' = '15' }
+                Ini = @{ 'zend.assertions' = '1'; 'assert.exception' = '1'; 'assert.warning' = '1'; 'assert.bail' = '0'; 'assert.active' = '1'; 'memory_limit' = '128M'; 'max_execution_time' = '0'; 'zend.enable_gc' = '1'; 'zend.exception_string_param_max_len' = '15'; 'include_path' = '.;C:\php\pear' }
                 Timezone = 'UTC'
                 Locale = 'C'
                 LocaleNumeric = 'C'
@@ -1850,7 +1875,7 @@
                 'array_key_first','array_key_last','array_first','array_last','in_array',
                 'str_contains','str_starts_with','str_ends_with','strpos','strstr','strchr','stristr','substr','str_replace',
                 'explode','implode','join','print_r','define','defined','constant','assert','clone',
-                'error_reporting','error_get_last','error_clear_last','ini_set','ini_get','ini_parse_quantity','parse_ini_string','assert_options','set_error_handler','restore_error_handler','get_error_handler',
+                'error_reporting','error_get_last','error_clear_last','ini_set','ini_alter','ini_get','ini_restore','ini_parse_quantity','parse_ini_string','assert_options','set_error_handler','restore_error_handler','get_error_handler',
                 'set_exception_handler','restore_exception_handler','get_exception_handler','php_ini_loaded_file','php_ini_scanned_files',
                 'extension_loaded','get_loaded_extensions','trigger_error','user_error','headers_sent',
                 'str_repeat','function_exists','call_user_func','call_user_func_array','forward_static_call','forward_static_call_array','get_class','get_called_class',
@@ -1861,9 +1886,9 @@
                 'min','max','round','exp','log','log10','sin','cos','tan','pi','deg2rad','rad2deg','hypot',
                 'rand','mt_rand','random_int','random_bytes','srand','mt_srand',
                 'md5','sha1','crc32','hash','levenshtein','soundex','str_rot13','str_shuffle',
-                'sprintf','printf','vsprintf','number_format','ord','chr','hex2bin','nl2br',
+                'sprintf','printf','vsprintf','vprintf','fprintf','number_format','ord','chr','hex2bin','dechex','nl2br',
                 'urlencode','urldecode','rawurlencode','rawurldecode','parse_str','htmlspecialchars','htmlentities','htmlspecialchars_decode',
-                'ucfirst','lcfirst','ucwords','strrev','str_pad','str_split','stripos','strrpos','strripos','str_ireplace',
+                'ucfirst','lcfirst','ucwords','strrev','str_pad','str_split','stripos','strrpos','strripos','str_ireplace','strtok','strrchr','uniqid','usleep',
                 'ltrim','rtrim','chop','substr_count','substr_replace','strcmp','strcasecmp','strncmp','strncasecmp','chunk_split','wordwrap','quotemeta','addslashes','addcslashes','stripslashes',
                 'array_map','array_filter','array_reduce','array_unique','array_search','array_combine','array_chunk','array_column',
                 'array_fill','array_fill_keys','array_flip','array_diff','array_diff_key','array_diff_assoc','array_intersect','array_intersect_key',

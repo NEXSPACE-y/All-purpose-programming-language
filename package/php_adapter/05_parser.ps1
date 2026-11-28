@@ -1446,7 +1446,12 @@
                         if ($sawSpread) {
                             Throw-PhpStrictCompileError 'Cannot use positional argument after argument unpacking' $argLine 'ALL PHP: Cannot use positional argument after argument unpacking'
                         }
-                        [void]$callArgs.Add((Read-Expr 1))
+                        if ($first.Length -ge 2 -and $first[0] -ceq [char]"'" -and $first[$first.Length - 1] -ceq [char]"'" -and $first.IndexOf([char]'\') -lt 0 -and ($state.Pos + 1) -lt $state.Tokens.Count -and ($state.Tokens[$state.Pos + 1] -ceq ',' -or $state.Tokens[$state.Pos + 1] -ceq ')')) {
+                            [void]$callArgs.Add([pscustomobject]@{ Kind='literal'; Value=[AllPhp.ByteValues.PhpBytes]::FromUtf8($first.Substring(1, $first.Length - 2)) })
+                            $state.Pos++
+                        } else {
+                            [void]$callArgs.Add((Read-Expr 1))
+                        }
                     }
                     if ((Peek-Token) -cne ',') { break }
                     [void](Next-Token)
@@ -5143,10 +5148,38 @@
         function Read-Parameters([bool]$allowPromotion = $false) {
             Expect-Token '('
             $parameters = [System.Collections.Generic.List[object]]::new()
+            $seenParamNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
             $sawVariadic = $false
             if ((Peek-Token) -cne ')') {
                 while ($true) {
                     if ($sawVariadic) { Throw-PhpStrictCompileError 'Only the last parameter can be variadic' ([long]$state.TokenLines[$state.Pos]) 'ALL PHP: Variadic parameter must be last' }
+                    $fastPTok = Peek-Token
+                    if ($fastPTok.Length -ge 2 -and $fastPTok[0] -ceq [char]'$' -and $fastPTok -cne '$this' -and ($state.Pos + 1) -lt $state.Tokens.Count) {
+                        $nextAfterParam = $state.Tokens[$state.Pos + 1]
+                        if (($nextAfterParam -ceq ',' -or $nextAfterParam -ceq ')') -and $fastPTok -cmatch '^\$[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff]*$') {
+                            $pLine = [long]$state.TokenLines[$state.Pos]
+                            $pPos = [long]$state.Pos
+                            $pRawName = $fastPTok.Substring(1)
+                            if (-not $seenParamNames.Add($pRawName)) {
+                                throw 'ALL PHP: Duplicate function parameter'
+                            }
+                            [void]$parameters.Add([pscustomobject]@{
+                                Name=$pRawName; Default=$null; Variadic=$false; DefinitionLine=$pLine; CompilerPosition=$pPos
+                                ByRef=$false; TypeName=''; Promoted=$false; Visibility=''; SetVisibility=''; Readonly=$false; Final=$false
+                                GetHook=$null; SetHook=$null; HookBacked=$false; HasHooks=$false; Attributes=@()
+                            })
+                            $state.Pos++
+                            if ($nextAfterParam -ceq ',') {
+                                $state.Pos++
+                                if ((Peek-Token) -ceq ')') { break }
+                                if ($isCli -and (Peek-Token) -ceq ',') {
+                                    Throw-PhpLiteralParseError 'syntax error, unexpected token ",", expecting ")"' ([long]$state.TokenLines[$state.Pos])
+                                }
+                                continue
+                            }
+                            break
+                        }
+                    }
                     $paramAttrs = @()
                     if ((Peek-Token) -ceq '#[') { $paramAttrs = Read-PhpAttributes }
                     $phpStrictParameterLine=[long]$state.TokenLines[$state.Pos]
@@ -5235,15 +5268,14 @@
                         $prmHookBacked = $prmHkRes.HookBacked
                         $prmHasHooks = $true
                     }
-                    foreach ($previous in $parameters) {
-                        if ((Test-PhpRawNameEqual $previous.Name $param.Substring(1))) {
-                            throw 'ALL PHP: Duplicate function parameter'
-                        }
+                    $pRawName = $param.Substring(1)
+                    if (-not $seenParamNames.Add($pRawName)) {
+                        throw 'ALL PHP: Duplicate function parameter'
                     }
                     $isPromotedParam = (-not [string]::IsNullOrEmpty($visibility) -or -not [string]::IsNullOrEmpty($setVisibility))
                     Assert-PhpBuiltinAttributeTargets $paramAttrs $(if ($isPromotedParam) { 'promoted_parameter' } else { 'parameter' })
                     [void]$parameters.Add([pscustomobject]@{
-                        Name=$param.Substring(1); Default=$default; Variadic=$variadic; DefinitionLine=$phpStrictParameterLine; CompilerPosition=$compilerParameterPosition
+                        Name=$pRawName; Default=$default; Variadic=$variadic; DefinitionLine=$phpStrictParameterLine; CompilerPosition=$compilerParameterPosition
                         ByRef=$byRef; TypeName=$typeName
                         Promoted=(-not [string]::IsNullOrEmpty($visibility) -or -not [string]::IsNullOrEmpty($setVisibility))
                         Visibility=$visibility; SetVisibility=$setVisibility; Readonly=$promotedReadonly; Final=$promotedFinal
@@ -5612,7 +5644,8 @@
                 throw ('ALL PHP: '+$info.Message)
             }
             $tLines = if ($compilation.PSObject.Properties['FailureTokenLines']) { $compilation.FailureTokenLines } else { $null }
-            $bracketDiag = if ($null -eq $info) { Get-PhpBracketSyntaxDiagnostic $compilation.FailureTokens $tLines } else { $null }
+            $checkBracketDiag = ($null -eq $info -or ($info.Type -ceq 'ParseError' -and ($info.Message -like 'syntax error, unexpected token *' -or $info.Message -ceq 'syntax error, unexpected end of file')))
+            $bracketDiag = if ($checkBracketDiag) { Get-PhpBracketSyntaxDiagnostic $compilation.FailureTokens $tLines } else { $null }
             $message=if ($null -ne $bracketDiag) { [string]$bracketDiag.Message } else { Get-PhpNestedParseMessage $compilation }
             $line=if ($null -ne $bracketDiag) { [long]$bracketDiag.Line } else { [long]$compilation.FailureLine }
             if($null-ne$info){$line=[long]$info.Line}
@@ -6112,6 +6145,9 @@
                 $state.Ini['zend.enable_gc'] = if ($gcOn) { '1' } else { '0' }
             }
         }
+        $initSnap = @{}
+        foreach ($ik in @($state.Ini.Keys)) { $initSnap[$ik] = $state.Ini[$ik] }
+        $state['InitialIniSnapshot'] = $initSnap
         $disabledFnSet = [System.Collections.Generic.HashSet[string]]::new([AllPhp.ValidTextSymbols.Comparers]::Ascii)
         if ($state.Ini.ContainsKey('disable_functions') -and -not [string]::IsNullOrEmpty([string]$state.Ini['disable_functions'])) {
             foreach ($dfPart in ([string]$state.Ini['disable_functions']).Split([char]',')) {
