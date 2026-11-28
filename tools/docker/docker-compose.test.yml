@@ -1,0 +1,52 @@
+services:
+  linux-dev:
+    build:
+      context: ../..
+      dockerfile: tools/docker/Dockerfile.linux-dev
+    image: all-linux-dev:php8512
+    working_dir: /workspace
+    volumes:
+      - ../..:/workspace
+      - all-cargo-cache:/usr/local/cargo/registry
+      - all-rust-target:/tmp/all-target
+    environment:
+      CARGO_TARGET_DIR: /tmp/all-target
+    command: ["bash", "-c", "php -v && rustc --version && cargo --version && pwsh --version && python3 --version"]
+
+  mysql:
+    image: mysql:8.4
+    profiles: ["services"]
+    environment:
+      MYSQL_ROOT_PASSWORD: all_test_root
+      MYSQL_DATABASE: all_test
+    ports:
+      - "13306:3306"
+
+  postgres:
+    image: postgres:17
+    profiles: ["services"]
+    environment:
+      POSTGRES_PASSWORD: all_test_root
+      POSTGRES_DB: all_test
+    ports:
+      - "15432:5432"
+
+  openldap:
+    image: osixia/openldap:1.5.0
+    profiles: ["services"]
+    environment:
+      LDAP_ORGANISATION: "ALL Test"
+      LDAP_DOMAIN: "all.test"
+      LDAP_ADMIN_PASSWORD: all_test_admin
+    ports:
+      - "10389:389"
+
+  nginx:
+    image: nginx:1.27-bookworm
+    profiles: ["services"]
+    ports:
+      - "18080:80"
+
+volumes:
+  all-cargo-cache:
+  all-rust-target:

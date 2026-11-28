@@ -1,0 +1,242 @@
+{
+  "status": "ACTIVE_NOT_COMPLETE",
+  "authorized_work": true,
+  "stage1": {
+    "goal": "Independent full PHP 8.5.12 compatibility",
+    "platforms": [
+      "Windows 11 x64",
+      "Linux x64"
+    ],
+    "sapis": [
+      "CLI",
+      "built-in Web server",
+      "CGI",
+      "FastCGI",
+      "Apache module",
+      "FPM on Linux"
+    ],
+    "standard_extensions": true,
+    "unchanged_existing_native_extension_binaries": true,
+    "complete": false
+  },
+  "stage2": {
+    "goal": "Grow ALL's own Japanese/English language to PHP-equivalent full capability, with bidirectional PHP/ALL calls and shared data",
+    "implementation_started": false,
+    "start_condition": "Stage 1 is complete and accepted"
+  },
+  "approved_design": {
+    "option_A": true,
+    "description": "ALL-owned native ABI layer, pinned SDK types, existing MSVC/SDK and reviewed value/call boundary integration; no stock PHP execution delegation",
+    "broader_native_execution_core_option_B": false,
+    "additional_PHP_source_component_adoption_option_C": false,
+    "byte_value_option_1": {
+      "approved": true,
+      "decision": "docs/decisions/PHP_BYTE_MODEL_APPROVAL_20261113.md",
+      "design": "docs/design/PHP_BYTE_STRING_DESIGN.md",
+      "scope": "Immutable byte values, typed array keys and phasewise value/operation/IO/native boundary migration; full64bit target retained; not native execution-core optionB or stock PHP delegation"
+    }
+  },
+  "workspace": {
+    "worktree": "C:\\Users\\rinpa\\ALL-php-compat-20261112",
+    "branch": "codex/php-8.5.12-full-compat-20261112",
+    "continuation_base": "9d8171712828a0b57555b8eb1e1ca5c475391244",
+    "original_checkout": "C:\\Users\\rinpa\\All-purpose-programming-language",
+    "installed_ALL": "C:\\Users\\rinpa\\ALL",
+    "installed_ALL_modified": false,
+    "main_merged_or_pushed": false
+  },
+  "verified_checkpoints": [
+    {
+      "commit": "3af5462b18379fceca89cb9a88e233ac6677b81e",
+      "component": "PHP v3.17 namespace/runtime binding and prelude isolation",
+      "default_regression": "965/965 PASS; original 940 definitions/expectations preserved",
+      "strict_new_examples": "25/25 exact stdout/stderr bytes and exit statuses",
+      "source_sha256": "244b5c1385a5c5c298d9e6ea43d7b28ba65b4b4b7b131577cf45729a62de7f39",
+      "report": "reports/v3_17-validation-20261112-final/README.md"
+    },
+    {
+      "commit": "f555de3",
+      "component": "First independent native ABI candidate against unchanged php_dl_test.dll",
+      "selected_native_comparisons": "37 cases in 2 registration modes; 74/74 records matched",
+      "bridge_contract_checks": 24,
+      "candidate_dll_sha256": "b2ffd9f38abd20894b064b53a94e4a05e5d39eaa2055e910db6d762558e46757",
+      "report": "reports/native-abi-implementation-20261112/README.md",
+      "limits": "Selected Windows module/operations only. Object execution, arrays, refs, resources, callbacks, other modules, Linux and Web are incomplete."
+    },
+    {
+      "component": "PHP v3.18 explicit CLI context",
+      "integration": "Exact reviewed candidate adopted into isolated package and verified",
+      "report": "reports/v3_18-validation-20261112/README.md",
+      "default_regression": "965/965 PASS; original 940 definitions/expectations unchanged",
+      "strict_examples": "CLI14/14 and exit23/23 exact stdout/stderr bytes and actual exit status",
+      "source_sha256": "6cfde5e729ff594741b6bb3a254a5bcbd25c2a1ef62f2ad4c9f2b9642b1efb8a"
+    },
+    {
+      "component": "PHP v3.19 independent native evaluator integration and core fixes",
+      "source_sha256": "113d0c2b967a8726cd9a9dec3f032a725ed9c98ee093c4aedd0a4830737f155b",
+      "default_regression": "965/965 PASS; original940 definitions/expectations unchanged",
+      "strict_examples": "CLI37/import23/registered-name19 match; cached10 match (8package+2baseline)",
+      "native_selected": "Latest full repetition23/23 match;4 unsupported guards rejected before native invocation, not conformance passes",
+      "native_initial_failure": "One process TIMEOUT retained (22/23); singleton and full repetition match; cause not established",
+      "private_examples": "12/14 match;2 known undefined dynamic function Error classification differences remain",
+      "package_hashes": "216 unchanged files before/after default regression and after strict comparisons",
+      "installed_runtime": "45 files unchanged by file list/length/SHA256",
+      "report": "reports/v3_19-validation-20261112/INTEGRATION_REVIEW.md"
+    },
+    {
+      "component": "PHP v3.20 callable/literal/CLI/native integration",
+      "commit": "542f304",
+      "source_sha256": "5856687f7abd1471b4af7af9827ca2d17a011e836ad2852bf1d7993298fddc9f",
+      "default_regression": "965/965; original940 unchanged; package219 unchanged",
+      "cli": "191/197, known3 nonUTF8 differences and3 TIMEOUT retained; separate same30s examination3/3, cause not established",
+      "native": "selected callback15/15 and legacy23/23 plus4 separate guards",
+      "report": "reports/v3_20-validation-20261113/README.md"
+    }
+  ],
+  "in_progress": [
+    {
+      "component": "Approved production immutable byte runtime",
+      "owner": "string_literals_v320",
+      "path": "tools/candidates/php-byte-runtime/",
+      "state": "Frozen runtime01: protocol75/75, raw4/4, storage20/20 and independent8/8 including full2147549311-byte WriteTo digest match. Windows component only; not full source/operator/IO compatibility."
+    },
+    {
+      "component": "Byte symbol registry semantics",
+      "owner": "dynamic_call_v320",
+      "path": "tools/candidates/php-symbol-runtime/",
+      "state": "Frozen component: actual PHP lookup218 plus8 component contracts matched; invariants22/22. Interpreter ASCII-only/extended UTF8 identifier edits under isolated measurement."
+    },
+    {
+      "component": "Lossless native byte boundary",
+      "owner": "callback_integration_v320",
+      "path": "tools/candidates/php-byte-native/",
+      "state": "Original scalar/API34 plus4 guards and12 contracts retained. Separate info-v2 corrected module info outputs: selected36/36,4 separate guards; original2 failures retained. Byte interpreter native selected42 plus4 guards passed on composed03; general ABI incomplete."
+    },
+    {
+      "component": "PS interpreter migration to approved byte values and keys",
+      "owner": "root",
+      "path": "tools/candidates/php-byte-interpreter/",
+      "state": "Byte14 e7cc... unchanged default965 allPASS, actualPS exit0, CSharp2 actual loaded types,19/19 checks true. Separate CLI252218match/34TIMEOUT retained, unchanged30s/inputs, no retries. No byte candidate promotion.",
+      "latest_built_source": "e7ccae465117179f0a5cf55126e9b43a4f8f448b17f452650a945ab542a460d0",
+      "report": "reports/php-byte-interpreter-20261113/README.md",
+      "latest_candidate": "tools/candidates/php-byte-interpreter/composed14-array/ALL_PHP_byte_candidate.ps1",
+      "validation_plan": [
+        "Current strict02 normalCLI original79 once, then separate24 controls, same30s, exact raw channels/status; no gen02 edits during run",
+        "After strict terminal, foreach03 unchanged30 source programs, and native05 new8+8 controls",
+        "Implement root compiler extraction/source unit loader on separately pinned strict02 source; no fresh adapter recursion",
+        "Diagnose retained34 CLI TIMEOUTs without changing deadlines or replacing failures",
+        "Resume same PHPT static ledger conditions after queued runtime work;13860/22280 not complete"
+      ],
+      "last_root_process_session": 31234,
+      "process_liveness_note": {
+        "root252Session": 31234,
+        "runState": "COMPLETED",
+        "exitCode": 1,
+        "total": 252,
+        "passed": 218,
+        "timeout": 34,
+        "nonTimeoutDifferences": 0,
+        "inputsUnchanged": true,
+        "report": "reports/php-byte-interpreter-20261113/composed14-regression252/terminal-summary.json",
+        "reportSha256": "f447143e1ca7a32dbc5cda0b3a665ae30cdaabb3697f3a800c4c45687ec32e90",
+        "timeoutCause": "UNDETERMINED"
+      },
+      "default_regression_live": {
+        "runState": "COMPLETED",
+        "actualPowerShellExitCode": 0,
+        "passed": 965,
+        "total": 965,
+        "checksPassed": 19,
+        "checksTotal": 19,
+        "elapsedSeconds": 751.603,
+        "candidateSha256": "e7ccae465117179f0a5cf55126e9b43a4f8f448b17f452650a945ab542a460d0",
+        "report": "reports/php-byte-interpreter-20261113/default-regression-preparation01/composed14-default965-run01/summary.json",
+        "scope": "Historical default API regression only. Does not erase34CLI timeouts or prove fullPHP."
+      }
+    },
+    {
+      "component": "Remaining core/stdlib/general ABI/Web/Linux",
+      "state": "Full PHP compatibility incomplete. Linux environment decision remains pending; other independent work continues. Stage2 not started."
+    },
+    {
+      "component": "Native SDK import coverage and info-v2",
+      "state": "Static36officialDLL/985imports separate. Infov2 selected36/36 plus4guards. New gettext05 owncore loaded unchanged extension:49/51 match,0failure,2catalog translations unobserved; run04 bool-vs-true failure retained. Added locale oracle8 observes realtranslation5/identity3; native validation of newprofiles pending. GeneralABI/Linux/Web incomplete.",
+      "report": "reports/php-native-coverage-20261113/NEXT_BATCHES.md"
+    },
+    {
+      "component": "Signed64 array next-index semantics",
+      "path": "tools/candidates/php-byte-interpreter/ArrayIndexEdits.py",
+      "state": "Latest14 e7cc... actual40/40 source matches:quiet4 plus signed history32 and unshift review4. Runtime input hashes unchanged, allprocess EXITED. Old12 draft unexecuted preserved, pre-shipment originalCLI/default and iterator/COW mutation combinations remain."
+    },
+    {
+      "component": "PHP strict_types isolated implementation",
+      "path": "tools/candidates/php-strict-types/",
+      "state": "Frozenstrict02 fb52... controls24 normalCLI completed10PASS/14FAIL:7TIMEOUT plus2nullable void/never compile,4variadic diagnostics,1implicit-null-default differences. Original79 records across preserved35prefix+44continuation:34match45FAIL(3TIMEOUT),37 require-entry failures; not one uninterrupted79run. Allrecorded inputs unchanged. Compiledefault postmodule in development, originalgen02 unchanged.",
+      "report": "reports/php-strict-types-20261113/generated02-normal-cli-original79-run01/",
+      "live_process_note": {
+        "controls24": "TERMINAL tool64334 exit1 due measuredfailures; no driverfatal; all24 recorded",
+        "remaining44": "TERMINAL tool53231 exit1 due measuredfailures; no driverfatal; all44recorded",
+        "original35Prefix": "INCOMPLETE driverreportabsent, stopcauseundetermined; preserved",
+        "global35": "priorattemptUNKNOWN, additionalattemptrecorded",
+        "report": "reports/php-strict-types-20261113/generated02-segmented79-assessment01.json"
+      }
+    },
+    {
+      "component": "Live reference foreach isolated implementation",
+      "path": "tools/candidates/php-foreach-iterator/",
+      "state": "Isolated03 source55fb... actual normalCLI bounded30 completed30/30match, all candidate/referenceEXITED, noTIMEOUT, parentexit0/stderr0, allsources/pins unchanged. Same30 programs includeoldbounded14+copy6+edge8+reset2. Originalunbounded oracleTIMEOUT preserved. Object/generator/native traversal/fullcombinedregression not proven.",
+      "report": "reports/php-foreach-iterator-20261113/implementation-cli30-assessment.json"
+    },
+    {
+      "component": "Unchanged gettext extension native implementation",
+      "path": "tools/candidates/php-native-gettext/",
+      "state": "Owncore05 96df... old51 terminal49PASS0FAIL2catalogunobserved retained. Additionalvalue8 now8/8PASS; catalog8 now8/8PASS, requiredrealtranslation observed5/negativeidentity3. Allsource/pins unchanged, rawchannels/metadata/lifecycle/moduleidentity retained. Allthesecomponentruns distinct, generalABI incomplete.",
+      "report": "reports/php-native-gettext-20261113/ASSESSMENT_05.md"
+    },
+    {
+      "component": "Reentrant PHP source compilation and source loader",
+      "path": "tools/candidates/php-source-loader/",
+      "state": "Loaded04 source5d7... ownlocal-file/eval pipeline implemented on extracted02;PSparse0/guards/sources unchanged, noVM proofyet. No separateadapter/PHPdelegation. Dynamicagent preparingnormalCLI old6+separatefocused8, Root startauthorized afterforeach30terminal. Runtime/source/name/path/static/othercoreAPI gaps remain explicit.",
+      "report": "reports/php-source-loader-20261113/SOURCE_LOADER_DESIGN.md",
+      "live_run": {
+        "owner": "dynamic_call_v320",
+        "sessionId": 7022,
+        "state": "TERMINAL",
+        "actualToolExitCode": 1,
+        "recorded": 6,
+        "matched": 0,
+        "failed": 6,
+        "timeouts": 0,
+        "inputPinsUnchanged": true,
+        "reason": "All6 rejected by existing normalCLI log_errors=0 gate before PHP language execution. Original argv retained.",
+        "next": "New isolatedfrontend accepts disabledlogging setting and preservesInitialIni; same6 exactargv/source repeat on newcode, earlier0/6 kept."
+      }
+    },
+    {
+      "component": "Typed variadic and intrinsic type declaration corrections",
+      "path": "tools/candidates/php-variadic-boundary/",
+      "state": "Combined1eb615... actualsameoriginal24 completed19PASS5FAIL0TIMEOUT, allinputs unchanged:nullableVoid/Never2 andvararg4 differences matched. Remainingclosure1+implicitNULL4 actual mismatches; separateclosurec013... and parameterDefault02683d... source-only corrections prepared, nextcombined source generation in progress. Prior10/24 with7TIMEOUT remains unchanged; no causeclaim.",
+      "latest_candidate": "tools/candidates/php-variadic-boundary/composed-type01/ALL_PHP_typed_boundaries_candidate.ps1",
+      "latest_actual_report": "reports/php-variadic-boundary-20261113/composed-type01-controls24-assessment.json",
+      "source_only_followups": {
+        "closure": "c01389adc9e11ef8077731b9f5130c733d460070087f8d59be9fa594530b733b",
+        "parameterDefaults02": "683d29f0870b74f4d069ffc512c9293907dc02a2ea367143b64f4b7b33ad892d",
+        "combinedRevision": "combined0464fbcff36a86b451e118ddc44485a4e07a2257d0f94425c15635a52a18bbbc, PSparse0/sourcepinsunchanged. NormalCLIbuild authorized only, noVMresult yet."
+      }
+    }
+  ],
+  "pending_owner_input": [
+    "Linux execution environment: WSL2 plus Ubuntu 24.04 LTS provisioning permission, or an existing Linux x64 host. WSL/VM/container execution environment was not found. No OS changes, install or reboot has been performed."
+  ],
+  "completion_policy": {
+    "PHP_FULL_COMPATIBLE": false,
+    "requirements_inventory_exhaustive": false,
+    "do_not_count_registration_or_selected_test_passes_as_full_compatibility": true,
+    "do_not_start_other_languages_or_ALL_stage2_early": true,
+    "keep_real_failed_and_partial_measurements": true
+  },
+  "latest_package_checkpoint_commit": "542f304",
+  "active_goal": "PHP完全互換が完了するまで動いてね",
+  "goal_status": "active",
+  "latest_source_and_evidence_checkpoint_commit": "9a1acd1"
+}
