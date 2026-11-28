@@ -1,0 +1,2274 @@
+        if ($Code.IndexOf('<?all', [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+            $Code = [regex]::Replace($Code, '\?>\s*<\?all(?:\s|\b)([\s\S]*?)\?>\s*<\?php(?:\s|\b)', {
+                param($m)
+                $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($m.Groups[1].Value))
+                return "; __all_inline_exec('$b64'); "
+            }, [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+            $Code = [regex]::Replace($Code, '<\?all(?:\s|\b)([\s\S]*?)\?>', {
+                param($m)
+                $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($m.Groups[1].Value))
+                return "__all_inline_exec('$b64');"
+            }, [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+        }
+        # ALL's own PHP subset interpreter. No PHP executable, eval, or Invoke-Expression.
+        if ($isCli -and ($CliContext.Keys -contains 'SourceMode') -and
+            $CliContext['SourceMode'] -in @('body','file','stdin')) {
+            # CLI -r starts in PHP code mode. Preserve the actual input body,
+            # including leading lines; do not add a synthetic opening tag.
+            # Empty file/stdin input is a legitimate zero-statement program.
+            $source = $Code
+        } else {
+            $source = $Code.Trim()
+            if ($source -notmatch '^<\?php(?:\s|$)') {
+                throw 'ALL PHP: A <?php opening tag is required'
+            }
+            $source = [regex]::Replace($source, '^<\?php\b', '')
+            $source = $source.TrimEnd()
+            if ($source.EndsWith('?>')) {
+                $source = $source.Substring(0, $source.Length - 2)
+            }
+        }
+
+        # Private host metadata: never a PHP value or native zval.
+        function New-PhpSourceUnit([bool]$strict, [string]$path) {
+            $fields=[Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
+            $fields.Add('StrictTypes',$strict);$fields.Add('SourcePath',$path)
+            return [Collections.ObjectModel.ReadOnlyDictionary[string,object]]::new($fields)
+        }
+        function Get-PhpDefinitionUnit($definition) {
+            if($definition.PSObject.Properties['StrictSourceUnit']){return $definition.StrictSourceUnit}
+            foreach($part in @('Body','Expr')) {
+                if($definition.PSObject.Properties[$part] -and $null-ne$definition.$part -and
+                   $definition.$part.PSObject.Properties['StrictSourceUnit']){return $definition.$part.StrictSourceUnit}
+            }
+            # Builtin prelude definitions are synthesized outside the PHP AST.
+            return $state.InternalSourceUnit
+        }
+        function New-PhpCallPolicy([bool]$strict, [string]$kind='Direct', [bool]$internalFrame=$false) {
+            $unit=$state.ActiveSourceUnit
+            if($null-eq$unit){$unit=$state.InternalSourceUnit}
+            return [pscustomobject]@{ArgumentStrict=$strict;Kind=$kind;CallerPath=$unit.SourcePath;CallerLine=[long]$state.Line;InternalFrame=$internalFrame}
+        }
+        function Get-PhpDirectCallPolicy {
+            $unit=$state.ActiveSourceUnit
+            if($null-eq$unit){$unit=$state.InternalSourceUnit}
+            return (New-PhpCallPolicy ([bool]$unit.StrictTypes) 'Direct' $false)
+        }
+        function Get-PhpBuiltinCallPolicy {
+            if($null-ne$state.BuiltinCallPolicy){return $state.BuiltinCallPolicy}
+            return (Get-PhpDirectCallPolicy)
+        }
+        function New-PhpInternalCallPolicy([bool]$internalFrame=$true) {
+            return (New-PhpCallPolicy $false 'InternalCallback' $internalFrame)
+        }
+        function Test-PhpFatalBacktraceEnabled {
+            if ($null -eq $state -or -not $state.ContainsKey('Ini')) { return $false }
+            if (-not $state.Ini.ContainsKey('fatal_error_backtraces')) { return $false }
+            $fbRaw = ([string]$state.Ini['fatal_error_backtraces']).Trim().ToLowerInvariant()
+            return ($fbRaw -in @('1','on','true','yes'))
+        }
+        function Throw-PhpStrictCompileError([string]$message,[long]$line,[string]$legacyMessage='',[bool]$noFatalBacktrace=$false) {
+            $capTrace = if (-not $noFatalBacktrace -and (Test-PhpFatalBacktraceEnabled)) { Format-PhpStackTrace } else { '' }
+            $errSrc = if ($line -le 0) { 'Unknown' } else { $state.ScriptName }
+            $state.SourceCompileDiagnostic=[pscustomobject]@{Type='CompileError';Reason='strict_types';Message=$message;SourcePath=$errSrc;Line=$line;StackTrace=$capTrace;NoFatalBacktrace=$noFatalBacktrace}
+            if($isCli) {
+                $CliContext['CompileError']=[pscustomobject]@{Type='CompileError';Reason='strict_types';Message=$message;SourcePath=$errSrc;Line=$line;StackTrace=$capTrace;NoFatalBacktrace=$noFatalBacktrace}
+            }
+            if(-not$isCli -and -not$PhpDiagnostics -and -not[string]::IsNullOrEmpty($legacyMessage) -and -not$state.LoadedUnitBody) {
+                throw $legacyMessage
+            }
+            throw ('ALL PHP: '+$message)
+        }
+        function Get-PhpDirectivePrefix($tokens) {
+            $positions=[Collections.Generic.HashSet[int]]::new();$i=0
+            while($i-lt$tokens.Count) {
+                if($tokens[$i]-ceq';'){$i++;continue}
+                if(-not(Test-PhpNameEqual $tokens[$i] 'declare')-or$i+1-ge$tokens.Count-or$tokens[$i+1]-cne'('){break}
+                [void]$positions.Add($i);$i+=2;$depth=1
+                while($i-lt$tokens.Count-and$depth-gt0) {
+                    if($tokens[$i]-ceq'('){$depth++}elseif($tokens[$i]-ceq')'){$depth--}
+                    $i++
+                }
+                if($depth-ne0-or$i-ge$tokens.Count-or$tokens[$i]-cne';'){break}
+                $i++
+            }
+            return [pscustomobject]@{Positions=$positions;Length=$i;Tokens=$tokens}
+        }
+        function Test-PhpDirectiveStringLiteral([string]$text) {
+            if($state.DocStrings.ContainsKey($text)) {
+                $doc=$state.DocStrings[$text]
+                if($doc.Nowdoc){return $true}
+                $text=[string]$doc.Body
+            }
+            for($i=0;$i-lt$text.Length;$i++) {
+                if($text[$i]-ceq[char]92){$i++;continue}
+                if($text[$i]-ceq[char]36-and$i+1-lt$text.Length) {
+                    $next=[int]$text[$i+1]
+                    if($text[$i+1]-ceq'{'-or$text[$i+1]-ceq'_'-or($next-ge65-and$next-le90)-or($next-ge97-and$next-le122)-or$next-ge128){return $false}
+                }
+            }
+            return $true
+        }
+        function Read-PhpDeclareStatement {
+            $start=[int]$state.Pos;$line=[long]$state.TokenLines[$start]
+            [void](Next-Token);Expect-Token '(';$entries=[Collections.Generic.List[object]]::new()
+            while($true) {
+                $name=Next-Token
+                if($name-cnotmatch'^[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff]*$'){throw 'ALL PHP: Expected declare directive name'}
+                Expect-Token '=';$expression=Read-Expr 1
+                [void]$entries.Add([pscustomobject]@{Name=$name;Expression=$expression})
+                if((Peek-Token)-cne','){break};[void](Next-Token)
+            }
+            Expect-Token ')';$blockMode=$false;$bodies=[Collections.Generic.List[object]]::new()
+            if((Peek-Token)-ceq';'){[void](Next-Token)}
+            elseif((Peek-Token)-ceq'{'){$blockMode=$true;[void]$bodies.Add((Read-Statement))}
+            elseif((Peek-Token)-ceq':') {
+                $blockMode=$true;[void](Next-Token)
+                while(-not(Test-PhpNameEqual (Peek-Token) 'enddeclare')) {
+                    if((Peek-Token)-ceq'(EOF)'){throw 'ALL PHP: Missing enddeclare'}
+                    [void]$bodies.Add((Read-Statement))
+                }
+                [void](Next-Token);Expect-Token ';'
+            } else {Expect-Token ';'}
+            $inAssertDecl = ($state.ContainsKey('InAssertArgDepth') -and [int]$state.InAssertArgDepth -gt 0)
+            return [pscustomobject]@{Kind='strict_declare';Line=$line;DeclarePosition=$start;Entries=$entries.ToArray();BlockMode=$blockMode;Body=$bodies.ToArray();InAssertArg=$inAssertDecl}
+        }
+        function Test-PhpDeclareNode($node) {
+            $line=[long]$node.Line
+            foreach($entry in $node.Entries) {
+                $expression=$entry.Expression
+                $isEncoding = Test-PhpNameEqual $entry.Name 'encoding'
+                $literal=($expression.Kind-ceq'literal'-and$null-ne$expression.Value-and$expression.Value-isnot[bool])
+                if($expression.Kind-ceq'double_string'){$literal=Test-PhpDirectiveStringLiteral $expression.Raw}
+                if(-not$literal){
+                    if ($isEncoding) { Throw-PhpStrictCompileError 'Encoding must be a literal' $line }
+                    Throw-PhpStrictCompileError ('declare('+$entry.Name+') value must be a literal') $line
+                }
+                if(Test-PhpNameEqual $entry.Name 'strict_types') {
+                    if(-not$state.StrictDirectivePrefix.Positions.Contains([int]$node.DeclarePosition)){Throw-PhpStrictCompileError 'strict_types declaration must be the very first statement in the script' $line}
+                    if($node.BlockMode){Throw-PhpStrictCompileError 'strict_types declaration must not use block mode' $line}
+                    if($expression.Kind-cne'literal'-or$expression.Value-isnot[long]-or($expression.Value-ne0-and$expression.Value-ne1)){Throw-PhpStrictCompileError 'strict_types declaration must have 0 or 1 as its value' $line}
+                    if($expression.Value-eq1){$state.CompiledStrictTypes=$true}
+                } elseif (Test-PhpNameEqual $entry.Name 'ticks') {
+                    # Accepted compile-time directive (ticks).
+                } elseif ($isEncoding) {
+                    $mbRaw = if ($state.Ini.ContainsKey('zend.multibyte')) { ([string]$state.Ini['zend.multibyte']).Trim().ToLowerInvariant() } else { '0' }
+                    $mbOn = ($mbRaw -notin @('0','false','off','no',''))
+                    if (-not $mbOn) {
+                        [void]$state.LiteralWarnings.Add([pscustomobject]@{ Level=[long]2; Message='declare(encoding=...) ignored because Zend multibyte feature is turned off by settings'; Line=$line })
+                    }
+                    if (-not $state.StrictDirectivePrefix.Positions.Contains([int]$node.DeclarePosition)) {
+                        Throw-PhpStrictCompileError 'Encoding declaration pragma must be the very first statement in the script' $line
+                    }
+                    if ($mbOn) {
+                        $encText = if ($expression.Kind -ceq 'double_string') {
+                            $isEncBody = ($expression.PSObject.Properties['IsBody'] -and [bool]$expression.IsBody)
+                            $isEncHere = ($expression.PSObject.Properties['Heredoc'] -and [bool]$expression.Heredoc)
+                            To-PhpText (Expand-PhpDoubleString $expression.Raw $isEncBody $isEncHere $false $line)
+                        } elseif (Is-PhpBytes $expression.Value) {
+                            Get-PhpHostText $expression.Value
+                        } elseif ($expression.Value -is [string]) {
+                            [string]$expression.Value
+                        } elseif ($expression.Value -is [long]) {
+                            $expression.Value.ToString([Globalization.CultureInfo]::InvariantCulture)
+                        } elseif ($expression.Value -is [double]) {
+                            Format-PhpFloat $expression.Value 0
+                        } else {
+                            [string]$expression.Value
+                        }
+                        $knownEncs = @('UTF-8','UTF-16','UTF-16BE','UTF-16LE','UTF-32','UTF-32BE','UTF-32LE','ASCII','US-ASCII',
+                            'ISO-8859-1','ISO-8859-2','ISO-8859-3','ISO-8859-4','ISO-8859-5','ISO-8859-6','ISO-8859-7','ISO-8859-8',
+                            'ISO-8859-9','ISO-8859-10','ISO-8859-11','ISO-8859-13','ISO-8859-14','ISO-8859-15','ISO-8859-16',
+                            'SJIS','SJIS-win','Shift_JIS','EUC-JP','EUCJP-win','JIS','ISO-2022-JP','CP932',
+                            'Windows-1251','Windows-1252','CP1251','CP1252','UCS-2','UCS-2BE','UCS-2LE','UCS-4','UCS-4BE','UCS-4LE',
+                            '7bit','8bit','BASE64','KOI8-R','KOI8-U','GB18030','EUC-CN','CP936','BIG-5','CP950','EUC-KR','CP949')
+                        $encSupported = $false
+                        foreach ($ke in $knownEncs) {
+                            if ([string]::Equals($encText, $ke, [System.StringComparison]::OrdinalIgnoreCase)) { $encSupported = $true; break }
+                        }
+                        if (-not $encSupported) {
+                            [void]$state.LiteralWarnings.Add([pscustomobject]@{ Level=[long]2; Message=('Unsupported encoding [' + $encText + ']'); Line=$line })
+                        }
+                    }
+                } else {
+                    if (-not ($node.PSObject.Properties['InAssertArg'] -and [bool]$node.InAssertArg)) {
+                        Write-PhpDiagnostic 2 ("Unsupported declare '" + $entry.Name + "'")
+                    }
+                }
+            }
+        }
+        function Get-PhpSyntaxNodes($roots) {
+            $pending=[Collections.Generic.Stack[object]]::new();$seen=[Collections.Generic.Dictionary[int,object]]::new();$nodes=[Collections.Generic.List[object]]::new()
+            for($i=$roots.Count-1;$i-ge0;$i--){$pending.Push($roots[$i])}
+            while($pending.Count) {
+                $node=$pending.Pop()
+                if($null-eq$node-or$node-is[string]-or$node-is[ValueType]-or$node-is[AllPhp.ByteValues.PhpBytes]){continue}
+                if($node-is[System.Collections.IList]){for($i=$node.Count-1;$i-ge0;$i--){$pending.Push($node[$i])};continue}
+                if($node-isnot[pscustomobject]){continue}
+                # Identity hash buckets retain collision checks without a
+                # quadratic scan of every previously visited syntax node.
+                $identity=[Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($node)
+                $already=$false
+                if($seen.ContainsKey($identity)){foreach($previous in $seen[$identity]){if([object]::ReferenceEquals($previous,$node)){$already=$true;break}}}
+                else{$seen.Add($identity,[Collections.Generic.List[object]]::new())}
+                if($already){continue};[void]$seen[$identity].Add($node)
+                [void]$nodes.Add($node)
+                $properties=@($node.PSObject.Properties)
+                for($i=$properties.Count-1;$i-ge0;$i--){if($properties[$i].Name-cne'StrictSourceUnit'){$pending.Push($properties[$i].Value)}}
+            }
+            return ,($nodes.ToArray())
+        }
+        # Private compiler metadata; source text and PHP values are unchanged.
+        function Test-PhpParameterTypeAllowsNull([string]$typeName) {
+            if([string]::IsNullOrEmpty($typeName)-or$typeName.StartsWith('?')){return $true}
+            foreach($atom in $typeName.Split([char]'|')) {
+                $lower=ConvertTo-PhpAsciiLower $atom
+                if($lower-ceq'null'-or$lower-ceq'mixed'){return $true}
+            }
+            return $false
+        }
+        function Set-PhpCompilerMetadata($node,[string]$name,$value) {
+            $node|Add-Member -NotePropertyName $name -NotePropertyValue $value -Force
+        }
+        function Get-PhpDefaultCallableName($definition) {
+            if($definition.PSObject.Properties['Kind']-and$definition.Kind-ceq'closure') {
+                return ('{closure:'+$state.ScriptName+':'+$definition.DefinitionLine+'}')
+            }
+            return (Get-PhpTypedDisplayName $definition)
+        }
+        function Register-PhpParameterTypeCompileEvent([string]$text,[long]$line,[long]$position) {
+            [void]$state.ParameterTypeCompileEvents.Add([pscustomobject]@{Text=$text;Line=$line;Position=$position})
+        }
+        function Prepare-PhpEffectiveParameterTypes($definition) {
+            $lastRequired=-1
+            for($i=0;$i-lt$definition.Params.Count;$i++) {
+                $parameter=$definition.Params[$i]
+                if(-not$parameter.Variadic-and$null-eq$parameter.Default){$lastRequired=$i}
+            }
+            for($i=0;$i-lt$definition.Params.Count;$i++) {
+                $parameter=$definition.Params[$i];$sourceType=[string]$parameter.TypeName;$sourceDefault=$parameter.Default
+                Set-PhpCompilerMetadata $parameter 'SourceTypeName' $sourceType
+                Set-PhpCompilerMetadata $parameter 'SourceDefault' $sourceDefault
+                $implicit=$false
+                if($null-ne$sourceDefault-and$sourceDefault.Kind-ceq'literal'-and$null-eq$sourceDefault.Value-and
+                   -not[bool]$parameter.Promoted-and-not(Test-PhpParameterTypeAllowsNull $sourceType)) {
+                    $implicit=$true
+                    if($sourceType.Contains('|')-or$sourceType.Contains('&')){$parameter.TypeName=$sourceType+'|null'}
+                    else{$parameter.TypeName='?'+$sourceType}
+                }
+                Set-PhpCompilerMetadata $parameter 'EffectiveTypeName' ([string]$parameter.TypeName)
+                Set-PhpCompilerMetadata $parameter 'ImplicitNullableDefault' $implicit
+                # Zend keeps effective nullable type while converting a default
+                # before a later required parameter to a required receive.
+                $optBeforeReq = (-not [bool]$parameter.Variadic -and $null -ne $sourceDefault -and $i -lt $lastRequired)
+                Set-PhpCompilerMetadata $parameter 'OptionalBeforeRequired' $optBeforeReq
+                Set-PhpCompilerMetadata $parameter 'RequiredAfterName' $(if ($optBeforeReq -and $lastRequired -ge 0) { [string]$definition.Params[$lastRequired].Name } else { '' })
+                $requiredDefault=($implicit-and$i-lt$lastRequired)
+                Set-PhpCompilerMetadata $parameter 'DefaultIgnoredBeforeRequired' ($requiredDefault -or $optBeforeReq)
+                if($requiredDefault){$parameter.Default=$null}
+            }
+        }
+        function Add-PhpOrderedCompileEvent($events,[long]$position,[int]$priority,[string]$kind,$value,$owner=$null) {
+            [void]$events.Add([pscustomobject]@{Position=$position;Priority=$priority;Sequence=$events.Count;Kind=$kind;Value=$value;Owner=$owner})
+        }
+        function Write-PhpParameterCompileDeprecation($definition,$parameter) {
+            $message=(Get-PhpDefaultCallableName $definition)+'(): Implicitly marking parameter $'+$parameter.Name+
+                ' as nullable is deprecated, the explicit nullable type must be used instead'
+            $savedLine=$state.Line
+            try{$state.Line=[long]$parameter.DefinitionLine;Write-PhpDiagnostic 8192 $message}
+            finally{$state.Line=$savedLine}
+        }
+        function Test-PhpOrderedParameterDefault($definition,$parameter) {
+            $sourceType=ConvertTo-PhpAsciiLower ([string]$parameter.SourceTypeName)
+            if($sourceType-ceq'void'-or$sourceType-ceq'never') {
+                Throw-PhpStrictCompileError ($sourceType+' cannot be used as a parameter type') ([long]$parameter.DefinitionLine)
+            }
+            $suppressAssertDeadWarn = ($definition.PSObject.Properties['InAssertArg'] -and [bool]$definition.InAssertArg)
+            if(-not $suppressAssertDeadWarn -and -not [bool]$parameter.ImplicitNullableDefault -and $parameter.PSObject.Properties['OptionalBeforeRequired'] -and [bool]$parameter.OptionalBeforeRequired) {
+                $reqAfterMsg = (Get-PhpDefaultCallableName $definition) + '(): Optional parameter $' + $parameter.Name + ' declared before required parameter $' + [string]$parameter.RequiredAfterName + ' is implicitly treated as a required parameter'
+                $savedOptLine = $state.Line
+                try { $state.Line = [long]$parameter.DefinitionLine; Write-PhpDiagnostic 8192 $reqAfterMsg }
+                finally { $state.Line = $savedOptLine }
+            }
+            if(-not $suppressAssertDeadWarn -and $parameter.ImplicitNullableDefault){Write-PhpParameterCompileDeprecation $definition $parameter}
+            if($null-eq$parameter.SourceDefault){return}
+            $category=Get-PhpStaticDefaultCategory $parameter.SourceDefault
+            # Effective nullable type is shared with call checks/signature
+            # consumers. Promoted defaults never receive implicit nullability.
+            if(-not(Test-PhpStaticCategoryFits $category ([string]$parameter.TypeName) $false)) {
+                $shown=if($category-in@('true','false')){'bool'}else{$category}
+                Throw-PhpStrictCompileError ('Cannot use '+$shown+' as default value for parameter $'+$parameter.Name+' of type '+(Get-PhpDeclaredTypeDisplay $parameter.TypeName)) ([long]$parameter.DefinitionLine)
+            }
+        }
+        function Test-PhpOrderedPropertyDefault($property) {
+            if($null-eq$property.Default){return}
+            $category=Get-PhpStaticDefaultCategory $property.Default
+            if(-not(Test-PhpStaticCategoryFits $category ([string]$property.TypeName) $false)) {
+                $dispType=Get-PhpDeclaredTypeDisplay $property.TypeName
+                if($category-ceq'null') {
+                    $nullableSuggestion=if($dispType.Contains('|')-or$dispType.Contains('&')){$dispType+'|null'}else{'?'+$dispType}
+                    Throw-PhpStrictCompileError ('Default value for property of type '+$dispType+' may not be null. Use the nullable type '+$nullableSuggestion+' to allow null default value') ([long]$property.DefinitionLine) ('ALL PHP: Type mismatch at property '+$property.Name+' (expected '+$property.TypeName+')')
+                }
+                $shown=if($category-in@('true','false')){'bool'}else{$category}
+                Throw-PhpStrictCompileError ('Cannot use '+$shown+' as default value for property '+$property.Owner+'::$'+$property.Name+' of type '+$dispType) ([long]$property.DefinitionLine) ('ALL PHP: Type mismatch at property '+$property.Name+' (expected '+$property.TypeName+')')
+            }
+        }
+        function Test-PhpOrderedDeclaredReturn($definition,$returned) {
+            $returnType=ConvertTo-PhpAsciiLower ([string]$definition.ReturnType)
+            $kind=if($definition.PSObject.Properties['Owner']-and-not[string]::IsNullOrEmpty([string]$definition.Owner)){'method'}else{'function'}
+            if($returnType-ceq'never'){Throw-PhpStrictCompileError ('A never-returning '+$kind+' must not return') ([long]$returned.Line)}
+            if($returnType-ceq'void'-and$null-ne$returned.Expr) {
+                $message='A void '+$kind+' must not return a value'
+                if($returned.Expr.Kind-ceq'literal'-and$null-eq$returned.Expr.Value){$message+=' (did you mean "return;" instead of "return null;"?)'}
+                Throw-PhpStrictCompileError $message ([long]$returned.Line) 'ALL PHP: void function cannot return a value'
+            }
+            if($returnType-cne'void'-and$null-eq$returned.Expr -and -not ($definition.PSObject.Properties['IsGenerator'] -and [bool]$definition.IsGenerator)) {
+                $message='A '+$kind+' with return type must return a value'
+                if($returnType.StartsWith('?')-or$returnType.Split([char]'|')-contains'null'-or$returnType-ceq'mixed'){$message+=' (did you mean "return null;" instead of "return;"?)'}
+                Throw-PhpStrictCompileError $message ([long]$returned.Line)
+            }
+        }
+        function Assert-PhpStaticScopeUnique($root, [Collections.Generic.HashSet[string]]$seen = $null, [bool]$insideFunction = $false) {
+            if ($null -eq $seen) { $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal) }
+            $pending = [Collections.Generic.Stack[object]]::new()
+            $visited = [Collections.Generic.Dictionary[int,object]]::new()
+            if ($null -ne $root) { $pending.Push($root) }
+            while ($pending.Count -gt 0) {
+                $item = $pending.Pop()
+                if ($null -eq $item -or $item -is [string] -or $item -is [ValueType] -or $item -is [AllPhp.ByteValues.PhpBytes]) { continue }
+                if ($item -is [System.Collections.IList]) {
+                    for ($i = $item.Count - 1; $i -ge 0; $i--) { $pending.Push($item[$i]) }
+                    continue
+                }
+                if ($item -isnot [pscustomobject]) { continue }
+                $identity = [Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($item)
+                $already = $false
+                if ($visited.ContainsKey($identity)) {
+                    foreach ($prev in $visited[$identity]) {
+                        if ([object]::ReferenceEquals($prev, $item)) { $already = $true; break }
+                    }
+                } else {
+                    $visited.Add($identity, [Collections.Generic.List[object]]::new())
+                }
+                if ($already) { continue }
+                [void]$visited[$identity].Add($item)
+                if (-not $insideFunction -and $item.PSObject.Properties['Kind'] -and $item.Kind -in @('yield','yield_from')) {
+                    $yLine = if ($item.PSObject.Properties['Line'] -and $null -ne $item.Line) { [long]$item.Line } else { [long]1 }
+                    Throw-PhpStrictCompileError 'The "yield" expression can only be used inside a function' $yLine 'ALL PHP: yield used outside generator'
+                }
+                if ($item.PSObject.Properties['Kind'] -and $item.Kind -ceq 'staticdecl') {
+                    foreach ($decl in $item.Decls) {
+                        if (-not $seen.Add([string]$decl.Name)) {
+                            $declLine = if ($decl.PSObject.Properties['Line'] -and $null -ne $decl.Line) { [long]$decl.Line } elseif ($item.PSObject.Properties['Line'] -and $null -ne $item.Line) { [long]$item.Line } else { [long]1 }
+                            Throw-PhpStrictCompileError ('Duplicate declaration of static variable $' + $decl.Name) $declLine
+                        }
+                    }
+                    continue
+                }
+                if ($item.PSObject.Properties['Params']) {
+                    $bodySeen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+                    if ($item.PSObject.Properties['Captures'] -and $null -ne $item.Captures) {
+                        foreach ($cap in @($item.Captures)) {
+                            [void]$bodySeen.Add([string]$cap.Name)
+                        }
+                    }
+                    if ($item.PSObject.Properties['Body'] -and $null -ne $item.Body) {
+                        Assert-PhpStaticScopeUnique $item.Body $bodySeen $true
+                    }
+                    if ($item.PSObject.Properties['Expr'] -and $null -ne $item.Expr) {
+                        Assert-PhpStaticScopeUnique $item.Expr ([Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)) $true
+                    }
+                    Assert-PhpStaticScopeUnique $item.Params $seen $insideFunction
+                    continue
+                }
+                $props = @($item.PSObject.Properties)
+                for ($i = $props.Count - 1; $i -ge 0; $i--) {
+                    $pName = $props[$i].Name
+                    if ($pName -ceq 'StrictSourceUnit') { continue }
+                    if ($pName -ceq 'GetHook' -or $pName -ceq 'SetHook') {
+                        $hookVal = $props[$i].Value
+                        if ($null -ne $hookVal) {
+                            Assert-PhpStaticScopeUnique $hookVal ([Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)) $true
+                        }
+                        continue
+                    }
+                    $pending.Push($props[$i].Value)
+                }
+            }
+        }
+        function Assert-PhpContinueTargetingSwitch($root, [Collections.Generic.List[string]]$stack, [bool]$inAssertArg = $false) {
+            if ($null -eq $root) { return }
+            $work = [Collections.Generic.Stack[object]]::new()
+            $curStack = $stack
+            $work.Push([pscustomobject]@{ Act='visit'; Val=$root; InAssert=$inAssertArg })
+            while ($work.Count -gt 0) {
+                $fr = $work.Pop()
+                if ($fr.Act -ceq 'pop_loop') {
+                    if ($curStack.Count -gt 0) { $curStack.RemoveAt($curStack.Count - 1) }
+                    continue
+                }
+                if ($fr.Act -ceq 'set_stack') {
+                    $curStack = $fr.Stack
+                    continue
+                }
+                if ($fr.Act -ceq 'push_loop') {
+                    [void]$curStack.Add([string]$fr.Kind)
+                    continue
+                }
+                $node = $fr.Val
+                $curAssert = [bool]$fr.InAssert
+                if ($null -eq $node -or $node -is [string] -or $node -is [ValueType] -or $node -is [AllPhp.ByteValues.PhpBytes]) { continue }
+                if ($node -is [System.Collections.IList]) {
+                    for ($li = $node.Count - 1; $li -ge 0; $li--) {
+                        $work.Push([pscustomobject]@{ Act='visit'; Val=$node[$li]; InAssert=$curAssert })
+                    }
+                    continue
+                }
+                if ($node -isnot [pscustomobject]) { continue }
+                $kind = if ($node.PSObject.Properties['Kind']) { [string]$node.Kind } else { '' }
+                if ($kind -ceq 'call' -and $node.PSObject.Properties['Name'] -and (Test-PhpNameEqual ([string]$node.Name) 'assert')) {
+                    $curAssert = $true
+                }
+                if ($node.PSObject.Properties['Params']) {
+                    $savedCurStack = $curStack
+                    if ($null -ne $node.Params) {
+                        $work.Push([pscustomobject]@{ Act='visit'; Val=$node.Params; InAssert=$curAssert })
+                    }
+                    if ($node.PSObject.Properties['Expr'] -and $null -ne $node.Expr) {
+                        $work.Push([pscustomobject]@{ Act='set_stack'; Stack=$savedCurStack })
+                        $work.Push([pscustomobject]@{ Act='visit'; Val=$node.Expr; InAssert=$curAssert })
+                        $work.Push([pscustomobject]@{ Act='set_stack'; Stack=([Collections.Generic.List[string]]::new()) })
+                    }
+                    if ($node.PSObject.Properties['Body'] -and $null -ne $node.Body) {
+                        $work.Push([pscustomobject]@{ Act='set_stack'; Stack=$savedCurStack })
+                        $work.Push([pscustomobject]@{ Act='visit'; Val=$node.Body; InAssert=$curAssert })
+                        $work.Push([pscustomobject]@{ Act='set_stack'; Stack=([Collections.Generic.List[string]]::new()) })
+                    }
+                    continue
+                }
+                if ($kind -ceq 'switch') {
+                    $cases = @($node.Cases)
+                    $work.Push([pscustomobject]@{ Act='pop_loop' })
+                    for ($ci = $cases.Count - 1; $ci -ge 0; $ci--) {
+                        $work.Push([pscustomobject]@{ Act='visit'; Val=$cases[$ci].Body; InAssert=$curAssert })
+                        if ($null -ne $cases[$ci].Test) {
+                            $work.Push([pscustomobject]@{ Act='visit'; Val=$cases[$ci].Test; InAssert=$curAssert })
+                        }
+                    }
+                    $work.Push([pscustomobject]@{ Act='push_loop'; Kind='switch' })
+                    $work.Push([pscustomobject]@{ Act='visit'; Val=$node.Subject; InAssert=$curAssert })
+                    continue
+                }
+                if ($kind -in @('while','dowhile','for','foreach')) {
+                    if ($node.PSObject.Properties['Body'] -and $null -ne $node.Body) {
+                        $work.Push([pscustomobject]@{ Act='pop_loop' })
+                        $work.Push([pscustomobject]@{ Act='visit'; Val=$node.Body; InAssert=$curAssert })
+                        $work.Push([pscustomobject]@{ Act='push_loop'; Kind='loop' })
+                    }
+                    $props = @($node.PSObject.Properties)
+                    for ($pi = $props.Count - 1; $pi -ge 0; $pi--) {
+                        if ($props[$pi].Name -in @('StrictSourceUnit','Body')) { continue }
+                        $work.Push([pscustomobject]@{ Act='visit'; Val=$props[$pi].Value; InAssert=$curAssert })
+                    }
+                    continue
+                }
+                if ($kind -ceq 'loopcontrol' -and $node.Action -ceq 'continue') {
+                    if ($curAssert) { continue }
+                    $lvl = if ($node.PSObject.Properties['Levels'] -and $null -ne $node.Levels) { [int]$node.Levels } else { 1 }
+                    if ($lvl -ge 1 -and $lvl -le $curStack.Count -and $curStack[$curStack.Count - $lvl] -ceq 'switch') {
+                        $cStr = if ($lvl -eq 1) { 'continue' } else { 'continue ' + $lvl }
+                        $bStr = if ($lvl -eq 1) { 'break' } else { 'break ' + $lvl }
+                        $msg = if (($curStack.Count - $lvl) -gt 0) {
+                            '"' + $cStr + '" targeting switch is equivalent to "' + $bStr + '". Did you mean to use "continue ' + ($lvl + 1) + '"?'
+                        } else {
+                            '"' + $cStr + '" targeting switch is equivalent to "' + $bStr + '"'
+                        }
+                        [void]$state.LiteralWarnings.Add([pscustomobject]@{ Level=[long]2; Message=$msg; Line=[long]$node.Line })
+                    }
+                    continue
+                }
+                $props = @($node.PSObject.Properties)
+                for ($pi = $props.Count - 1; $pi -ge 0; $pi--) {
+                    if ($props[$pi].Name -ceq 'StrictSourceUnit') { continue }
+                    $work.Push([pscustomobject]@{ Act='visit'; Val=$props[$pi].Value; InAssert=$curAssert })
+                }
+            }
+        }
+        function Complete-PhpSourceUnit($roots) {
+            $nodes=Get-PhpSyntaxNodes $roots;$events=[Collections.Generic.List[object]]::new()
+            $returnTypeOrder=[Collections.Generic.Dictionary[long,long]]::new()
+            foreach($node in $nodes) {
+                if($node.PSObject.Properties['ReturnTypePosition']-and$null-ne$node.ReturnTypePosition) {
+                    # zend_compile_params compiles return type before iterating
+                    # parameters, despite its later textual position.
+                    $returnTypeOrder[[long]$node.ReturnTypePosition]=[long]$node.CompilerPosition
+                }
+            }
+            foreach($annotation in $state.ParameterTypeCompileEvents) {
+                $position=[long]$annotation.Position
+                if($returnTypeOrder.ContainsKey($position)){$position=$returnTypeOrder[$position]}
+                Add-PhpOrderedCompileEvent $events $position 0 'type_annotation' $annotation
+            }
+            foreach($node in $nodes) {
+                if($node.PSObject.Properties['Kind']-and$node.Kind-ceq'strict_declare') {
+                    Add-PhpOrderedCompileEvent $events $node.DeclarePosition 0 'strict_declare' $node
+                }
+                if($node.PSObject.Properties['Params']) {
+                    Prepare-PhpEffectiveParameterTypes $node
+                    foreach($parameter in $node.Params) {
+                        Add-PhpOrderedCompileEvent $events $parameter.CompilerPosition 10 'parameter' $parameter $node
+                    }
+                }
+                if($node.PSObject.Properties['Properties']) {
+                    foreach($property in $node.Properties) {
+                        if($null-ne$property.Default){Add-PhpOrderedCompileEvent $events $property.CompilerPosition 20 'property_default' $property}
+                    }
+                }
+                if($node.PSObject.Properties['ReturnType']-and-not[string]::IsNullOrEmpty([string]$node.ReturnType)) {
+                    $returns=Get-PhpOwnReturnNodes $node.Body
+                    $returnType=ConvertTo-PhpAsciiLower ([string]$node.ReturnType)
+                    if($null-ne$node.Expr-and$returnType-cne'never') {
+                        $returns=@([pscustomobject]@{Expr=$node.Expr;Line=$node.DefinitionLine;CompilerPosition=$node.CompilerEndPosition})
+                    }
+                    foreach($returned in $returns) {Add-PhpOrderedCompileEvent $events $returned.CompilerPosition 30 'return' $returned $node}
+                }
+            }
+            $events.Sort([Comparison[object]]{
+                param($left,$right)
+                $result=([long]$left.Position).CompareTo([long]$right.Position)
+                if($result-eq0){$result=([int]$left.Priority).CompareTo([int]$right.Priority)}
+                if($result-eq0){$result=([int]$left.Sequence).CompareTo([int]$right.Sequence)}
+                return $result
+            })
+            foreach($event in $events) {
+                switch($event.Kind) {
+                    'type_annotation' {Assert-PhpTypeDeclaration $event.Value.Text $event.Value.Line;break}
+                    'strict_declare' {Test-PhpDeclareNode $event.Value;break}
+                    'parameter' {Test-PhpOrderedParameterDefault $event.Owner $event.Value;break}
+                    'property_default' {Test-PhpOrderedPropertyDefault $event.Value;break}
+                    'return' {Test-PhpOrderedDeclaredReturn $event.Owner $event.Value;break}
+                }
+            }
+            Assert-PhpStaticScopeUnique $roots
+            Assert-PhpContinueTargetingSwitch $roots ([Collections.Generic.List[string]]::new())
+            Assert-PhpGlobalsRestrictions $nodes
+            Assert-PhpMagicMethodReturnTypes $nodes
+            Assert-PhpGeneratorReturnTypes $nodes
+            Assert-PhpGlobalFunctionScopeTypes $nodes
+            Validate-PhpGotoInRoots $roots
+            $unit=New-PhpSourceUnit ([bool]$state.CompiledStrictTypes) $state.ScriptName
+            foreach($node in $nodes){
+                if(-not$node.PSObject.Properties['StrictSourceUnit']){$node.PSObject.Properties.Add([System.Management.Automation.PSNoteProperty]::new('StrictSourceUnit',$unit))}
+                if($node.PSObject.Properties['StrictTypes'] -and $node.PSObject.Properties['Args'] -and $node.PSObject.Properties['File']){$node.StrictTypes=[bool]$state.CompiledStrictTypes}
+            }
+            $state.ActiveSourceUnit=$unit
+        }
+        function Assert-PhpMagicMethodReturnTypes($nodes) {
+            if ($state.ParsingInternalPrelude) { return }
+            foreach ($tNode in $nodes) {
+                if ($null -eq $tNode -or $tNode -isnot [pscustomobject] -or -not $tNode.PSObject.Properties['Kind']) { continue }
+                if ($tNode.Kind -notin @('classdef','traitdef','enumdef','interfacedef')) { continue }
+                $ownerDisp = Format-PhpClassDisplayName ([string]$tNode.Name)
+                foreach ($m in @($tNode.Methods)) {
+                    if ($null -eq $m -or -not $m.PSObject.Properties['ReturnType'] -or [string]::IsNullOrEmpty([string]$m.ReturnType)) { continue }
+                    $mLow = ConvertTo-PhpAsciiLower ([string]$m.Name)
+                    $retRaw = ([string]$m.ReturnType).Trim()
+                    $retLow = ConvertTo-PhpAsciiLower $retRaw
+                    $mLine = if ($m.PSObject.Properties['DefinitionLine'] -and $null -ne $m.DefinitionLine) { [long]$m.DefinitionLine } else { [long]1 }
+                    if ($retLow -ceq 'never' -and $mLow -notin @('__construct','__destruct')) { continue }
+                    switch ($mLow) {
+                        { $_ -in @('__construct','__destruct') } {
+                            Throw-PhpStrictCompileError ('Method ' + $ownerDisp + '::' + $m.Name + '() cannot declare a return type') $mLine
+                        }
+                        { $_ -in @('__clone','__set','__unset','__unserialize','__wakeup') } {
+                            if ($retLow -cne 'void') {
+                                Throw-PhpStrictCompileError ($ownerDisp + '::' + $m.Name + '(): Return type must be void when declared') $mLine
+                            }
+                        }
+                        '__isset' {
+                            if ($retLow -notin @('bool','boolean','true','false')) {
+                                Throw-PhpStrictCompileError ($ownerDisp + '::' + $m.Name + '(): Return type must be bool when declared') $mLine
+                            }
+                        }
+                        '__tostring' {
+                            if ($retLow -cne 'string') {
+                                Throw-PhpStrictCompileError ($ownerDisp + '::' + $m.Name + '(): Return type must be string when declared') $mLine
+                            }
+                        }
+                        '__debuginfo' {
+                            if ($retLow -notin @('array','?array','array|null','null|array','null')) {
+                                Throw-PhpStrictCompileError ($ownerDisp + '::' + $m.Name + '(): Return type must be ?array when declared') $mLine
+                            }
+                        }
+                        { $_ -in @('__serialize','__sleep') } {
+                            if ($retLow -cne 'array') {
+                                Throw-PhpStrictCompileError ($ownerDisp + '::' + $m.Name + '(): Return type must be array when declared') $mLine
+                            }
+                        }
+                        '__set_state' {
+                            $badObjRet = $false
+                            if ($retRaw.StartsWith('?')) { $badObjRet = $true }
+                            if (-not $badObjRet) {
+                                foreach ($arm in $retLow.Split([char]'|')) {
+                                    $a = $arm.Trim().Trim('(',')').TrimStart([char]92)
+                                    if ($a.Contains('&')) {
+                                        foreach ($sub in $a.Split([char]'&')) {
+                                            $sa = $sub.Trim().Trim('(',')').TrimStart([char]92)
+                                            if ($sa -in @('int','integer','float','double','string','bool','boolean','true','false','array','null','void','never','mixed','callable','iterable')) { $badObjRet = $true; break }
+                                        }
+                                    } elseif ($a -in @('int','integer','float','double','string','bool','boolean','true','false','array','null','void','never','mixed','callable','iterable')) {
+                                        $badObjRet = $true
+                                    }
+                                    if ($badObjRet) { break }
+                                }
+                            }
+                            if ($badObjRet) {
+                                Throw-PhpStrictCompileError ($ownerDisp + '::' + $m.Name + '(): Return type must be object when declared') $mLine
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        function Test-PhpMagicParamTypeCompatible([string]$rawType, [string]$expectedType) {
+            if ([string]::IsNullOrWhiteSpace($rawType)) { return $true }
+            $clean = $rawType.Trim()
+            if ($clean.StartsWith('?')) { $clean = $clean.Substring(1) }
+            $expLow = $expectedType.ToLowerInvariant()
+            foreach ($arm in $clean.Split([char]'|')) {
+                $a = $arm.Trim().Trim('(',')').TrimStart([char]92).ToLowerInvariant()
+                if ($a.Contains('&')) { continue }
+                if ($a -ceq $expLow -or $a -ceq 'mixed' -or ($expLow -ceq 'array' -and $a -ceq 'iterable')) {
+                    return $true
+                }
+            }
+            return $false
+        }
+        function Assert-PhpMagicMethodSignature([string]$ownerName, $method, [bool]$isStatic, [string]$visibility) {
+            if ($state.ParsingInternalPrelude) { return }
+            $mLower = ConvertTo-PhpAsciiLower ([string]$method.Name)
+            $dispOwner = Format-PhpClassDisplayName $ownerName
+            $mLine = [long]$method.DefinitionLine
+            if ($mLower -in @('__clone','__destruct','__tostring','__sleep','__wakeup','__serialize','__debuginfo') -and $method.Params.Count -gt 0) {
+                Throw-PhpStrictCompileError ('Method ' + $dispOwner + '::' + $method.Name + '() cannot take arguments') $mLine
+            }
+            if ($mLower -in @('__get','__isset','__unset','__unserialize','__set_state') -and ($method.Params.Count -ne 1 -or [bool]$method.Params[0].Variadic)) {
+                Throw-PhpStrictCompileError ('Method ' + $dispOwner + '::' + $method.Name + '() must take exactly 1 argument') $mLine
+            }
+            if ($mLower -in @('__set','__call','__callstatic') -and ($method.Params.Count -ne 2 -or [bool]$method.Params[0].Variadic -or [bool]$method.Params[1].Variadic)) {
+                Throw-PhpStrictCompileError ('Method ' + $dispOwner + '::' + $method.Name + '() must take exactly 2 arguments') $mLine
+            }
+            if ($mLower -in @('__callstatic','__set_state') -and -not $isStatic) {
+                Throw-PhpStrictCompileError ('Method ' + $dispOwner + '::' + $method.Name + '() must be static') $mLine
+            }
+            if ($mLower -in @('__get','__set','__isset','__unset','__call','__tostring','__clone','__destruct','__construct','__sleep','__wakeup','__serialize','__unserialize','__debuginfo','__invoke') -and $isStatic) {
+                Throw-PhpStrictCompileError ('Method ' + $dispOwner + '::' + $method.Name + '() cannot be static') $mLine
+            }
+            if ($mLower -in @('__get','__set','__isset','__unset','__call','__callstatic','__unserialize','__set_state')) {
+                foreach ($mp in $method.Params) {
+                    if ([bool]$mp.ByRef) {
+                        Throw-PhpStrictCompileError ('Method ' + $dispOwner + '::' + $method.Name + '() cannot take arguments by reference') $mLine
+                    }
+                }
+            }
+            if ($mLower -in @('__get','__set','__isset','__unset','__call','__callstatic','__tostring','__sleep','__wakeup','__serialize','__unserialize','__debuginfo','__invoke','__set_state') -and $visibility -cne 'public') {
+                [void]$state.LiteralWarnings.Add([pscustomobject]@{
+                    Level = [long]2
+                    Message = ('The magic method ' + $dispOwner + '::' + $method.Name + '() must have public visibility')
+                    Line = $mLine
+                })
+            }
+            if ($mLower -in @('__get','__isset','__unset','__set','__call','__callstatic')) {
+                $p0 = $method.Params[0]
+                if (-not (Test-PhpMagicParamTypeCompatible ([string]$p0.TypeName) 'string')) {
+                    Throw-PhpStrictCompileError ($dispOwner + '::' + $method.Name + '(): Parameter #1 ($' + $p0.Name + ') must be of type string when declared') $mLine
+                }
+            }
+            if ($mLower -in @('__call','__callstatic')) {
+                $p1 = $method.Params[1]
+                if (-not (Test-PhpMagicParamTypeCompatible ([string]$p1.TypeName) 'array')) {
+                    Throw-PhpStrictCompileError ($dispOwner + '::' + $method.Name + '(): Parameter #2 ($' + $p1.Name + ') must be of type array when declared') $mLine
+                }
+            }
+            if ($mLower -in @('__unserialize','__set_state')) {
+                $p0 = $method.Params[0]
+                if (-not (Test-PhpMagicParamTypeCompatible ([string]$p0.TypeName) 'array')) {
+                    Throw-PhpStrictCompileError ($dispOwner + '::' + $method.Name + '(): Parameter #1 ($' + $p0.Name + ') must be of type array when declared') $mLine
+                }
+            }
+        }
+        function Assert-PhpGeneratorReturnTypes($nodes) {
+            if ($state.ParsingInternalPrelude) { return }
+            $genSupertypes = @('generator','iterator','traversable','iterable','object','mixed')
+            foreach ($fnNode in $nodes) {
+                if ($null -eq $fnNode -or $fnNode -isnot [pscustomobject] -or -not $fnNode.PSObject.Properties['Kind']) { continue }
+                if ($fnNode.Kind -notin @('functiondef','closure')) { continue }
+                if (-not ($fnNode.PSObject.Properties['IsGenerator'] -and [bool]$fnNode.IsGenerator)) { continue }
+                if ($fnNode.PSObject.Properties['ReturnByRef'] -and [bool]$fnNode.ReturnByRef) {
+                    $yfStack = [Collections.Generic.Stack[object]]::new()
+                    if ($null -ne $fnNode.Body) { $yfStack.Push($fnNode.Body) }
+                    if ($null -ne $fnNode.Expr) { $yfStack.Push($fnNode.Expr) }
+                    while ($yfStack.Count -gt 0) {
+                        $yc = $yfStack.Pop()
+                        if ($null -eq $yc -or $yc -is [string] -or $yc -is [ValueType] -or $yc -is [AllPhp.ByteValues.PhpBytes]) { continue }
+                        if ($yc -is [Collections.IList]) { foreach ($yi in $yc) { $yfStack.Push($yi) }; continue }
+                        if ($yc -isnot [pscustomobject]) { continue }
+                        if ($yc.PSObject.Properties['Kind']) {
+                            $yk = [string]$yc.Kind
+                            if ($yk -ceq 'yield_from') {
+                                $yfLine = if ($yc.PSObject.Properties['Line'] -and $null -ne $yc.Line) { [long]$yc.Line } else { [long]$fnNode.DefinitionLine }
+                                Throw-PhpStrictCompileError 'Cannot use "yield from" inside a by-reference generator' $yfLine
+                            }
+                            if ($yk -in @('functiondef','closure','classdef','traitdef','interfacedef','enumdef')) { continue }
+                        }
+                        foreach ($yp in $yc.PSObject.Properties) {
+                            if ($yp.Name -in @('StrictSourceUnit','Attributes','Params')) { continue }
+                            $yfStack.Push($yp.Value)
+                        }
+                    }
+                }
+                if (-not ($fnNode.PSObject.Properties['ReturnType']) -or [string]::IsNullOrEmpty([string]$fnNode.ReturnType)) { continue }
+                $rStr = ([string]$fnNode.ReturnType).Trim()
+                $bodyR = if ($rStr.StartsWith('?')) { $rStr.Substring(1) } else { $rStr }
+                $okSuper = $false
+                foreach ($arm in $bodyR.Split([char]'|')) {
+                    $aTrim = $arm.Trim()
+                    if ($aTrim.StartsWith('(') -and $aTrim.EndsWith(')')) { $aTrim = $aTrim.Substring(1, $aTrim.Length - 2).Trim() }
+                    $allPartsOk = $true
+                    foreach ($sub in $aTrim.Split([char]'&')) {
+                        $sLow = ConvertTo-PhpAsciiLower ($sub.Trim().Trim('(',')').TrimStart([char]92))
+                        if ($sLow -notin $genSupertypes) { $allPartsOk = $false; break }
+                    }
+                    if ($allPartsOk) { $okSuper = $true; break }
+                }
+                if (-not $okSuper) {
+                    $fnLine = if ($fnNode.PSObject.Properties['DefinitionLine'] -and $null -ne $fnNode.DefinitionLine) { [long]$fnNode.DefinitionLine } else { [long]1 }
+                    Throw-PhpStrictCompileError ('Generator return type must be a supertype of Generator, ' + (Get-PhpDeclaredTypeDisplay $rStr) + ' given') $fnLine
+                }
+            }
+        }
+        function Assert-PhpGlobalFunctionScopeTypes($nodes) {
+            if ($state.ParsingInternalPrelude) { return }
+            $classMethodIds = [System.Collections.Generic.HashSet[int]]::new()
+            foreach ($tNode in $nodes) {
+                if ($null -eq $tNode -or $tNode -isnot [pscustomobject] -or -not $tNode.PSObject.Properties['Kind']) { continue }
+                if ($tNode.Kind -in @('classdef','traitdef','enumdef','interfacedef')) {
+                    foreach ($m in @($tNode.Methods)) {
+                        if ($null -ne $m) { [void]$classMethodIds.Add([System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($m)) }
+                    }
+                }
+            }
+            foreach ($fnNode in $nodes) {
+                if ($null -eq $fnNode -or $fnNode -isnot [pscustomobject] -or -not $fnNode.PSObject.Properties['Kind']) { continue }
+                if ($fnNode.Kind -cne 'functiondef') { continue }
+                if ($classMethodIds.Contains([System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($fnNode))) { continue }
+                $checkTypes = [System.Collections.Generic.List[object]]::new()
+                $fnLine = if ($fnNode.PSObject.Properties['DefinitionLine'] -and $null -ne $fnNode.DefinitionLine) { [long]$fnNode.DefinitionLine } else { [long]1 }
+                foreach ($p in @($fnNode.Params)) {
+                    if ($null -ne $p -and $p.PSObject.Properties['TypeName'] -and -not [string]::IsNullOrEmpty([string]$p.TypeName)) {
+                        $pLn = if ($p.PSObject.Properties['DefinitionLine'] -and $null -ne $p.DefinitionLine) { [long]$p.DefinitionLine } else { $fnLine }
+                        [void]$checkTypes.Add([pscustomobject]@{ TypeText=[string]$p.TypeName; Line=$pLn })
+                    }
+                }
+                if ($fnNode.PSObject.Properties['ReturnType'] -and -not [string]::IsNullOrEmpty([string]$fnNode.ReturnType)) {
+                    [void]$checkTypes.Add([pscustomobject]@{ TypeText=[string]$fnNode.ReturnType; Line=$fnLine })
+                }
+                foreach ($ct in $checkTypes) {
+                    foreach ($tok in ($ct.TypeText -split '[\?\s\|&\(\)]+')) {
+                        $tLow = ConvertTo-PhpAsciiLower ($tok.TrimStart([char]92))
+                        if ($tLow -ceq 'self') {
+                            Throw-PhpStrictCompileError 'Cannot use "self" when no class scope is active' $ct.Line
+                        } elseif ($tLow -ceq 'parent') {
+                            Throw-PhpStrictCompileError 'Cannot use "parent" when no class scope is active' $ct.Line
+                        }
+                    }
+                }
+            }
+        }
+        function Assert-PhpGlobalsDestructNode($arrNode, [long]$line) {
+            if ($null -eq $arrNode -or -not $arrNode.PSObject.Properties['Kind']) { return }
+            if ($arrNode.Kind -ceq 'array') {
+                foreach ($item in @($arrNode.Entries)) {
+                    if ($item.PSObject.Properties['Skipped'] -and [bool]$item.Skipped) { continue }
+                    $v = $item.Value
+                    if ($null -ne $v -and $v.PSObject.Properties['Kind']) {
+                        if ($v.Kind -ceq 'variable' -and $v.Name -ceq 'GLOBALS') {
+                            if ($item.PSObject.Properties['ByReference'] -and [bool]$item.ByReference) {
+                                Throw-PhpStrictCompileError 'Cannot assign reference to non referenceable value' $line
+                            }
+                            Throw-PhpStrictCompileError '$GLOBALS can only be modified using the $GLOBALS[$name] = $value syntax' $line
+                        } elseif ($v.Kind -ceq 'array') {
+                            Assert-PhpGlobalsDestructNode $v $line
+                        }
+                    }
+                }
+            } elseif ($arrNode.Kind -ceq 'variable' -and $arrNode.Name -ceq 'GLOBALS') {
+                Throw-PhpStrictCompileError '$GLOBALS can only be modified using the $GLOBALS[$name] = $value syntax' $line
+            }
+        }
+        function Assert-PhpGlobalsRestrictions($nodes) {
+            foreach ($node in $nodes) {
+                if ($null -eq $node -or -not ($node -is [pscustomobject]) -or -not $node.PSObject.Properties['Kind']) { continue }
+                $ln = if ($node.PSObject.Properties['Line'] -and $null -ne $node.Line -and [long]$node.Line -gt 0) { [long]$node.Line } else { [long]1 }
+                switch ($node.Kind) {
+                    { $_ -in @('assign','assign_expr') } {
+                        $t = $node.Target
+                        if ($null -ne $t -and $t.PSObject.Properties['Kind']) {
+                            if ($t.Kind -ceq 'variable' -and $t.Name -ceq 'GLOBALS') {
+                                Throw-PhpStrictCompileError '$GLOBALS can only be modified using the $GLOBALS[$name] = $value syntax' $ln
+                            } elseif ($t.Kind -ceq 'index' -and $null -ne $t.Base -and $t.Base.Kind -ceq 'variable' -and $t.Base.Name -ceq 'GLOBALS' -and $null -eq $t.Key) {
+                                Throw-PhpStrictCompileError 'Cannot append to $GLOBALS' $ln
+                            } elseif ($t.Kind -ceq 'array') {
+                                Assert-PhpGlobalsDestructNode $t $ln
+                            }
+                        }
+                    }
+                    'assign_ref' {
+                        if ($null -ne $node.Target -and $node.Target.Kind -ceq 'variable' -and $node.Target.Name -ceq 'GLOBALS') {
+                            Throw-PhpStrictCompileError '$GLOBALS can only be modified using the $GLOBALS[$name] = $value syntax' $ln
+                        }
+                        if ($null -ne $node.Source -and $node.Source.Kind -ceq 'variable' -and $node.Source.Name -ceq 'GLOBALS') {
+                            Throw-PhpStrictCompileError 'Cannot acquire reference to $GLOBALS' $ln
+                        }
+                    }
+                    'foreach' {
+                        if ($node.ValueName -ceq 'GLOBALS' -or $node.KeyName -ceq 'GLOBALS') {
+                            Throw-PhpStrictCompileError '$GLOBALS can only be modified using the $GLOBALS[$name] = $value syntax' $ln
+                        }
+                        if ($null -ne $node.ValueTarget) { Assert-PhpGlobalsDestructNode $node.ValueTarget $ln }
+                        if ($null -ne $node.KeyTarget) { Assert-PhpGlobalsDestructNode $node.KeyTarget $ln }
+                    }
+                    'call' {
+                        if ($node.PSObject.Properties['Name'] -and [string]$node.Name -ieq 'unset') {
+                            foreach ($ua in @($node.Args)) {
+                                if ($null -ne $ua -and $ua.PSObject.Properties['Kind']) {
+                                    if ($ua.Kind -ceq 'variable' -and $ua.Name -ceq 'GLOBALS') {
+                                        Throw-PhpStrictCompileError '$GLOBALS can only be modified using the $GLOBALS[$name] = $value syntax' $ln
+                                    } elseif ($ua.Kind -ceq 'index' -and $null -eq $ua.Key -and $null -ne $ua.Base -and $ua.Base.Kind -ceq 'variable' -and $ua.Base.Name -ceq 'GLOBALS') {
+                                        Throw-PhpStrictCompileError 'Cannot use [] for unsetting' $ln
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    'update' {
+                        if ($null -ne $node.Target -and $node.Target.Kind -ceq 'variable' -and $node.Target.Name -ceq 'GLOBALS') {
+                            Throw-PhpStrictCompileError '$GLOBALS can only be modified using the $GLOBALS[$name] = $value syntax' $ln
+                        }
+                    }
+                }
+            }
+        }
+        function Get-PhpStaticDefaultCategory($expression) {
+            if($expression.Kind-ceq'literal') {
+                $value=$expression.Value
+                if($null-eq$value){return 'null'}
+                if($value-is[long]){return 'int'}
+                if($value-is[double]){return 'float'}
+                if($value-is[bool]){if($value){return 'true'};return 'false'}
+                if($value-is[string]-or$value-is[AllPhp.ByteValues.PhpBytes]){return 'string'}
+            }
+            if($expression.Kind-ceq'double_string'-and(Test-PhpDirectiveStringLiteral $expression.Raw)){return 'string'}
+            if($expression.Kind-ceq'array'){return 'array'}
+            # Constant expressions/names require the interpreter's separate
+            # constant-expression implementation, never eager execution here.
+            return ''
+        }
+        function Test-PhpStaticCategoryFits([string]$category,[string]$typeName,[bool]$parameter) {
+            if([string]::IsNullOrEmpty($typeName)-or[string]::IsNullOrEmpty($category)){return $true}
+            # PHP's deprecated implicit nullable parameter declaration remains
+            # distinct from an ordinary property with a null initializer.
+            if($parameter-and$category-ceq'null'){return $true}
+            if($typeName.StartsWith('?')){if($category-ceq'null'){return $true};$typeName=$typeName.Substring(1)}
+            foreach($variant in $typeName.Split([char]'|')) {
+                $atom=ConvertTo-PhpAsciiLower $variant
+                if($atom-ceq'mixed'-or$atom-ceq$category){return $true}
+                if($atom-ceq'float'-and$category-ceq'int'){return $true}
+                if($atom-ceq'bool'-and$category-in@('true','false')){return $true}
+                if($atom-ceq'iterable'-and$category-ceq'array'){return $true}
+            }
+            return $false
+        }
+        function Get-PhpOwnReturnNodes($root) {
+            $pending=[Collections.Generic.Stack[object]]::new();$returns=[Collections.Generic.List[object]]::new()
+            if($null-ne$root){$pending.Push($root)}
+            while($pending.Count) {
+                $node=$pending.Pop()
+                if($null-eq$node-or$node-is[string]-or$node-is[ValueType]-or$node-is[AllPhp.ByteValues.PhpBytes]){continue}
+                if($node-is[Collections.IList]){for($i=$node.Count-1;$i-ge0;$i--){$pending.Push($node[$i])};continue}
+                if($node-isnot[pscustomobject]){continue}
+                if($node.PSObject.Properties['Params']){continue}
+                if($node.PSObject.Properties['Kind']-and$node.Kind-ceq'return'){[void]$returns.Add($node);continue}
+                $properties=@($node.PSObject.Properties)
+                for($i=$properties.Count-1;$i-ge0;$i--){if($properties[$i].Name-cne'StrictSourceUnit'){$pending.Push($properties[$i].Value)}}
+            }
+            return ,($returns.ToArray())
+        }
+        function Test-PhpCompiledTypeDeclarations($node) {
+            if($node.PSObject.Properties['Params']) {
+                foreach($parameter in $node.Params) {
+                    if($null-eq$parameter.Default){continue}
+                    $category=Get-PhpStaticDefaultCategory $parameter.Default
+                    if(-not(Test-PhpStaticCategoryFits $category ([string]$parameter.TypeName) $true)) {
+                        $shown=if($category-in@('true','false')){'bool'}else{$category}
+                        Throw-PhpStrictCompileError ('Cannot use '+$shown+' as default value for parameter $'+$parameter.Name+' of type '+$parameter.TypeName) ([long]$parameter.DefinitionLine)
+                    }
+                }
+            }
+            if($node.PSObject.Properties['Properties']) {
+                foreach($property in $node.Properties) {
+                    if($null-eq$property.Default){continue}
+                    $category=Get-PhpStaticDefaultCategory $property.Default
+                    if(-not(Test-PhpStaticCategoryFits $category ([string]$property.TypeName) $false)) {
+                        if($category-ceq'null') {
+                            $dispType=Get-PhpDeclaredTypeDisplay ([string]$property.TypeName)
+                            $nullableSuggestion=if($dispType.Contains('|')-or$dispType.Contains('&')){$dispType+'|null'}else{'?'+$dispType}
+                            Throw-PhpStrictCompileError ('Default value for property of type '+$dispType+' may not be null. Use the nullable type '+$nullableSuggestion+' to allow null default value') ([long]$property.DefinitionLine)
+                        }
+                        $shown=if($category-in@('true','false')){'bool'}else{$category}
+                        Throw-PhpStrictCompileError ('Cannot use '+$shown+' as default value for property '+$property.Owner+'::$'+$property.Name+' of type '+$property.TypeName) ([long]$property.DefinitionLine)
+                    }
+                }
+            }
+            if($node.PSObject.Properties['ReturnType']-and-not[string]::IsNullOrEmpty([string]$node.ReturnType)) {
+                $returnType=ConvertTo-PhpAsciiLower ([string]$node.ReturnType)
+                $declarationKind=if($node.PSObject.Properties['Owner']-and-not[string]::IsNullOrEmpty([string]$node.Owner)){'method'}else{'function'}
+                $returns=Get-PhpOwnReturnNodes $node.Body
+                # zend_compile_func_decl_ex does not wrap a never arrow's
+                # expression in RETURN: a throwing/exiting expression is valid.
+                if($null-ne$node.Expr-and$returnType-cne'never'){$returns=@([pscustomobject]@{Expr=$node.Expr;Line=$node.DefinitionLine})}
+                foreach($returned in $returns) {
+                    if($returnType-ceq'never'){Throw-PhpStrictCompileError ('A never-returning '+$declarationKind+' must not return') ([long]$returned.Line)}
+                    if($returnType-ceq'void'-and$null-ne$returned.Expr) {
+                        $message='A void '+$declarationKind+' must not return a value'
+                        if($returned.Expr.Kind-ceq'literal'-and$null-eq$returned.Expr.Value){$message+=' (did you mean "return;" instead of "return null;"?)'}
+                        Throw-PhpStrictCompileError $message ([long]$returned.Line)
+                    }
+                    if($returnType-cne'void'-and$null-eq$returned.Expr -and -not ($node.PSObject.Properties['IsGenerator'] -and [bool]$node.IsGenerator)) {
+                        $message='A '+$declarationKind+' with return type must return a value'
+                        if($returnType.StartsWith('?')-or$returnType.Split([char]'|')-contains'null'-or$returnType-ceq'mixed'){$message+=' (did you mean "return null;" instead of "return;"?)'}
+                        Throw-PhpStrictCompileError $message ([long]$returned.Line)
+                    }
+                }
+            }
+        }
+        function Get-PhpTypedDisplayName($definition) {
+            $name=[string]$definition.Name
+            # Read-Primary uses this reserved marker for closures and arrows.
+            if([string]::IsNullOrEmpty($name)-or$name-ceq'(closure)') {
+                $unit=Get-PhpDefinitionUnit $definition;$line=1
+                if($definition.PSObject.Properties['DefinitionLine']){$line=$definition.DefinitionLine}
+                $cLabel = '{closure:'+$unit.SourcePath+':'+$line+'}'
+                if ($null -ne $state.ActiveClosureStack -and $state.ActiveClosureStack.Count -gt 0) {
+                    $curClos = $state.ActiveClosureStack[$state.ActiveClosureStack.Count - 1]
+                    if ($null -ne $curClos -and $curClos.PSObject.Properties['ClassContext'] -and -not [string]::IsNullOrEmpty([string]$curClos.ClassContext)) {
+                        return ((Format-PhpClassDisplayName ([string]$curClos.ClassContext)) + '::' + $cLabel)
+                    }
+                }
+                return $cLabel
+            }
+            if($definition.PSObject.Properties['TypedDisplayName']){
+                $td=[string]$definition.TypedDisplayName
+                $nulIdx=$td.IndexOf([char]0)
+                if($nulIdx-ge0) {
+                    $sepIdx=$td.IndexOf('::',$nulIdx)
+                    if($sepIdx-ge0){return ($td.Substring(0,$nulIdx)+$td.Substring($sepIdx))}
+                    return (Format-PhpClassDisplayName $td)
+                }
+                return $td
+            }
+            if($definition.PSObject.Properties['Owner']-and-not[string]::IsNullOrEmpty([string]$definition.Owner)){return ((Format-PhpClassDisplayName ([string]$definition.Owner))+'::'+$name)}
+            return $name
+        }
+        function New-PhpTypedContext($definition,[string]$role,[int]$number=0,[string]$parameter='',$policy=$null) {
+            return [pscustomobject]@{Display=(Get-PhpTypedDisplayName $definition);Role=$role;Number=$number;Parameter=$parameter;Policy=$policy;Definition=$definition}
+        }
+        function Validate-PhpGotoScope($stmtList) {
+            $labels = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+            $gotos = [System.Collections.Generic.List[object]]::new()
+            $script:gotoScopeNextId = 1
+            $walkGoto = {
+                param($node, [int[]]$loopPath, [int[]]$finPath, [int]$innerLoopDepth = 0)
+                if ($null -eq $node) { return ([System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)) }
+                if ($node -is [System.Collections.IList]) {
+                    $agg = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+                    foreach ($el in $node) {
+                        $sub = & $walkGoto $el $loopPath $finPath $innerLoopDepth
+                        foreach ($s in $sub) { [void]$agg.Add($s) }
+                    }
+                    return $agg
+                }
+                if ($node -isnot [pscustomobject] -or -not $node.PSObject.Properties['Kind']) {
+                    return ([System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal))
+                }
+                $own = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+                switch ($node.Kind) {
+                    'label' {
+                        $lName = [string]$node.Name
+                        $lLine = if ($node.PSObject.Properties['Line'] -and $null -ne $node.Line) { [long]$node.Line } else { [long]1 }
+                        if ($labels.ContainsKey($lName)) {
+                            Throw-PhpStrictCompileError ("Label '" + $lName + "' already defined") $lLine
+                        }
+                        $labels[$lName] = [pscustomobject]@{ Name=$lName; Line=$lLine; LoopPath=$loopPath; FinPath=$finPath }
+                        [void]$own.Add($lName)
+                    }
+                    'goto' {
+                        $gLine = if ($node.PSObject.Properties['Line'] -and $null -ne $node.Line) { [long]$node.Line } else { [long]1 }
+                        [void]$gotos.Add([pscustomobject]@{ Label=[string]$node.Label; Line=$gLine; LoopPath=$loopPath; FinPath=$finPath })
+                    }
+                    'loopcontrol' {
+                        if ($finPath.Count -gt 0) {
+                            $lcLv = if ($node.PSObject.Properties['Levels'] -and $null -ne $node.Levels) { [long]$node.Levels } else { [long]1 }
+                            if ($lcLv -gt $innerLoopDepth) {
+                                $lcErrLine = if ($node.PSObject.Properties['Line'] -and $null -ne $node.Line) { [long]$node.Line } else { [long]1 }
+                                Throw-PhpStrictCompileError 'jump out of a finally block is disallowed' $lcErrLine
+                            }
+                        }
+                    }
+                    { $_ -in @('block','strict_declare') } {
+                        $sub = & $walkGoto $node.Body $loopPath $finPath $innerLoopDepth
+                        foreach ($s in $sub) { [void]$own.Add($s) }
+                    }
+                    'if' {
+                        $s1 = & $walkGoto $node.Yes $loopPath $finPath $innerLoopDepth
+                        foreach ($s in $s1) { [void]$own.Add($s) }
+                        if ($null -ne $node.No) {
+                            $s2 = & $walkGoto $node.No $loopPath $finPath $innerLoopDepth
+                            foreach ($s in $s2) { [void]$own.Add($s) }
+                        }
+                    }
+                    { $_ -in @('while','do','for','foreach') } {
+                        $myId = $script:gotoScopeNextId++
+                        $nextLoop = @($loopPath + $myId)
+                        $sub = & $walkGoto $node.Body $nextLoop $finPath ($innerLoopDepth + 1)
+                        foreach ($s in $sub) { [void]$own.Add($s) }
+                    }
+                    'switch' {
+                        $myId = $script:gotoScopeNextId++
+                        $nextLoop = @($loopPath + $myId)
+                        foreach ($cs in @($node.Cases)) {
+                            $sub = & $walkGoto $cs.Body $nextLoop $finPath ($innerLoopDepth + 1)
+                            foreach ($s in $sub) { [void]$own.Add($s) }
+                            $cs | Add-Member -NotePropertyName ContainsLabels -NotePropertyValue $sub -Force
+                        }
+                    }
+                    'try' {
+                        $sBody = & $walkGoto $node.Body $loopPath $finPath $innerLoopDepth
+                        foreach ($s in $sBody) { [void]$own.Add($s) }
+                        foreach ($ct in @($node.Catches)) {
+                            $sCt = & $walkGoto $ct.Body $loopPath $finPath $innerLoopDepth
+                            foreach ($s in $sCt) { [void]$own.Add($s) }
+                        }
+                        if ($null -ne $node.Finally) {
+                            $finId = $script:gotoScopeNextId++
+                            $nextFin = @($finPath + $finId)
+                            $sFin = & $walkGoto $node.Finally $loopPath $nextFin 0
+                            foreach ($s in $sFin) { [void]$own.Add($s) }
+                        }
+                    }
+                    'functiondef' {
+                        if ($null -ne $node.Body) { Validate-PhpGotoScope @($node.Body) }
+                    }
+                    { $_ -in @('classdef','traitdef','enumdef') } {
+                        foreach ($m in @($node.Methods)) {
+                            if ($null -ne $m.Body) { Validate-PhpGotoScope @($m.Body) }
+                        }
+                        if ($node.PSObject.Properties['Properties']) {
+                            foreach ($pr in @($node.Properties)) {
+                                if ($pr.PSObject.Properties['GetHook'] -and $null -ne $pr.GetHook -and $null -ne $pr.GetHook.Body) { Validate-PhpGotoScope @($pr.GetHook.Body) }
+                                if ($pr.PSObject.Properties['SetHook'] -and $null -ne $pr.SetHook -and $null -ne $pr.SetHook.Body) { Validate-PhpGotoScope @($pr.SetHook.Body) }
+                            }
+                        }
+                    }
+                }
+                # Also scan expressions inside statements for nested closures / anonymous classes
+                foreach ($prop in $node.PSObject.Properties) {
+                    if ($prop.Name -in @('Body','Yes','No','Cases','Catches','Finally','StrictSourceUnit','ContainsLabels')) { continue }
+                    $v = $prop.Value
+                    if ($null -eq $v) { continue }
+                    $exprNodes = Get-PhpSyntaxNodes @($v)
+                    foreach ($en in $exprNodes) {
+                        if ($en.PSObject.Properties['Kind']) {
+                            if ($en.Kind -ceq 'closure' -and $null -ne $en.Body) { Validate-PhpGotoScope @($en.Body) }
+                            elseif ($en.Kind -ceq 'classdef') {
+                                foreach ($am in @($en.Methods)) { if ($null -ne $am.Body) { Validate-PhpGotoScope @($am.Body) } }
+                            }
+                        }
+                    }
+                }
+                if ($own.Count -gt 0) {
+                    $node | Add-Member -NotePropertyName ContainsLabels -NotePropertyValue $own -Force
+                }
+                return $own
+            }
+            [void](& $walkGoto $stmtList @() @() 0)
+            foreach ($gt in $gotos) {
+                if (-not $labels.ContainsKey($gt.Label)) {
+                    Throw-PhpStrictCompileError ("'goto' to undefined label '" + $gt.Label + "'") $gt.Line
+                }
+                $tgt = $labels[$gt.Label]
+                foreach ($fid in $tgt.FinPath) {
+                    if ($gt.FinPath -notcontains $fid) {
+                        Throw-PhpStrictCompileError 'jump into a finally block is disallowed' $gt.Line
+                    }
+                }
+                foreach ($fid in $gt.FinPath) {
+                    if ($tgt.FinPath -notcontains $fid) {
+                        Throw-PhpStrictCompileError 'jump out of a finally block is disallowed' $gt.Line
+                    }
+                }
+                foreach ($lid in $tgt.LoopPath) {
+                    if ($gt.LoopPath -notcontains $lid) {
+                        Throw-PhpStrictCompileError "'goto' into loop or switch statement is disallowed" $gt.Line
+                    }
+                }
+            }
+        }
+        function Validate-PhpGotoInRoots($roots) {
+            if ($state.ParsingInternalPrelude) { return }
+            Validate-PhpGotoScope $roots
+        }
+        function Test-PhpStmtHasLabel($stmt, [string]$label) {
+            if ($null -eq $stmt -or [string]::IsNullOrEmpty($label)) { return $false }
+            if ($stmt.PSObject.Properties['Kind'] -and $stmt.Kind -ceq 'label' -and $stmt.Name -ceq $label) { return $true }
+            if ($stmt.PSObject.Properties['ContainsLabels'] -and $null -ne $stmt.ContainsLabels) {
+                return $stmt.ContainsLabels.Contains($label)
+            }
+            return $false
+        }
+        function Get-PhpDeclaredTypeDisplay([string]$typeName) {
+            if ([string]::IsNullOrEmpty($typeName)) { return $typeName }
+            $nullablePrefix = $typeName.StartsWith('?')
+            $body = if ($nullablePrefix) { $typeName.Substring(1) } else { $typeName }
+            if ($body.Contains('|')) {
+                $arms = $body.Split([char]'|')
+                $objArms = [System.Collections.Generic.List[string]]::new()
+                $builtinSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+                foreach ($arm in $arms) {
+                    $trimmed = $arm.Trim()
+                    if ($trimmed.StartsWith('(') -and $trimmed.EndsWith(')')) {
+                        [void]$objArms.Add($trimmed)
+                    } elseif ($trimmed.Contains('&')) {
+                        [void]$objArms.Add('(' + $trimmed + ')')
+                    } else {
+                        $low = ConvertTo-PhpAsciiLower $trimmed
+                        if ($low -ceq 'iterable') {
+                            [void]$objArms.Add('Traversable')
+                            [void]$builtinSet.Add('array')
+                        } elseif ($low -in @('object','callable','array','string','int','float','bool','true','false','null')) {
+                            [void]$builtinSet.Add($low)
+                        } else {
+                            $norm = if ($low -in @('self','parent','static','mixed','void','never')) { $low } else { $trimmed }
+                            [void]$objArms.Add($norm)
+                        }
+                    }
+                }
+                if ($nullablePrefix) { [void]$builtinSet.Add('null') }
+                if ($builtinSet.Contains('true') -and $builtinSet.Contains('false')) {
+                    [void]$builtinSet.Remove('true'); [void]$builtinSet.Remove('false'); [void]$builtinSet.Add('bool')
+                }
+                $ordered = [System.Collections.Generic.List[string]]::new()
+                foreach ($oa in $objArms) { [void]$ordered.Add($oa) }
+                foreach ($bName in @('object','callable','array','string','int','float','bool','true','false','null')) {
+                    if ($builtinSet.Contains($bName)) { [void]$ordered.Add($bName) }
+                }
+                return ($ordered -join '|')
+            }
+            $builder=[Text.StringBuilder]::new();$position=0
+            foreach($match in [Text.RegularExpressions.Regex]::Matches($typeName,'[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff\\]*')) {
+                [void]$builder.Append($typeName.Substring($position,$match.Index-$position))
+                $atom=ConvertTo-PhpAsciiLower $match.Value
+                if($atom-cnotin@('int','float','string','bool','array','object','callable','iterable','mixed','null','true','false','void','never','self','parent','static')){$atom=$match.Value}
+                [void]$builder.Append($atom);$position=$match.Index+$match.Length
+            }
+            [void]$builder.Append($typeName.Substring($position));return $builder.ToString()
+        }
+        function New-PhpPropertyTypedContext($declared) {
+            return [pscustomobject]@{Display=([string]$declared.Owner+'::$'+[string]$declared.Name);Role='property';Policy=$null}
+        }
+        function Get-PhpStrictUnionActualType($value) {
+            # Zend's generated enum/exit union argument errors distinguish the
+            # singleton boolean types. User scalar declarations report bool.
+            if($value-is[bool]){if($value){return 'true'};return 'false'}
+            if($null-eq$value){return 'null'}
+            return (Get-PhpBuiltinTypeName $value)
+        }
+        function Throw-PhpBuiltinStrictTypeError($value,[string]$function,[int]$number,[string]$parameter,[string]$typeName) {
+            Throw-PhpError 'TypeError' ($function+'(): Argument #'+$number+' ($'+$parameter+') must be of type '+$typeName+', '+(Get-PhpBuiltinTypeName $value)+' given')
+        }
+        function ConvertTo-PhpBuiltinFloat($value,[string]$function,[int]$number,[string]$parameter) {
+            if(Is-PhpRefCell $value){$value=$value.Value}
+            if($value-is[double]){return $value}
+            if($value-is[long]){return [double]$value}
+            if((Get-PhpBuiltinCallPolicy).ArgumentStrict){Throw-PhpBuiltinStrictTypeError $value $function $number $parameter 'float'}
+            if($null-eq$value){Write-PhpDiagnostic 8192 ($function+'(): Passing null to parameter #'+$number+' ($'+$parameter+') of type float is deprecated');return [double]0}
+            if($value-is[bool]){if($value){return [double]1};return [double]0}
+            if(Is-PhpStringValue $value){$parsed=ConvertFrom-PhpNumericString $value $false;if($null-ne$parsed){return [double]$parsed}}
+            Throw-PhpBuiltinStrictTypeError $value $function $number $parameter 'float'
+        }
+        function ConvertTo-PhpBuiltinNumber($value,[string]$function,[int]$number,[string]$parameter) {
+            if(Is-PhpRefCell $value){$value=$value.Value}
+            if(Is-PhpNum $value){return $value}
+            if((Get-PhpBuiltinCallPolicy).ArgumentStrict){Throw-PhpBuiltinStrictTypeError $value $function $number $parameter 'int|float'}
+            if($null-eq$value){Write-PhpDiagnostic 8192 ($function+'(): Passing null to parameter #'+$number+' ($'+$parameter+') of type int|float is deprecated');return [long]0}
+            if($value-is[bool]){if($value){return [long]1};return [long]0}
+            if(Is-PhpStringValue $value){$parsed=ConvertFrom-PhpNumericString $value $false;if($null-ne$parsed){return $parsed}}
+            Throw-PhpBuiltinStrictTypeError $value $function $number $parameter 'int|float'
+        }
+        function ConvertTo-PhpBuiltinBoolean($value,[string]$function,[int]$number,[string]$parameter) {
+            if(Is-PhpRefCell $value){$value=$value.Value}
+            if($value-is[bool]){return $value}
+            if((Get-PhpBuiltinCallPolicy).ArgumentStrict){Throw-PhpBuiltinStrictTypeError $value $function $number $parameter 'bool'}
+            if($null-eq$value){Write-PhpDiagnostic 8192 ($function+'(): Passing null to parameter #'+$number+' ($'+$parameter+') of type bool is deprecated');return $false}
+            if((Is-PhpNum $value)-or(Is-PhpStringValue $value)){return [bool](Is-Truthy $value)}
+            Throw-PhpBuiltinStrictTypeError $value $function $number $parameter 'bool'
+        }
+        function Throw-PhpDeclaredTypeError($value,[string]$typeName,[string]$location,$context=$null) {
+            if($null-ne$context -and $context.Role-ceq'return' -and $null-ne$context.Definition -and $context.Definition.PSObject.Properties['TypedDisplayName'] -and ([string]$context.Definition.TypedDisplayName).EndsWith('::get')) {
+                $location='property '+([string]$context.Definition.Name)
+            }
+            $legacy='ALL PHP: Type mismatch at '+$location+' (expected '+$typeName+')'
+            if($null-eq$context){Throw-PhpError 'TypeError' $legacy $legacy}
+            $ownerClsForDisp = ''
+            if ($null -ne $context.Definition -and $context.Definition.PSObject.Properties['Owner']) {
+                $ownerClsForDisp = [string]$context.Definition.Owner
+            } elseif (-not [string]::IsNullOrEmpty([string]$state.ClassContext)) {
+                $ownerClsForDisp = [string]$state.ClassContext
+            }
+            if ($ownerClsForDisp.Length -gt 0) {
+                $resolvedDispType = [regex]::Replace($typeName, '(?<![A-Za-z0-9_\\])(self|parent)(?![A-Za-z0-9_\\])', {
+                    param($m)
+                    $kw = $m.Value.ToLowerInvariant()
+                    if ($kw -ceq 'self') { return (Format-PhpClassDisplayName $ownerClsForDisp) }
+                    if ($state.Classes.ContainsKey($ownerClsForDisp) -and $null -ne $state.Classes[$ownerClsForDisp].Parent) {
+                        return (Format-PhpClassDisplayName ([string]$state.Classes[$ownerClsForDisp].Parent))
+                    }
+                    return $m.Value
+                }, [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+                $typeName = Get-PhpDeclaredTypeDisplay $resolvedDispType
+            } else {
+                $typeName=Get-PhpDeclaredTypeDisplay $typeName
+            }
+            $actual=Get-PhpBuiltinTypeName $value
+            if($context.Role-ceq'return'){$message=$context.Display+'(): Return value must be of type '+$typeName+', '+$actual+' returned'}
+            elseif($context.Role-ceq'property'){$message='Cannot assign '+$actual+' to property '+$context.Display+' of type '+$typeName}
+            elseif($context.Role-ceq'property_ref'){$message='Cannot assign '+$actual+' to reference held by property '+$context.Display+' of type '+$typeName}
+            else {
+                $parameterLabel=if([string]::IsNullOrEmpty([string]$context.Parameter)){''}else{' ($'+$context.Parameter+')'}
+                $message=$context.Display+'(): Argument #'+$context.Number+$parameterLabel+' must be of type '+$typeName+', '+$actual+' given'
+                $defUnit = if ($null -ne $context.Definition) { Get-PhpDefinitionUnit $context.Definition } else { $null }
+                $isInternalDef = ($null -ne $defUnit -and [object]::ReferenceEquals($defUnit, $state.InternalSourceUnit))
+                if(-not $isInternalDef -and $null-ne$context.Policy-and$context.Policy.Kind-cne'InternalCallback'){$message+=', called in '+$context.Policy.CallerPath+' on line '+$context.Policy.CallerLine}
+                if($isCli -and -not $isInternalDef -and ($context.Role -ceq 'argument' -or $context.Role -ceq 'parameter') -and
+                   $null -ne $context.Definition -and
+                   $context.Definition.PSObject.Properties['DefinitionLine'] -and
+                   $null -ne $context.Definition.DefinitionLine) {
+                    $defPath = if ($null -ne $defUnit -and -not [string]::IsNullOrEmpty([string]$defUnit.SourcePath)) { [string]$defUnit.SourcePath } else { [string]$state.ScriptName }
+                    $defLine = [long]$context.Definition.DefinitionLine
+                    Ensure-PhpPrelude
+                    $errObj = Invoke-PhpExpr ([pscustomobject]@{
+                        Kind='new'; Name='TypeError'
+                        Args=@([pscustomobject]@{ Kind='literal'; Value=$message })
+                    })
+                    $errObj.Props['file'] = To-PhpBytes $defPath
+                    $errObj.Props['line'] = [long]$defLine
+                    $errObj | Add-Member -NotePropertyName DefinedSite -NotePropertyValue $true -Force
+                    Throw-PhpObject $errObj $legacy
+                }
+            }
+            Throw-PhpError 'TypeError' $message $legacy
+        }
+
+        $state = @{
+                SourceUnitArtifacts=[Collections.Generic.Dictionary[object,object]]::new()
+                SourceFilesList=[Collections.Generic.List[string]]::new()
+                SourceFilesSet=[Collections.Generic.HashSet[string]]::new($(if([IO.Path]::PathSeparator-ceq';'){[StringComparer]::OrdinalIgnoreCase}else{[StringComparer]::Ordinal}))
+                SourceCompileDiagnostic=$null
+                LoadedUnitBody=$false
+                InternalSourceUnit=(New-PhpSourceUnit $false '(internal)')
+                ActiveSourceUnit=$null
+                BuiltinCallPolicy=$null
+                CompiledStrictTypes=$false
+                StrictDirectivePrefix=$null
+                ForeachIterators=[Collections.Generic.List[object]]::new()
+                ReferenceOwnerFrames=[Collections.Generic.List[object]]::new()
+                ReferenceTemporaryRoots=[Collections.Generic.List[object]]::new()
+            Tokens = [System.Collections.Generic.List[string]]::new()
+            Pos = 0
+            Vars = [System.Collections.Generic.Dictionary[string,object]]::new(
+                [System.StringComparer]::Ordinal)
+            Functions = [System.Collections.Generic.Dictionary[string,object]]::new(
+                [AllPhp.ValidTextSymbols.Comparers]::Ascii)
+            Classes = [System.Collections.Generic.Dictionary[string,object]]::new(
+                [AllPhp.ValidTextSymbols.Comparers]::Ascii)
+            Interfaces = [System.Collections.Generic.Dictionary[string,object]]::new(
+                [AllPhp.ValidTextSymbols.Comparers]::Ascii)
+            Traits = [System.Collections.Generic.Dictionary[string,object]]::new(
+                [AllPhp.ValidTextSymbols.Comparers]::Ascii)
+            Flow = @{ Returned = $false; Value = $null; LoopControl=$null; LoopDepth=0 }
+            CallDepth = 0
+            Steps = 0
+            JsonError = 0
+            JsonErrorMessage = 'No error'
+            MagicGetActive = [System.Collections.Generic.HashSet[string]]::new(
+                [System.StringComparer]::Ordinal)
+            MagicSetActive = [System.Collections.Generic.HashSet[string]]::new(
+                [System.StringComparer]::Ordinal)
+            MagicUnsetActive = [System.Collections.Generic.HashSet[string]]::new(
+                [System.StringComparer]::Ordinal)
+            MagicIssetActive = [System.Collections.Generic.HashSet[string]]::new(
+                [System.StringComparer]::Ordinal)
+            TokenDocs = [System.Collections.Generic.Dictionary[int,string]]::new()
+            PropertyHookActive = [System.Collections.Generic.HashSet[string]]::new(
+                [System.StringComparer]::Ordinal)
+            Globals = $null
+                GlobalBindings = [System.Collections.Generic.HashSet[string]]::new(
+                    [System.StringComparer]::Ordinal)
+                StaticBindings = [System.Collections.Generic.HashSet[string]]::new(
+                    [System.StringComparer]::Ordinal)
+                FunctionStatics = [System.Collections.Generic.Dictionary[string,object]]::new(
+                    [System.StringComparer]::Ordinal)
+                CurrentCallable = $null
+                ReturnByRef = $false
+                ClassContext = $null
+                TraitContext = ''
+                CurrentFunctionName = ''
+                CurrentMethodName = ''
+                CurrentPropertyName = ''
+                ParseClassName = ''
+                ParseClassParent = $null
+                ParseClassIsTrait = $false
+                PreValidatedCallableCall = $false
+                ParseHookPropName = ''
+                ParseHookKind = ''
+                InAssertArgDepth = [int]0
+                OutputBuffers = [System.Collections.Generic.List[object]]::new()
+                AnonymousClassSeq = 0
+                MaxSteps = if ($isCli -and ($CliContext.Keys -contains 'MaxSteps') -and [long]$CliContext['MaxSteps'] -gt 0) { [long]$CliContext['MaxSteps'] } else { [long]::MaxValue }
+                MemoryBytes = [long]393216
+                PeakMemoryBytes = [long]393216
+                MemoryLimitBytes = [long]134217728
+                ExecStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+                MaxExecSeconds = [long]0
+                StreamWrappers = [System.Collections.Generic.Dictionary[string,string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+                GcEnabled = $true
+                GcCollected = [long]0
+                GcRuns = [long]0
+                LastAutoReclaimAlloc = [long]0
+                GcCycleThreshold = [long]10000
+                GcRootBufferCount = [long]0
+                GcPossibleRoots = [System.Collections.Generic.List[object]]::new()
+                GcPossibleRootSet = [System.Collections.Generic.HashSet[int]]::new()
+                TrackedArrays = [System.Collections.Generic.Dictionary[int,object]]::new()
+                GcRunning = $false
+                GcProtected = $false
+                GcFull = $false
+                GcThreshold = [long]10001
+                GcBufferSize = [long]16384
+                GcCollectorTime = [double]0.0
+                GcDestructorTime = [double]0.0
+                GcFreeTime = [double]0.0
+                AppStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+                HasDestructibleTracked = $false
+                TickInterval = [long]0
+                TickCounter = [long]0
+                TickFunctions = [System.Collections.Generic.List[object]]::new()
+                InTickFunction = $false
+                ActiveClosureStack = [System.Collections.Generic.List[object]]::new()
+                LastCallNoDiscard = $null
+                TokenLines = [System.Collections.Generic.List[int]]::new()
+                Line = 0
+                ScriptName = 'Command line code'
+                CallStack = [System.Collections.Generic.List[object]]::new()
+                ThrownObjects = @{}
+                ThrownSeq = 0
+                PreludeLoaded = $false
+                ObjectSeq = 0
+                DumpStack = [System.Collections.Generic.List[object]]::new()
+                Constants = [System.Collections.Generic.Dictionary[string,object]]::new(
+                    [AllPhp.ValidTextSymbols.Comparers]::Constant)
+                ConstantAttributes = [System.Collections.Generic.Dictionary[string,object]]::new(
+                    [AllPhp.ValidTextSymbols.Comparers]::Constant)
+                QuietDepth = 0
+                SilenceDepth = 0
+                ErrorReporting = [long]30719
+                EmptyStringSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+                ErrorHandler = $null
+                ErrorHandlerMask = [long]-1
+                ErrorHandlerStack = [System.Collections.Generic.List[object]]::new()
+                InErrorHandler = $false
+                ExceptionHandler = $null
+                ExceptionHandlerStack = [System.Collections.Generic.List[object]]::new()
+                ExceptionHandlerModSeq = [long]0
+                LastError = $null
+                Ini = @{ 'zend.assertions' = '1'; 'assert.exception' = '1'; 'assert.warning' = '1'; 'assert.bail' = '0'; 'assert.active' = '1'; 'memory_limit' = '128M'; 'max_execution_time' = '0'; 'zend.enable_gc' = '1'; 'zend.exception_string_param_max_len' = '15' }
+                Timezone = 'UTC'
+                Locale = 'C'
+                LocaleNumeric = 'C'
+                ActiveBuiltinFrame = $null
+                NextCallbackInternalFrame = $false
+                ShutdownFunctions = [System.Collections.Generic.List[object]]::new()
+                ShutdownRan = $false
+                LiveObjects = [System.Collections.Generic.List[object]]::new()
+                Autoloaders = [System.Collections.Generic.List[object]]::new()
+                AutoloadInProgress = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+                AutoloadExtensions = '.inc,.php'
+                TrackedObjects = [System.Collections.Generic.List[object]]::new()
+                FreeObjectIds = [System.Collections.Generic.Stack[long]]::new()
+                NullsafeChainDepth = 0
+                WeakRefSingletons = [System.Collections.Generic.Dictionary[int,object]]::new()
+                ActiveWeakMaps = [System.Collections.Generic.List[object]]::new()
+                InReclaim = $false
+                DestructorsRan = $false
+                Prng = $null
+                ClassAliases = [System.Collections.Generic.Dictionary[string,string]]::new([AllPhp.ValidTextSymbols.Comparers]::Ascii)
+                NamespaceFallbacks = [System.Collections.Generic.Dictionary[int,string]]::new()
+                NamespaceLeadingSlash = [System.Collections.Generic.HashSet[int]]::new()
+                InlineHtml = [System.Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+                DocStrings = [System.Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
+                LiteralWarnings = [System.Collections.Generic.List[object]]::new()
+                ParsingInternalPrelude = $false
+                GeneratorReplayMute = 0
+                ActiveGenerator = $null
+                ActiveYieldFromChain = $null
+                GeneratorYieldSeq = 0
+                ActiveFiber = $null
+                ActiveFibers = [System.Collections.Generic.List[object]]::new()
+        }
+
+        $state.Globals = $state.Vars
+
+        # Optional, preloaded ALL-owned native ABI context. Its host owns Start/End.
+        # No stock PHP runtime is called, and no native failure is retried elsewhere.
+
+        function Test-PhpRegisteredPublicFunction([string]$name) {
+            # Same public boundary as function_exists: the old implementation helper is not
+            # a public builtin. The separate private-helper candidate removes its registry entry.
+            if ($name -ine '__all_throwable_string' -and $phpBuiltinNames.Contains($name)) { return $true }
+            return (Test-PhpNativeFunction $name)
+        }
+        function Throw-PhpRegisteredFunctionRedeclaration($declaration) {
+            $message = 'Cannot redeclare function ' + $declaration.Name + '()'
+            if (-not $isCli) { throw ('ALL PHP: ' + $message) }
+            $line = if ($null -ne $declaration.Line) { [long]$declaration.Line } else { [long]$state.Line }
+            Write-PhpBytes (To-PhpBytes ('Fatal error: ' + $message + ' in ' + $state.ScriptName +
+                ' on line ' + $line + "`nStack trace:`n" + (Format-PhpStackTrace) + "`n")) $true
+            $CliContext['ExitCode'] = [long]255
+            $CliContext['Terminated'] = $true
+            $CliContext['TerminationReason'] = 'function_redeclaration'
+            # This engine fatal is not a catchable PHP Throwable and skips PHP finally.
+            # The existing private control signal still runs host-side cleanup.
+            $signal = [System.Exception]::new('ALL PHP: private function redeclaration fatal')
+            $signal.Data['AllPhpCliExit'] = $cliExitToken
+            throw $signal
+        }
+        function Throw-PhpUserFunctionRedeclaration($declaration) {
+            $prevInfo = ''
+            $lowerFn = ConvertTo-PhpAsciiLower ([string]$declaration.Name)
+            if ($state.Functions.ContainsKey($lowerFn)) {
+                $prevDecl = $state.Functions[$lowerFn]
+                if ($null -ne $prevDecl -and $prevDecl.PSObject.Properties['SourcePath'] -and -not [string]::IsNullOrEmpty([string]$prevDecl.SourcePath) -and $prevDecl.PSObject.Properties['DefinitionLine'] -and $null -ne $prevDecl.DefinitionLine) {
+                    $prevInfo = ' (previously declared in ' + [string]$prevDecl.SourcePath + ':' + $prevDecl.DefinitionLine + ')'
+                }
+            }
+            $message = 'Cannot redeclare function ' + $declaration.Name + '()' + $prevInfo
+            if (-not $isCli) { throw "ALL PHP: Function already declared '$($declaration.Name)'" }
+            $line = if ($null -ne $declaration.Line) { [long]$declaration.Line } elseif ($declaration.PSObject.Properties['DefinitionLine'] -and $null -ne $declaration.DefinitionLine) { [long]$declaration.DefinitionLine } else { [long]$state.Line }
+            Write-PhpBytes (To-PhpBytes ('Fatal error: ' + $message + ' in ' + $state.ScriptName + ' on line ' + $line + "`n")) $true
+            $CliContext['ExitCode'] = [long]255
+            $CliContext['Terminated'] = $true
+            $CliContext['TerminationReason'] = 'function_redeclaration'
+            $signal = [System.Exception]::new('ALL PHP: private function redeclaration fatal')
+            $signal.Data['AllPhpCliExit'] = $cliExitToken
+            throw $signal
+        }
+        function Throw-PhpTypeRedeclaration([string]$typeName, [long]$errLine) {
+            $prevObj = $null
+            $prevKind = 'class'
+            if ($state.Classes.ContainsKey($typeName)) {
+                $prevObj = $state.Classes[$typeName]
+                if ($prevObj.PSObject.Properties['Enum'] -and [bool]$prevObj.Enum) { $prevKind = 'enum' }
+            } elseif ($state.Interfaces.ContainsKey($typeName)) {
+                $prevObj = $state.Interfaces[$typeName]
+                $prevKind = 'interface'
+            } elseif ($state.Traits.ContainsKey($typeName)) {
+                $prevObj = $state.Traits[$typeName]
+                $prevKind = 'trait'
+            }
+            $prevLoc = ''
+            if ($null -ne $prevObj -and
+                $prevObj.PSObject.Properties['SourcePath'] -and -not [string]::IsNullOrEmpty([string]$prevObj.SourcePath) -and
+                $prevObj.PSObject.Properties['Line'] -and $null -ne $prevObj.Line -and [long]$prevObj.Line -gt 0) {
+                $prevLoc = ' (previously declared in ' + [string]$prevObj.SourcePath + ':' + [long]$prevObj.Line + ')'
+            }
+            $dispTypeName = if ($null -ne $prevObj -and $prevObj.PSObject.Properties['Name'] -and -not [string]::IsNullOrEmpty([string]$prevObj.Name)) { [string]$prevObj.Name } else { $typeName }
+            Throw-PhpStrictCompileError ('Cannot redeclare ' + $prevKind + ' ' + (Format-PhpClassDisplayName $dispTypeName) + $prevLoc) $errLine ("ALL PHP: Type already declared '$typeName'")
+        }
+        function Assert-PhpNotIncompleteObject($obj, [string]$action = 'modify a property on') {
+            if ((Is-PhpObject $obj) -and $obj.Class -ieq '__PHP_Incomplete_Class') {
+                $incName = if ($obj.Props.Contains('__PHP_Incomplete_Class_Name')) { To-PhpText $obj.Props['__PHP_Incomplete_Class_Name'] } else { 'unknown' }
+                Throw-PhpError 'Error' ('The script tried to ' + $action + ' an incomplete object. Please ensure that the class definition "' + $incName + '" of the object you are trying to operate on was loaded _before_ unserialize() gets called or provide an autoloader to load the class definition') 'ALL PHP: Incomplete object modification'
+            }
+        }
+
+        function Get-PhpNativeName([string]$name) {
+            if ($name.StartsWith([string][char]92)) { return $name.Substring(1) }
+            return $name
+        }
+        function Test-PhpNativeFunction([string]$name) {
+            if ($null -eq $NativeContext) { return $false }
+            return [bool]$NativeContext.HasFunction((Get-PhpNativeName $name))
+        }
+        function Throw-PhpNativeUnsupported([string]$reason) {
+            $signal = [System.InvalidOperationException]::new('ALL PHP Native Unsupported: ' + $reason)
+            $signal.Data['AllPhpNativeUnsupported'] = $true
+            throw $signal
+        }
+        function Throw-PhpNativeUnsupportedBytes($reason) {
+            $rawReason=To-PhpBytes $reason
+            $hostReason=$null
+            if ($rawReason.TryDecodeUtf8([ref]$hostReason)) {
+                Throw-PhpNativeUnsupported $hostReason
+            }
+            # This ASCII carrier is host metadata, not the PHP diagnostic.
+            # The complete raw message remains available without replacement.
+            $signal=[System.InvalidOperationException]::new('ALL PHP Native Unsupported: raw native message retained in exception data')
+            $signal.Data['AllPhpNativeUnsupported']=$true
+            $signal.Data['AllPhpNativeUnsupportedBytes']=$rawReason
+            throw $signal
+        }
+        function Invoke-PhpNativeFunction([string]$name, $values) {
+            if ($null -ne $state.ErrorHandler -and -not $NativeContext.SynchronousCallbacksEnabled) {
+                Throw-PhpNativeUnsupported 'native calls with an installed PHP error handler require synchronous callbacks'
+            }
+            $nativeName=Get-PhpNativeName $name
+            $nativeUsesBytes=($null -ne $NativeContext.PSObject.Methods['InvokeScalarBytes'])
+            foreach ($item in @($values)) {
+                if ($null -ne $item -and $item.PSObject.Properties['PhpType'] -and
+                    $item.PhpType -ceq 'named_argument') {
+                    Throw-PhpNativeUnsupported 'named native arguments are not implemented'
+                }
+            }
+            $nativeValues=[System.Collections.Generic.List[object]]::new()
+            try {
+                foreach ($item in @($values)) {
+                    # Convert only actual PHP strings. Arrays/objects/references
+                    # retain their explicit pre-existing native boundary guards.
+                    if (Is-PhpStringValue $item) {
+                        if ($nativeUsesBytes) { [void]$nativeValues.Add((To-PhpBytes $item)) }
+                        else { [void]$nativeValues.Add((Get-PhpHostText $item)) }
+                    } else { [void]$nativeValues.Add($item) }
+                }
+                $nativeArguments=$nativeValues.ToArray()
+                # API choice is made before native execution. No catch branch
+                # calls an alternative native/runtime implementation.
+                if ($nativeUsesBytes) {
+                    $nativeResult=$NativeContext.InvokeScalarBytes($nativeName,$nativeArguments,([bool](Get-PhpBuiltinCallPolicy).ArgumentStrict))
+                } else {
+                    $nativeResult=$NativeContext.InvokeScalar($nativeName,$nativeArguments,([bool](Get-PhpBuiltinCallPolicy).ArgumentStrict))
+                }
+            } catch {
+                if (($isCli -and (Test-PhpCliExit $_)) -or ((Test-PhpGeneratorYield $_) -or (Test-PhpGeneratorYieldFrom $_))) { throw }
+                $callbackThrowable=Get-PhpThrown $_
+                if ($null -ne $callbackThrowable) { Throw-PhpObject $callbackThrowable }
+                Throw-PhpNativeUnsupported ('scalar boundary: ' + $_.Exception.Message)
+            }
+            if ($null -ne $nativeResult.Output -and $nativeResult.Output.Length -gt 0) {
+                if (Is-PhpBytes $nativeResult.Output) { Write-PhpBytes $nativeResult.Output }
+                else { Write-PhpBytes ([AllPhp.ByteValues.PhpBytes]::FromBytes([byte[]]$nativeResult.Output)) }
+            }
+            foreach ($event in $nativeResult.DiagnosticEvents) {
+                if (-not $event.Delivered) { Write-PhpDiagnostic ([long]$event.Level) $event.Message }
+            }
+            if (-not $nativeResult.Ok) {
+                if ($nativeResult.Status -lt 0 -or $nativeResult.ErrorClass -ceq 'ALLNativeUnsupported') {
+                    Throw-PhpNativeUnsupportedBytes $nativeResult.ErrorMessage
+                }
+                Throw-PhpError ([string]$nativeResult.ErrorClass) $nativeResult.ErrorMessage
+            }
+            return (ConvertTo-PhpOwnedValue $nativeResult.Value)
+        }
+
+        if ($isCli -and ($CliContext.Keys -contains 'SourcePath') -and
+            -not [string]::IsNullOrEmpty([string]$CliContext['SourcePath'])) {
+            $state.ScriptName = [string]$CliContext['SourcePath']
+        }
+        # Unforgeable within PHP: exit is a host control signal, never Throwable.
+        $generatorYieldToken = [object]::new()
+        function Test-PhpGeneratorYield($errorRecord) {
+            $ex = $errorRecord.Exception
+            while ($null -ne $ex) {
+                if ($ex.Data.Contains('AllPhpGeneratorYield') -and
+                    [object]::ReferenceEquals($ex.Data['AllPhpGeneratorYield'], $generatorYieldToken)) { return $true }
+                $ex = $ex.InnerException
+            }
+            return $false
+        }
+        $cliExitToken = [object]::new()
+        function Test-PhpCliExit($errorRecord) {
+            $ex = $errorRecord.Exception
+            while ($null -ne $ex) {
+                if ($ex.Data.Contains('AllPhpCliExit') -and
+                    [object]::ReferenceEquals($ex.Data['AllPhpCliExit'], $cliExitToken)) { return $true }
+                $ex = $ex.InnerException
+            }
+            return $false
+        }
+        $fiberForceCloseToken = [object]::new()
+        function Test-PhpFiberForceClose($errorRecord) {
+            if ($null -eq $errorRecord) { return $false }
+            $ex = $errorRecord.Exception
+            while ($null -ne $ex) {
+                if ($ex.Data.Contains('AllPhpFiberForceClose') -and
+                    [object]::ReferenceEquals($ex.Data['AllPhpFiberForceClose'], $fiberForceCloseToken)) { return $true }
+                $ex = $ex.InnerException
+            }
+            return $false
+        }
+        $generatorForceCloseToken = [object]::new()
+        function Test-PhpGeneratorForceClose($errorRecord) {
+            if ($null -eq $errorRecord) { return $false }
+            $ex = $errorRecord.Exception
+            while ($null -ne $ex) {
+                if ($ex.Data.Contains('AllPhpGeneratorForceClose') -and
+                    [object]::ReferenceEquals($ex.Data['AllPhpGeneratorForceClose'], $generatorForceCloseToken)) { return $true }
+                $ex = $ex.InnerException
+            }
+            return $false
+        }
+        $generatorYieldFromToken = [object]::new()
+        function Test-PhpGeneratorYieldFrom($errorRecord) {
+            if ($null -eq $errorRecord) { return $false }
+            $ex = $errorRecord.Exception
+            while ($null -ne $ex) {
+                if ($ex.Data.Contains('AllPhpGeneratorYieldFrom') -and
+                    [object]::ReferenceEquals($ex.Data['AllPhpGeneratorYieldFrom'], $generatorYieldFromToken)) { return $true }
+                $ex = $ex.InnerException
+            }
+            return $false
+        }
+        function Link-PhpExceptionPrevious($replacement, $original) {
+            if ($null -eq $replacement -or $null -eq $original) { return }
+            if ([object]::ReferenceEquals($replacement, $original)) { return }
+            $seenRep = [System.Collections.Generic.HashSet[int]]::new()
+            $tail = $replacement
+            [void]$seenRep.Add([System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($tail))
+            while ($true) {
+                $next = Get-PhpThrowablePrivateProp $tail 'previous'
+                if (-not (Is-PhpObject $next)) { break }
+                if ([object]::ReferenceEquals($next, $original)) { return }
+                $nh = [System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($next)
+                if (-not $seenRep.Add($nh)) { return }
+                $tail = $next
+            }
+            $curOrig = $original
+            $seenOrig = [System.Collections.Generic.HashSet[int]]::new()
+            while (Is-PhpObject $curOrig) {
+                $oh = [System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($curOrig)
+                if ($seenRep.Contains($oh)) { return }
+                if (-not $seenOrig.Add($oh)) { break }
+                $curOrig = Get-PhpThrowablePrivateProp $curOrig 'previous'
+            }
+            Set-PhpThrowablePrivateProp $tail 'previous' $original
+        }
+
+
+        # Predefined constants. PHP_EOL is CRLF because the compatibility target is PHP on Windows.
+        if ($null -eq $script:ALLPhpConstantsCacheV7) {
+            $cachedConstants = [System.Collections.Generic.Dictionary[string,object]]::new(
+                [AllPhp.ValidTextSymbols.Comparers]::Constant)
+            $cachedConstants['PHP_EOL'] = "`r`n"
+            $cachedConstants['PHP_INT_MAX'] = [long]::MaxValue
+            $cachedConstants['PHP_INT_MIN'] = [long]::MinValue
+            $cachedConstants['PHP_INT_SIZE'] = [long]8
+            $cachedConstants['PHP_FLOAT_EPSILON'] = [double]2.220446049250313E-16
+            $cachedConstants['PHP_FLOAT_MAX'] = [double]::MaxValue
+            $cachedConstants['PHP_FLOAT_MIN'] = [double]2.2250738585072014E-308
+            $cachedConstants['PHP_FLOAT_DIG'] = [long]15
+            $cachedConstants['INF'] = [double]::PositiveInfinity
+            $cachedConstants['NAN'] = [double]::NaN
+            $cachedConstants['M_PI'] = [Math]::PI
+            $cachedConstants['M_E'] = [Math]::E
+            $cachedConstants['E_ERROR'] = [long]1
+            $cachedConstants['E_WARNING'] = [long]2
+            $cachedConstants['E_PARSE'] = [long]4
+            $cachedConstants['E_NOTICE'] = [long]8
+            $cachedConstants['E_CORE_ERROR'] = [long]16
+            $cachedConstants['E_CORE_WARNING'] = [long]32
+            $cachedConstants['E_COMPILE_ERROR'] = [long]64
+            $cachedConstants['E_COMPILE_WARNING'] = [long]128
+            $cachedConstants['E_USER_ERROR'] = [long]256
+            $cachedConstants['E_USER_WARNING'] = [long]512
+            $cachedConstants['E_USER_NOTICE'] = [long]1024
+            $cachedConstants['E_RECOVERABLE_ERROR'] = [long]4096
+            $cachedConstants['E_DEPRECATED'] = [long]8192
+            $cachedConstants['E_USER_DEPRECATED'] = [long]16384
+            $cachedConstants['E_ALL'] = [long]30719
+            # The compatibility target (see docs/COMPAT_TARGET.md).
+            $cachedConstants['PHP_VERSION'] = '8.5.12'
+            $cachedConstants['PHP_BUILD_DATE'] = 'Oct 26 2026 09:50:37'
+            $cachedConstants['PHP_MAJOR_VERSION'] = [long]8
+            $cachedConstants['PHP_MINOR_VERSION'] = [long]5
+            $cachedConstants['PHP_RELEASE_VERSION'] = [long]12
+            $cachedConstants['PHP_VERSION_ID'] = [long]80512
+            $cachedConstants['PHP_OS'] = 'WINNT'
+            $cachedConstants['PHP_OS_FAMILY'] = 'Windows'
+            $cachedConstants['DIRECTORY_SEPARATOR'] = '\'
+            $cachedConstants['PATH_SEPARATOR'] = ';'
+            $cachedConstants['PHP_SAPI'] = 'cli'
+            $cachedConstants['SEEK_SET'] = [long]0
+            $cachedConstants['SEEK_CUR'] = [long]1
+            $cachedConstants['SEEK_END'] = [long]2
+            $cachedConstants['STR_PAD_RIGHT'] = [long]1
+            $cachedConstants['STR_PAD_LEFT'] = [long]0
+            $cachedConstants['STR_PAD_BOTH'] = [long]2
+            $cachedConstants['ARRAY_FILTER_USE_KEY'] = [long]2
+            $cachedConstants['ARRAY_FILTER_USE_BOTH'] = [long]1
+            $cachedConstants['CASE_LOWER'] = [long]0
+            $cachedConstants['CASE_UPPER'] = [long]1
+            $cachedConstants['SORT_REGULAR'] = [long]0
+            $cachedConstants['SORT_NUMERIC'] = [long]1
+            $cachedConstants['SORT_STRING'] = [long]2
+            $cachedConstants['SORT_DESC'] = [long]3
+            $cachedConstants['SORT_ASC'] = [long]4
+            $cachedConstants['SORT_LOCALE_STRING'] = [long]5
+            $cachedConstants['SORT_NATURAL'] = [long]6
+            $cachedConstants['SORT_FLAG_CASE'] = [long]8
+            $cachedConstants['ENT_COMPAT'] = [long]2
+            $cachedConstants['ENT_QUOTES'] = [long]3
+            $cachedConstants['ENT_NOQUOTES'] = [long]0
+            $cachedConstants['PREG_SPLIT_NO_EMPTY'] = [long]1
+            $cachedConstants['PREG_SPLIT_DELIM_CAPTURE'] = [long]2
+            $cachedConstants['PHP_OUTPUT_HANDLER_START'] = [long]1
+            $cachedConstants['PHP_OUTPUT_HANDLER_WRITE'] = [long]0
+            $cachedConstants['PHP_OUTPUT_HANDLER_CLEAN'] = [long]2
+            $cachedConstants['PHP_OUTPUT_HANDLER_FLUSH'] = [long]4
+            $cachedConstants['PHP_OUTPUT_HANDLER_FINAL'] = [long]8
+            $cachedConstants['PHP_OUTPUT_HANDLER_CONT'] = [long]0
+            $cachedConstants['PHP_OUTPUT_HANDLER_END'] = [long]8
+            $cachedConstants['PHP_OUTPUT_HANDLER_CLEANABLE'] = [long]16
+            $cachedConstants['PHP_OUTPUT_HANDLER_FLUSHABLE'] = [long]32
+            $cachedConstants['PHP_OUTPUT_HANDLER_REMOVABLE'] = [long]64
+            $cachedConstants['PHP_OUTPUT_HANDLER_STDFLAGS'] = [long]112
+            $cachedConstants['DEBUG_BACKTRACE_PROVIDE_OBJECT'] = [long]1
+            $cachedConstants['DEBUG_BACKTRACE_IGNORE_ARGS'] = [long]2
+            $cachedConstants['LC_ALL'] = [long]0
+            $cachedConstants['LC_COLLATE'] = [long]1
+            $cachedConstants['LC_CTYPE'] = [long]2
+            $cachedConstants['LC_MONETARY'] = [long]3
+            $cachedConstants['LC_NUMERIC'] = [long]4
+            $cachedConstants['LC_TIME'] = [long]5
+            $cachedConstants['JSON_HEX_TAG'] = [long]1
+            $cachedConstants['JSON_HEX_AMP'] = [long]2
+            $cachedConstants['JSON_HEX_APOS'] = [long]4
+            $cachedConstants['JSON_HEX_QUOT'] = [long]8
+            $cachedConstants['JSON_FORCE_OBJECT'] = [long]16
+            $cachedConstants['JSON_NUMERIC_CHECK'] = [long]32
+            $cachedConstants['JSON_UNESCAPED_SLASHES'] = [long]64
+            $cachedConstants['JSON_PRETTY_PRINT'] = [long]128
+            $cachedConstants['JSON_UNESCAPED_UNICODE'] = [long]256
+            $cachedConstants['JSON_ERROR_NONE'] = [long]0
+            $cachedConstants['JSON_ERROR_DEPTH'] = [long]1
+            $cachedConstants['JSON_ERROR_STATE_MISMATCH'] = [long]2
+            $cachedConstants['JSON_ERROR_CTRL_CHAR'] = [long]3
+            $cachedConstants['JSON_ERROR_SYNTAX'] = [long]4
+            $cachedConstants['JSON_ERROR_UTF8'] = [long]5
+            $cachedConstants['JSON_ERROR_RECURSION'] = [long]6
+            $cachedConstants['JSON_ERROR_INF_OR_NAN'] = [long]7
+            $cachedConstants['JSON_ERROR_UNSUPPORTED_TYPE'] = [long]8
+            $cachedConstants['JSON_ERROR_INVALID_PROPERTY_NAME'] = [long]9
+            $cachedConstants['JSON_ERROR_UTF16'] = [long]10
+            $cachedConstants['JSON_ERROR_NON_BACKED_ENUM'] = [long]11
+            $cachedConstants['JSON_THROW_ON_ERROR'] = [long]4194304
+            $cachedConstants['INI_SCANNER_NORMAL'] = [long]0
+            $cachedConstants['INI_SCANNER_RAW'] = [long]1
+            $cachedConstants['INI_SCANNER_TYPED'] = [long]2
+            $cachedConstants['INI_USER'] = [long]1
+            $cachedConstants['INI_PERDIR'] = [long]2
+            $cachedConstants['INI_SYSTEM'] = [long]4
+            $cachedConstants['INI_ALL'] = [long]7
+            $cachedConstants['ASSERT_ACTIVE'] = [long]1
+            $cachedConstants['ASSERT_CALLBACK'] = [long]2
+            $cachedConstants['ASSERT_BAIL'] = [long]3
+            $cachedConstants['ASSERT_WARNING'] = [long]4
+            $cachedConstants['ASSERT_QUIET_EVAL'] = [long]5
+            $cachedConstants['ASSERT_EXCEPTION'] = [long]6
+            $script:ALLPhpConstantsCacheV7 = $cachedConstants
+        }
+        $phpConstants = $script:ALLPhpConstantsCacheV7
+
+        # Names backed by the builtin dispatcher below. Unlike declarations collected while
+        # parsing, these functions exist before execution, even if a call raises an exception.
+        if (($isCli -and $null -eq $script:ALLPhpBuiltinNamesCliV20) -or
+            (-not $isCli -and $null -eq $script:ALLPhpBuiltinNamesNonCliV20)) {
+            $builtNames = [System.Collections.Generic.HashSet[string]]::new([AllPhp.ValidTextSymbols.Comparers]::Ascii)
+            foreach ($builtinName in @(
+                'get_included_files','get_required_files','get_include_path','set_include_path',
+                'base64_encode','base64_decode','bin2hex','json_encode','json_decode','json_last_error','json_last_error_msg','count','strlen',
+                'strtoupper','strtolower','trim','abs','array_sum','array_key_exists','is_array',
+                'is_string','is_bool','array_push','array_pop','array_shift','array_unshift',
+                'array_reverse','array_merge','array_merge_recursive','array_slice','array_keys','array_values',
+                'array_key_first','array_key_last','array_first','array_last','in_array',
+                'str_contains','str_starts_with','str_ends_with','strpos','strstr','strchr','stristr','substr','str_replace',
+                'explode','implode','join','print_r','define','defined','constant','assert','clone',
+                'error_reporting','error_get_last','ini_set','ini_get','ini_parse_quantity','parse_ini_string','assert_options','set_error_handler','restore_error_handler','get_error_handler',
+                'set_exception_handler','restore_exception_handler','get_exception_handler','php_ini_loaded_file','php_ini_scanned_files',
+                'extension_loaded','get_loaded_extensions','trigger_error','user_error','headers_sent',
+                'str_repeat','function_exists','call_user_func','call_user_func_array','forward_static_call','forward_static_call_array','get_class','get_called_class',
+                'var_dump','debug_zval_dump','gettype','is_int','is_integer','is_long','is_float','is_double',
+                'is_null','is_numeric','intval','floatval','doubleval','boolval','intdiv','fdiv',
+                'pow','sqrt','floor','ceil','is_nan','is_infinite','is_finite','strval',
+                'sizeof','is_scalar','is_object','is_callable','is_iterable','is_countable','get_debug_type','settype',
+                'min','max','round','exp','log','log10','sin','cos','tan','pi','deg2rad','rad2deg','hypot',
+                'rand','mt_rand','random_int','random_bytes','srand','mt_srand',
+                'md5','sha1','crc32','hash','levenshtein','soundex','str_rot13','str_shuffle',
+                'sprintf','printf','vsprintf','number_format','ord','chr','hex2bin','nl2br',
+                'urlencode','urldecode','rawurlencode','rawurldecode','htmlspecialchars','htmlentities','htmlspecialchars_decode',
+                'ucfirst','lcfirst','ucwords','strrev','str_pad','str_split','stripos','strrpos','strripos','str_ireplace',
+                'ltrim','rtrim','chop','substr_count','substr_replace','strcmp','strcasecmp','strncmp','strncasecmp','chunk_split','wordwrap','quotemeta','addslashes','addcslashes','stripslashes',
+                'array_map','array_filter','array_reduce','array_unique','array_search','array_combine','array_chunk','array_column',
+                'array_fill','array_fill_keys','array_flip','array_diff','array_diff_key','array_diff_assoc','array_intersect','array_intersect_key',
+                'array_pad','array_product','array_replace','array_splice','array_is_list','array_find','array_find_key','array_any','array_all',
+                'array_change_key_case','array_count_values','range','sort','rsort','asort','arsort','ksort','krsort','usort','uasort','uksort','array_multisort',
+                'current','pos','key','next','prev','reset','end','array_walk','array_walk_recursive',
+                'ob_start','ob_get_contents','ob_end_clean','ob_get_clean','ob_clean','ob_flush','ob_end_flush','ob_get_flush','ob_get_length','ob_get_level',
+                'get_declared_classes','get_declared_interfaces','get_declared_traits','get_defined_functions','get_defined_constants','get_defined_vars',
+                'zend_version','php_sapi_name','debug_backtrace','debug_print_backtrace','set_time_limit','register_shutdown_function','register_tick_function','unregister_tick_function',
+                'memory_get_usage','memory_get_peak_usage','gc_collect_cycles','gc_enable','gc_disable','gc_enabled','gc_status',
+                'date_default_timezone_set','date_default_timezone_get','time','mktime','gmmktime','date','gmdate','microtime','hrtime','strtotime','date_diff','checkdate','setlocale','localeconv',
+                'fopen','fclose','fseek','fread','dirname','file_get_contents','file_put_contents','file','php_strip_whitespace','unlink','getenv','stream_wrapper_register','stream_wrapper_unregister',
+                'highlight_string','show_source','highlight_file',
+                'compact','extract','iterator_to_array','iterator_count',
+                'preg_match','preg_match_all','preg_replace','preg_replace_callback','preg_split','preg_quote',
+                'class_exists','interface_exists','trait_exists','enum_exists','class_alias','class_implements','class_parents','method_exists','property_exists',
+                'is_a','is_subclass_of','get_parent_class','get_class_methods','get_class_vars','get_object_vars','get_mangled_object_vars','spl_object_id','spl_object_hash',
+                'spl_autoload_register','spl_autoload_unregister','spl_autoload_functions','spl_autoload_call','spl_autoload','spl_autoload_extensions',
+                'basename','fwrite','is_resource','escapeshellarg','exec','strtr','var_export','serialize','unserialize','func_num_args','func_get_args','func_get_arg',
+                'all_eval','all_call','__all_inline_exec'
+            )) { [void]$builtNames.Add($builtinName) }
+            if ($isCli) {
+                [void]$builtNames.Add('exit')
+                [void]$builtNames.Add('die')
+                $script:ALLPhpBuiltinNamesCliV20 = $builtNames
+            } else {
+                $script:ALLPhpBuiltinNamesNonCliV20 = $builtNames
+            }
+        }
+        if ($isCli) { $phpBuiltinNames = $script:ALLPhpBuiltinNamesCliV20 } else { $phpBuiltinNames = $script:ALLPhpBuiltinNamesNonCliV20 }
+
+        if ($null -eq $script:ALLPhpNullsafeSentinel) {
+            $script:ALLPhpNullsafeSentinel = [pscustomobject]@{ PhpType='nullsafe_short_circuit' }
+        }
+        function Invoke-PhpChainBaseExpr($baseNode) {
+            $isParen = ($null -ne $baseNode -and $baseNode.PSObject.Properties['Parenthesized'] -and [bool]$baseNode.Parenthesized)
+            if ($isParen) {
+                $prevD = [int]$state['NullsafeChainDepth']
+                $state['NullsafeChainDepth'] = 0
+                try { return (Invoke-PhpExpr $baseNode) }
+                finally { $state['NullsafeChainDepth'] = $prevD }
+            }
+            $state['NullsafeChainDepth'] = [int]$state['NullsafeChainDepth'] + 1
+            try { return (Invoke-PhpExpr $baseNode) }
+            finally { $state['NullsafeChainDepth'] = [int]$state['NullsafeChainDepth'] - 1 }
+        }
+        function Return-PhpNullsafeShortCircuit {
+            if ([int]$state['NullsafeChainDepth'] -gt 0) { return $script:ALLPhpNullsafeSentinel }
+            return $null
+        }
+        # Tokenize before parsing. Unknown characters produce an error, never disappear.
+        $pattern = '(?:[ \t\r\n]+|//[^\r\n]*|\#\[|\#(?!\[)[^\r\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''|`(?:\\.|[^`\\])*`|\${2,}[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff]*|\$[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff]*|\$(?=\$|\{)|0[xX][0-9a-fA-F]+(?:_[0-9a-fA-F]+)*|0[bB][01]+(?:_[01]+)*|0[oO][0-7]+(?:_[0-7]+)*|(?:(?:[0-9]+(?:_[0-9]+)*\.(?:[0-9]+(?:_[0-9]+)*)?|\.[0-9]+(?:_[0-9]+)*)(?:[eE][+-]?[0-9]+(?:_[0-9]+)*)?|[0-9]+(?:_[0-9]+)*(?:[eE][+-]?[0-9]+(?:_[0-9]+)*)?)|\\?[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff]*(?:\\[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff]*)*\\?|<=>|<>|\|>|::|\.\.\.|<<=|>>=|<<|>>|===|!==|==|!=|<=|>=|&&|\|\||=>|->|\*\*=|\*\*|\?\?=|\?\?|\?->|\+\+|--|\*=|/=|%=|&=|\|=|\^=|\+=|-=|\.=|[+\-*/%.=<>!?:;{},()\[\]&|^~@\\])'
+        if ($null -eq $script:ALLPhpTokenRxV9) { $script:ALLPhpTokenRxV9 = [regex]::new('\G' + $pattern, [Text.RegularExpressions.RegexOptions]::Compiled) }
+        $rx = $script:ALLPhpTokenRxV9
+        $phpLiteralUtf8 = [Text.UTF8Encoding]::new($false,$true)
+        function Throw-PhpLiteralParseError([string]$message,[long]$line) {
+            $state.SourceCompileDiagnostic=[pscustomobject]@{Type='ParseError';Reason='string_literal';Message=$message;SourcePath=$state.ScriptName;Line=$line}
+            if ($isCli) {
+                $CliContext['CompileError']=[pscustomobject]@{
+                    Type='ParseError'; Reason='string_literal'; Message=$message
+                    SourcePath=$state.ScriptName; Line=$line
+                }
+            }
+            throw ('ALL PHP: '+$message)
+        }
+        function Add-PhpLiteralText($bytes,[string]$text) {
+            foreach ($b in $phpLiteralUtf8.GetBytes($text)) { [void]$bytes.Add($b) }
+        }
+        function Read-PhpDocToken([string]$text,[int]$offset,[long]$line) {
+            $start=$offset
+            if ($offset -ge $text.Length) { return $null }
+            if (($text[$offset] -ceq 'b' -or $text[$offset] -ceq 'B') -and $offset+1 -lt $text.Length) {
+                if ($text[$offset+1] -ceq '"' -or $text[$offset+1] -ceq "'") {
+                    $quoted=$rx.Match($text,$offset+1)
+                    if ($quoted.Success -and $quoted.Index -eq $offset+1) {
+                        return [pscustomobject]@{Token=$quoted.Value;Length=$quoted.Length+1;Newlines=[regex]::Matches($quoted.Value,"`r`n|`r|`n").Count}
+                    }
+                }
+                $offset++
+            }
+            if ($offset+3 -gt $text.Length -or $text.Substring($offset,3) -cne '<<<') { return $null }
+            $headerRx=[regex]::new('\G<<<[ \t]*(?:''(?<nowdoc>[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff]*)''|"(?<quoted>[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff]*)"|(?<bare>[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff]*))(?:\r\n|\n|\r)')
+            $header=$headerRx.Match($text,$offset)
+            if (-not $header.Success -or $header.Index -ne $offset) {
+                if ($isCli -and [regex]::IsMatch($text.Substring($offset), '\A<<<[ \t]*["'']')) {
+                    Throw-PhpLiteralParseError 'syntax error, unexpected string content' $line
+                }
+                return $null
+            }
+            $nowdoc=$header.Groups['nowdoc'].Success
+            $label=if($nowdoc){$header.Groups['nowdoc'].Value}elseif($header.Groups['quoted'].Success){$header.Groups['quoted'].Value}else{$header.Groups['bare'].Value}
+            $bodyStart=$offset+$header.Length
+            $closingRx=[regex]::new('^(?<indent>[ \t]*)'+[regex]::Escape($label)+'(?![A-Za-z_0-9\x80-\uffff])')
+            $position=$bodyStart;$closing=$null;$closingLine=$line+1
+            $interpBraceDepth = 0
+            while ($position -le $text.Length) {
+                $end=$text.IndexOfAny([char[]]@([char]13,[char]10),$position)
+                if ($end -lt 0) { $end=$text.Length }
+                $lineSlice = $text.Substring($position,$end-$position)
+                if ($interpBraceDepth -eq 0) {
+                    $closing=$closingRx.Match($lineSlice)
+                    if ($closing.Success) { break }
+                }
+                if (-not $nowdoc) {
+                    for ($si = 0; $si -lt $lineSlice.Length; $si++) {
+                        $sc = $lineSlice[$si]
+                        if ($interpBraceDepth -eq 0) {
+                            if ($sc -ceq '\') { $si++; continue }
+                            if (($sc -ceq '$' -and $si + 1 -lt $lineSlice.Length -and $lineSlice[$si + 1] -ceq '{') -or
+                                ($sc -ceq '{' -and $si + 1 -lt $lineSlice.Length -and $lineSlice[$si + 1] -ceq '$')) {
+                                $interpBraceDepth = 1
+                                $si++
+                            }
+                        } else {
+                            if ($sc -ceq '''' -or $sc -ceq '"') {
+                                $sq = $sc; $si++
+                                while ($si -lt $lineSlice.Length) {
+                                    if ($lineSlice[$si] -ceq '\') { $si += 2; continue }
+                                    if ($lineSlice[$si] -ceq $sq) { break }
+                                    $si++
+                                }
+                                continue
+                            }
+                            if ($sc -ceq '{') { $interpBraceDepth++ }
+                            elseif ($sc -ceq '}') { $interpBraceDepth-- }
+                        }
+                    }
+                }
+                if ($end -eq $text.Length) { $closing=$null;break }
+                $position=$end+1
+                if ($text[$end] -ceq [char]13 -and $position -lt $text.Length -and $text[$position] -ceq [char]10) { $position++ }
+                $closingLine++
+            }
+            if ($null -eq $closing) {
+                if ($isCli) {
+                    $docEofMsg = if ($bodyStart -ge $text.Length) {
+                        'syntax error, unexpected end of file'
+                    } else {
+                        'syntax error, unexpected end of file, expecting variable or heredoc end or "${" or "{$"'
+                    }
+                    Throw-PhpLiteralParseError $docEofMsg $closingLine
+                }
+                throw 'ALL PHP: Unterminated heredoc/nowdoc literal'
+            }
+            $indent=$closing.Groups['indent'].Value
+            $body=$text.Substring($bodyStart,$position-$bodyStart)
+            if ($indent.Contains(' ') -and $indent.Contains("`t")) {
+                # The PHP scanner detects this before committing the current
+                # text token's newline count. Interpolations commit earlier
+                # segments; nowdoc and a plain heredoc stay at body-start line.
+                $errorLine=$line+1;$lastInterpolation=-1
+                if(-not$nowdoc) {
+                    for($k=0;$k-lt$body.Length;$k++) {
+                        if($body[$k]-ceq'\'){$k++;continue}
+                        if($body[$k]-ceq'$'-and$k+1-lt$body.Length-and[string]$body[$k+1]-cmatch'[A-Za-z_\x80-\uffff{]') {
+                            $lastInterpolation=$k
+                            $errorLine=$line+1+[regex]::Matches($body.Substring(0,$k),"`r`n|`r|`n").Count
+                        }
+                    }
+                }
+                if($lastInterpolation-ge0) {
+                    # Earlier literal segments are indentation-checked before
+                    # the scanner reaches the malformed closing marker. A
+                    # mixed closing prefix selects the tab indentation branch.
+                    $prefixLines=[regex]::Split($body.Substring(0,$lastInterpolation+1),"`r`n|`r|`n")
+                    for($partIndex=0;$partIndex-lt$prefixLines.Length;$partIndex++) {
+                        $prefixLine=$prefixLines[$partIndex]
+                        for($column=0;$column-lt$indent.Length-and$column-lt$prefixLine.Length;$column++) {
+                            if($prefixLine[$column]-cne' '-and$prefixLine[$column]-cne[char]9) {
+                                Throw-PhpLiteralParseError ('Invalid body indentation level (expecting an indentation level of at least '+$indent.Length+')') ($line+1+$partIndex)
+                            }
+                            if($prefixLine[$column]-cne[char]9) {
+                                Throw-PhpLiteralParseError 'Invalid indentation - tabs and spaces cannot be mixed' ($line+1+$partIndex)
+                            }
+                        }
+                    }
+                }
+                Throw-PhpLiteralParseError 'Invalid indentation - tabs and spaces cannot be mixed' $errorLine
+            }
+            if ($body.EndsWith("`r`n")) { $body=$body.Substring(0,$body.Length-2) }
+            elseif ($body.EndsWith("`r") -or $body.EndsWith("`n")) { $body=$body.Substring(0,$body.Length-1) }
+            if ($indent.Length -gt 0) {
+                $clean=[Text.StringBuilder]::new();$bodyPosition=0;$bodyLine=$line+1
+                while ($bodyPosition -lt $body.Length) {
+                    $end=$body.IndexOfAny([char[]]@([char]13,[char]10),$bodyPosition)
+                    if ($end -lt 0) { $end=$body.Length }
+                    $part=$body.Substring($bodyPosition,$end-$bodyPosition);$skip=0
+                    while ($skip -lt $indent.Length -and $skip -lt $part.Length) {
+                        if ($part[$skip] -cne ' ' -and $part[$skip] -cne [char]9) {
+                            Throw-PhpLiteralParseError ('Invalid body indentation level (expecting an indentation level of at least '+$indent.Length+')') $bodyLine
+                        }
+                        if ($part[$skip] -cne $indent[0]) { Throw-PhpLiteralParseError 'Invalid indentation - tabs and spaces cannot be mixed' $bodyLine }
+                        $skip++
+                    }
+                    [void]$clean.Append($part.Substring($skip))
+                    if ($end -lt $body.Length) {
+                        [void]$clean.Append($body[$end]);$end++
+                        if ($body[$end-1] -ceq [char]13 -and $end -lt $body.Length -and $body[$end] -ceq [char]10) { [void]$clean.Append($body[$end]);$end++ }
+                    }
+                    $bodyPosition=$end;$bodyLine++
+                }
+                $body=$clean.ToString()
+            }
+            $id=[string][char]29+'DOC:'+$state.DocStrings.Count
+            $state.DocStrings[$id]=[pscustomobject]@{Body=$body;Nowdoc=$nowdoc;BodyLine=$line+1}
+            $length=$position+$closing.Length-$start
+            return [pscustomobject]@{Token=$id;Length=$length;Newlines=[regex]::Matches($text.Substring($start,$length),"`r`n|`r|`n").Count}
+        }
+        function Read-PhpDoubleQuotedToken([string]$text, [int]$offset) {
+            $i = $offset + 1
+            $len = $text.Length
+            while ($i -lt $len) {
+                $c = $text[$i]
+                if ($c -ceq '\') { $i += 2; continue }
+                if ($c -ceq '"') { return $text.Substring($offset, ($i - $offset) + 1) }
+                if (($c -ceq '$' -and $i + 1 -lt $len -and $text[$i + 1] -ceq '{') -or
+                    ($c -ceq '{' -and $i + 1 -lt $len -and $text[$i + 1] -ceq '$')) {
+                    $i += 2
+                    $braceDepth = 1
+                    while ($i -lt $len -and $braceDepth -gt 0) {
+                        $bc = $text[$i]
+                        if ($bc -ceq '"') {
+                            $sub = Read-PhpDoubleQuotedToken $text $i
+                            if ($null -eq $sub) { return $null }
+                            $i += $sub.Length
+                            continue
+                        }
+                        if ($bc -ceq "'") {
+                            $i++
+                            while ($i -lt $len) {
+                                if ($text[$i] -ceq '\') { $i += 2; continue }
+                                if ($text[$i] -ceq "'") { $i++; break }
+                                $i++
+                            }
+                            continue
+                        }
+                        if ($bc -ceq '{') { $braceDepth++ }
+                        elseif ($bc -ceq '}') { $braceDepth-- }
+                        $i++
+                    }
+                    continue
+                }
+                $i++
+            }
+            return $null
+        }
+        function ConvertTo-PhpTokens([string]$text, $tokens, $lines,
+            [bool]$FileMode=$false, [bool]$StartsInPhp=$true) {
+            $line = 1
+            $pendingDocComment = $null
+            $insidePhp = $StartsInPhp
+            $tokenRx = $rx
+            $openRx = $null
+            if ($FileMode) {
+                $openPattern = '<\?(?:php(?=[ \t\r\n]|$)|=)'
+                if ($isCli -and ($CliContext.Keys -contains 'InitialIni') -and
+                    ($CliContext['InitialIni'].Keys -contains 'short_open_tag') -and
+                    ([string]$CliContext['InitialIni']['short_open_tag']).Trim().ToLowerInvariant() -in @('1','on','true','yes')) {
+                    $openPattern = '<\?(?:php(?=[ \t\r\n]|$)|=)?'
+                }
+                $openRx = [regex]::new($openPattern, [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+                # A close tag ends a line comment, but not a quoted string or
+                # block comment. Those stay whole tokens under the existing rx.
+                if ($null -eq $script:ALLPhpFileTokenRxV9) {
+                    $filePattern = $pattern.Replace('//[^\r\n]*','//(?:(?!\?>)[^\r\n])*').Replace('\#(?!\[)[^\r\n]*','\#(?:(?!\?>)(?!\[)[^\r\n])*')
+                    $script:ALLPhpFileTokenRxV9 = [regex]::new('\G' + $filePattern, [Text.RegularExpressions.RegexOptions]::Compiled)
+                }
+                $tokenRx = $script:ALLPhpFileTokenRxV9
+            }
+            $initialOffset = 0
+            if ($FileMode -and -not $StartsInPhp -and $text.StartsWith('#!')) {
+                $firstNewline = [regex]::Match($text,"`r`n|`r|`n")
+                if ($firstNewline.Success) { $initialOffset=$firstNewline.Index+$firstNewline.Length;$line=2 }
+                else { $initialOffset=$text.Length }
+            }
+            $tokBraceStack = [System.Collections.Generic.Stack[bool]]::new()
+            $tokNonNsBraceDepth = 0
+            for ($offset = $initialOffset; $offset -lt $text.Length;) {
+                if ($FileMode -and -not $insidePhp) {
+                    $opening = $openRx.Match($text,$offset)
+                    $stop = if ($opening.Success) { $opening.Index } else { $text.Length }
+                    if ($stop -gt $offset) {
+                        $html = $text.Substring($offset,$stop-$offset)
+                        $id = [string][char]30 + 'HTML:' + $state.InlineHtml.Count
+                        $state.InlineHtml[$id] = $html
+                        [void]$tokens.Add($id);[void]$lines.Add($line)
+                        $line += [regex]::Matches($html,"`r`n|`r|`n").Count
+                    }
+                    $offset = $stop
+                    if (-not $opening.Success) { break }
+                    if ($opening.Value -ceq '<?=') {
+                        [void]$tokens.Add('echo');[void]$lines.Add($line)
+                    }
+                    $offset += $opening.Length
+                    $insidePhp = $true
+                    continue
+                }
+                if ($FileMode -and $offset+1 -lt $text.Length -and
+                    $text[$offset] -ceq '?' -and $text[$offset+1] -ceq '>') {
+                    # A closing tag supplies the statement terminator and may
+                    # consume one following newline. The next text is HTML.
+                    [void]$tokens.Add(';');[void]$lines.Add($line)
+                    $offset += 2
+                    if ($offset -lt $text.Length -and $text[$offset] -ceq [char]13) {
+                        $offset++;if ($offset -lt $text.Length -and $text[$offset] -ceq [char]10) { $offset++ };$line++
+                    } elseif ($offset -lt $text.Length -and $text[$offset] -ceq [char]10) { $offset++;$line++ }
+                    $insidePhp = $false
+                    continue
+                }
+                $chDoc = $text[$offset]
+                $doc = if ($chDoc -ceq '<' -or $chDoc -ceq 'b' -or $chDoc -ceq 'B') { Read-PhpDocToken $text $offset $line } else { $null }
+                if ($null -ne $doc) {
+                    [void]$tokens.Add($doc.Token);[void]$lines.Add($line)
+                    $offset += $doc.Length;$line += $doc.Newlines
+                    continue
+                }
+                if ($text[$offset] -ceq '"') {
+                    $dqTok = Read-PhpDoubleQuotedToken $text $offset
+                    if ($null -ne $dqTok) {
+                        [void]$tokens.Add($dqTok)
+                        [void]$lines.Add($line)
+                        if ($FileMode) { $line += [regex]::Matches($dqTok,"`r`n|`r|`n").Count }
+                        elseif ($dqTok.IndexOf([char]10) -ge 0) { $line += ($dqTok.Split([char]10).Count - 1) }
+                        $offset += $dqTok.Length
+                        continue
+                    }
+                }
+                $match = $tokenRx.Match($text, $offset)
+                if (-not $match.Success -or $match.Index -ne $offset) {
+                    if ($text[$offset] -ceq '$') {
+                        [void]$tokens.Add('$')
+                        [void]$lines.Add($line)
+                        $offset++
+                        continue
+                    }
+                    $badCode = [int]$text[$offset]
+                    if ($badCode -lt 0x20 -or $badCode -eq 0x7F) {
+                        Throw-PhpLiteralParseError ('syntax error, unexpected character 0x' + $badCode.ToString('X2')) $line
+                    }
+                    throw "ALL PHP: Unknown character at offset $offset"
+                }
+                $token = $match.Value
+                $t0 = $token[0]
+                if ($token.StartsWith('/**') -and $token.Length -gt 4 -and -not $state.ParsingInternalPrelude) {
+                    $pendingDocComment = $token
+                } elseif (-not ($t0 -ceq ' ' -or $t0 -ceq "`t" -or $t0 -ceq "`r" -or $t0 -ceq "`n") -and
+                    -not $token.StartsWith('//') -and
+                    ($token -ceq '#[' -or -not $token.StartsWith('#')) -and
+                    -not $token.StartsWith('/*')) {
+                    if ($t0 -ceq '0' -and $token.Length -gt 1 -and $token -cmatch '^0[0-9_]*[89][0-9_]*$') {
+                        Throw-PhpLiteralParseError 'Invalid numeric literal' $line
+                    }
+                    if ($token.Length -eq 15 -and $token -ieq '__halt_compiler' -and ($tokens.Count -eq 0 -or $tokens[$tokens.Count - 1] -cnotin @('->','?->','::','function','const'))) {
+                        if ($tokNonNsBraceDepth -gt 0) {
+                            Throw-PhpStrictCompileError '__HALT_COMPILER() can only be used from the outermost scope' $line '' $true
+                        }
+                        $hPos = $offset + $token.Length
+                        $skipWsCom = {
+                            param([int]$p)
+                            while ($p -lt $text.Length) {
+                                $ch = $text[$p]
+                                if ($ch -eq ' ' -or $ch -eq "`t" -or $ch -eq "`r" -or $ch -eq "`n") { $p++; continue }
+                                if ($p + 1 -lt $text.Length -and $text[$p] -ceq '/' -and $text[$p + 1] -ceq '/') {
+                                    $p += 2
+                                    while ($p -lt $text.Length -and $text[$p] -ne "`r" -and $text[$p] -ne "`n") { $p++ }
+                                    continue
+                                }
+                                if ($ch -ceq '#' -and -not ($p + 1 -lt $text.Length -and $text[$p + 1] -ceq '[')) {
+                                    $p++
+                                    while ($p -lt $text.Length -and $text[$p] -ne "`r" -and $text[$p] -ne "`n") { $p++ }
+                                    continue
+                                }
+                                if ($p + 1 -lt $text.Length -and $text[$p] -ceq '/' -and $text[$p + 1] -ceq '*') {
+                                    $endC = $text.IndexOf('*/', $p + 2, [StringComparison]::Ordinal)
+                                    $p = if ($endC -ge 0) { $endC + 2 } else { $text.Length }
+                                    continue
+                                }
+                                break
+                            }
+                            return $p
+                        }
+                        $p1 = & $skipWsCom $hPos
+                        if ($p1 -lt $text.Length -and $text[$p1] -ceq '(') {
+                            $p2 = & $skipWsCom ($p1 + 1)
+                            if ($p2 -lt $text.Length -and $text[$p2] -ceq ')') {
+                                $p3 = & $skipWsCom ($p2 + 1)
+                                if ($p3 -lt $text.Length -and $text[$p3] -ceq ';') {
+                                    $haltEnd = $p3 + 1
+                                    if ($null -ne $state) {
+                                        $state['LastCompiledHaltOffset'] = [long][System.Text.Encoding]::UTF8.GetByteCount($text.Substring(0, $haltEnd))
+                                    }
+                                    break
+                                }
+                            }
+                        }
+                    }
+                    if ($null -ne $pendingDocComment -and $null -ne $state -and $state.ContainsKey('TokenDocs') -and [object]::ReferenceEquals($tokens, $state.Tokens)) {
+                        $state.TokenDocs[$tokens.Count] = $pendingDocComment
+                        $pendingDocComment = $null
+                    }
+                    [void]$tokens.Add($token)
+                    [void]$lines.Add($line)
+                    if ($token -ceq '{') {
+                        $k = $tokens.Count - 2
+                        while ($k -ge 0 -and ($tokens[$k] -ceq '\' -or ($tokens[$k] -cmatch '^[A-Za-z_\\][A-Za-z_0-9\\]*$' -and $tokens[$k] -ine 'namespace'))) {
+                            $k--
+                        }
+                        $isNsBrace = ($k -ge 0 -and $tokens[$k] -ieq 'namespace' -and ($k -eq 0 -or $tokens[$k - 1] -cin @(';','}')))
+                        $tokBraceStack.Push($isNsBrace)
+                        if (-not $isNsBrace) { $tokNonNsBraceDepth++ }
+                    } elseif ($token -ceq '}' -and $tokBraceStack.Count -gt 0) {
+                        if (-not $tokBraceStack.Pop()) { $tokNonNsBraceDepth-- }
+                    }
+                }
+                if ($FileMode) {
+                    if ($token.IndexOf([char]10) -ge 0 -or $token.IndexOf([char]13) -ge 0) {
+                        $line += [regex]::Matches($token,"`r`n|`r|`n").Count
+                    }
+                } elseif ($token.IndexOf([char]10) -ge 0) { $line += ($token.Split([char]10).Count - 1) }
+                $offset += $token.Length
+            }
+            [void]$tokens.Add('(EOF)')
+            [void]$lines.Add($line)
+        }
+        # ---- Namespaces -------------------------------------------------------------------------
+        # Names are resolved once, on the token stream, before parsing: "namespace" and "use"
+        # statements are consumed and every class, function and constant name is rewritten to its
+        # fully qualified form without a leading backslash (the form PHP itself reports).
+        if ($null -eq $script:ALLPhpNameRxV3) {
+            $script:ALLPhpNameRxV3 = [regex]::new('^\\?[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff]*(?:\\[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff]*)*\\?$')
+        }
+        $phpNameRx = $script:ALLPhpNameRxV3
+        if ($null -eq $script:ALLPhpReservedNamesV3) {
+            $rNames = [System.Collections.Generic.HashSet[string]]::new(
+                [AllPhp.ValidTextSymbols.Comparers]::Ascii)
+            foreach ($word in @('abstract','and','array','as','break','callable','case','catch','class','clone','const',
+                'continue','declare','default','do','echo','else','elseif','empty','enddeclare','endfor','endforeach',
+                'endif','endswitch','endwhile','enum','exit','die','extends','final','finally','fn','for','foreach',
+                'function','global','goto','if','implements','include','include_once','instanceof','insteadof',
+                'interface','isset','list','match','namespace','new','or','print','private','protected','public',
+                'readonly','require','require_once','return','static','switch','throw','trait','try','unset','use',
+                'var','while','xor','yield','from','true','false','null','self','parent','int','float','string',
+                'bool','iterable','object','mixed','void','never')) { [void]$rNames.Add($word) }
+            foreach($word in @('eval','__FILE__','__DIR__','__LINE__','__FUNCTION__','__CLASS__','__TRAIT__','__METHOD__','__PROPERTY__')){[void]$rNames.Add($word)}
+            $script:ALLPhpReservedNamesV3 = $rNames
+        }
+        $phpReservedNames = $script:ALLPhpReservedNamesV3

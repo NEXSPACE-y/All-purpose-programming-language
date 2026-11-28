@@ -5,6 +5,8 @@
 //! 2. [B] High-speed Native Standard Library & Zend 8.5.12 C ABI structures (`#[repr(C)]`)
 //! 3. C ABI exports (`#[no_mangle] pub extern "C"`) for zero-spawn in-process calls from ALL/PHP hosts.
 
+pub mod core;
+pub mod ext;
 pub mod ext_uri;
 pub mod php_vm;
 pub mod vm;
