@@ -935,6 +935,13 @@ class MultipleIterator implements Iterator {
 }
 #[AllowDynamicProperties]
 class stdClass {}
+class Directory {
+    public string $path;
+    public mixed $handle;
+    public function read(): string|false { return __all_internal_dispatch('Directory::read', $this); }
+    public function rewind(): void { __all_internal_dispatch('Directory::rewind', $this); }
+    public function close(): void { __all_internal_dispatch('Directory::close', $this); }
+}
 '@
         if ($null -eq $script:ALLPhpPreludeTriggersV18) {
             $triggers = [System.Collections.Generic.HashSet[string]]::new(
@@ -944,7 +951,7 @@ class stdClass {}
                 'DomainException','InvalidArgumentException','LengthException','OutOfRangeException',
                 'OutOfBoundsException','OverflowException','RangeException','UnderflowException',
                 'UnexpectedValueException','JsonException','TypeError','ArgumentCountError','ValueError',
-                'ArithmeticError','DivisionByZeroError','AssertionError','UnhandledMatchError','Traversable','Iterator','EmptyIterator','OuterIterator','RecursiveIterator','IteratorAggregate','Countable','JsonSerializable','ArrayAccess','Serializable','__PHP_Incomplete_Class','Attribute','AllowDynamicProperties','Deprecated','NoDiscard','Override','DelayedTargetValidation','ReturnTypeWillChange','SensitiveParameter','SensitiveParameterValue','WeakReference','WeakMap','WeakMapIterator','MultipleIterator','Random\Engine','Random\Engine\Secure','Random\Engine\Xoshiro256StarStar','Random\IntervalBoundary','Generator','ClosedGeneratorException','Fiber','FiberError','ReflectionException','ReflectionType','ReflectionNamedType','ReflectionUnionType','ReflectionIntersectionType','ReflectionAttribute','ReflectionParameter','ReflectionProperty','ReflectionFunction','ReflectionMethod','ReflectionClass','ReflectionObject','ReflectionConstant','ReflectionClassConstant','UnitEnum','BackedEnum','PropertyHookType','RoundingMode','ReflectionEnum','ReflectionEnumUnitCase','ReflectionEnumBackedCase','SplObjectStorage','ArrayIterator','ArrayObject','IteratorIterator','FilterIterator','CallbackFilterIterator','RegexIterator','RecursiveArrayIterator','RecursiveIteratorIterator','SplDoublyLinkedList','SplStack','SplFixedArray','SplObserver','SplSubject','Closure','DateTimeInterface','DateInterval','DateTimeZone','DateTime','DateTimeImmutable','Uri\UriComparisonMode','Uri\UriError','Uri\UriException','Uri\InvalidUriException','Uri\Rfc3986\Uri','Uri\WhatWg\UrlValidationErrorType','Uri\WhatWg\UrlValidationError','Uri\WhatWg\InvalidUrlException','Uri\WhatWg\Url','yield')) {
+                'ArithmeticError','DivisionByZeroError','AssertionError','UnhandledMatchError','Traversable','Iterator','EmptyIterator','OuterIterator','RecursiveIterator','IteratorAggregate','Countable','JsonSerializable','ArrayAccess','Serializable','__PHP_Incomplete_Class','Attribute','AllowDynamicProperties','Deprecated','NoDiscard','Override','DelayedTargetValidation','ReturnTypeWillChange','SensitiveParameter','SensitiveParameterValue','WeakReference','WeakMap','WeakMapIterator','MultipleIterator','Random\Engine','Random\Engine\Secure','Random\Engine\Xoshiro256StarStar','Random\IntervalBoundary','Generator','ClosedGeneratorException','Fiber','FiberError','ReflectionException','ReflectionType','ReflectionNamedType','ReflectionUnionType','ReflectionIntersectionType','ReflectionAttribute','ReflectionParameter','ReflectionProperty','ReflectionFunction','ReflectionMethod','ReflectionClass','ReflectionObject','ReflectionConstant','ReflectionClassConstant','UnitEnum','BackedEnum','PropertyHookType','RoundingMode','ReflectionEnum','ReflectionEnumUnitCase','ReflectionEnumBackedCase','SplObjectStorage','ArrayIterator','ArrayObject','IteratorIterator','FilterIterator','CallbackFilterIterator','RegexIterator','RecursiveArrayIterator','RecursiveIteratorIterator','SplDoublyLinkedList','SplStack','SplFixedArray','SplObserver','SplSubject','Closure','DateTimeInterface','DateInterval','DateTimeZone','DateTime','DateTimeImmutable','Uri\UriComparisonMode','Uri\UriError','Uri\UriException','Uri\InvalidUriException','Uri\Rfc3986\Uri','Uri\WhatWg\UrlValidationErrorType','Uri\WhatWg\UrlValidationError','Uri\WhatWg\InvalidUrlException','Uri\WhatWg\Url','Directory','dir','yield')) {
                 [void]$triggers.Add($word)
             }
             $script:ALLPhpPreludeTriggersV18 = $triggers
@@ -7917,6 +7924,26 @@ class stdClass {}
                     foreach ($entry in $self.MultiIterList) {
                         [void](Invoke-PhpMethod $entry.Iter 'next' @())
                     }
+                    return $null
+                }
+                'Directory::read' {
+                    $h = if ($self.Props.ContainsKey('handle')) { $self.Props['handle'] } else { $null }
+                    if ($null -eq $h -or -not ($h.PSObject.Properties['DirEntries']) -or $null -eq $h.DirEntries) {
+                        return $false
+                    }
+                    if ($h.DirPos -ge $h.DirEntries.Count) { return $false }
+                    $ent = [string]$h.DirEntries[$h.DirPos]
+                    $h.DirPos = [long]$h.DirPos + 1
+                    return (To-PhpBytes $ent)
+                }
+                'Directory::rewind' {
+                    $h = if ($self.Props.ContainsKey('handle')) { $self.Props['handle'] } else { $null }
+                    if ($null -ne $h -and $h.PSObject.Properties['DirEntries']) { $h.DirPos = [long]0 }
+                    return $null
+                }
+                'Directory::close' {
+                    $h = if ($self.Props.ContainsKey('handle')) { $self.Props['handle'] } else { $null }
+                    if ($null -ne $h -and $h.PSObject.Properties['DirEntries']) { $h.DirEntries = $null; $h.DirClosed = $true }
                     return $null
                 }
             }

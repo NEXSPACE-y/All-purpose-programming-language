@@ -28,6 +28,7 @@ pub struct PhptCase {
     pub args: Option<String>,
     pub stdin: Option<String>,
     pub clean: Option<String>,
+    pub conflicts: bool,
     pub unsupported_section: Option<String>,
 }
 
@@ -117,19 +118,47 @@ pub fn parse_phpt(path: &Path) -> Option<PhptCase> {
         }
     }
 
+    let read_external = |key: &str| -> Option<String> {
+        let rel = sections.get(key)?.trim();
+        if rel.is_empty() {
+            return None;
+        }
+        let ext_path = path.parent()?.join(rel);
+        let bytes = fs::read(&ext_path).ok()?;
+        Some(String::from_utf8_lossy(&bytes).replace("\r\n", "\n"))
+    };
+    let expect = sections.get("EXPECT").cloned().or_else(|| read_external("EXPECT_EXTERNAL"));
+    let expectf = sections.get("EXPECTF").cloned().or_else(|| read_external("EXPECTF_EXTERNAL"));
+    let expect_regex = sections.get("EXPECTREGEX").cloned().or_else(|| read_external("EXPECTREGEX_EXTERNAL"));
+    let has_conflicts = sections.contains_key("CONFLICTS")
+        || path.parent().is_some_and(|p| p.join("open_basedir.inc").exists())
+        || path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.contains("open_basedir"));
+
+    let stdin = sections.get("STDIN").map(|s| {
+        let mut out = s.clone();
+        if has_lines.get("STDIN").copied().unwrap_or(false) {
+            out.push('\n');
+        }
+        out
+    });
+
     Some(PhptCase {
         path: path.to_path_buf(),
         title,
         code,
-        expect: sections.get("EXPECT").cloned(),
-        expectf: sections.get("EXPECTF").cloned(),
-        expect_regex: sections.get("EXPECTREGEX").cloned(),
+        expect,
+        expectf,
+        expect_regex,
         skipif,
         ini: sections.get("INI").cloned(),
         env: sections.get("ENV").cloned(),
         args: sections.get("ARGS").cloned(),
-        stdin: sections.get("STDIN").cloned(),
+        stdin,
         clean: sections.get("CLEAN").cloned(),
+        conflicts: has_conflicts,
         unsupported_section,
     })
 }
@@ -533,7 +562,7 @@ enum RxInst {
     Match,
 }
 
-fn compile_regex_seq(p: &[char], pos: &mut usize, prog: &mut Vec<RxInst>, stop_on_rparen: bool) -> bool {
+fn compile_regex_seq(p: &[char], pos: &mut usize, prog: &mut Vec<RxInst>, stop_on_rparen: bool, dotall: bool) -> bool {
     let mut branches: Vec<Vec<RxInst>> = vec![Vec::new()];
 
     let parse_escape = |p: &[char], idx: &mut usize| -> RxAtomClass {
@@ -582,7 +611,7 @@ fn compile_regex_seq(p: &[char], pos: &mut usize, prog: &mut Vec<RxInst>, stop_o
                     *pos += 2;
                 }
             }
-            if !compile_regex_seq(p, pos, &mut item_insts, true) {
+            if !compile_regex_seq(p, pos, &mut item_insts, true, dotall) {
                 return false;
             }
         } else if ch == '[' {
@@ -637,7 +666,7 @@ fn compile_regex_seq(p: &[char], pos: &mut usize, prog: &mut Vec<RxInst>, stop_o
             item_insts.push(RxInst::Class(RxAtomClass::Set { negated, ranges, specials }));
         } else if ch == '.' {
             *pos += 1;
-            item_insts.push(RxInst::Class(RxAtomClass::AnyNonNl));
+            item_insts.push(RxInst::Class(if dotall { RxAtomClass::AnyChar } else { RxAtomClass::AnyNonNl }));
         } else if ch == '\\' {
             *pos += 1;
             item_insts.push(RxInst::Class(parse_escape(p, pos)));
@@ -819,7 +848,7 @@ pub fn match_expect_regex(pattern: &str, actual: &str) -> bool {
     let pchars: Vec<char> = norm_pat.chars().collect();
     let mut pos = 0usize;
     let mut prog: Vec<RxInst> = Vec::new();
-    if !compile_regex_seq(&pchars, &mut pos, &mut prog, false) {
+    if !compile_regex_seq(&pchars, &mut pos, &mut prog, false, true) {
         return false;
     }
     prog.push(RxInst::Match);
@@ -1208,6 +1237,7 @@ foreach ($c in @($cases)) {
     [Console]::Out.WriteLine("__PHPT_START__:$idx")
     [Console]::Out.Flush()
     $sourcePath = [string]$c.source_path
+    try { if ($sourcePath.Length -gt 0) { $sourcePath = [System.IO.Path]::GetFullPath($sourcePath) } } catch {}
     $unsupportedSec = [string]$c.unsupported_section
     if ($unsupportedSec.Length -gt 0) {
         $obj = @{ index=$idx; status='skipif'; output_b64=''; error_b64=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("Unsupported PHPT section: --$unsupportedSec--")) }
@@ -1259,7 +1289,7 @@ foreach ($c in @($cases)) {
     }
     $cleanCode = if ($c.clean_b64) { [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([string]$c.clean_b64)) } else { '' }
     if ($cleanCode.Length -gt 0) {
-        [void](Invoke-PhptSnippet $cleanCode $sourcePath $iniMap $scriptArgs '' $envMap)
+        [void](Invoke-PhptSnippet $cleanCode $sourcePath @{} $scriptArgs '' $envMap)
     }
     $outB64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($runRes.Output))
     if ($null -ne $runRes.Error) {
@@ -2213,8 +2243,16 @@ fn cmd_run_phpt(args: &[String]) {
         }
     } else {
         let mut native_buckets: Vec<Vec<(usize, PhptCase)>> = vec![Vec::new(); actual_workers];
+        let mut non_conflict_slot = 0usize;
         for (idx, c) in cases.iter().enumerate() {
-            native_buckets[idx % actual_workers].push((idx, c.clone()));
+            let bucket_idx = if c.conflicts {
+                0
+            } else {
+                let s = non_conflict_slot;
+                non_conflict_slot += 1;
+                if actual_workers > 1 { 1 + (s % (actual_workers - 1)) } else { 0 }
+            };
+            native_buckets[bucket_idx].push((idx, c.clone()));
         }
         let mut native_handles = Vec::new();
         for bucket in native_buckets {
@@ -2265,8 +2303,16 @@ fn cmd_run_phpt(args: &[String]) {
         native_results.lock().unwrap().drain(..).collect::<Vec<_>>(),
     ));
     let mut buckets: Vec<Vec<(usize, PhptCase)>> = vec![Vec::new(); actual_workers];
-    for (slot, pair) in pending_fallback.into_iter().enumerate() {
-        buckets[slot % actual_workers].push(pair);
+    let mut non_conflict_fb_slot = 0usize;
+    for (idx, c) in pending_fallback {
+        let bucket_idx = if c.conflicts {
+            0
+        } else {
+            let s = non_conflict_fb_slot;
+            non_conflict_fb_slot += 1;
+            if actual_workers > 1 { 1 + (s % (actual_workers - 1)) } else { 0 }
+        };
+        buckets[bucket_idx].push((idx, c));
     }
     let adapter_arc = Arc::new(adapter_path.clone());
     let mut handles = Vec::new();

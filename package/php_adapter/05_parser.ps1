@@ -6145,6 +6145,18 @@
                 $state.Ini['zend.enable_gc'] = if ($gcOn) { '1' } else { '0' }
             }
         }
+        $state['InitialEnvCwd'] = [Environment]::CurrentDirectory
+        $initPhpCwd = $null
+        try { $initPhpCwd = (Get-Location).ProviderPath } catch {}
+        if ([string]::IsNullOrEmpty($initPhpCwd) -or -not [IO.Directory]::Exists($initPhpCwd)) {
+            $initPhpCwd = [Environment]::CurrentDirectory
+        }
+        $state['Cwd'] = $initPhpCwd
+        try { [Environment]::CurrentDirectory = $initPhpCwd } catch {}
+        if ($isCli -and ($CliContext.Keys -contains 'StdinText') -and $null -ne $CliContext['StdinText']) {
+            $state['StdinBytes'] = [System.Text.Encoding]::UTF8.GetBytes([string]$CliContext['StdinText'])
+            $state['StdinPos'] = [long]0
+        }
         $initSnap = @{}
         foreach ($ik in @($state.Ini.Keys)) { $initSnap[$ik] = $state.Ini[$ik] }
         $state['InitialIniSnapshot'] = $initSnap

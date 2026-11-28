@@ -155,6 +155,136 @@
             }
             return $out
         }
+        function New-PhpResourceId {
+            $state['ResourceSeq'] = [long]$state['ResourceSeq'] + 1
+            return [long]$state['ResourceSeq']
+        }
+        function Get-PhpCwd {
+            if ($state.ContainsKey('Cwd') -and -not [string]::IsNullOrEmpty([string]$state['Cwd'])) {
+                return [string]$state['Cwd']
+            }
+            return [Environment]::CurrentDirectory
+        }
+        function Get-PhpCanonicalPath([string]$rawPath, [string]$baseDir = $null) {
+            $sep = [IO.Path]::DirectorySeparatorChar
+            $base = if (-not [string]::IsNullOrEmpty($baseDir)) { $baseDir } else { Get-PhpCwd }
+            $p = $rawPath.Replace('/', $sep)
+            if ([IO.Path]::PathSeparator -ceq ';') {
+                if ($p.Length -ge 1 -and $p[0] -eq $sep -and -not ($p.Length -ge 2 -and $p[1] -eq $sep)) {
+                    $root = [IO.Path]::GetPathRoot($base)
+                    $combined = $root + $p.Substring(1)
+                } elseif ([IO.Path]::IsPathRooted($p)) {
+                    $combined = $p
+                } else {
+                    $combined = [IO.Path]::Combine($base, $p)
+                }
+            } else {
+                $combined = if ([IO.Path]::IsPathRooted($p)) { $p } else { [IO.Path]::Combine($base, $p) }
+            }
+            $full = $null
+            try {
+                $full = [IO.Path]::GetFullPath($combined)
+            } catch {
+                $parts = [System.Collections.Generic.List[string]]::new()
+                foreach ($seg in $combined.Split([char[]]@('\','/'))) {
+                    if ($seg -ceq '' -or $seg -ceq '.') { continue }
+                    if ($seg -ceq '..') { if ($parts.Count -gt 1) { $parts.RemoveAt($parts.Count - 1) } }
+                    else { [void]$parts.Add($seg) }
+                }
+                $full = ($parts -join $sep)
+            }
+            $rootFull = [IO.Path]::GetPathRoot($full)
+            if (-not [string]::IsNullOrEmpty($rootFull) -and $full.Length -gt $rootFull.Length) {
+                $full = $full.TrimEnd([char[]]@('\','/'))
+            }
+            return $full
+        }
+        function Test-PhpPathWithinBase([string]$targetNorm, [string]$baseNorm) {
+            $cmp = if ([IO.Path]::PathSeparator -ceq ';') { [System.StringComparison]::OrdinalIgnoreCase } else { [System.StringComparison]::Ordinal }
+            $baseRoot = [IO.Path]::GetPathRoot($baseNorm)
+            if (-not [string]::IsNullOrEmpty($baseRoot) -and $baseNorm.Length -eq $baseRoot.Length) {
+                return $targetNorm.StartsWith($baseNorm, $cmp)
+            }
+            if ($targetNorm.Equals($baseNorm, $cmp)) { return $true }
+            $prefix = $baseNorm + [IO.Path]::DirectorySeparatorChar
+            return $targetNorm.StartsWith($prefix, $cmp)
+        }
+        function Initialize-PhpOpenBasedir([string]$spec, [bool]$isStartup) {
+            $hasExisting = ($state.ContainsKey('OpenBasedirDynamicDot') -and [bool]$state['OpenBasedirDynamicDot']) -or
+                           ($state.ContainsKey('OpenBasedirEntries') -and $null -ne $state['OpenBasedirEntries'] -and $state['OpenBasedirEntries'].Count -gt 0)
+            if ([string]::IsNullOrWhiteSpace($spec)) {
+                if ($hasExisting) { return $false }
+                $state['OpenBasedirEntries'] = $null
+                $state['OpenBasedirDisplay'] = ''
+                $state['OpenBasedirDynamicDot'] = $false
+                return $true
+            }
+            $rawEntries = $spec.Split([IO.Path]::PathSeparator)
+            $newEntries = [System.Collections.Generic.List[string]]::new()
+            $dynDot = $false
+            foreach ($ent in $rawEntries) {
+                $te = $ent.Trim()
+                if ($te.Length -eq 0) { continue }
+                if ($isStartup -and $te -ceq '.') {
+                    $dynDot = $true
+                    continue
+                }
+                $canon = Get-PhpCanonicalPath $te
+                if ($hasExisting) {
+                    $ok = $false
+                    if ([bool]$state['OpenBasedirDynamicDot']) {
+                        if (Test-PhpPathWithinBase $canon (Get-PhpCanonicalPath (Get-PhpCwd))) { $ok = $true }
+                    }
+                    if (-not $ok -and $null -ne $state['OpenBasedirEntries']) {
+                        foreach ($curBase in $state['OpenBasedirEntries']) {
+                            if (Test-PhpPathWithinBase $canon $curBase) { $ok = $true; break }
+                        }
+                    }
+                    if (-not $ok) { return $false }
+                }
+                [void]$newEntries.Add($canon)
+            }
+            $state['OpenBasedirDynamicDot'] = $dynDot
+            $state['OpenBasedirEntries'] = $newEntries
+            if ($isStartup) {
+                $state['OpenBasedirDisplay'] = $spec
+            } else {
+                $state['OpenBasedirDisplay'] = ($newEntries -join [IO.Path]::PathSeparator)
+            }
+            return $true
+        }
+        function Test-PhpOpenBasedir([string]$rawPath, [string]$caller, [bool]$emitWarning = $true, [string]$diagPath = '') {
+            $maxPathLen = if ([IO.Path]::PathSeparator -ceq ';') { [long]2048 } else { [long]4096 }
+            if ($rawPath.Length -ge $maxPathLen) {
+                if ($emitWarning) {
+                    Write-PhpDiagnostic 2 ($caller + '(): File name is longer than the maximum allowed path length on this platform (' + $maxPathLen + '): ' + $rawPath)
+                }
+                return $false
+            }
+            $hasOb = ($state.ContainsKey('OpenBasedirDynamicDot') -and [bool]$state['OpenBasedirDynamicDot']) -or
+                     ($state.ContainsKey('OpenBasedirEntries') -and $null -ne $state['OpenBasedirEntries'] -and $state['OpenBasedirEntries'].Count -gt 0)
+            if (-not $hasOb) { return $true }
+            $canon = Get-PhpCanonicalPath $rawPath
+            if ($canon.Length -ge $maxPathLen) {
+                if ($emitWarning) {
+                    Write-PhpDiagnostic 2 ($caller + '(): File name is longer than the maximum allowed path length on this platform (' + $maxPathLen + '): ' + $rawPath)
+                }
+                return $false
+            }
+            if ([bool]$state['OpenBasedirDynamicDot']) {
+                if (Test-PhpPathWithinBase $canon (Get-PhpCanonicalPath (Get-PhpCwd))) { return $true }
+            }
+            if ($null -ne $state['OpenBasedirEntries']) {
+                foreach ($baseEnt in $state['OpenBasedirEntries']) {
+                    if (Test-PhpPathWithinBase $canon $baseEnt) { return $true }
+                }
+            }
+            if ($emitWarning) {
+                $shown = if (-not [string]::IsNullOrEmpty($diagPath)) { $diagPath } else { $rawPath }
+                Write-PhpDiagnostic 2 ($caller + '(): open_basedir restriction in effect. File(' + $shown + ') is not within the allowed path(s): (' + [string]$state['OpenBasedirDisplay'] + ')')
+            }
+            return $false
+        }
         function Resolve-PhpFilesystemPath([string]$rawPath, [bool]$forWrite = $false) {
             if (-not $forWrite -and $rawPath -ceq [string]$state.ScriptName -and -not (Test-Path -LiteralPath $rawPath -PathType Leaf) -and
                 $rawPath.EndsWith('.php', [System.StringComparison]::OrdinalIgnoreCase)) {
@@ -163,13 +293,126 @@
                 $phptCwd = [IO.Path]::GetFileNameWithoutExtension($rawPath) + '.phpt'
                 if (Test-Path -LiteralPath $phptCwd -PathType Leaf) { return $phptCwd }
             }
+            if ([IO.Path]::PathSeparator -ceq ';' -and $rawPath.Length -ge 1 -and ($rawPath[0] -eq '/' -or $rawPath[0] -eq '\') -and -not ($rawPath.Length -ge 2 -and ($rawPath[1] -eq '/' -or $rawPath[1] -eq '\'))) {
+                $rootD = [IO.Path]::GetPathRoot((Get-PhpCwd))
+                return ($rootD + $rawPath.Substring(1).Replace('/', '\'))
+            }
             if ([IO.Path]::IsPathRooted($rawPath)) { return $rawPath }
-            $scriptDir = Get-PhpSourceDirectory $state.ScriptName
-            if (-not [string]::IsNullOrEmpty($scriptDir)) {
-                $candidate = [IO.Path]::Combine($scriptDir, $rawPath)
-                if ($forWrite -or (Test-Path -LiteralPath $candidate -PathType Leaf)) { return $candidate }
+            $baseCwd = Get-PhpCwd
+            if (-not [string]::IsNullOrEmpty($baseCwd)) {
+                return [IO.Path]::Combine($baseCwd, $rawPath)
             }
             return $rawPath
+        }
+        function Invoke-PhpParseIniContent([string]$iniSrc, [bool]$procSec, [long]$scanMode) {
+            $iniRes = New-PhpArray
+            $curTarget = $iniRes
+            $iniLines = $iniSrc -split "`r?`n"
+            for ($li = 0; $li -lt $iniLines.Count; $li++) {
+                $lineNo = $li + 1
+                $ln = $iniLines[$li]
+                if ($ln -cmatch '\$\{[^}\r\n]*$') {
+                    Write-PhpDiagnostic 2 ("syntax error, unexpected end of file, expecting '}' in Unknown on line " + $lineNo + "`n")
+                    return $false
+                }
+                $tln = $ln.Trim()
+                if ($tln.Length -eq 0 -or $tln.StartsWith(';')) { continue }
+                if ($tln.StartsWith('[') -and $tln.EndsWith(']')) {
+                    $secName = $tln.Substring(1, $tln.Length - 2).Trim()
+                    if ($procSec) {
+                        $secArr = New-PhpArray
+                        Set-PhpArrayItem $iniRes $secName $secArr $false
+                        $curTarget = $secArr
+                    }
+                    continue
+                }
+                $eqPos = $tln.IndexOf('=')
+                if ($eqPos -lt 0) {
+                    Write-PhpDiagnostic 2 ("syntax error, unexpected end of file in Unknown on line " + $lineNo + "`n")
+                    return $false
+                }
+                $kPart = $tln.Substring(0, $eqPos).Trim()
+                $vPart = $tln.Substring($eqPos + 1).Trim()
+                if ($vPart.StartsWith('"') -and $vPart.EndsWith('"') -and $vPart.Length -ge 2) {
+                    $vPart = $vPart.Substring(1, $vPart.Length - 2)
+                } elseif ($vPart.StartsWith("'") -and $vPart.EndsWith("'") -and $vPart.Length -ge 2) {
+                    $vPart = $vPart.Substring(1, $vPart.Length - 2)
+                } else {
+                    $semiIdx = $vPart.IndexOf(';')
+                    if ($semiIdx -ge 0) { $vPart = $vPart.Substring(0, $semiIdx).Trim() }
+                }
+                $valObj = if ($scanMode -eq 2) {
+                    $vl = $vPart.ToLowerInvariant()
+                    if ($vl -in @('true','on','yes')) { $true }
+                    elseif ($vl -in @('false','off','no','none')) { $false }
+                    elseif ($vl -ceq 'null') { $null }
+                    elseif ($vPart -cmatch '^-?(?:0|[1-9][0-9]*)$') { [long]$vPart }
+                    elseif ($vPart -cmatch '^-?[0-9]+\.[0-9]+$') { [double]$vPart }
+                    else { To-PhpBytes $vPart }
+                } elseif ($scanMode -eq 1) {
+                    To-PhpBytes $vPart
+                } else {
+                    $vl = $vPart.ToLowerInvariant()
+                    if ($vl -in @('true','on','yes')) { To-PhpBytes '1' }
+                    elseif ($vl -in @('false','off','no','none')) { To-PhpBytes '' }
+                    else { To-PhpBytes $vPart }
+                }
+                if ($kPart.EndsWith('[]')) {
+                    $arrKeyName = $kPart.Substring(0, $kPart.Length - 2).Trim()
+                    $existingArr = $null
+                    $kPhp = To-PhpKey $arrKeyName
+                    if ($curTarget.Items.Contains($kPhp) -and (Is-PhpArray $curTarget.Items[$kPhp])) {
+                        $existingArr = $curTarget.Items[$kPhp]
+                    } else {
+                        $existingArr = New-PhpArray
+                        Set-PhpArrayItem $curTarget $arrKeyName $existingArr $false
+                    }
+                    Set-PhpArrayItem $existingArr $null $valObj $true
+                } else {
+                    Set-PhpArrayItem $curTarget $kPart $valObj $false
+                }
+            }
+            return $iniRes
+        }
+        function New-PhpStatArray([string]$resolved) {
+            $isD = [IO.Directory]::Exists($resolved)
+            $info = if ($isD) { [IO.DirectoryInfo]::new($resolved) } else { [IO.FileInfo]::new($resolved) }
+            $sz = if ($isD) { [long]0 } else { [long]$info.Length }
+            $ro = ((-not $isD) -and (($info.Attributes -band [IO.FileAttributes]::ReadOnly) -ne 0))
+            $mode = if ($isD) { [long]16895 } elseif ($ro) { [long]33060 } else { [long]33206 }
+            $atime = [DateTimeOffset]::new($info.LastAccessTimeUtc).ToUnixTimeSeconds()
+            $mtime = [DateTimeOffset]::new($info.LastWriteTimeUtc).ToUnixTimeSeconds()
+            $ctime = [DateTimeOffset]::new($info.CreationTimeUtc).ToUnixTimeSeconds()
+            $vals = @([long]0, [long]0, $mode, [long]1, [long]0, [long]0, [long]0, $sz, $atime, $mtime, $ctime, [long]-1, [long]-1)
+            $keys = @('dev','ino','mode','nlink','uid','gid','rdev','size','atime','mtime','ctime','blksize','blocks')
+            $arr = New-PhpArray
+            for ($si = 0; $si -lt 13; $si++) { Set-PhpArrayItem $arr ([long]$si) $vals[$si] $false }
+            for ($si = 0; $si -lt 13; $si++) { Set-PhpArrayItem $arr $keys[$si] $vals[$si] $false }
+            return $arr
+        }
+        function Open-PhpDirHandle([string]$rawPath, [string]$caller) {
+            if (-not (Test-PhpOpenBasedir $rawPath $caller $true)) {
+                Write-PhpDiagnostic 2 ($caller + '(' + $rawPath + '): Failed to open directory: Operation not permitted')
+                return $null
+            }
+            $resolved = Resolve-PhpFilesystemPath $rawPath $false
+            if (-not [IO.Directory]::Exists($resolved)) {
+                Write-PhpDiagnostic 2 ($caller + '(' + $rawPath + '): Failed to open directory: No such file or directory')
+                return $null
+            }
+            $entries = [System.Collections.Generic.List[string]]::new()
+            [void]$entries.Add('.')
+            [void]$entries.Add('..')
+            foreach ($p in [IO.Directory]::GetFileSystemEntries($resolved)) {
+                [void]$entries.Add([IO.Path]::GetFileName($p))
+            }
+            $h = [pscustomobject]@{
+                PhpType='object'; Id=(New-PhpObjectId); ResourceId=(New-PhpResourceId); Class='stream'
+                Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                IsPhpResource=$true; DirEntries=$entries; DirPos=[long]0; DirClosed=$false
+            }
+            $state['LastDirHandle'] = $h
+            return $h
         }
         function Invoke-PhpFunction([string]$name, $callArgs, $callPolicy=$null) {
             $argCnt = if ($null -eq $callArgs) { 0 } else { $callArgs.Count }
@@ -1082,6 +1325,18 @@
                         }
                         $newVal = [string]$exStrMax
                     }
+                    if ($iniName -ceq 'open_basedir') {
+                        if (-not (Initialize-PhpOpenBasedir $newVal $false)) { return $false }
+                        $state.Ini['open_basedir'] = $newVal
+                        return $previous
+                    }
+                    if ($iniName -ceq 'error_log') {
+                        if ($newVal.Length -gt 0 -and $newVal -cne 'syslog') {
+                            if (-not (Test-PhpOpenBasedir $newVal 'ini_set' $true)) { return $false }
+                        }
+                        $state.Ini['error_log'] = $newVal
+                        return $previous
+                    }
                     $state.Ini[$iniName] = $newVal
                     if ($iniName -ceq 'error_reporting') { $state.ErrorReporting = To-PhpInt (To-Number $callArgs[1]) }
                     elseif ($iniName -ceq 'memory_limit') {
@@ -1200,6 +1455,29 @@
                     $u64 = [uint64]([System.Numerics.BigInteger]::op_BitwiseAnd($valBig, $mask64))
                     return [long]([System.BitConverter]::ToInt64([System.BitConverter]::GetBytes($u64), 0))
                 }
+                'parse_ini_file' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 3) {
+                        $modeMsg = if ($callArgs.Count -lt 1) { 'at least 1 argument' } else { 'at most 3 arguments' }
+                        Throw-PhpError 'ArgumentCountError' ('parse_ini_file() expects ' + $modeMsg + ', ' + $callArgs.Count + ' given')
+                    }
+                    $iniFileRaw = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'parse_ini_file' 1 'filename')
+                    $procSec = if ($callArgs.Count -ge 2) { ConvertTo-PhpBuiltinBoolean $callArgs[1] 'parse_ini_file' 2 'process_sections' } else { $false }
+                    $scanMode = if ($callArgs.Count -ge 3) { ConvertTo-PhpBuiltinInteger $callArgs[2] 'parse_ini_file' 3 'scanner_mode' } else { [long]0 }
+                    if ($scanMode -notin @([long]0, [long]1, [long]2)) {
+                        Throw-PhpError 'ValueError' 'parse_ini_file(): Argument #3 ($scanner_mode) must be one of INI_SCANNER_NORMAL, INI_SCANNER_RAW, or INI_SCANNER_TYPED'
+                    }
+                    $canonIni = Get-PhpCanonicalPath $iniFileRaw
+                    if (-not (Test-PhpOpenBasedir $iniFileRaw 'parse_ini_file' $true $canonIni)) {
+                        Write-PhpDiagnostic 2 ('parse_ini_file(' + $canonIni + '): Failed to open stream: Operation not permitted')
+                        return $false
+                    }
+                    if (-not [IO.File]::Exists($canonIni)) {
+                        Write-PhpDiagnostic 2 ('parse_ini_file(' + $iniFileRaw + '): Failed to open stream: No such file or directory')
+                        return $false
+                    }
+                    $iniSrc = [IO.File]::ReadAllText($canonIni)
+                    return (Invoke-PhpParseIniContent $iniSrc $procSec $scanMode)
+                }
                 'parse_ini_string' {
                     if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 3) {
                         $modeMsg = if ($callArgs.Count -lt 1) { 'at least 1 argument' } else { 'at most 3 arguments' }
@@ -1211,75 +1489,7 @@
                     if ($scanMode -notin @([long]0, [long]1, [long]2)) {
                         Throw-PhpError 'ValueError' 'parse_ini_string(): Argument #3 ($scanner_mode) must be one of INI_SCANNER_NORMAL, INI_SCANNER_RAW, or INI_SCANNER_TYPED'
                     }
-                    $iniRes = New-PhpArray
-                    $curTarget = $iniRes
-                    $iniLines = $iniSrc -split "`r?`n"
-                    $inQuoted = $false
-                    for ($li = 0; $li -lt $iniLines.Count; $li++) {
-                        $lineNo = $li + 1
-                        $ln = $iniLines[$li]
-                        if ($ln -cmatch '\$\{[^}\r\n]*$') {
-                            Write-PhpDiagnostic 2 ("syntax error, unexpected end of file, expecting '}' in Unknown on line " + $lineNo + "`n")
-                            return $false
-                        }
-                        $tln = $ln.Trim()
-                        if ($tln.Length -eq 0 -or $tln.StartsWith(';')) { continue }
-                        if ($tln.StartsWith('[') -and $tln.EndsWith(']')) {
-                            $secName = $tln.Substring(1, $tln.Length - 2).Trim()
-                            if ($procSec) {
-                                $secArr = New-PhpArray
-                                Set-PhpArrayItem $iniRes $secName $secArr $false
-                                $curTarget = $secArr
-                            }
-                            continue
-                        }
-                        $eqPos = $tln.IndexOf('=')
-                        if ($eqPos -lt 0) {
-                            Write-PhpDiagnostic 2 ("syntax error, unexpected end of file in Unknown on line " + $lineNo + "`n")
-                            return $false
-                        }
-                        $kPart = $tln.Substring(0, $eqPos).Trim()
-                        $vPart = $tln.Substring($eqPos + 1).Trim()
-                        if ($vPart.StartsWith('"') -and $vPart.EndsWith('"') -and $vPart.Length -ge 2) {
-                            $vPart = $vPart.Substring(1, $vPart.Length - 2)
-                        } elseif ($vPart.StartsWith("'") -and $vPart.EndsWith("'") -and $vPart.Length -ge 2) {
-                            $vPart = $vPart.Substring(1, $vPart.Length - 2)
-                        } else {
-                            $semiIdx = $vPart.IndexOf(';')
-                            if ($semiIdx -ge 0) { $vPart = $vPart.Substring(0, $semiIdx).Trim() }
-                        }
-                        $valObj = if ($scanMode -eq 2) {
-                            $vl = $vPart.ToLowerInvariant()
-                            if ($vl -in @('true','on','yes')) { $true }
-                            elseif ($vl -in @('false','off','no','none')) { $false }
-                            elseif ($vl -ceq 'null') { $null }
-                            elseif ($vPart -cmatch '^-?(?:0|[1-9][0-9]*)$') { [long]$vPart }
-                            elseif ($vPart -cmatch '^-?[0-9]+\.[0-9]+$') { [double]$vPart }
-                            else { To-PhpBytes $vPart }
-                        } elseif ($scanMode -eq 1) {
-                            To-PhpBytes $vPart
-                        } else {
-                            $vl = $vPart.ToLowerInvariant()
-                            if ($vl -in @('true','on','yes')) { To-PhpBytes '1' }
-                            elseif ($vl -in @('false','off','no','none')) { To-PhpBytes '' }
-                            else { To-PhpBytes $vPart }
-                        }
-                        if ($kPart.EndsWith('[]')) {
-                            $arrKeyName = $kPart.Substring(0, $kPart.Length - 2).Trim()
-                            $existingArr = $null
-                            $kPhp = To-PhpKey $arrKeyName
-                            if ($curTarget.Items.Contains($kPhp) -and (Is-PhpArray $curTarget.Items[$kPhp])) {
-                                $existingArr = $curTarget.Items[$kPhp]
-                            } else {
-                                $existingArr = New-PhpArray
-                                Set-PhpArrayItem $curTarget $arrKeyName $existingArr $false
-                            }
-                            Set-PhpArrayItem $existingArr $null $valObj $true
-                        } else {
-                            Set-PhpArrayItem $curTarget $kPart $valObj $false
-                        }
-                    }
-                    return $iniRes
+                    return (Invoke-PhpParseIniContent $iniSrc $procSec $scanMode)
                 }
                 'set_error_handler' {
                     if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 2) { throw 'ALL PHP: set_error_handler() requires one or two arguments' }
@@ -5845,7 +6055,14 @@
                     $modeText = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'fopen' 2 'mode')
                     if ($fileText -cmatch '^data:([^,]*),(.*)$') {
                         return [pscustomobject]@{
-                            PhpType='object'; Id=(New-PhpObjectId); Class='stream'
+                            PhpType='object'; Id=(New-PhpObjectId); ResourceId=(New-PhpResourceId); Class='stream'
+                            Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                            StreamPath=$fileText; IsPhpResource=$true; StreamPos=[long]0
+                        }
+                    }
+                    if ($fileText -ieq 'php://stdin') {
+                        return [pscustomobject]@{
+                            PhpType='object'; Id=(New-PhpObjectId); ResourceId=[long]1; Class='stream'
                             Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
                             StreamPath=$fileText; IsPhpResource=$true; StreamPos=[long]0
                         }
@@ -5868,17 +6085,52 @@
                         Write-PhpDiagnostic 2 ('fopen(' + $fileText + '): Failed to open stream: No such file or directory')
                         return $false
                     }
-                    $resolved = Resolve-PhpFilesystemPath $fileText $false
-                    if ($modeText -cmatch '^r' -or -not (Test-Path -LiteralPath $resolved -PathType Leaf)) {
-                        if (-not (Test-Path -LiteralPath $resolved -PathType Leaf)) {
+                    if (-not (Test-PhpOpenBasedir $fileText 'fopen' $true)) {
+                        Write-PhpDiagnostic 2 ('fopen(' + $fileText + '): Failed to open stream: Operation not permitted')
+                        return $false
+                    }
+                    $isWriteMode = ($modeText -cmatch '^[waxc]')
+                    $resolved = Resolve-PhpFilesystemPath $fileText $isWriteMode
+                    $parentDir = [IO.Path]::GetDirectoryName($resolved)
+                    if ([string]::IsNullOrEmpty($modeText)) {
+                        Write-PhpDiagnostic 2 ('fopen(' + $fileText + '): Failed to open stream: Invalid argument')
+                        return $false
+                    }
+                    if ($modeText -cmatch '^r') {
+                        if (-not [IO.File]::Exists($resolved)) {
                             Write-PhpDiagnostic 2 ('fopen(' + $fileText + '): Failed to open stream: No such file or directory')
                             return $false
                         }
+                    } elseif ($modeText -cmatch '^x') {
+                        if ([IO.File]::Exists($resolved)) {
+                            Write-PhpDiagnostic 2 ('fopen(' + $fileText + '): Failed to open stream: File exists')
+                            return $false
+                        }
+                        if (-not [string]::IsNullOrEmpty($parentDir) -and -not [IO.Directory]::Exists($parentDir)) {
+                            Write-PhpDiagnostic 2 ('fopen(' + $fileText + '): Failed to open stream: No such file or directory')
+                            return $false
+                        }
+                        [IO.File]::WriteAllBytes($resolved, [byte[]]@())
+                    } elseif ($modeText -cmatch '^w') {
+                        if (-not [string]::IsNullOrEmpty($parentDir) -and -not [IO.Directory]::Exists($parentDir)) {
+                            Write-PhpDiagnostic 2 ('fopen(' + $fileText + '): Failed to open stream: No such file or directory')
+                            return $false
+                        }
+                        [IO.File]::WriteAllBytes($resolved, [byte[]]@())
+                    } elseif ($modeText -cmatch '^[ac]') {
+                        if (-not [string]::IsNullOrEmpty($parentDir) -and -not [IO.Directory]::Exists($parentDir)) {
+                            Write-PhpDiagnostic 2 ('fopen(' + $fileText + '): Failed to open stream: No such file or directory')
+                            return $false
+                        }
+                        if (-not [IO.File]::Exists($resolved)) {
+                            [IO.File]::WriteAllBytes($resolved, [byte[]]@())
+                        }
                     }
+                    $initPos = if ($modeText -cmatch '^a' -and [IO.File]::Exists($resolved)) { [long][IO.FileInfo]::new($resolved).Length } else { [long]0 }
                     return [pscustomobject]@{
-                        PhpType='object'; Id=(New-PhpObjectId); Class='stream'
+                        PhpType='object'; Id=(New-PhpObjectId); ResourceId=(New-PhpResourceId); Class='stream'
                         Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
-                        StreamPath=$resolved; IsPhpResource=$true; StreamPos=[long]0
+                        StreamPath=$resolved; IsPhpResource=$true; StreamPos=$initPos
                     }
                 }
                 'fclose' {
@@ -5894,33 +6146,35 @@
                     if ($levels -lt 1) {
                         Throw-PhpError 'ValueError' 'dirname(): Argument #2 ($levels) must be greater than or equal to 1'
                     }
+                    $osSep = [string][IO.Path]::DirectorySeparatorChar
+                    $isWinOs = ([IO.Path]::PathSeparator -ceq ';')
                     for ($li = [long]0; $li -lt $levels; $li++) {
                         if ($curPath.Length -eq 0) { break }
-                        if ($curPath -cmatch '^[A-Za-z]:([\\/]*)$') {
-                            $curPath = if ($Matches[1].Length -gt 0) { $curPath.Substring(0, 2) + [string]$Matches[1][0] } else { $curPath.Substring(0, 2) }
+                        if ($isWinOs -and $curPath -cmatch '^([A-Za-z]:)([\\/]*)$') {
+                            $curPath = if ($Matches[2].Length -gt 0) { $Matches[1] + $osSep } else { $Matches[1] }
                             continue
                         }
                         if ($curPath -cmatch '^[\\/]+$') {
-                            $curPath = [string]$curPath[0]
+                            $curPath = if ($isWinOs) { $osSep } else { '/' }
                             continue
                         }
                         $trimmed = $curPath.TrimEnd([char[]]@('\','/'))
                         if ($trimmed.Length -eq 0) {
-                            $curPath = [string]$curPath[0]
+                            $curPath = if ($isWinOs) { $osSep } else { '/' }
                             continue
                         }
                         $lastSep = $trimmed.LastIndexOfAny([char[]]@('\','/'))
                         if ($lastSep -lt 0) {
-                            if ($trimmed -cmatch '^[A-Za-z]:') { $curPath = $trimmed.Substring(0, 2) }
+                            if ($isWinOs -and $trimmed -cmatch '^[A-Za-z]:') { $curPath = $trimmed.Substring(0, 2) }
                             else { $curPath = '.' }
                         } elseif ($lastSep -eq 0) {
-                            $curPath = [string]$trimmed[0]
-                        } elseif ($lastSep -eq 2 -and $trimmed[1] -eq ':') {
-                            $curPath = $trimmed.Substring(0, 3)
+                            $curPath = if ($isWinOs) { $osSep } else { '/' }
+                        } elseif ($isWinOs -and $lastSep -eq 2 -and $trimmed[1] -eq ':') {
+                            $curPath = $trimmed.Substring(0, 2) + $osSep
                         } else {
                             $curPath = $trimmed.Substring(0, $lastSep).TrimEnd([char[]]@('\','/'))
-                            if ($curPath.Length -eq 0) { $curPath = [string]$trimmed[0] }
-                            elseif ($curPath.Length -eq 2 -and $curPath[1] -eq ':') { $curPath += [string]$trimmed[$lastSep] }
+                            if ($curPath.Length -eq 0) { $curPath = if ($isWinOs) { $osSep } else { '/' } }
+                            elseif ($isWinOs -and $curPath.Length -eq 2 -and $curPath[1] -eq ':') { $curPath += $osSep }
                         }
                     }
                     return (To-PhpBytes $curPath)
@@ -6052,6 +6306,10 @@
                         Write-PhpDiagnostic 2 ('file_put_contents(' + $fileText + '): Failed to open stream: No such file or directory')
                         return $false
                     }
+                    if (-not (Test-PhpOpenBasedir $fileText 'file_put_contents' $true)) {
+                        Write-PhpDiagnostic 2 ('file_put_contents(' + $fileText + '): Failed to open stream: Operation not permitted')
+                        return $false
+                    }
                     $resolved = Resolve-PhpFilesystemPath $fileText $true
                     $bytes = ConvertTo-PhpBuiltinBytes $callArgs[1] 'file_put_contents' 2 'data'
                     $raw = $bytes.ToArray()
@@ -6070,6 +6328,18 @@
                         Write-PhpDiagnostic 2 ('file_get_contents(' + $fileText + '): Failed to open stream: No such file or directory')
                         return $false
                     }
+                    if ($fileText -ieq 'php://stdin') {
+                        $inArr = $state['StdinBytes']
+                        $inPos = [int]$state['StdinPos']
+                        if ($null -eq $inArr -or $inPos -ge $inArr.Length) {
+                            return [AllPhp.ByteValues.PhpBytes]::Empty
+                        }
+                        $rem = $inArr.Length - $inPos
+                        $buf = [byte[]]::new($rem)
+                        [Array]::Copy($inArr, $inPos, $buf, 0, $rem)
+                        $state['StdinPos'] = [long]$inArr.Length
+                        return ([AllPhp.ByteValues.PhpBytes]::FromBytes($buf))
+                    }
                     if ($fileText -cmatch '^data:([^,]*),(.*)$') {
                         $dataMeta = $Matches[1]
                         $dataPayload = $Matches[2]
@@ -6084,6 +6354,10 @@
                         }
                         return ([AllPhp.ByteValues.PhpBytes]::FromBytes([System.Text.Encoding]::UTF8.GetBytes($decodedPayload)))
                     }
+                    if (-not (Test-PhpOpenBasedir $fileText 'file_get_contents' $true)) {
+                        Write-PhpDiagnostic 2 ('file_get_contents(' + $fileText + '): Failed to open stream: Operation not permitted')
+                        return $false
+                    }
                     $resolved = Resolve-PhpFilesystemPath $fileText $false
                     if (-not (Test-Path -LiteralPath $resolved -PathType Leaf)) {
                         Write-PhpDiagnostic 2 ('file_get_contents(' + $fileText + '): Failed to open stream: No such file or directory')
@@ -6096,6 +6370,10 @@
                     $fileText = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'file' 1 'filename')
                     if ([string]::IsNullOrEmpty($fileText) -or $fileText.IndexOf([char]0) -ge 0) {
                         Write-PhpDiagnostic 2 ('file(' + $fileText + '): Failed to open stream: No such file or directory')
+                        return $false
+                    }
+                    if (-not (Test-PhpOpenBasedir $fileText 'file' $true)) {
+                        Write-PhpDiagnostic 2 ('file(' + $fileText + '): Failed to open stream: Operation not permitted')
                         return $false
                     }
                     $resolved = Resolve-PhpFilesystemPath $fileText $false
@@ -6148,6 +6426,7 @@
                 'unlink' {
                     Assert-PhpStringBuiltinArity 'unlink' $callArgs 1 2
                     $fileText = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'unlink' 1 'filename')
+                    if (-not (Test-PhpOpenBasedir $fileText 'unlink' $true)) { return $false }
                     $resolved = Resolve-PhpFilesystemPath $fileText $false
                     if (-not (Test-Path -LiteralPath $resolved -PathType Leaf)) {
                         Write-PhpDiagnostic 2 ('unlink(' + $fileText + '): No such file or directory')
@@ -6520,6 +6799,482 @@
                 'php_sapi_name' {
                     Assert-PhpStringBuiltinArity 'php_sapi_name' $callArgs 0 0
                     return (To-PhpBytes 'cli')
+                }
+                'stream_get_contents' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 3) {
+                        Throw-PhpError 'ArgumentCountError' ('stream_get_contents() expects between 1 and 3 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    $stream = $callArgs[0]; if (Is-PhpRefCell $stream) { $stream = $stream.Value }
+                    if ($null -eq $stream -or -not ($stream -is [pscustomobject] -and (($stream.PSObject.Properties['IsPhpResource'] -and [bool]$stream.IsPhpResource) -or ($stream.PSObject.Properties['PhpType'] -and $stream.PhpType -ceq 'resource')))) {
+                        Throw-PhpError 'TypeError' ('stream_get_contents(): Argument #1 ($stream) must be of type resource, ' + (Get-PhpBuiltinTypeName $stream) + ' given')
+                    }
+                    $maxLen = if ($callArgs.Count -ge 2 -and $null -ne $callArgs[1]) { ConvertTo-PhpBuiltinInteger $callArgs[1] 'stream_get_contents' 2 'length' $true } else { [long]-1 }
+                    $reqOffset = if ($callArgs.Count -ge 3) { ConvertTo-PhpBuiltinInteger $callArgs[2] 'stream_get_contents' 3 'offset' } else { [long]-1 }
+                    $resId = if ($stream.PSObject.Properties['ResourceId']) { [long]$stream.ResourceId } else { [long]0 }
+                    if ($resId -eq 1) {
+                        $inArr = $state['StdinBytes']
+                        $curPos = if ($reqOffset -ge 0) { [int]$reqOffset } else { [int]$state['StdinPos'] }
+                        if ($null -eq $inArr -or $curPos -ge $inArr.Length) { return [AllPhp.ByteValues.PhpBytes]::Empty }
+                        $avail = $inArr.Length - $curPos
+                        $take = if ($maxLen -lt 0) { $avail } else { [int][Math]::Min($maxLen, [long]$avail) }
+                        if ($take -le 0) { return [AllPhp.ByteValues.PhpBytes]::Empty }
+                        $buf = [byte[]]::new($take)
+                        [Array]::Copy($inArr, $curPos, $buf, 0, $take)
+                        $state['StdinPos'] = [long]($curPos + $take)
+                        return ([AllPhp.ByteValues.PhpBytes]::FromBytes($buf))
+                    }
+                    $sPath = if ($stream.PSObject.Properties['StreamPath']) { [string]$stream.StreamPath } else { '' }
+                    $rawStreamBytes = [byte[]]@()
+                    if ($sPath -cmatch '^data:([^,]*),(.*)$') {
+                        $dMeta = $Matches[1]; $dBody = $Matches[2]
+                        if ($dMeta -match ';base64') { $rawStreamBytes = [Convert]::FromBase64String($dBody) }
+                        else { $rawStreamBytes = [Text.Encoding]::UTF8.GetBytes([Uri]::UnescapeDataString($dBody)) }
+                    } elseif (-not [string]::IsNullOrEmpty($sPath) -and [IO.File]::Exists($sPath)) {
+                        $rawStreamBytes = [IO.File]::ReadAllBytes($sPath)
+                    }
+                    $curPos = if ($reqOffset -ge 0) { $reqOffset } elseif ($stream.PSObject.Properties['StreamPos']) { [long]$stream.StreamPos } else { [long]0 }
+                    $avail = [Math]::Max([long]0, [long]$rawStreamBytes.Length - $curPos)
+                    $take = if ($maxLen -lt 0) { [int]$avail } else { [int][Math]::Min($maxLen, $avail) }
+                    if ($take -le 0) { return [AllPhp.ByteValues.PhpBytes]::Empty }
+                    $slice = [byte[]]::new($take)
+                    [Array]::Copy($rawStreamBytes, [int]$curPos, $slice, 0, $take)
+                    if ($stream.PSObject.Properties['StreamPos']) { $stream.StreamPos = $curPos + $take }
+                    else { $stream | Add-Member -NotePropertyName StreamPos -NotePropertyValue ($curPos + $take) -Force }
+                    return ([AllPhp.ByteValues.PhpBytes]::FromBytes($slice))
+                }
+                'getcwd' {
+                    Assert-PhpStringBuiltinArity 'getcwd' $callArgs 0 0
+                    return (To-PhpBytes (Get-PhpCwd))
+                }
+                'chdir' {
+                    Assert-PhpStringBuiltinArity 'chdir' $callArgs 1 1
+                    $rawDir = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'chdir' 1 'directory')
+                    if ([string]::IsNullOrEmpty($rawDir) -or $rawDir.IndexOf([char]0) -ge 0) {
+                        Write-PhpDiagnostic 2 ('chdir(): No such file or directory (errno 2)')
+                        return $false
+                    }
+                    if (-not (Test-PhpOpenBasedir $rawDir 'chdir' $true)) { return $false }
+                    $canonDir = Get-PhpCanonicalPath $rawDir
+                    if (-not [IO.Directory]::Exists($canonDir)) {
+                        Write-PhpDiagnostic 2 ('chdir(): No such file or directory (errno 2)')
+                        return $false
+                    }
+                    $state['Cwd'] = $canonDir
+                    try { [Environment]::CurrentDirectory = $canonDir } catch {}
+                    return $true
+                }
+                'mkdir' {
+                    Assert-PhpStringBuiltinArity 'mkdir' $callArgs 1 4
+                    $rawDir = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'mkdir' 1 'directory')
+                    $recursive = if ($callArgs.Count -ge 3) { ConvertTo-PhpBuiltinBoolean $callArgs[2] 'mkdir' 3 'recursive' } else { $false }
+                    if ([string]::IsNullOrEmpty($rawDir) -or $rawDir.IndexOf([char]0) -ge 0) {
+                        Write-PhpDiagnostic 2 'mkdir(): Invalid path'
+                        return $false
+                    }
+                    if (-not (Test-PhpOpenBasedir $rawDir 'mkdir' $true)) { return $false }
+                    $resolved = Resolve-PhpFilesystemPath $rawDir $true
+                    if ([IO.Directory]::Exists($resolved) -or [IO.File]::Exists($resolved)) {
+                        Write-PhpDiagnostic 2 'mkdir(): File exists'
+                        return $false
+                    }
+                    $parentD = [IO.Path]::GetDirectoryName($resolved)
+                    if (-not $recursive -and -not [string]::IsNullOrEmpty($parentD) -and -not [IO.Directory]::Exists($parentD)) {
+                        Write-PhpDiagnostic 2 'mkdir(): No such file or directory'
+                        return $false
+                    }
+                    try {
+                        [void][IO.Directory]::CreateDirectory($resolved)
+                        return $true
+                    } catch {
+                        Write-PhpDiagnostic 2 ('mkdir(): ' + $_.Exception.Message)
+                        return $false
+                    }
+                }
+                'rmdir' {
+                    Assert-PhpStringBuiltinArity 'rmdir' $callArgs 1 2
+                    $rawDir = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'rmdir' 1 'directory')
+                    if ([string]::IsNullOrEmpty($rawDir) -or $rawDir.IndexOf([char]0) -ge 0) {
+                        Write-PhpDiagnostic 2 ('rmdir(' + $rawDir + '): No such file or directory')
+                        return $false
+                    }
+                    if (-not (Test-PhpOpenBasedir $rawDir 'rmdir' $true)) { return $false }
+                    $resolved = Resolve-PhpFilesystemPath $rawDir $false
+                    if (-not [IO.Directory]::Exists($resolved)) {
+                        Write-PhpDiagnostic 2 ('rmdir(' + $rawDir + '): No such file or directory')
+                        return $false
+                    }
+                    try {
+                        [IO.Directory]::Delete($resolved, $false)
+                        return $true
+                    } catch {
+                        Write-PhpDiagnostic 2 ('rmdir(' + $rawDir + '): Directory not empty')
+                        return $false
+                    }
+                }
+                'opendir' {
+                    Assert-PhpStringBuiltinArity 'opendir' $callArgs 1 2
+                    $rawDir = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'opendir' 1 'directory')
+                    $h = Open-PhpDirHandle $rawDir 'opendir'
+                    if ($null -eq $h) { return $false }
+                    return $h
+                }
+                'readdir' {
+                    Assert-PhpStringBuiltinArity 'readdir' $callArgs 0 1
+                    $h = if ($callArgs.Count -ge 1 -and $null -ne $callArgs[0]) { $callArgs[0] } elseif ($state.ContainsKey('LastDirHandle')) { $state['LastDirHandle'] } else { $null }
+                    if (Is-PhpRefCell $h) { $h = $h.Value }
+                    if ($null -eq $h -or -not ($h.PSObject.Properties['DirEntries']) -or $null -eq $h.DirEntries) { return $false }
+                    if ($h.DirPos -ge $h.DirEntries.Count) { return $false }
+                    $ent = [string]$h.DirEntries[$h.DirPos]
+                    $h.DirPos = [long]$h.DirPos + 1
+                    return (To-PhpBytes $ent)
+                }
+                'closedir' {
+                    Assert-PhpStringBuiltinArity 'closedir' $callArgs 0 1
+                    $h = if ($callArgs.Count -ge 1 -and $null -ne $callArgs[0]) { $callArgs[0] } elseif ($state.ContainsKey('LastDirHandle')) { $state['LastDirHandle'] } else { $null }
+                    if (Is-PhpRefCell $h) { $h = $h.Value }
+                    if ($null -ne $h -and $h.PSObject.Properties['DirEntries']) { $h.DirEntries = $null; $h.DirClosed = $true }
+                    return $null
+                }
+                'rewinddir' {
+                    Assert-PhpStringBuiltinArity 'rewinddir' $callArgs 0 1
+                    $h = if ($callArgs.Count -ge 1 -and $null -ne $callArgs[0]) { $callArgs[0] } elseif ($state.ContainsKey('LastDirHandle')) { $state['LastDirHandle'] } else { $null }
+                    if (Is-PhpRefCell $h) { $h = $h.Value }
+                    if ($null -ne $h -and $h.PSObject.Properties['DirEntries']) { $h.DirPos = [long]0 }
+                    return $null
+                }
+                'scandir' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 3) {
+                        Throw-PhpError 'ArgumentCountError' ('scandir() expects between 1 and 3 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    $rawDir = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'scandir' 1 'directory')
+                    $sortOrder = if ($callArgs.Count -ge 2) { ConvertTo-PhpBuiltinInteger $callArgs[1] 'scandir' 2 'sorting_order' } else { [long]0 }
+                    if (-not (Test-PhpOpenBasedir $rawDir 'scandir' $true)) {
+                        Write-PhpDiagnostic 2 ('scandir(' + $rawDir + '): Failed to open directory: Operation not permitted')
+                        Write-PhpDiagnostic 2 'scandir(): (errno 1): Operation not permitted'
+                        return $false
+                    }
+                    $resolved = Resolve-PhpFilesystemPath $rawDir $false
+                    if (-not [IO.Directory]::Exists($resolved)) {
+                        Write-PhpDiagnostic 2 ('scandir(' + $rawDir + '): Failed to open directory: No such file or directory')
+                        return $false
+                    }
+                    $items = [System.Collections.Generic.List[string]]::new()
+                    [void]$items.Add('.')
+                    [void]$items.Add('..')
+                    foreach ($p in [IO.Directory]::GetFileSystemEntries($resolved)) {
+                        [void]$items.Add([IO.Path]::GetFileName($p))
+                    }
+                    $arrList = @($items)
+                    if ($sortOrder -eq 0) { $arrList = @($arrList | Sort-Object) }
+                    elseif ($sortOrder -eq 1) { $arrList = @($arrList | Sort-Object -Descending) }
+                    $out = New-PhpArray
+                    foreach ($it in $arrList) { Set-PhpArrayItem $out $null (To-PhpBytes $it) $true }
+                    return $out
+                }
+                'dir' {
+                    Assert-PhpStringBuiltinArity 'dir' $callArgs 1 2
+                    $rawDir = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'dir' 1 'directory')
+                    $h = Open-PhpDirHandle $rawDir 'dir'
+                    if ($null -eq $h) { return $false }
+                    Ensure-PhpPrelude
+                    $propsDict = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                    $propsDict['path'] = To-PhpBytes $rawDir
+                    $propsDict['handle'] = $h
+                    $dObj = [pscustomobject]@{
+                        PhpType = 'object'
+                        Id = (New-PhpObjectId)
+                        Class = 'Directory'
+                        Props = $propsDict
+                    }
+                    if (-not $state.ParsingInternalPrelude) { [void]$state.TrackedObjects.Add($dObj) }
+                    return $dObj
+                }
+                { $_ -in @('file_exists','is_dir','is_file','is_link','is_readable','is_writable','is_writeable','is_executable') } {
+                    $fnL = ConvertTo-PhpAsciiLower $name
+                    Assert-PhpStringBuiltinArity $fnL $callArgs 1 1
+                    $rawP = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] $fnL 1 'filename')
+                    if ([string]::IsNullOrEmpty($rawP) -or $rawP.IndexOf([char]0) -ge 0) { return $false }
+                    if (-not (Test-PhpOpenBasedir $rawP $fnL $true)) { return $false }
+                    $resolved = Resolve-PhpFilesystemPath $rawP $false
+                    if ($fnL -ceq 'is_link') {
+                        if (-not ([IO.File]::Exists($resolved) -or [IO.Directory]::Exists($resolved))) { return $false }
+                        $attrs = [IO.File]::GetAttributes($resolved)
+                        return (($attrs -band [IO.FileAttributes]::ReparsePoint) -ne 0)
+                    }
+                    if ($fnL -ceq 'is_dir') { return [IO.Directory]::Exists($resolved) }
+                    if ($fnL -ceq 'is_file') { return [IO.File]::Exists($resolved) }
+                    $existsAny = ([IO.File]::Exists($resolved) -or [IO.Directory]::Exists($resolved))
+                    if (-not $existsAny) { return $false }
+                    if ($fnL -ceq 'file_exists' -or $fnL -ceq 'is_readable') { return $true }
+                    if ($fnL -ceq 'is_writable' -or $fnL -ceq 'is_writeable') {
+                        if ([IO.Directory]::Exists($resolved)) { return $true }
+                        $attrs = [IO.File]::GetAttributes($resolved)
+                        return (($attrs -band [IO.FileAttributes]::ReadOnly) -eq 0)
+                    }
+                    if ($fnL -ceq 'is_executable') {
+                        if ([IO.Directory]::Exists($resolved)) { return $false }
+                        return ($resolved -imatch '\.(exe|bat|cmd|com|ps1)$')
+                    }
+                    return $false
+                }
+                { $_ -in @('stat','lstat') } {
+                    $fnL = ConvertTo-PhpAsciiLower $name
+                    Assert-PhpStringBuiltinArity $fnL $callArgs 1 1
+                    $rawP = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] $fnL 1 'filename')
+                    if (-not (Test-PhpOpenBasedir $rawP $fnL $true)) { return $false }
+                    $resolved = Resolve-PhpFilesystemPath $rawP $false
+                    if (-not ([IO.File]::Exists($resolved) -or [IO.Directory]::Exists($resolved))) {
+                        Write-PhpDiagnostic 2 ($fnL + '(): stat failed for ' + $rawP)
+                        return $false
+                    }
+                    return (New-PhpStatArray $resolved)
+                }
+                { $_ -in @('filesize','filetype','fileatime','filectime','filemtime','fileperms','fileowner','filegroup','fileinode') } {
+                    $fnL = ConvertTo-PhpAsciiLower $name
+                    Assert-PhpStringBuiltinArity $fnL $callArgs 1 1
+                    $rawP = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] $fnL 1 'filename')
+                    if (-not (Test-PhpOpenBasedir $rawP $fnL $true)) { return $false }
+                    $resolved = Resolve-PhpFilesystemPath $rawP $false
+                    $isD = [IO.Directory]::Exists($resolved)
+                    $isF = [IO.File]::Exists($resolved)
+                    if (-not $isD -and -not $isF) {
+                        Write-PhpDiagnostic 2 ($fnL + '(): stat failed for ' + $rawP)
+                        return $false
+                    }
+                    if ($fnL -ceq 'filetype') {
+                        if (($([IO.File]::GetAttributes($resolved)) -band [IO.FileAttributes]::ReparsePoint) -ne 0) { return (To-PhpBytes 'link') }
+                        return (To-PhpBytes $(if ($isD) { 'dir' } else { 'file' }))
+                    }
+                    $info = if ($isD) { [IO.DirectoryInfo]::new($resolved) } else { [IO.FileInfo]::new($resolved) }
+                    switch ($fnL) {
+                        'filesize' { return $(if ($isD) { [long]0 } else { [long]$info.Length }) }
+                        'fileatime' { return [DateTimeOffset]::new($info.LastAccessTimeUtc).ToUnixTimeSeconds() }
+                        'filectime' { return [DateTimeOffset]::new($info.CreationTimeUtc).ToUnixTimeSeconds() }
+                        'filemtime' { return [DateTimeOffset]::new($info.LastWriteTimeUtc).ToUnixTimeSeconds() }
+                        'fileperms' {
+                            $ro = ((-not $isD) -and (($info.Attributes -band [IO.FileAttributes]::ReadOnly) -ne 0))
+                            return $(if ($isD) { [long]16895 } elseif ($ro) { [long]33060 } else { [long]33206 })
+                        }
+                        default { return [long]0 }
+                    }
+                }
+                'chmod' {
+                    Assert-PhpStringBuiltinArity 'chmod' $callArgs 2 2
+                    $rawP = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'chmod' 1 'filename')
+                    $perms = ConvertTo-PhpBuiltinInteger $callArgs[1] 'chmod' 2 'permissions'
+                    if (-not (Test-PhpOpenBasedir $rawP 'chmod' $true)) { return $false }
+                    $resolved = Resolve-PhpFilesystemPath $rawP $false
+                    if (-not ([IO.File]::Exists($resolved) -or [IO.Directory]::Exists($resolved))) {
+                        Write-PhpDiagnostic 2 'chmod(): No such file or directory'
+                        return $false
+                    }
+                    if ([IO.File]::Exists($resolved)) {
+                        $attrs = [IO.File]::GetAttributes($resolved)
+                        if (($perms -band 0x80) -eq 0) { [IO.File]::SetAttributes($resolved, ($attrs -bor [IO.FileAttributes]::ReadOnly)) }
+                        else { [IO.File]::SetAttributes($resolved, ($attrs -band (-bnot [IO.FileAttributes]::ReadOnly))) }
+                    }
+                    return $true
+                }
+                'copy' {
+                    Assert-PhpStringBuiltinArity 'copy' $callArgs 2 3
+                    $srcRaw = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'copy' 1 'from')
+                    $dstRaw = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'copy' 2 'to')
+                    if (-not (Test-PhpOpenBasedir $srcRaw 'copy' $true)) {
+                        return $false
+                    }
+                    if (-not (Test-PhpOpenBasedir $dstRaw 'copy' $true)) {
+                        Write-PhpDiagnostic 2 ('copy(' + $dstRaw + '): Failed to open stream: Operation not permitted')
+                        return $false
+                    }
+                    $srcRes = Resolve-PhpFilesystemPath $srcRaw $false
+                    $dstRes = Resolve-PhpFilesystemPath $dstRaw $true
+                    if (-not [IO.File]::Exists($srcRes)) {
+                        Write-PhpDiagnostic 2 ('copy(' + $srcRaw + '): Failed to open stream: No such file or directory')
+                        return $false
+                    }
+                    try {
+                        [IO.File]::Copy($srcRes, $dstRes, $true)
+                        return $true
+                    } catch {
+                        Write-PhpDiagnostic 2 ('copy(' + $dstRaw + '): Failed to open stream: ' + $_.Exception.Message)
+                        return $false
+                    }
+                }
+                'rename' {
+                    Assert-PhpStringBuiltinArity 'rename' $callArgs 2 3
+                    $srcRaw = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'rename' 1 'from')
+                    $dstRaw = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'rename' 2 'to')
+                    if (-not (Test-PhpOpenBasedir $srcRaw 'rename' $true)) { return $false }
+                    if (-not (Test-PhpOpenBasedir $dstRaw 'rename' $true)) { return $false }
+                    $srcRes = Resolve-PhpFilesystemPath $srcRaw $false
+                    $dstRes = Resolve-PhpFilesystemPath $dstRaw $true
+                    try {
+                        if ([IO.File]::Exists($srcRes)) {
+                            if ([IO.File]::Exists($dstRes)) { [IO.File]::Delete($dstRes) }
+                            [IO.File]::Move($srcRes, $dstRes)
+                            return $true
+                        } elseif ([IO.Directory]::Exists($srcRes)) {
+                            [IO.Directory]::Move($srcRes, $dstRes)
+                            return $true
+                        }
+                        Write-PhpDiagnostic 2 ('rename(' + $srcRaw + ',' + $dstRaw + '): No such file or directory')
+                        return $false
+                    } catch {
+                        Write-PhpDiagnostic 2 ('rename(' + $srcRaw + ',' + $dstRaw + '): ' + $_.Exception.Message)
+                        return $false
+                    }
+                }
+                'touch' {
+                    Assert-PhpStringBuiltinArity 'touch' $callArgs 1 3
+                    $rawP = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'touch' 1 'filename')
+                    if (-not (Test-PhpOpenBasedir $rawP 'touch' $true)) { return $false }
+                    $resolved = Resolve-PhpFilesystemPath $rawP $true
+                    if (-not [IO.File]::Exists($resolved) -and -not [IO.Directory]::Exists($resolved)) {
+                        [IO.File]::WriteAllBytes($resolved, [byte[]]@())
+                    }
+                    $mtimeDt = if ($callArgs.Count -ge 2 -and $null -ne $callArgs[1]) {
+                        [DateTimeOffset]::FromUnixTimeSeconds((ConvertTo-PhpBuiltinInteger $callArgs[1] 'touch' 2 'mtime')).UtcDateTime
+                    } else { [DateTime]::UtcNow }
+                    $atimeDt = if ($callArgs.Count -ge 3 -and $null -ne $callArgs[2]) {
+                        [DateTimeOffset]::FromUnixTimeSeconds((ConvertTo-PhpBuiltinInteger $callArgs[2] 'touch' 3 'atime')).UtcDateTime
+                    } else { $mtimeDt }
+                    if ([IO.Directory]::Exists($resolved)) {
+                        [IO.Directory]::SetLastWriteTimeUtc($resolved, $mtimeDt)
+                        [IO.Directory]::SetLastAccessTimeUtc($resolved, $atimeDt)
+                    } else {
+                        [IO.File]::SetLastWriteTimeUtc($resolved, $mtimeDt)
+                        [IO.File]::SetLastAccessTimeUtc($resolved, $atimeDt)
+                    }
+                    return $true
+                }
+                'realpath' {
+                    Assert-PhpStringBuiltinArity 'realpath' $callArgs 1 1
+                    $rawP = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'realpath' 1 'path')
+                    if ($rawP.IndexOf([char]0) -ge 0) { return $false }
+                    $canon = Get-PhpCanonicalPath $rawP
+                    if (-not (Test-PhpOpenBasedir $rawP 'realpath' $true $canon)) { return $false }
+                    if (-not ([IO.File]::Exists($canon) -or [IO.Directory]::Exists($canon))) { return $false }
+                    return (To-PhpBytes $canon)
+                }
+                'sys_get_temp_dir' {
+                    Assert-PhpStringBuiltinArity 'sys_get_temp_dir' $callArgs 0 0
+                    $tmpD = [IO.Path]::GetTempPath().TrimEnd([char[]]@('\','/'))
+                    return (To-PhpBytes $tmpD)
+                }
+                'tempnam' {
+                    Assert-PhpStringBuiltinArity 'tempnam' $callArgs 2 2
+                    $rawDir = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'tempnam' 1 'directory')
+                    $prefix = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'tempnam' 2 'prefix')
+                    if ([string]::IsNullOrEmpty($rawDir)) {
+                        $rawDir = [IO.Path]::GetTempPath().TrimEnd([char[]]@('\','/'))
+                    }
+                    if (-not (Test-PhpOpenBasedir $rawDir 'tempnam' $true)) { return $false }
+                    $dirCand = Get-PhpCanonicalPath $rawDir
+                    if (-not [IO.Directory]::Exists($dirCand)) {
+                        $sysTmp = [IO.Path]::GetTempPath().TrimEnd([char[]]@('\','/'))
+                        if (-not (Test-PhpOpenBasedir $sysTmp 'tempnam' $true)) { return $false }
+                        $dirCand = $sysTmp
+                    }
+                    $pfx3 = if ($prefix.Length -gt 3) { $prefix.Substring(0, 3) } else { $prefix }
+                    $pfx3 = [regex]::Replace($pfx3, '[^A-Za-z0-9_-]', '')
+                    for ($ti = 0; $ti -lt 100; $ti++) {
+                        $cand = [IO.Path]::Combine($dirCand, $pfx3 + [Guid]::NewGuid().ToString('N').Substring(0, 8) + '.tmp')
+                        if (-not [IO.File]::Exists($cand)) {
+                            [IO.File]::WriteAllBytes($cand, [byte[]]@())
+                            return (To-PhpBytes $cand)
+                        }
+                    }
+                    return $false
+                }
+                { $_ -in @('disk_free_space','diskfreespace') } {
+                    $fnL = ConvertTo-PhpAsciiLower $name
+                    Assert-PhpStringBuiltinArity $fnL $callArgs 1 1
+                    $rawDir = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] $fnL 1 'directory')
+                    if (-not (Test-PhpOpenBasedir $rawDir $fnL $true)) { return $false }
+                    $canon = Get-PhpCanonicalPath $rawDir
+                    $rootP = [IO.Path]::GetPathRoot($canon)
+                    try {
+                        return [double]([IO.DriveInfo]::new($rootP)).AvailableFreeSpace
+                    } catch {
+                        return $false
+                    }
+                }
+                'glob' {
+                    Assert-PhpStringBuiltinArity 'glob' $callArgs 1 2
+                    $pat = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'glob' 1 'pattern')
+                    $flags = if ($callArgs.Count -ge 2) { ConvertTo-PhpBuiltinInteger $callArgs[1] 'glob' 2 'flags' } else { [long]0 }
+                    $hasWild = ($pat.IndexOf('*') -ge 0 -or $pat.IndexOf('?') -ge 0 -or $pat.IndexOf('[') -ge 0)
+                    if (-not $hasWild) {
+                        if (-not (Test-PhpOpenBasedir $pat 'glob' $false)) { return $false }
+                        $res = Resolve-PhpFilesystemPath $pat $false
+                        $outArr = New-PhpArray
+                        if ([IO.File]::Exists($res) -or [IO.Directory]::Exists($res)) {
+                            $item = if (($flags -band 1) -ne 0 -and [IO.Directory]::Exists($res) -and -not ($pat.EndsWith('/') -or $pat.EndsWith('\'))) { $pat + [IO.Path]::DirectorySeparatorChar } else { $pat }
+                            Set-PhpArrayItem $outArr $null (To-PhpBytes $item) $true
+                        }
+                        return $outArr
+                    }
+                    $lastSep = $pat.LastIndexOfAny([char[]]@('/','\'))
+                    $dirPart = if ($lastSep -gt 0) { $pat.Substring(0, $lastSep) } elseif ($lastSep -eq 0) { [string]$pat[0] } else { '.' }
+                    $dirPrefix = if ($lastSep -ge 0) { $pat.Substring(0, $lastSep + 1) } else { '' }
+                    $filePat = if ($lastSep -ge 0) { $pat.Substring($lastSep + 1) } else { $pat }
+                    $dirCanon = Get-PhpCanonicalPath $dirPart
+                    if (-not [IO.Directory]::Exists($dirCanon)) { return (New-PhpArray) }
+                    $rxStr = '^' + [regex]::Escape($filePat).Replace('\*', '.*').Replace('\?', '.') + '$'
+                    $rxOpt = if ([IO.Path]::PathSeparator -ceq ';') { [Text.RegularExpressions.RegexOptions]::IgnoreCase } else { [Text.RegularExpressions.RegexOptions]::None }
+                    $mRx = [regex]::new($rxStr, $rxOpt)
+                    $matched = [System.Collections.Generic.List[string]]::new()
+                    foreach ($entryPath in [IO.Directory]::GetFileSystemEntries($dirCanon)) {
+                        $bn = [IO.Path]::GetFileName($entryPath)
+                        if ($bn.StartsWith('.') -and -not $filePat.StartsWith('.')) { continue }
+                        if ($mRx.IsMatch($bn)) {
+                            $retItem = $dirPrefix + $bn
+                            if (Test-PhpOpenBasedir $retItem 'glob' $false) {
+                                if (($flags -band 1) -ne 0 -and [IO.Directory]::Exists($entryPath)) { $retItem += [IO.Path]::DirectorySeparatorChar }
+                                [void]$matched.Add($retItem)
+                            }
+                        }
+                    }
+                    if (($flags -band 8) -eq 0) { $matched.Sort([System.StringComparer]::Ordinal) }
+                    $outArr = New-PhpArray
+                    foreach ($mItem in $matched) { Set-PhpArrayItem $outArr $null (To-PhpBytes $mItem) $true }
+                    return $outArr
+                }
+                'error_log' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 4) {
+                        Throw-PhpError 'ArgumentCountError' ('error_log() expects between 1 and 4 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    $msgBytes = ConvertTo-PhpBuiltinBytes $callArgs[0] 'error_log' 1 'message'
+                    $msgType = if ($callArgs.Count -ge 2) { ConvertTo-PhpBuiltinInteger $callArgs[1] 'error_log' 2 'message_type' } else { [long]0 }
+                    $dest = if ($callArgs.Count -ge 3 -and $null -ne $callArgs[2]) { Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[2] 'error_log' 3 'destination') } else { '' }
+                    if ($msgType -eq 3) {
+                        if (-not (Test-PhpOpenBasedir $dest 'error_log' $true)) {
+                            Write-PhpDiagnostic 2 ('error_log(' + $dest + '): Failed to open stream: Operation not permitted')
+                            return $false
+                        }
+                        $resDest = Resolve-PhpFilesystemPath $dest $true
+                        try {
+                            $fs = [IO.File]::Open($resDest, [IO.FileMode]::Append, [IO.FileAccess]::Write, [IO.FileShare]::ReadWrite)
+                            try { $bArr = $msgBytes.ToArray(); $fs.Write($bArr, 0, $bArr.Length) } finally { $fs.Dispose() }
+                            return $true
+                        } catch {
+                            Write-PhpDiagnostic 2 ('error_log(' + $dest + '): Failed to open stream: ' + $_.Exception.Message)
+                            return $false
+                        }
+                    }
+                    if ($msgType -eq 0) {
+                        $errLogTarget = if ($state.Ini.ContainsKey('error_log')) { [string]$state.Ini['error_log'] } else { '' }
+                        if ($errLogTarget.Length -gt 0 -and $errLogTarget -cne 'syslog') {
+                            if (-not (Test-PhpOpenBasedir $errLogTarget 'error_log' $true)) { return $false }
+                            $resDest = Resolve-PhpFilesystemPath $errLogTarget $true
+                            $fs = [IO.File]::Open($resDest, [IO.FileMode]::Append, [IO.FileAccess]::Write, [IO.FileShare]::ReadWrite)
+                            try { $bArr = $msgBytes.ToArray(); $fs.Write($bArr, 0, $bArr.Length) } finally { $fs.Dispose() }
+                            return $true
+                        }
+                        Write-PhpBytesDirect $msgBytes $true
+                        return $true
+                    }
+                    return $true
                 }
             }
             if (-not $state.Functions.ContainsKey($name)) {

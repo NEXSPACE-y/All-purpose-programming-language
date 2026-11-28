@@ -1464,7 +1464,15 @@
                 ExceptionHandlerStack = [System.Collections.Generic.List[object]]::new()
                 ExceptionHandlerModSeq = [long]0
                 LastError = $null
-                Ini = @{ 'zend.assertions' = '1'; 'assert.exception' = '1'; 'assert.warning' = '1'; 'assert.bail' = '0'; 'assert.active' = '1'; 'memory_limit' = '128M'; 'max_execution_time' = '0'; 'zend.enable_gc' = '1'; 'zend.exception_string_param_max_len' = '15'; 'include_path' = '.;C:\php\pear' }
+                StdinBytes = [byte[]]@()
+                StdinPos = [long]0
+                Cwd = ''
+                InitialEnvCwd = ''
+                OpenBasedirEntries = $null
+                OpenBasedirDisplay = ''
+                OpenBasedirDynamicDot = $false
+                ResourceSeq = [long]3
+                Ini = @{ 'zend.assertions' = '1'; 'assert.exception' = '1'; 'assert.warning' = '1'; 'assert.bail' = '0'; 'assert.active' = '1'; 'memory_limit' = '128M'; 'max_execution_time' = '0'; 'zend.enable_gc' = '1'; 'zend.exception_string_param_max_len' = '15'; 'include_path' = '.;C:\php\pear'; 'error_log' = '' }
                 Timezone = 'UTC'
                 Locale = 'C'
                 LocaleNumeric = 'C'
@@ -1778,6 +1786,7 @@
             $cachedConstants['PHP_OS_FAMILY'] = 'Windows'
             $cachedConstants['DIRECTORY_SEPARATOR'] = '\'
             $cachedConstants['PATH_SEPARATOR'] = ';'
+            $cachedConstants['PHP_MAXPATHLEN'] = if ([IO.Path]::PathSeparator -ceq ';') { [long]2048 } else { [long]4096 }
             $cachedConstants['PHP_SAPI'] = 'cli'
             $cachedConstants['SEEK_SET'] = [long]0
             $cachedConstants['SEEK_CUR'] = [long]1
@@ -1900,7 +1909,11 @@
                 'zend_version','php_sapi_name','debug_backtrace','debug_print_backtrace','set_time_limit','register_shutdown_function','register_tick_function','unregister_tick_function',
                 'memory_get_usage','memory_get_peak_usage','gc_collect_cycles','gc_enable','gc_disable','gc_enabled','gc_status',
                 'date_default_timezone_set','date_default_timezone_get','time','mktime','gmmktime','date','gmdate','microtime','hrtime','strtotime','date_diff','checkdate','setlocale','localeconv',
-                'fopen','fclose','fseek','fread','dirname','file_get_contents','file_put_contents','file','php_strip_whitespace','unlink','getenv','stream_wrapper_register','stream_wrapper_unregister',
+                'fopen','fclose','fseek','fread','dirname','file_get_contents','file_put_contents','file','php_strip_whitespace','unlink','getenv','stream_wrapper_register','stream_wrapper_unregister','stream_get_contents',
+                'getcwd','chdir','mkdir','rmdir','opendir','readdir','closedir','rewinddir','scandir','dir',
+                'file_exists','is_dir','is_file','is_link','is_readable','is_writable','is_writeable','is_executable',
+                'stat','lstat','filesize','filetype','fileatime','filectime','filemtime','fileperms','fileowner','filegroup','fileinode',
+                'chmod','copy','rename','touch','realpath','tempnam','disk_free_space','diskfreespace','glob','parse_ini_file','error_log','sys_get_temp_dir',
                 'highlight_string','show_source','highlight_file',
                 'compact','extract','iterator_to_array','iterator_count',
                 'preg_match','preg_match_all','preg_replace','preg_replace_callback','preg_split','preg_quote',

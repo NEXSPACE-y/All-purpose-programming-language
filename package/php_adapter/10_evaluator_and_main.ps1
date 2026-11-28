@@ -6229,6 +6229,9 @@
             }
         }
         if(-not$state.Ini.ContainsKey('include_path')-and[IO.Path]::PathSeparator-ceq';'){$state.Ini['include_path']='.;C:\php\pear'}
+        if ($state.Ini.ContainsKey('open_basedir') -and -not [string]::IsNullOrWhiteSpace([string]$state.Ini['open_basedir'])) {
+            [void](Initialize-PhpOpenBasedir ([string]$state.Ini['open_basedir']) $true)
+        }
         foreach($literalWarning in $state.LiteralWarnings) {
             $savedLine=$state.Line
             try{$state.Line=$literalWarning.Line;Write-PhpDiagnostic $literalWarning.Level $literalWarning.Message}
@@ -6692,6 +6695,9 @@
             }
         } finally {
             Dispose-AllPhpFibers
+            if ($null -ne $state -and $state.ContainsKey('InitialEnvCwd') -and -not [string]::IsNullOrEmpty([string]$state['InitialEnvCwd'])) {
+                try { [Environment]::CurrentDirectory = [string]$state['InitialEnvCwd'] } catch {}
+            }
             if ($null -ne $global:AllPolyglotContext) {
                 try { Sync-PhpStateToPolyglot } catch {}
             }
