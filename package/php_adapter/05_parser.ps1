@@ -364,7 +364,7 @@
                                 }
                                 $imports = if ($itemKind -eq 'function') { $useFunc }
                                     elseif ($itemKind -eq 'const') { $useConst } else { $useClass }
-                                $isDupImport = $imports.ContainsKey($alias) -or ($itemKind -eq 'const' -and $nsDeclConsts.Contains($alias)) -or ($itemKind -eq 'function' -and $nsDeclFuncs.Contains($alias)) -or ($itemKind -eq 'class' -and $nsDeclClasses.Contains($alias))
+                                $isDupImport = $imports.ContainsKey($alias) -or ($itemKind -eq 'const' -and $nsDeclConsts.Contains($alias) -and -not (Test-PhpNameEqual $target (& $prefix $alias))) -or ($itemKind -eq 'function' -and $nsDeclFuncs.Contains($alias) -and -not (Test-PhpNameEqual $target (& $prefix $alias))) -or ($itemKind -eq 'class' -and $nsDeclClasses.Contains($alias) -and -not (Test-PhpNameEqual $target (& $prefix $alias)))
                                 if ($isDupImport) {
                                     $label = if ($itemKind -eq 'class') { '' } else { $itemKind + ' ' }
                                     $message = 'Cannot use ' + $label + $target + ' as ' + $alias +
@@ -422,7 +422,7 @@
                             }
                             $emit = $resolved
                         } elseif ($prev -ieq 'class' -or $prev -ieq 'interface' -or $prev -ieq 'trait' -or $prev -ieq 'enum') {
-                            if ($useClass.ContainsKey($t)) {
+                            if ($useClass.ContainsKey($t) -and -not (Test-PhpNameEqual $useClass[$t] (& $prefix $t))) {
                                 $declKindWord = ConvertTo-PhpAsciiLower $prev
                                 $declFullName = & $prefix $t
                                 $message = 'Cannot redeclare ' + $declKindWord + ' ' + $declFullName + ' (previously declared as local import)'
@@ -440,7 +440,7 @@
                             $emit = & $prefix $t
                         } elseif ($prev -ieq 'function' -or ($prev -ceq '&' -and $i -gt 1 -and $tokens[$i - 2] -ieq 'function')) {
                             if (-not $atMember) {
-                                if ($useFunc.ContainsKey($t)) {
+                                if ($useFunc.ContainsKey($t) -and -not (Test-PhpNameEqual $useFunc[$t] (& $prefix $t))) {
                                     $declFullName = & $prefix $t
                                     $message = 'Cannot redeclare function ' + $declFullName + '() (previously declared as local import)'
                                     if ($isCli) {
@@ -470,7 +470,7 @@
                                     if(-not$isCli){$state.SourceCompileDiagnostic=[pscustomobject]@{Type='CompileError';Reason='redeclare_const';Message=$message;SourcePath=$state.ScriptName;Line=[long]$lines[$i];NoFatalBacktrace=$true}}
                                     throw ('ALL PHP: ' + $message)
                                 }
-                                if ($useConst.ContainsKey($t)) {
+                                if ($useConst.ContainsKey($t) -and -not (Test-PhpNameEqual $useConst[$t] (& $prefix $t))) {
                                     $declFullName = & $prefix $t
                                     $message = 'Cannot declare const ' + $declFullName + ' because the name is already in use'
                                     if ($isCli) {
@@ -3042,11 +3042,12 @@
         }
         function Read-PhpMemberChainStep($expr, [string]$token, [bool]$allowCalls) {
             if ($token -ceq '[') {
+                $idxLine = [long]$state.TokenLines[$state.Pos]
                 [void](Next-Token)
                 $key = $null
                 if ((Peek-Token) -cne ']') { $key = Read-Expr 1 }
                 Expect-Token ']'
-                return [pscustomobject]@{ Kind='index'; Base=$expr; Key=$key }
+                return [pscustomobject]@{ Kind='index'; Base=$expr; Key=$key; Line=$idxLine }
             }
             if ($token -ceq '::') {
                 if ($expr.Kind -notin @('class_name','variable','dynamic_variable','property','static_property','class_const','index','call','method','static_method','invoke','new','double_string','literal','binary','unary','cast','ternary','match','array','closure')) {

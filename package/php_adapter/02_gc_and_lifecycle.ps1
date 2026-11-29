@@ -394,6 +394,12 @@
                             if ($null -ne $me.Info -and $me.Info -is [pscustomobject]) { $trackedRootChecks.Push($me.Info) }
                         }
                     }
+                    if ($tObj.PSObject.Properties['InnerIterator'] -and $null -ne $tObj.InnerIterator) { $trackedRootChecks.Push($tObj.InnerIterator) }
+                    if ($tObj.PSObject.Properties['FilterCallback'] -and $null -ne $tObj.FilterCallback -and $tObj.FilterCallback -is [pscustomobject]) { $trackedRootChecks.Push($tObj.FilterCallback) }
+                    if ($tObj.PSObject.Properties['RecIterRoot'] -and $null -ne $tObj.RecIterRoot) { $trackedRootChecks.Push($tObj.RecIterRoot) }
+                    if ($tObj.PSObject.Properties['RecIterStack'] -and $null -ne $tObj.RecIterStack) {
+                        foreach ($rf in $tObj.RecIterStack) { if ($null -ne $rf -and $null -ne $rf.Iter) { $trackedRootChecks.Push($rf.Iter) } }
+                    }
                 } elseif ($tObj.PSObject.Properties['PhpType'] -and $tObj.PhpType -in @('closure','first_class_callable')) {
                     if ($null -ne $tObj.BoundThis) { $trackedRootChecks.Push($tObj.BoundThis) }
                     if ($null -ne $tObj.Captures) {
@@ -1280,6 +1286,12 @@
                                     if ($null -ne $me.Iter -and $me.Iter -is [pscustomobject]) { $subSt.Push($me.Iter) }
                                     if ($null -ne $me.Info -and $me.Info -is [pscustomobject]) { $subSt.Push($me.Info) }
                                 }
+                            }
+                            if ($sObj.PSObject.Properties['InnerIterator'] -and $null -ne $sObj.InnerIterator) { $subSt.Push($sObj.InnerIterator) }
+                            if ($sObj.PSObject.Properties['FilterCallback'] -and $null -ne $sObj.FilterCallback -and $sObj.FilterCallback -is [pscustomobject]) { $subSt.Push($sObj.FilterCallback) }
+                            if ($sObj.PSObject.Properties['RecIterRoot'] -and $null -ne $sObj.RecIterRoot) { $subSt.Push($sObj.RecIterRoot) }
+                            if ($sObj.PSObject.Properties['RecIterStack'] -and $null -ne $sObj.RecIterStack) {
+                                foreach ($rf in $sObj.RecIterStack) { if ($null -ne $rf -and $null -ne $rf.Iter) { $subSt.Push($rf.Iter) } }
                             }
                         } else {
                             if ($null -ne $sObj.BoundThis) { $subSt.Push($sObj.BoundThis) }

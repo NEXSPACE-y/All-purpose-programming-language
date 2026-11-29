@@ -1732,7 +1732,7 @@
                 return (Get-PhpVariableValue $node.Name)
             }
             if ($node.Kind -eq 'index') {
-                if ($null -eq $node.Key) { Throw-PhpRuntimeFatalError 'Cannot use [] for reading' 'ALL PHP: Cannot read an empty [] index' }
+                if ($null -eq $node.Key) { Throw-PhpError 'Error' 'Cannot use [] for reading' 'ALL PHP: Cannot read an empty [] index' }
                 $idxBase = Invoke-PhpChainBaseExpr $node.Base
                 if ([object]::ReferenceEquals($idxBase, $script:ALLPhpNullsafeSentinel)) { return (Return-PhpNullsafeShortCircuit) }
                 $prevIdxNsD = [int]$state['NullsafeChainDepth']
@@ -4155,6 +4155,9 @@
                         Convert-PhpTypedValue $retRawVal $returnType 'return value' ([bool]$definitionUnit.StrictTypes) (New-PhpTypedContext $definition 'return')
                     } else {
                         $retRawVal
+                    }
+                    if ($functionReturnsByRef -and -not $state.Flow.ReturnedWithExpr -and ($isCli -or $PhpDiagnostics)) {
+                        Write-PhpDiagnostic 8 'Only variable references should be returned by reference'
                     }
                     if ($functionReturnsByRef -and (Is-PhpRefCell $state.Flow.RefCell)) {
                         if (-not [string]::IsNullOrEmpty($returnType)) {

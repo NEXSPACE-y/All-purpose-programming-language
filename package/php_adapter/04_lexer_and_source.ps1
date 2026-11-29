@@ -528,6 +528,294 @@
                 }
             }
         }
+        function Assert-PhpEmptyIndexUsage($roots) {
+            if ($state.ParsingInternalPrelude -or -not $isCli -or $null -eq $roots) { return }
+            $toks = $state.Tokens
+            $hasEmptyBracketPair = $false
+            if ($null -ne $toks) {
+                for ($ti = 0; ($ti + 1) -lt $toks.Count; $ti++) {
+                    if ($toks[$ti] -ceq '[' -and $toks[$ti + 1] -ceq ']') { $hasEmptyBracketPair = $true; break }
+                }
+            } else { $hasEmptyBracketPair = $true }
+            if (-not $hasEmptyBracketPair) { return }
+            $knownFuncs = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
+            $knownClasses = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
+
+            function Visit-PhpCallArgs($callArgs, $paramsDef, [bool]$inRetByRef, [string]$curClass) {
+                if ($null -eq $callArgs) { return }
+                $posIdx = 0
+                foreach ($arg in @($callArgs)) {
+                    if ($null -eq $arg) { $posIdx++; continue }
+                    $argKind = if ($arg.PSObject.Properties['Kind']) { [string]$arg.Kind } else { '' }
+                    if ($argKind -ceq 'spread_argument') {
+                        Visit-PhpEmptyIndexNode $arg.Expr 'read' $inRetByRef $curClass
+                        continue
+                    }
+                    $isNamed = ($argKind -ceq 'named_argument')
+                    $argExpr = if ($isNamed) { $arg.Expr } else { $arg }
+                    $argCtx = 'func_arg'
+                    if ($null -ne $paramsDef) {
+                        $matchedParam = $null
+                        if ($isNamed) {
+                            $argN = [string]$arg.Name
+                            foreach ($p in @($paramsDef)) {
+                                if ($null -ne $p -and [string]$p.Name -ceq $argN) { $matchedParam = $p; break }
+                            }
+                        } else {
+                            $pArr = @($paramsDef)
+                            if ($posIdx -lt $pArr.Count) {
+                                $matchedParam = $pArr[$posIdx]
+                            } elseif ($pArr.Count -gt 0 -and $pArr[$pArr.Count - 1].PSObject.Properties['Variadic'] -and [bool]$pArr[$pArr.Count - 1].Variadic) {
+                                $matchedParam = $pArr[$pArr.Count - 1]
+                            }
+                            $posIdx++
+                        }
+                        if ($null -ne $matchedParam -and -not (($matchedParam.PSObject.Properties['ByRef'] -and [bool]$matchedParam.ByRef) -or ($matchedParam.PSObject.Properties['ByReference'] -and [bool]$matchedParam.ByReference))) {
+                            $argCtx = 'read'
+                        }
+                    } elseif (-not $isNamed) {
+                        $posIdx++
+                    }
+                    Visit-PhpEmptyIndexNode $argExpr $argCtx $inRetByRef $curClass
+                }
+            }
+
+            function Visit-PhpParamDefaults($paramsDef, [string]$curClass) {
+                if ($null -eq $paramsDef) { return }
+                foreach ($p in @($paramsDef)) {
+                    if ($null -eq $p) { continue }
+                    if ($p.PSObject.Properties['Default'] -and $null -ne $p.Default) {
+                        Visit-PhpEmptyIndexNode $p.Default 'read' $false $curClass
+                    }
+                    if ($p.PSObject.Properties['GetHook'] -and $null -ne $p.GetHook) {
+                        $ghRef = ($p.GetHook.PSObject.Properties['ByReference'] -and [bool]$p.GetHook.ByReference)
+                        Visit-PhpEmptyIndexNode $p.GetHook 'read' $ghRef $curClass
+                    }
+                    if ($p.PSObject.Properties['SetHook'] -and $null -ne $p.SetHook) {
+                        Visit-PhpEmptyIndexNode $p.SetHook 'read' $false $curClass
+                    }
+                }
+            }
+
+            function Visit-PhpEmptyIndexNode($node, [string]$ctx, [bool]$inRetByRef, [string]$curClass) {
+                if ($null -eq $node -or $node -is [string] -or $node -is [ValueType] -or $node -is [AllPhp.ByteValues.PhpBytes]) { return }
+                if ($node -is [Collections.IList]) {
+                    foreach ($el in $node) { Visit-PhpEmptyIndexNode $el $ctx $inRetByRef $curClass }
+                    return
+                }
+                if ($node -isnot [pscustomobject]) { return }
+                if (-not $node.PSObject.Properties['Kind']) {
+                    foreach ($prop in @($node.PSObject.Properties)) {
+                        if ($prop.Name -ceq 'StrictSourceUnit') { continue }
+                        Visit-PhpEmptyIndexNode $prop.Value 'read' $inRetByRef $curClass
+                    }
+                    return
+                }
+                switch ([string]$node.Kind) {
+                    { $_ -in @('literal','class_name','variable') } { return }
+                    'dynamic_variable' {
+                        if ($node.PSObject.Properties['NameExpr'] -and $null -ne $node.NameExpr) {
+                            Visit-PhpEmptyIndexNode $node.NameExpr 'read' $inRetByRef $curClass
+                        }
+                        return
+                    }
+                    'index' {
+                        $idxLn = if ($node.PSObject.Properties['Line'] -and $null -ne $node.Line -and [long]$node.Line -gt 0) { [long]$node.Line } else { [long]1 }
+                        if ($null -eq $node.Key) {
+                            if ($ctx -ceq 'unset') {
+                                Throw-PhpStrictCompileError 'Cannot use [] for unsetting' $idxLn
+                            }
+                            if ($ctx -notin @('write','func_arg')) {
+                                Throw-PhpStrictCompileError 'Cannot use [] for reading' $idxLn
+                            }
+                            $bKind = if ($null -ne $node.Base -and $node.Base.PSObject.Properties['Kind']) { [string]$node.Base.Kind } else { '' }
+                            if ($bKind -notin @('variable','dynamic_variable','index','property','static_property','call','method','static_method','invoke','parent_hook_call')) {
+                                Throw-PhpStrictCompileError 'Cannot use [] for reading' $idxLn
+                            }
+                            Visit-PhpEmptyIndexNode $node.Base $ctx $inRetByRef $curClass
+                        } else {
+                            Visit-PhpEmptyIndexNode $node.Key 'read' $inRetByRef $curClass
+                            Visit-PhpEmptyIndexNode $node.Base $ctx $inRetByRef $curClass
+                        }
+                        return
+                    }
+                    'property' {
+                        if ($node.PSObject.Properties['NameExpr'] -and $null -ne $node.NameExpr) {
+                            Visit-PhpEmptyIndexNode $node.NameExpr 'read' $inRetByRef $curClass
+                        }
+                        Visit-PhpEmptyIndexNode $node.Base $ctx $inRetByRef $curClass
+                        return
+                    }
+                    'static_property' {
+                        if ($node.PSObject.Properties['NameExpr'] -and $null -ne $node.NameExpr) {
+                            Visit-PhpEmptyIndexNode $node.NameExpr 'read' $inRetByRef $curClass
+                        }
+                        if ($node.PSObject.Properties['Base'] -and $null -ne $node.Base) {
+                            Visit-PhpEmptyIndexNode $node.Base 'read' $inRetByRef $curClass
+                        }
+                        return
+                    }
+                    { $_ -in @('assign','assign_expr') } {
+                        Visit-PhpEmptyIndexNode $node.Target 'write' $inRetByRef $curClass
+                        Visit-PhpEmptyIndexNode $node.Value 'read' $inRetByRef $curClass
+                        return
+                    }
+                    'assign_ref' {
+                        Visit-PhpEmptyIndexNode $node.Target 'write' $inRetByRef $curClass
+                        Visit-PhpEmptyIndexNode $node.Source 'write' $inRetByRef $curClass
+                        return
+                    }
+                    'update' {
+                        Visit-PhpEmptyIndexNode $node.Target 'write' $inRetByRef $curClass
+                        return
+                    }
+                    'array' {
+                        $arrWrite = ($ctx -ceq 'write')
+                        foreach ($ent in @($node.Entries)) {
+                            if ($null -eq $ent) { continue }
+                            if ($ent.PSObject.Properties['Key'] -and $null -ne $ent.Key) {
+                                Visit-PhpEmptyIndexNode $ent.Key 'read' $inRetByRef $curClass
+                            }
+                            $entCtx = if ($arrWrite -or ($ent.PSObject.Properties['ByReference'] -and [bool]$ent.ByReference)) { 'write' } else { 'read' }
+                            if ($ent.PSObject.Properties['Value'] -and $null -ne $ent.Value) {
+                                Visit-PhpEmptyIndexNode $ent.Value $entCtx $inRetByRef $curClass
+                            }
+                        }
+                        return
+                    }
+                    'foreach' {
+                        $feDestructRef = ($null -ne $node.ValueTarget -and $node.ValueTarget.PSObject.Properties['Kind'] -and $node.ValueTarget.Kind -ceq 'array' -and (Test-PhpDestructuringHasByRef $node.ValueTarget))
+                        $feIterCtx = if (($node.PSObject.Properties['ByReference'] -and [bool]$node.ByReference) -or $feDestructRef) { 'write' } else { 'read' }
+                        Visit-PhpEmptyIndexNode $node.Iter $feIterCtx $inRetByRef $curClass
+                        if ($node.PSObject.Properties['KeyTarget'] -and $null -ne $node.KeyTarget) {
+                            Visit-PhpEmptyIndexNode $node.KeyTarget 'write' $inRetByRef $curClass
+                        }
+                        if ($node.PSObject.Properties['ValueTarget'] -and $null -ne $node.ValueTarget) {
+                            Visit-PhpEmptyIndexNode $node.ValueTarget 'write' $inRetByRef $curClass
+                        }
+                        if ($node.PSObject.Properties['Body'] -and $null -ne $node.Body) {
+                            Visit-PhpEmptyIndexNode $node.Body 'read' $inRetByRef $curClass
+                        }
+                        return
+                    }
+                    'return' {
+                        if ($node.PSObject.Properties['Expr'] -and $null -ne $node.Expr) {
+                            Visit-PhpEmptyIndexNode $node.Expr $(if ($inRetByRef) { 'write' } else { 'read' }) $inRetByRef $curClass
+                        }
+                        return
+                    }
+                    'yield' {
+                        if ($node.PSObject.Properties['Key'] -and $null -ne $node.Key) {
+                            Visit-PhpEmptyIndexNode $node.Key 'read' $inRetByRef $curClass
+                        }
+                        if ($node.PSObject.Properties['Value'] -and $null -ne $node.Value) {
+                            Visit-PhpEmptyIndexNode $node.Value $(if ($inRetByRef) { 'write' } else { 'read' }) $inRetByRef $curClass
+                        }
+                        return
+                    }
+                    'call' {
+                        $cName = if ($node.PSObject.Properties['Name']) { [string]$node.Name } else { '' }
+                        if ($cName -ceq 'isset' -or $cName -ceq 'empty') {
+                            foreach ($a in @($node.Args)) { Visit-PhpEmptyIndexNode $a 'read' $inRetByRef $curClass }
+                            return
+                        }
+                        if ($cName -ceq 'unset') {
+                            foreach ($a in @($node.Args)) { Visit-PhpEmptyIndexNode $a 'unset' $inRetByRef $curClass }
+                            return
+                        }
+                        $cParams = $null
+                        $hasFallback = ($node.PSObject.Properties['Fallback'] -and -not [string]::IsNullOrEmpty([string]$node.Fallback))
+                        if (-not $hasFallback -and -not [string]::IsNullOrEmpty($cName) -and $knownFuncs.ContainsKey($cName)) {
+                            $cParams = $knownFuncs[$cName]
+                        }
+                        Visit-PhpCallArgs $node.Args $cParams $inRetByRef $curClass
+                        return
+                    }
+                    'static_method' {
+                        if ($node.PSObject.Properties['Base'] -and $null -ne $node.Base) {
+                            Visit-PhpEmptyIndexNode $node.Base 'read' $inRetByRef $curClass
+                        }
+                        if ($node.PSObject.Properties['NameExpr'] -and $null -ne $node.NameExpr) {
+                            Visit-PhpEmptyIndexNode $node.NameExpr 'read' $inRetByRef $curClass
+                        }
+                        $mParams = $null
+                        $mName = if ($node.PSObject.Properties['Name']) { [string]$node.Name } else { '' }
+                        if (-not [string]::IsNullOrEmpty($mName) -and $null -ne $node.Base -and $node.Base.PSObject.Properties['Kind'] -and $node.Base.Kind -ceq 'class_name') {
+                            $clsKey = [string]$node.Base.Name
+                            if ($clsKey -ieq 'self' -and -not [string]::IsNullOrEmpty($curClass)) { $clsKey = $curClass }
+                            if ($knownClasses.ContainsKey($clsKey) -and $knownClasses[$clsKey].ContainsKey($mName)) {
+                                $mParams = $knownClasses[$clsKey][$mName]
+                            }
+                        }
+                        Visit-PhpCallArgs $node.Args $mParams $inRetByRef $curClass
+                        return
+                    }
+                    { $_ -in @('method','invoke','new','parent_hook_call') } {
+                        foreach ($prop in @($node.PSObject.Properties)) {
+                            if ($prop.Name -in @('StrictSourceUnit','Args')) { continue }
+                            Visit-PhpEmptyIndexNode $prop.Value 'read' $inRetByRef $curClass
+                        }
+                        if ($node.PSObject.Properties['Args']) {
+                            Visit-PhpCallArgs $node.Args $null $inRetByRef $curClass
+                        }
+                        return
+                    }
+                    { $_ -in @('functiondef','closure') } {
+                        if ($node.PSObject.Properties['Params']) { Visit-PhpParamDefaults $node.Params $curClass }
+                        $fnRetByRef = ($node.PSObject.Properties['ReturnByRef'] -and [bool]$node.ReturnByRef)
+                        if ($node.PSObject.Properties['Body'] -and $null -ne $node.Body) {
+                            Visit-PhpEmptyIndexNode $node.Body 'read' $fnRetByRef $curClass
+                        }
+                        if ($node.PSObject.Properties['Expr'] -and $null -ne $node.Expr) {
+                            Visit-PhpEmptyIndexNode $node.Expr 'read' $fnRetByRef $curClass
+                        }
+                        return
+                    }
+                    { $_ -in @('classdef','traitdef','enumdef','interfacedef') } {
+                        $clsName = if ($node.PSObject.Properties['Name']) { [string]$node.Name } else { '' }
+                        $clsDict = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
+                        if ($node.PSObject.Properties['Methods']) {
+                            foreach ($m in @($node.Methods)) {
+                                if ($null -ne $m -and $m.PSObject.Properties['Name'] -and -not [string]::IsNullOrEmpty([string]$m.Name)) {
+                                    $clsDict[[string]$m.Name] = if ($m.PSObject.Properties['Params']) { $m.Params } else { @() }
+                                }
+                            }
+                        }
+                        if (-not [string]::IsNullOrEmpty($clsName)) { $knownClasses[$clsName] = $clsDict }
+                        $nextClass = if (-not [string]::IsNullOrEmpty($clsName)) { $clsName } else { $curClass }
+                        foreach ($prop in @($node.PSObject.Properties)) {
+                            if ($prop.Name -in @('StrictSourceUnit','Methods')) { continue }
+                            Visit-PhpEmptyIndexNode $prop.Value 'read' $false $nextClass
+                        }
+                        if ($node.PSObject.Properties['Methods']) {
+                            foreach ($m in @($node.Methods)) {
+                                if ($null -eq $m) { continue }
+                                if ($m.PSObject.Properties['Params']) { Visit-PhpParamDefaults $m.Params $nextClass }
+                                $mRetByRef = ($m.PSObject.Properties['ReturnByRef'] -and [bool]$m.ReturnByRef)
+                                if ($m.PSObject.Properties['Body'] -and $null -ne $m.Body) {
+                                    Visit-PhpEmptyIndexNode $m.Body 'read' $mRetByRef $nextClass
+                                }
+                            }
+                        }
+                        return
+                    }
+                    default {
+                        foreach ($prop in @($node.PSObject.Properties)) {
+                            if ($prop.Name -ceq 'StrictSourceUnit') { continue }
+                            Visit-PhpEmptyIndexNode $prop.Value 'read' $inRetByRef $curClass
+                        }
+                        return
+                    }
+                }
+            }
+
+            foreach ($root in @($roots)) {
+                Visit-PhpEmptyIndexNode $root 'read' $false ''
+                if ($null -ne $root -and $root -is [pscustomobject] -and $root.PSObject.Properties['Kind'] -and $root.Kind -ceq 'functiondef' -and $root.PSObject.Properties['Name'] -and -not [string]::IsNullOrEmpty([string]$root.Name)) {
+                    $knownFuncs[[string]$root.Name] = if ($root.PSObject.Properties['Params']) { $root.Params } else { @() }
+                }
+            }
+        }
         function Complete-PhpSourceUnit($roots) {
             $nodes=Get-PhpSyntaxNodes $roots;$events=[Collections.Generic.List[object]]::new()
             $returnTypeOrder=[Collections.Generic.Dictionary[long,long]]::new()
@@ -590,6 +878,7 @@
             Assert-PhpMagicMethodReturnTypes $nodes
             Assert-PhpGeneratorReturnTypes $nodes
             Assert-PhpGlobalFunctionScopeTypes $nodes
+            Assert-PhpEmptyIndexUsage $roots
             Validate-PhpGotoInRoots $roots
             $unit=New-PhpSourceUnit ([bool]$state.CompiledStrictTypes) $state.ScriptName
             foreach($node in $nodes){

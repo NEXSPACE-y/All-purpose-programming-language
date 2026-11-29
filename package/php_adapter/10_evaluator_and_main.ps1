@@ -3103,7 +3103,20 @@
                                         if (-not (Is-PhpArray $array)) { throw 'ALL PHP: unset index requires array' }
                                         if ($null -eq $stepNode.Key) { throw 'ALL PHP: unset requires array key' }
                                         $key = To-PhpKey (Invoke-PhpExpr $stepNode.Key) $true
-                                        if ($array.Items.Contains($key)) { Separate-PhpReferenceBacking $array; Remove-PhpTraversalEntry $array $key; $array.Items.Remove($key) }
+                                        if ($array.Items.Contains($key)) {
+                                            $delPtrIdx = -1
+                                            if ($array.PSObject.Properties['InternalPointer']) {
+                                                $curScanIdx = 0
+                                                foreach ($ek in $array.Items.Keys) {
+                                                    if ($ek.Equals($key)) { $delPtrIdx = $curScanIdx; break }
+                                                    $curScanIdx++
+                                                }
+                                            }
+                                            Separate-PhpReferenceBacking $array; Remove-PhpTraversalEntry $array $key; $array.Items.Remove($key)
+                                            if ($delPtrIdx -ge 0 -and $delPtrIdx -lt [int]$array.InternalPointer) {
+                                                $array.InternalPointer = [int]$array.InternalPointer - 1
+                                            }
+                                        }
                                     } else {
                                         if ($null -eq $stepNode.Key) { Throw-PhpRuntimeFatalError 'Cannot use [] for reading' 'ALL PHP: Cannot read an empty [] index' }
                                         $stepKey = Invoke-PhpExpr $stepNode.Key

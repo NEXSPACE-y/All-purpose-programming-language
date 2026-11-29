@@ -325,6 +325,118 @@
             }
             return $rawPath
         }
+        function Resolve-PhpIniBitwiseExpr([string]$exprText, [ref]$outInt) {
+            $outInt.Value = [long]0
+            if ([string]::IsNullOrWhiteSpace($exprText)) { return $false }
+            if ($exprText.IndexOfAny([char[]]@('&','|','^','~','!')) -lt 0) { return $false }
+            $iniExprPos = 0
+            $iniExprLen = $exprText.Length
+            $skipWs = {
+                while ($iniExprPos -lt $iniExprLen -and [char]::IsWhiteSpace($exprText[$iniExprPos])) { $script:iniExprPos++ }
+            }
+            $script:iniExprPos = 0
+            $parseOr = $null; $parseXor = $null; $parseAnd = $null; $parseUnary = $null
+            $parseUnary = {
+                while ($script:iniExprPos -lt $iniExprLen -and [char]::IsWhiteSpace($exprText[$script:iniExprPos])) { $script:iniExprPos++ }
+                if ($script:iniExprPos -ge $iniExprLen) { return $null }
+                $ch = $exprText[$script:iniExprPos]
+                if ($ch -ceq '~') {
+                    $script:iniExprPos++
+                    $uv = & $parseUnary
+                    if ($null -eq $uv) { return $null }
+                    return [long](-bnot [long]$uv)
+                }
+                if ($ch -ceq '!') {
+                    $script:iniExprPos++
+                    $uv = & $parseUnary
+                    if ($null -eq $uv) { return $null }
+                    return $(if ([long]$uv -eq 0) { [long]1 } else { [long]0 })
+                }
+                if ($ch -ceq '+' -or $ch -ceq '-') {
+                    $script:iniExprPos++
+                    $uv = & $parseUnary
+                    if ($null -eq $uv) { return $null }
+                    return $(if ($ch -ceq '-') { [long](-[long]$uv) } else { [long]$uv })
+                }
+                if ($ch -ceq '(') {
+                    $script:iniExprPos++
+                    $iv = & $parseOr
+                    if ($null -eq $iv) { return $null }
+                    while ($script:iniExprPos -lt $iniExprLen -and [char]::IsWhiteSpace($exprText[$script:iniExprPos])) { $script:iniExprPos++ }
+                    if ($script:iniExprPos -ge $iniExprLen -or $exprText[$script:iniExprPos] -cne ')') { return $null }
+                    $script:iniExprPos++
+                    return [long]$iv
+                }
+                if ($ch -ge '0' -and $ch -le '9') {
+                    $numSt = $script:iniExprPos
+                    while ($script:iniExprPos -lt $iniExprLen -and $exprText[$script:iniExprPos] -cmatch '[0-9A-Za-z]') { $script:iniExprPos++ }
+                    $numTok = $exprText.Substring($numSt, $script:iniExprPos - $numSt)
+                    [long]$parsedN = 0
+                    if ($numTok -cmatch '^0[xX]([0-9A-Fa-f]+)$') {
+                        try { return [Convert]::ToInt64($Matches[1], 16) } catch { return $null }
+                    }
+                    if ($numTok -cmatch '^0[bB]([01]+)$') {
+                        try { return [Convert]::ToInt64($Matches[1], 2) } catch { return $null }
+                    }
+                    if ($numTok -cmatch '^0([0-7]+)$') {
+                        try { return [Convert]::ToInt64($Matches[1], 8) } catch { return $null }
+                    }
+                    if ([long]::TryParse($numTok, [System.Globalization.NumberStyles]::Integer, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$parsedN)) {
+                        return $parsedN
+                    }
+                    return $null
+                }
+                return $null
+            }
+            $parseAnd = {
+                $lhs = & $parseUnary
+                if ($null -eq $lhs) { return $null }
+                while ($true) {
+                    while ($script:iniExprPos -lt $iniExprLen -and [char]::IsWhiteSpace($exprText[$script:iniExprPos])) { $script:iniExprPos++ }
+                    if ($script:iniExprPos -lt $iniExprLen -and $exprText[$script:iniExprPos] -ceq '&') {
+                        $script:iniExprPos++
+                        $rhs = & $parseUnary
+                        if ($null -eq $rhs) { return $null }
+                        $lhs = [long]([long]$lhs -band [long]$rhs)
+                    } else { break }
+                }
+                return $lhs
+            }
+            $parseXor = {
+                $lhs = & $parseAnd
+                if ($null -eq $lhs) { return $null }
+                while ($true) {
+                    while ($script:iniExprPos -lt $iniExprLen -and [char]::IsWhiteSpace($exprText[$script:iniExprPos])) { $script:iniExprPos++ }
+                    if ($script:iniExprPos -lt $iniExprLen -and $exprText[$script:iniExprPos] -ceq '^') {
+                        $script:iniExprPos++
+                        $rhs = & $parseAnd
+                        if ($null -eq $rhs) { return $null }
+                        $lhs = [long]([long]$lhs -bxor [long]$rhs)
+                    } else { break }
+                }
+                return $lhs
+            }
+            $parseOr = {
+                $lhs = & $parseXor
+                if ($null -eq $lhs) { return $null }
+                while ($true) {
+                    while ($script:iniExprPos -lt $iniExprLen -and [char]::IsWhiteSpace($exprText[$script:iniExprPos])) { $script:iniExprPos++ }
+                    if ($script:iniExprPos -lt $iniExprLen -and $exprText[$script:iniExprPos] -ceq '|') {
+                        $script:iniExprPos++
+                        $rhs = & $parseXor
+                        if ($null -eq $rhs) { return $null }
+                        $lhs = [long]([long]$lhs -bor [long]$rhs)
+                    } else { break }
+                }
+                return $lhs
+            }
+            $res = & $parseOr
+            if ($null -eq $res) { return $false }
+            while ($script:iniExprPos -lt $iniExprLen -and [char]::IsWhiteSpace($exprText[$script:iniExprPos])) { $script:iniExprPos++ }
+            if ($script:iniExprPos -ne $iniExprLen) { return $false }
+            $outInt.Value = [long]$res
+            return $true
+        }
         function Invoke-PhpParseIniContent([string]$iniSrc, [bool]$procSec, [long]$scanMode) {
             $iniRes = New-PhpArray
             $curTarget = $iniRes
@@ -357,6 +469,7 @@
                 }
                 $kPart = $tln.Substring(0, $eqPos).Trim()
                 $vPart = $tln.Substring($eqPos + 1).Trim()
+                $isQuotedIni = $false
                 if ($vPart.Length -ge 2 -and ($vPart.StartsWith('"') -or $vPart.StartsWith("'"))) {
                     $qCh = $vPart[0]
                     $closeIdx = $vPart.IndexOf($qCh, 1)
@@ -364,13 +477,18 @@
                         $afterQuote = $vPart.Substring($closeIdx + 1).Trim()
                         if ($afterQuote.Length -eq 0 -or $afterQuote.StartsWith(';')) {
                             $vPart = $vPart.Substring(1, $closeIdx - 1)
+                            $isQuotedIni = $true
                         }
                     }
                 } else {
                     $semiIdx = $vPart.IndexOf(';')
                     if ($semiIdx -ge 0) { $vPart = $vPart.Substring(0, $semiIdx).Trim() }
                 }
-                $valObj = if ($scanMode -eq 2) {
+                [long]$evalBitIni = 0
+                $hasEvalBitIni = (-not $isQuotedIni -and $scanMode -ne 1 -and (Resolve-PhpIniBitwiseExpr $vPart ([ref]$evalBitIni)))
+                $valObj = if ($hasEvalBitIni) {
+                    if ($scanMode -eq 2) { $evalBitIni } else { To-PhpBytes ($evalBitIni.ToString([Globalization.CultureInfo]::InvariantCulture)) }
+                } elseif ($scanMode -eq 2) {
                     $vl = $vPart.ToLowerInvariant()
                     if ($vl -in @('true','on','yes')) { $true }
                     elseif ($vl -in @('false','off','no','none')) { $false }
@@ -8370,6 +8488,13 @@
                                 $hi = $hPos + $hCloseMatch.Length
                                 continue
                             }
+                        }
+                        if ($hi + 1 -lt $hlNorm.Length -and $hlNorm[$hi] -ceq '/' -and $hlNorm[$hi + 1] -ceq '*') {
+                            $endComHl = $hlNorm.IndexOf('*/', $hi + 2, [StringComparison]::Ordinal)
+                            $comSlice = if ($endComHl -ge 0) { $hlNorm.Substring($hi, ($endComHl + 2) - $hi) } else { $hlNorm.Substring($hi) }
+                            & $emitHl $comSlice $cCom
+                            $hi += $comSlice.Length
+                            continue
                         }
                         $tm = $hlTokenRx.Match($hlNorm, $hi)
                         if (-not $tm.Success -or $tm.Index -ne $hi) {
