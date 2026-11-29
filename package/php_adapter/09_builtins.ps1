@@ -6,6 +6,13 @@
             $noun=if($expected -eq 1){'argument'}else{'arguments'}
             Throw-PhpError 'ArgumentCountError' ($function+'() expects '+$mode+' '+$expected+' '+$noun+', '+$actual+' given')
         }
+        function Assert-PhpBuiltinArrayArg($value, [string]$function, [int]$number, [string]$parameter='array') {
+            $v = if (Is-PhpRefCell $value) { $value.Value } else { $value }
+            if (-not (Is-PhpArray $v)) {
+                Throw-PhpError 'TypeError' ($function + '(): Argument #' + $number + ' ($' + $parameter + ') must be of type array, ' + (Get-PhpBuiltinTypeName $v) + ' given')
+            }
+            return $v
+        }
         function ConvertTo-PhpBuiltinBytes($value, [string]$function, [int]$number, [string]$parameter, [string]$accepted='string') {
             if (Is-PhpRefCell $value) { $value=$value.Value }
             if((Get-PhpBuiltinCallPolicy).ArgumentStrict-and-not(Is-PhpStringValue $value)){Throw-PhpBuiltinStrictTypeError $value $function $number $parameter $accepted}
@@ -861,12 +868,11 @@
                     return [Math]::Abs([double]$number)
                 }
                 'array_sum' {
-                    if ($callArgs.Count -ne 1 -or -not (Is-PhpArray $callArgs[0])) {
-                        throw 'ALL PHP: array_sum() requires one array argument'
-                    }
+                    Assert-PhpStringBuiltinArity 'array_sum' $callArgs 1 1
+                    $arr = Assert-PhpBuiltinArrayArg $callArgs[0] 'array_sum' 1 'array'
                     $sum = [long]0
-                    foreach ($key in $callArgs[0].Items.Keys) {
-                        $sum = Php-Add $sum (To-Number $callArgs[0].Items[$key])
+                    foreach ($key in $arr.Items.Keys) {
+                        $sum = Php-Add $sum (To-Number $arr.Items[$key])
                     }
                     return $sum
                 }
@@ -898,19 +904,16 @@
                     return ($callArgs[0] -is [bool])
                 }
                 'array_push' {
-                    if ($callArgs.Count -lt 1 -or -not (Is-PhpArray $callArgs[0])) {
-                        throw 'ALL PHP: array_push() expects an array'
-                    }
+                    Assert-PhpStringBuiltinArity 'array_push' $callArgs 1 ([int]::MaxValue)
+                    $apArr = Assert-PhpBuiltinArrayArg $callArgs[0] 'array_push' 1 'array'
                     for ($i=1; $i -lt $callArgs.Count; $i++) {
-                        Set-PhpArrayItem $callArgs[0] $null $callArgs[$i] $true
+                        Set-PhpArrayItem $apArr $null $callArgs[$i] $true
                     }
-                    return [long]$callArgs[0].Items.Count
+                    return [long]$apArr.Items.Count
                 }
                 'array_pop' {
-                    if ($callArgs.Count -ne 1 -or -not (Is-PhpArray $callArgs[0])) {
-                        throw 'ALL PHP: array_pop() expects one array'
-                    }
-                    $arr = $callArgs[0]
+                    Assert-PhpStringBuiltinArity 'array_pop' $callArgs 1 1
+                    $arr = Assert-PhpBuiltinArrayArg $callArgs[0] 'array_pop' 1 'array'
                     Separate-PhpReferenceBacking $arr
                     if ($arr.Items.Count -eq 0) { return $null }
                     $keys = @($arr.Items.Keys)
@@ -928,10 +931,8 @@
                     return $lastValue
                 }
                 'array_shift' {
-                    if ($callArgs.Count -ne 1 -or -not (Is-PhpArray $callArgs[0])) {
-                        throw 'ALL PHP: array_shift() expects one array'
-                    }
-                    $arr = $callArgs[0]
+                    Assert-PhpStringBuiltinArity 'array_shift' $callArgs 1 1
+                    $arr = Assert-PhpBuiltinArrayArg $callArgs[0] 'array_shift' 1 'array'
                     Separate-PhpReferenceBacking $arr
                     if ($arr.Items.Count -eq 0) { return $null }
                     $keys = @($arr.Items.Keys)
@@ -960,10 +961,8 @@
                     return $firstValue
                 }
                 'array_unshift' {
-                    if ($callArgs.Count -lt 1 -or -not (Is-PhpArray $callArgs[0])) {
-                        throw 'ALL PHP: array_unshift() expects an array'
-                    }
-                    $arr = $callArgs[0]
+                    Assert-PhpStringBuiltinArity 'array_unshift' $callArgs 1 ([int]::MaxValue)
+                    $arr = Assert-PhpBuiltinArrayArg $callArgs[0] 'array_unshift' 1 'array'
                     Separate-PhpReferenceBacking $arr
                     $replacement = New-PhpArray
                     for ($i=1; $i -lt $callArgs.Count; $i++) {
@@ -986,14 +985,11 @@
                     return [long]$arr.Items.Count
                 }
                 'array_reverse' {
-                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 2 -or
-                        -not (Is-PhpArray $callArgs[0])) {
-                        throw 'ALL PHP: array_reverse() expects array and optional bool'
-                    }
+                    Assert-PhpStringBuiltinArity 'array_reverse' $callArgs 1 2
+                    $srcArr = Assert-PhpBuiltinArrayArg $callArgs[0] 'array_reverse' 1 'array'
                     $preserve = $false
                     if ($callArgs.Count -eq 2) { $preserve = Is-Truthy $callArgs[1] }
                     $out = New-PhpArray
-                    $srcArr = $callArgs[0]
                     $refCtx = if (-not [bool]$srcArr.ReferenceCellsKnownAbsent) { New-PhpReferenceContext @() } else { $null }
                     $keys = @($srcArr.Items.Keys)
                     for ($i=$keys.Count - 1; $i -ge 0; $i--) {
@@ -1012,10 +1008,8 @@
                 }
                 'array_merge' {
                     $out = New-PhpArray
-                    foreach ($arr in $callArgs) {
-                        if (-not (Is-PhpArray $arr)) {
-                            throw 'ALL PHP: array_merge() requires arrays'
-                        }
+                    for ($ai = 0; $ai -lt $callArgs.Count; $ai++) {
+                        $arr = Assert-PhpBuiltinArrayArg $callArgs[$ai] 'array_merge' ($ai + 1) 'arrays'
                         foreach ($k in $arr.Items.Keys) {
                             $v = $arr.Items[$k]
                             if ($k.IsInteger) {
@@ -1062,10 +1056,8 @@
                         return $dst
                     }
                     $out = New-PhpArray
-                    foreach ($arr in $callArgs) {
-                        if (-not (Is-PhpArray $arr)) {
-                            throw 'ALL PHP: array_merge_recursive() requires arrays'
-                        }
+                    for ($ai = 0; $ai -lt $callArgs.Count; $ai++) {
+                        $arr = Assert-PhpBuiltinArrayArg $callArgs[$ai] 'array_merge_recursive' ($ai + 1) 'arrays'
                         $out = & $mergeRec $out $arr
                     }
                     return $out
@@ -1127,11 +1119,9 @@
                     return $output
                 }
                 'array_values' {
-                    if ($callArgs.Count -ne 1 -or -not (Is-PhpArray $callArgs[0])) {
-                        throw 'ALL PHP: array_values() requires one array argument'
-                    }
+                    Assert-PhpStringBuiltinArity 'array_values' $callArgs 1 1
+                    $srcArr = Assert-PhpBuiltinArrayArg $callArgs[0] 'array_values' 1 'array'
                     $output = New-PhpArray
-                    $srcArr = $callArgs[0]
                     $refCtx = if (-not [bool]$srcArr.ReferenceCellsKnownAbsent) { New-PhpReferenceContext @() } else { $null }
                     foreach ($key in $srcArr.Items.Keys) {
                         $v = $srcArr.Items[$key]
@@ -1143,30 +1133,27 @@
                     return $output
                 }
                 'array_key_first' {
-                    if ($callArgs.Count -ne 1 -or -not (Is-PhpArray $callArgs[0])) {
-                        throw 'ALL PHP: array_key_first() requires one array argument'
-                    }
-                    foreach ($key in $callArgs[0].Items.Keys) {
+                    Assert-PhpStringBuiltinArity 'array_key_first' $callArgs 1 1
+                    $akfArr = Assert-PhpBuiltinArrayArg $callArgs[0] 'array_key_first' 1 'array'
+                    foreach ($key in $akfArr.Items.Keys) {
                         return (Get-PhpKeyValue $key)
                     }
                     return $null
                 }
                 'array_key_last' {
-                    if ($callArgs.Count -ne 1 -or -not (Is-PhpArray $callArgs[0])) {
-                        throw 'ALL PHP: array_key_last() requires one array argument'
-                    }
+                    Assert-PhpStringBuiltinArity 'array_key_last' $callArgs 1 1
+                    $aklArr = Assert-PhpBuiltinArrayArg $callArgs[0] 'array_key_last' 1 'array'
                     $last = $null
-                    foreach ($key in $callArgs[0].Items.Keys) { $last = $key }
+                    foreach ($key in $aklArr.Items.Keys) { $last = $key }
                     if ($null -ne $last) { return (Get-PhpKeyValue $last) }
                     return $null
                 }
                 'array_first' {
                     # PHP 8.5: returns the first value, or null for an empty array.
-                    if ($callArgs.Count -ne 1 -or -not (Is-PhpArray $callArgs[0])) {
-                        throw 'ALL PHP: array_first() requires one array argument'
-                    }
-                    foreach ($key in $callArgs[0].Items.Keys) {
-                        $value=$callArgs[0].Items[$key]
+                    Assert-PhpStringBuiltinArity 'array_first' $callArgs 1 1
+                    $afArr = Assert-PhpBuiltinArrayArg $callArgs[0] 'array_first' 1 'array'
+                    foreach ($key in $afArr.Items.Keys) {
+                        $value=$afArr.Items[$key]
                         if (Is-PhpRefCell $value) { return $value.Value }
                         return $value
                     }
@@ -1174,23 +1161,20 @@
                 }
                 'array_last' {
                     # PHP 8.5: returns the last value, or null for an empty array.
-                    if ($callArgs.Count -ne 1 -or -not (Is-PhpArray $callArgs[0])) {
-                        throw 'ALL PHP: array_last() requires one array argument'
-                    }
+                    Assert-PhpStringBuiltinArity 'array_last' $callArgs 1 1
+                    $alArr = Assert-PhpBuiltinArrayArg $callArgs[0] 'array_last' 1 'array'
                     $last = $null
-                    foreach ($key in $callArgs[0].Items.Keys) { $last = $callArgs[0].Items[$key] }
+                    foreach ($key in $alArr.Items.Keys) { $last = $alArr.Items[$key] }
                     if (Is-PhpRefCell $last) { return $last.Value }
                     return $last
                 }
                 'in_array' {
-                    if ($callArgs.Count -lt 2 -or $callArgs.Count -gt 3 -or
-                        -not (Is-PhpArray $callArgs[1])) {
-                        throw 'ALL PHP: in_array() requires value and array'
-                    }
+                    Assert-PhpStringBuiltinArity 'in_array' $callArgs 2 3
+                    $haystackArr = Assert-PhpBuiltinArrayArg $callArgs[1] 'in_array' 2 'haystack'
                     $strict = $false
                     if ($callArgs.Count -eq 3) { $strict = Is-Truthy $callArgs[2] }
-                    foreach ($key in $callArgs[1].Items.Keys) {
-                        $entry = $callArgs[1].Items[$key]
+                    foreach ($key in $haystackArr.Items.Keys) {
+                        $entry = $haystackArr.Items[$key]
                         if ($strict) {
                             if (Is-StrictEqual $callArgs[0] $entry) { return $true }
                         } else {
@@ -1313,7 +1297,7 @@
                     return $builder.ToPhpBytes()
                 }
                 'print_r' {
-                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 2) { throw 'ALL PHP: print_r() requires one or two arguments' }
+                    Assert-PhpStringBuiltinArity 'print_r' $callArgs 1 2
                     $printed = Format-PhpBytesPrintR $callArgs[0] 0
                     if ($callArgs.Count -eq 2 -and (Is-Truthy $callArgs[1])) { return $printed }
                     Write-PhpBytes $printed
@@ -1396,9 +1380,9 @@
                     return [long]$previous
                 }
                 { $_ -in @('ini_set','ini_alter') } {
-                    if ($callArgs.Count -ne 2) { throw ('ALL PHP: ' + $name + '() requires two arguments') }
-                    $iniName = To-PhpText $callArgs[0]
-                    $newVal = To-PhpText $callArgs[1]
+                    Assert-PhpStringBuiltinArity ($name.ToLowerInvariant()) $callArgs 2 2
+                    $iniName = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] ($name.ToLowerInvariant()) 1 'option')
+                    $newVal = if ($null -eq $callArgs[1]) { '' } else { To-PhpText $callArgs[1] }
                     $previous = $false
                     if ($state.Ini.ContainsKey($iniName)) { $previous = $state.Ini[$iniName] }
                     if ($iniName -ceq 'zend.assertions') {
@@ -1478,8 +1462,8 @@
                     return $previous
                 }
                 'ini_get' {
-                    if ($callArgs.Count -ne 1) { throw 'ALL PHP: ini_get() requires one argument' }
-                    $iniName = To-PhpText $callArgs[0]
+                    Assert-PhpStringBuiltinArity 'ini_get' $callArgs 1 1
+                    $iniName = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'ini_get' 1 'option')
                     if ($state.Ini.ContainsKey($iniName)) { return $state.Ini[$iniName] }
                     return $false
                 }
@@ -1621,12 +1605,14 @@
                     return (Invoke-PhpParseIniContent $iniSrc $procSec $scanMode)
                 }
                 'set_error_handler' {
-                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 2) { throw 'ALL PHP: set_error_handler() requires one or two arguments' }
+                    Assert-PhpStringBuiltinArity 'set_error_handler' $callArgs 1 2
+                    $ehCb = $callArgs[0]; if (Is-PhpRefCell $ehCb) { $ehCb = $ehCb.Value }
+                    if ($null -ne $ehCb) { [void](Assert-PhpValueCallable $ehCb 'set_error_handler') }
+                    $ehMask = if ($callArgs.Count -eq 2) { ConvertTo-PhpBuiltinInteger $callArgs[1] 'set_error_handler' 2 'error_levels' } else { [long]-1 }
                     $previous = $state.ErrorHandler
                     [void]$state.ErrorHandlerStack.Add(@($state.ErrorHandler, $state.ErrorHandlerMask))
                     $state.ErrorHandler = $callArgs[0]
-                    $state.ErrorHandlerMask = [long]-1
-                    if ($callArgs.Count -eq 2) { $state.ErrorHandlerMask = To-PhpInt (To-Number $callArgs[1]) }
+                    $state.ErrorHandlerMask = $ehMask
                     return $previous
                 }
                 'restore_error_handler' {
@@ -1949,7 +1935,32 @@
                 }
                 'intval' {
                     Assert-PhpStringBuiltinArity 'intval' $callArgs 1 2
-                    if ($callArgs.Count -gt 1) { throw 'ALL PHP: intval() supports one argument; base is not implemented' }
+                    $ivBase = if ($callArgs.Count -ge 2) { [int](ConvertTo-PhpBuiltinInteger $callArgs[1] 'intval' 2 'base') } else { 10 }
+                    if (Is-PhpStringValue $callArgs[0]) {
+                        $ivStr = (To-PhpText $callArgs[0]).Trim()
+                        if ($ivBase -eq 0) {
+                            if ($ivStr -cmatch '^([+-]?)(0[xX]([0-9a-fA-F]+)|0[bB]([01]+)|0([0-7]+)|([0-9]+))') {
+                                $ivSgn = if ($Matches[1] -ceq '-') { -1 } else { 1 }
+                                if ($Matches[3]) { try { return [long]($ivSgn * [Convert]::ToInt64($Matches[3], 16)) } catch { return [long]::MaxValue } }
+                                if ($Matches[4]) { try { return [long]($ivSgn * [Convert]::ToInt64($Matches[4], 2)) } catch { return [long]::MaxValue } }
+                                if ($Matches[5]) { try { return [long]($ivSgn * [Convert]::ToInt64($Matches[5], 8)) } catch { return [long]::MaxValue } }
+                                if ($Matches[6]) { $o6 = [long]0; if ([long]::TryParse($Matches[6], [ref]$o6)) { return [long]($ivSgn * $o6) } }
+                            }
+                            return [long]0
+                        }
+                        if ($ivBase -ne 10 -and $ivBase -ge 2 -and $ivBase -le 36) {
+                            $ivSgn2 = [long]1
+                            if ($ivStr.StartsWith('-')) { $ivSgn2 = -1; $ivStr = $ivStr.Substring(1) }
+                            elseif ($ivStr.StartsWith('+')) { $ivStr = $ivStr.Substring(1) }
+                            $ivAcc = [long]0
+                            foreach ($ch in $ivStr.ToCharArray()) {
+                                $d = if ($ch -ge '0' -and $ch -le '9') { [int]$ch - 48 } elseif ($ch -ge 'a' -and $ch -le 'z') { [int]$ch - 87 } elseif ($ch -ge 'A' -and $ch -le 'Z') { [int]$ch - 55 } else { 99 }
+                                if ($d -ge $ivBase) { break }
+                                $ivAcc = $ivAcc * $ivBase + $d
+                            }
+                            return [long]($ivSgn2 * $ivAcc)
+                        }
+                    }
                     return (Convert-PhpCast $callArgs[0] 'int')
                 }
                 { $_ -in @('floatval', 'doubleval') } {
@@ -2016,23 +2027,23 @@
                     return (Invoke-PhpPolyglotAllCode $allCode $state.ScriptName)
                 }
                 'all_eval' {
-                    if ($callArgs.Count -ne 1) { throw 'ALL PHP: all_eval() requires one string argument' }
+                    Assert-PhpStringBuiltinArity 'all_eval' $callArgs 1 1
                     $allCode = To-PhpText $callArgs[0]
                     return (Invoke-PhpPolyglotAllCode $allCode $state.ScriptName)
                 }
                 'all_call' {
-                    if ($callArgs.Count -lt 1) { throw 'ALL PHP: all_call() requires function name' }
+                    Assert-PhpStringBuiltinArity 'all_call' $callArgs 1 ([int]::MaxValue)
                     $fnName = To-PhpText $callArgs[0]
                     $restArgs = if ($callArgs.Count -gt 1) { @($callArgs[1..($callArgs.Count - 1)]) } else { @() }
                     return (Invoke-PhpPolyglotAllFunction $fnName $restArgs)
                 }
                 'is_scalar' {
-                    if ($callArgs.Count -ne 1) { throw 'ALL PHP: is_scalar() requires one argument' }
+                    Assert-PhpStringBuiltinArity 'is_scalar' $callArgs 1 1
                     $v = $callArgs[0]; if (Is-PhpRefCell $v) { $v = $v.Value }
                     return ($v -is [bool] -or $v -is [long] -or $v -is [double] -or (Is-PhpStringValue $v))
                 }
                 'is_object' {
-                    if ($callArgs.Count -ne 1) { throw 'ALL PHP: is_object() requires one argument' }
+                    Assert-PhpStringBuiltinArity 'is_object' $callArgs 1 1
                     $v = $callArgs[0]; if (Is-PhpRefCell $v) { $v = $v.Value }
                     if ($null -ne $v -and $v.PSObject.Properties['PhpType'] -and $v.PhpType -in @('closure','first_class_callable')) { return $true }
                     if ($null -ne $v -and $v -is [pscustomobject] -and (($v.PSObject.Properties['PhpType'] -and $v.PhpType -ceq 'resource') -or ($v.PSObject.Properties['IsPhpResource'] -and [bool]$v.IsPhpResource))) { return $false }
@@ -2292,7 +2303,7 @@
                     return $resArr
                 }
                 'is_callable' {
-                    if ($callArgs.Count -lt 1) { throw 'ALL PHP: is_callable() requires at least one argument' }
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 3) { Assert-PhpStringBuiltinArity 'is_callable' $callArgs 1 3 }
                     $icTarget = $null; $icHasTarget = $false
                     $icSyntaxOnly = $false; $icHasSyntax = $false
                     $icNameCell = $null; $icPos = 0
@@ -2406,7 +2417,7 @@
                     return (To-PhpBytes 'unknown')
                 }
                 'min' {
-                    if ($callArgs.Count -lt 1) { throw 'ALL PHP: min() requires at least one argument' }
+                    Assert-PhpStringBuiltinArity 'min' $callArgs 1 ([int]::MaxValue)
                     $items = if ($callArgs.Count -eq 1 -and (Is-PhpArray $callArgs[0])) { @($callArgs[0].Items.Values) } else { @($callArgs) }
                     if ($items.Count -eq 0) { Throw-PhpError 'ValueError' 'min(): Argument #1 ($value) must contain at least one element' }
                     $best = $items[0]; if (Is-PhpRefCell $best) { $best = $best.Value }
@@ -2417,7 +2428,7 @@
                     return $best
                 }
                 'max' {
-                    if ($callArgs.Count -lt 1) { throw 'ALL PHP: max() requires at least one argument' }
+                    Assert-PhpStringBuiltinArity 'max' $callArgs 1 ([int]::MaxValue)
                     $items = if ($callArgs.Count -eq 1 -and (Is-PhpArray $callArgs[0])) { @($callArgs[0].Items.Values) } else { @($callArgs) }
                     if ($items.Count -eq 0) { Throw-PhpError 'ValueError' 'max(): Argument #1 ($value) must contain at least one element' }
                     $best = $items[0]; if (Is-PhpRefCell $best) { $best = $best.Value }
@@ -2428,7 +2439,7 @@
                     return $best
                 }
                 'round' {
-                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 3) { throw 'ALL PHP: round() expects 1 to 3 arguments' }
+                    Assert-PhpStringBuiltinArity 'round' $callArgs 1 3
                     $num = [double](ConvertTo-PhpBuiltinNumber $callArgs[0] 'round' 1 'num')
                     $prec = if ($callArgs.Count -ge 2) { [int](ConvertTo-PhpBuiltinInteger $callArgs[1] 'round' 2 'precision') } else { 0 }
                     if ([double]::IsNaN($num) -or [double]::IsInfinity($num)) { return $num }
@@ -2962,7 +2973,7 @@
                     return (To-PhpBytes ([Uri]::UnescapeDataString($s)))
                 }
                 'parse_str' {
-                    if ($callArgs.Count -ne 2) { throw 'ALL PHP: parse_str() expects exactly 2 arguments' }
+                    Assert-PhpStringBuiltinArity 'parse_str' $callArgs 2 2
                     $qRaw = if (Is-PhpRefCell $callArgs[0]) { $callArgs[0].Value } else { $callArgs[0] }
                     $qStr = To-PhpText (ConvertTo-PhpBuiltinBytes $qRaw 'parse_str' 1 'string')
                     $resArr = New-PhpArray
@@ -3241,7 +3252,7 @@
                         $fmt = To-PhpText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'fprintf' 2 'format')
                         $fmtArgs = if ($callArgs.Count -gt 2) { @($callArgs[2..($callArgs.Count - 1)]) } else { @() }
                     } else {
-                        if ($callArgs.Count -lt 1) { throw "ALL PHP: $fnName() requires format string" }
+                        Assert-PhpStringBuiltinArity $fnName $callArgs 1 ([int]::MaxValue)
                         $fmt = To-PhpText (ConvertTo-PhpBuiltinBytes $callArgs[0] $fnName 1 'format')
                         $fmtArgs = @()
                         if ($fnName -ceq 'vsprintf' -or $fnName -ceq 'vprintf') {
@@ -3443,12 +3454,11 @@
                     return $out
                 }
                 'array_filter' {
-                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 3 -or -not (Is-PhpArray $callArgs[0])) {
-                        throw 'ALL PHP: array_filter() requires an array'
-                    }
-                    $arr = $callArgs[0]
+                    Assert-PhpStringBuiltinArity 'array_filter' $callArgs 1 3
+                    $arr = Assert-PhpBuiltinArrayArg $callArgs[0] 'array_filter' 1 'array'
                     $cb = if ($callArgs.Count -ge 2) { $callArgs[1] } else { $null }
                     if (Is-PhpRefCell $cb) { $cb = $cb.Value }
+                    if ($null -ne $cb) { [void](Assert-PhpValueCallable $cb 'array_filter') }
                     $mode = if ($callArgs.Count -eq 3) { ConvertTo-PhpBuiltinInteger $callArgs[2] 'array_filter' 3 'mode' } else { [long]0 }
                     $out = New-PhpArray
                     foreach ($k in @($arr.Items.Keys)) {
@@ -3471,11 +3481,11 @@
                     return $out
                 }
                 'array_reduce' {
-                    if ($callArgs.Count -lt 2 -or $callArgs.Count -gt 3 -or -not (Is-PhpArray $callArgs[0])) {
-                        throw 'ALL PHP: array_reduce() requires array and callback'
-                    }
-                    $arr = $callArgs[0]
+                    Assert-PhpStringBuiltinArity 'array_reduce' $callArgs 2 3
+                    $arr = Assert-PhpBuiltinArrayArg $callArgs[0] 'array_reduce' 1 'array'
                     $cb = $callArgs[1]
+                    if (Is-PhpRefCell $cb) { $cb = $cb.Value }
+                    [void](Assert-PhpValueCallable $cb 'array_reduce')
                     $acc = if ($callArgs.Count -eq 3) { $callArgs[2] } else { $null }
                     foreach ($k in @($arr.Items.Keys)) {
                         $v = $arr.Items[$k]; if (Is-PhpRefCell $v) { $v = $v.Value }
@@ -3493,8 +3503,11 @@
                             [void]$uPos.Add($ua)
                         }
                     }
-                    $arr = if ($uPos.Count -ge 1) { $uPos[0] } elseif ($uNamed.ContainsKey('array')) { $uNamed['array'] } else { $null }
-                    if ($null -eq $arr -or -not (Is-PhpArray $arr)) { throw 'ALL PHP: array_unique() requires an array' }
+                    if ($callArgs.Count -gt 2 -or ($uPos.Count -eq 0 -and -not $uNamed.ContainsKey('array'))) {
+                        Assert-PhpStringBuiltinArity 'array_unique' $callArgs 1 2
+                    }
+                    $rawUArr = if ($uPos.Count -ge 1) { $uPos[0] } else { $uNamed['array'] }
+                    $arr = Assert-PhpBuiltinArrayArg $rawUArr 'array_unique' 1 'array'
                     $uFlagsVal = if ($uPos.Count -ge 2) { $uPos[1] } elseif ($uNamed.ContainsKey('flags')) { $uNamed['flags'] } else { [long]2 }
                     $uFlags = ConvertTo-PhpBuiltinInteger $uFlagsVal 'array_unique' 2 'flags'
                     $out = New-PhpArray
@@ -3524,11 +3537,9 @@
                     return $out
                 }
                 'array_search' {
-                    if ($callArgs.Count -lt 2 -or $callArgs.Count -gt 3 -or -not (Is-PhpArray $callArgs[1])) {
-                        throw 'ALL PHP: array_search() requires needle and haystack'
-                    }
+                    Assert-PhpStringBuiltinArity 'array_search' $callArgs 2 3
                     $needle = $callArgs[0]
-                    $arr = $callArgs[1]
+                    $arr = Assert-PhpBuiltinArrayArg $callArgs[1] 'array_search' 2 'haystack'
                     $strict = if ($callArgs.Count -eq 3) { Is-Truthy $callArgs[2] } else { $false }
                     foreach ($k in @($arr.Items.Keys)) {
                         $v = $arr.Items[$k]; if (Is-PhpRefCell $v) { $v = $v.Value }
@@ -3538,11 +3549,11 @@
                     return $false
                 }
                 'array_combine' {
-                    if ($callArgs.Count -ne 2 -or -not (Is-PhpArray $callArgs[0]) -or -not (Is-PhpArray $callArgs[1])) {
-                        throw 'ALL PHP: array_combine() requires two arrays'
-                    }
-                    $kArr = @($callArgs[0].Items.Values)
-                    $vArr = @($callArgs[1].Items.Values)
+                    Assert-PhpStringBuiltinArity 'array_combine' $callArgs 2 2
+                    $kSrcArr = Assert-PhpBuiltinArrayArg $callArgs[0] 'array_combine' 1 'keys'
+                    $vSrcArr = Assert-PhpBuiltinArrayArg $callArgs[1] 'array_combine' 2 'values'
+                    $kArr = @($kSrcArr.Items.Values)
+                    $vArr = @($vSrcArr.Items.Values)
                     if ($kArr.Count -ne $vArr.Count) {
                         Throw-PhpError 'ValueError' 'array_combine(): Argument #1 ($keys) and argument #2 ($values) must have the same number of elements'
                     }
@@ -3556,10 +3567,8 @@
                     return $out
                 }
                 'array_chunk' {
-                    if ($callArgs.Count -lt 2 -or $callArgs.Count -gt 3 -or -not (Is-PhpArray $callArgs[0])) {
-                        throw 'ALL PHP: array_chunk() requires array and length'
-                    }
-                    $arr = $callArgs[0]
+                    Assert-PhpStringBuiltinArity 'array_chunk' $callArgs 2 3
+                    $arr = Assert-PhpBuiltinArrayArg $callArgs[0] 'array_chunk' 1 'array'
                     $size = ConvertTo-PhpBuiltinInteger $callArgs[1] 'array_chunk' 2 'length'
                     if ($size -le 0) { Throw-PhpError 'ValueError' 'array_chunk(): Argument #2 ($length) must be greater than 0' }
                     $preserve = if ($callArgs.Count -eq 3) { Is-Truthy $callArgs[2] } else { $false }
@@ -3581,10 +3590,8 @@
                     return $out
                 }
                 'array_column' {
-                    if ($callArgs.Count -lt 2 -or $callArgs.Count -gt 3 -or -not (Is-PhpArray $callArgs[0])) {
-                        throw 'ALL PHP: array_column() requires array and column_key'
-                    }
-                    $arr = $callArgs[0]
+                    Assert-PhpStringBuiltinArity 'array_column' $callArgs 2 3
+                    $arr = Assert-PhpBuiltinArrayArg $callArgs[0] 'array_column' 1 'array'
                     $colKey = $callArgs[1]; if (Is-PhpRefCell $colKey) { $colKey = $colKey.Value }
                     $idxKey = if ($callArgs.Count -eq 3) { $callArgs[2] } else { $null }
                     if (Is-PhpRefCell $idxKey) { $idxKey = $idxKey.Value }
@@ -3617,7 +3624,7 @@
                     return $out
                 }
                 'array_fill' {
-                    if ($callArgs.Count -ne 3) { throw 'ALL PHP: array_fill() requires 3 arguments' }
+                    Assert-PhpStringBuiltinArity 'array_fill' $callArgs 3 3
                     $start = ConvertTo-PhpBuiltinInteger $callArgs[0] 'array_fill' 1 'start_index'
                     $count = ConvertTo-PhpBuiltinInteger $callArgs[1] 'array_fill' 2 'count'
                     $val = $callArgs[2]
@@ -3649,20 +3656,22 @@
                     return $out
                 }
                 'array_fill_keys' {
-                    if ($callArgs.Count -ne 2 -or -not (Is-PhpArray $callArgs[0])) { throw 'ALL PHP: array_fill_keys() requires keys array and value' }
+                    Assert-PhpStringBuiltinArity 'array_fill_keys' $callArgs 2 2
+                    $fkArr = Assert-PhpBuiltinArrayArg $callArgs[0] 'array_fill_keys' 1 'keys'
                     $out = New-PhpArray
-                    foreach ($k in @($callArgs[0].Items.Keys)) {
-                        $kv = $callArgs[0].Items[$k]; if (Is-PhpRefCell $kv) { $kv = $kv.Value }
+                    foreach ($k in @($fkArr.Items.Keys)) {
+                        $kv = $fkArr.Items[$k]; if (Is-PhpRefCell $kv) { $kv = $kv.Value }
                         if (-not ($kv -is [long]) -and -not (Is-PhpStringValue $kv)) { $kv = To-PhpBytes $kv }
                         Set-PhpArrayItem $out $kv $callArgs[1] $false
                     }
                     return $out
                 }
                 'array_flip' {
-                    if ($callArgs.Count -ne 1 -or -not (Is-PhpArray $callArgs[0])) { throw 'ALL PHP: array_flip() requires one array' }
+                    Assert-PhpStringBuiltinArity 'array_flip' $callArgs 1 1
+                    $flpArr = Assert-PhpBuiltinArrayArg $callArgs[0] 'array_flip' 1 'array'
                     $out = New-PhpArray
-                    foreach ($k in @($callArgs[0].Items.Keys)) {
-                        $v = $callArgs[0].Items[$k]; if (Is-PhpRefCell $v) { $v = $v.Value }
+                    foreach ($k in @($flpArr.Items.Keys)) {
+                        $v = $flpArr.Items[$k]; if (Is-PhpRefCell $v) { $v = $v.Value }
                         if (-not ($v -is [long]) -and -not (Is-PhpStringValue $v)) {
                             Write-PhpDiagnostic 2 'array_flip(): Can only flip string and integer values, entry skipped'
                             continue
@@ -3705,7 +3714,10 @@
                     return $out
                 }
                 'array_diff_key' {
-                    if ($callArgs.Count -lt 1 -or -not (Is-PhpArray $callArgs[0])) { throw 'ALL PHP: array_diff_key() requires arrays' }
+                    Assert-PhpStringBuiltinArity 'array_diff_key' $callArgs 1 ([int]::MaxValue)
+                    for ($ai = 0; $ai -lt $callArgs.Count; $ai++) {
+                        [void](Assert-PhpBuiltinArrayArg $callArgs[$ai] 'array_diff_key' ($ai + 1) $(if ($ai -eq 0) { 'array' } else { 'arrays' }))
+                    }
                     $base = $callArgs[0]
                     $out = New-PhpArray
                     foreach ($k in @($base.Items.Keys)) {
@@ -3720,7 +3732,10 @@
                     return $out
                 }
                 'array_intersect' {
-                    if ($callArgs.Count -lt 1 -or -not (Is-PhpArray $callArgs[0])) { throw 'ALL PHP: array_intersect() requires arrays' }
+                    Assert-PhpStringBuiltinArity 'array_intersect' $callArgs 1 ([int]::MaxValue)
+                    for ($ai = 0; $ai -lt $callArgs.Count; $ai++) {
+                        [void](Assert-PhpBuiltinArrayArg $callArgs[$ai] 'array_intersect' ($ai + 1) $(if ($ai -eq 0) { 'array' } else { 'arrays' }))
+                    }
                     $base = $callArgs[0]
                     $out = New-PhpArray
                     foreach ($k in @($base.Items.Keys)) {
@@ -3740,7 +3755,10 @@
                     return $out
                 }
                 'array_intersect_key' {
-                    if ($callArgs.Count -lt 1 -or -not (Is-PhpArray $callArgs[0])) { throw 'ALL PHP: array_intersect_key() requires arrays' }
+                    Assert-PhpStringBuiltinArity 'array_intersect_key' $callArgs 1 ([int]::MaxValue)
+                    for ($ai = 0; $ai -lt $callArgs.Count; $ai++) {
+                        [void](Assert-PhpBuiltinArrayArg $callArgs[$ai] 'array_intersect_key' ($ai + 1) $(if ($ai -eq 0) { 'array' } else { 'arrays' }))
+                    }
                     $base = $callArgs[0]
                     $out = New-PhpArray
                     foreach ($k in @($base.Items.Keys)) {
@@ -3753,8 +3771,8 @@
                     return $out
                 }
                 'array_pad' {
-                    if ($callArgs.Count -ne 3 -or -not (Is-PhpArray $callArgs[0])) { throw 'ALL PHP: array_pad() requires 3 arguments' }
-                    $arr = $callArgs[0]
+                    Assert-PhpStringBuiltinArity 'array_pad' $callArgs 3 3
+                    $arr = Assert-PhpBuiltinArrayArg $callArgs[0] 'array_pad' 1 'array'
                     $size = ConvertTo-PhpBuiltinInteger $callArgs[1] 'array_pad' 2 'length'
                     $padVal = $callArgs[2]
                     $absSizeD = if ($size -eq [long]::MinValue) { [decimal]([long]::MaxValue) + 1 } elseif ($size -lt 0) { [decimal](-$size) } else { [decimal]$size }
@@ -3781,18 +3799,19 @@
                     return $out
                 }
                 'array_product' {
-                    if ($callArgs.Count -ne 1 -or -not (Is-PhpArray $callArgs[0])) { throw 'ALL PHP: array_product() requires one array' }
+                    Assert-PhpStringBuiltinArity 'array_product' $callArgs 1 1
+                    $prArr = Assert-PhpBuiltinArrayArg $callArgs[0] 'array_product' 1 'array'
                     $prod = [long]1
-                    foreach ($v in $callArgs[0].Items.Values) {
+                    foreach ($v in $prArr.Items.Values) {
                         $prod = Php-Mul $prod (To-Number $v)
                     }
                     return $prod
                 }
                 'array_replace' {
-                    if ($callArgs.Count -lt 1 -or -not (Is-PhpArray $callArgs[0])) { throw 'ALL PHP: array_replace() requires arrays' }
+                    Assert-PhpStringBuiltinArity 'array_replace' $callArgs 1 ([int]::MaxValue)
                     $out = New-PhpArray
-                    foreach ($arr in $callArgs) {
-                        if (-not (Is-PhpArray $arr)) { throw 'ALL PHP: array_replace() requires arrays' }
+                    for ($ai = 0; $ai -lt $callArgs.Count; $ai++) {
+                        $arr = Assert-PhpBuiltinArrayArg $callArgs[$ai] 'array_replace' ($ai + 1) $(if ($ai -eq 0) { 'array' } else { 'replacements' })
                         foreach ($k in @($arr.Items.Keys)) {
                             Set-PhpArrayItem $out (Get-PhpKeyValue $k) $arr.Items[$k] $false
                         }
@@ -3800,17 +3819,19 @@
                     return $out
                 }
                 'array_is_list' {
-                    if ($callArgs.Count -ne 1 -or -not (Is-PhpArray $callArgs[0])) { throw 'ALL PHP: array_is_list() requires one array' }
+                    Assert-PhpStringBuiltinArity 'array_is_list' $callArgs 1 1
+                    $ilArr = Assert-PhpBuiltinArrayArg $callArgs[0] 'array_is_list' 1 'array'
                     $idx = [long]0
-                    foreach ($k in $callArgs[0].Items.Keys) {
+                    foreach ($k in $ilArr.Items.Keys) {
                         if (-not $k.IsInteger -or $k.IntegerValue -ne $idx) { return $false }
                         $idx++
                     }
                     return $true
                 }
                 'array_find' {
-                    if ($callArgs.Count -ne 2 -or -not (Is-PhpArray $callArgs[0])) { throw 'ALL PHP: array_find() requires array and callback' }
-                    $arr = $callArgs[0]; $cb = $callArgs[1]
+                    Assert-PhpStringBuiltinArity 'array_find' $callArgs 2 2
+                    $arr = Assert-PhpBuiltinArrayArg $callArgs[0] 'array_find' 1 'array'
+                    $cb = $callArgs[1]; [void](Assert-PhpValueCallable $cb 'array_find')
                     foreach ($k in @($arr.Items.Keys)) {
                         $v = $arr.Items[$k]; if (Is-PhpRefCell $v) { $v = $v.Value }
                         if (Is-Truthy (Invoke-PhpValueCallable $cb @($v, (Get-PhpKeyValue $k)) 'array_find' $callPolicy)) {
@@ -3820,8 +3841,9 @@
                     return $null
                 }
                 'array_find_key' {
-                    if ($callArgs.Count -ne 2 -or -not (Is-PhpArray $callArgs[0])) { throw 'ALL PHP: array_find_key() requires array and callback' }
-                    $arr = $callArgs[0]; $cb = $callArgs[1]
+                    Assert-PhpStringBuiltinArity 'array_find_key' $callArgs 2 2
+                    $arr = Assert-PhpBuiltinArrayArg $callArgs[0] 'array_find_key' 1 'array'
+                    $cb = $callArgs[1]; [void](Assert-PhpValueCallable $cb 'array_find_key')
                     foreach ($k in @($arr.Items.Keys)) {
                         $v = $arr.Items[$k]; if (Is-PhpRefCell $v) { $v = $v.Value }
                         $kv = Get-PhpKeyValue $k
@@ -3832,8 +3854,9 @@
                     return $null
                 }
                 'array_any' {
-                    if ($callArgs.Count -ne 2 -or -not (Is-PhpArray $callArgs[0])) { throw 'ALL PHP: array_any() requires array and callback' }
-                    $arr = $callArgs[0]; $cb = $callArgs[1]
+                    Assert-PhpStringBuiltinArity 'array_any' $callArgs 2 2
+                    $arr = Assert-PhpBuiltinArrayArg $callArgs[0] 'array_any' 1 'array'
+                    $cb = $callArgs[1]; [void](Assert-PhpValueCallable $cb 'array_any')
                     foreach ($k in @($arr.Items.Keys)) {
                         $v = $arr.Items[$k]; if (Is-PhpRefCell $v) { $v = $v.Value }
                         if (Is-Truthy (Invoke-PhpValueCallable $cb @($v, (Get-PhpKeyValue $k)) 'array_any' $callPolicy)) {
@@ -3843,8 +3866,9 @@
                     return $false
                 }
                 'array_all' {
-                    if ($callArgs.Count -ne 2 -or -not (Is-PhpArray $callArgs[0])) { throw 'ALL PHP: array_all() requires array and callback' }
-                    $arr = $callArgs[0]; $cb = $callArgs[1]
+                    Assert-PhpStringBuiltinArity 'array_all' $callArgs 2 2
+                    $arr = Assert-PhpBuiltinArrayArg $callArgs[0] 'array_all' 1 'array'
+                    $cb = $callArgs[1]; [void](Assert-PhpValueCallable $cb 'array_all')
                     foreach ($k in @($arr.Items.Keys)) {
                         $v = $arr.Items[$k]; if (Is-PhpRefCell $v) { $v = $v.Value }
                         if (-not (Is-Truthy (Invoke-PhpValueCallable $cb @($v, (Get-PhpKeyValue $k)) 'array_all' $callPolicy))) {
@@ -3854,9 +3878,10 @@
                     return $true
                 }
                 'array_count_values' {
-                    if ($callArgs.Count -ne 1 -or -not (Is-PhpArray $callArgs[0])) { throw 'ALL PHP: array_count_values() requires one array' }
+                    Assert-PhpStringBuiltinArity 'array_count_values' $callArgs 1 1
+                    $acvArr = Assert-PhpBuiltinArrayArg $callArgs[0] 'array_count_values' 1 'array'
                     $out = New-PhpArray
-                    foreach ($v in $callArgs[0].Items.Values) {
+                    foreach ($v in $acvArr.Items.Values) {
                         $uv = if (Is-PhpRefCell $v) { $v.Value } else { $v }
                         $k = To-PhpKey $uv
                         if ($out.Items.Contains($k)) {
@@ -3868,8 +3893,8 @@
                     return $out
                 }
                 'array_change_key_case' {
-                    if ($callArgs.Count -lt 1 -or -not (Is-PhpArray $callArgs[0])) { throw 'ALL PHP: array_change_key_case() requires an array' }
-                    $arr = $callArgs[0]
+                    Assert-PhpStringBuiltinArity 'array_change_key_case' $callArgs 1 2
+                    $arr = Assert-PhpBuiltinArrayArg $callArgs[0] 'array_change_key_case' 1 'array'
                     $caseMode = if ($callArgs.Count -ge 2) { ConvertTo-PhpBuiltinInteger $callArgs[1] 'array_change_key_case' 2 'case' } else { [long]0 }
                     $out = New-PhpArray
                     foreach ($k in @($arr.Items.Keys)) {
@@ -3883,7 +3908,7 @@
                     return $out
                 }
                 'range' {
-                    if ($callArgs.Count -lt 2 -or $callArgs.Count -gt 3) { throw 'ALL PHP: range() requires 2 or 3 arguments' }
+                    Assert-PhpStringBuiltinArity 'range' $callArgs 2 3
                     $start = $callArgs[0]; if (Is-PhpRefCell $start) { $start = $start.Value }
                     $end = $callArgs[1]; if (Is-PhpRefCell $end) { $end = $end.Value }
                     $step = if ($callArgs.Count -eq 3) { To-Number $callArgs[2] } else { [long]1 }
@@ -3930,8 +3955,9 @@
                 }
                 { $_ -in @('sort','rsort','asort','arsort','ksort','krsort','usort','uasort','uksort') } {
                     $sortFn = ConvertTo-PhpAsciiLower $name
-                    if ($callArgs.Count -lt 1 -or -not (Is-PhpArray $callArgs[0])) { throw "ALL PHP: $sortFn() requires an array" }
-                    $arr = $callArgs[0]
+                    if ($sortFn.StartsWith('u')) { Assert-PhpStringBuiltinArity $sortFn $callArgs 2 2 }
+                    else { Assert-PhpStringBuiltinArity $sortFn $callArgs 1 2 }
+                    $arr = Assert-PhpBuiltinArrayArg $callArgs[0] $sortFn 1 'array'
                     Separate-PhpReferenceBacking $arr
                     $entries = [System.Collections.Generic.List[object]]::new()
                     foreach ($k in @($arr.Items.Keys)) {
@@ -3940,6 +3966,7 @@
                         [void]$entries.Add([pscustomobject]@{ Key = $k; KeyVal = (Get-PhpKeyValue $k); Val = $v; Raw = $rawItem })
                     }
                     $cb = if ($sortFn.StartsWith('u')) { $callArgs[1] } else { $null }
+                    if ($sortFn.StartsWith('u')) { [void](Assert-PhpValueCallable $cb $sortFn) }
                     $n = $entries.Count
                     for ($i = 1; $i -lt $n; $i++) {
                         $curr = $entries[$i]
@@ -4058,8 +4085,8 @@
                     }
                 }
                 'array_splice' {
-                    if ($callArgs.Count -lt 2 -or -not (Is-PhpArray $callArgs[0])) { throw 'ALL PHP: array_splice() requires array and offset' }
-                    $arr = $callArgs[0]
+                    Assert-PhpStringBuiltinArity 'array_splice' $callArgs 2 4
+                    $arr = Assert-PhpBuiltinArrayArg $callArgs[0] 'array_splice' 1 'array'
                     Separate-PhpReferenceBacking $arr
                     $keys = @($arr.Items.Keys)
                     $count = $keys.Count
@@ -4142,8 +4169,8 @@
                     return $out
                 }
                 'extract' {
-                    if ($callArgs.Count -lt 1 -or -not (Is-PhpArray $callArgs[0])) { throw 'ALL PHP: extract() requires an array' }
-                    $arr = $callArgs[0]
+                    Assert-PhpStringBuiltinArity 'extract' $callArgs 1 3
+                    $arr = Assert-PhpBuiltinArrayArg $callArgs[0] 'extract' 1 'array'
                     $extracted = [long]0
                     foreach ($k in @($arr.Items.Keys)) {
                         if ($k.IsInteger) { continue }
@@ -4159,7 +4186,7 @@
                     return $extracted
                 }
                 'iterator_to_array' {
-                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 2) { throw 'ALL PHP: iterator_to_array() requires 1 or 2 arguments' }
+                    Assert-PhpStringBuiltinArity 'iterator_to_array' $callArgs 1 2
                     $iter = $callArgs[0]
                     $preserve = if ($callArgs.Count -eq 2) { Is-Truthy $callArgs[1] } else { $true }
                     if (Is-PhpArray $iter) {
@@ -4191,7 +4218,7 @@
                     Throw-PhpError 'TypeError' 'iterator_to_array(): Argument #1 ($iterator) must be of type Traversable|array'
                 }
                 'iterator_count' {
-                    if ($callArgs.Count -ne 1) { throw 'ALL PHP: iterator_count() requires 1 argument' }
+                    Assert-PhpStringBuiltinArity 'iterator_count' $callArgs 1 1
                     $iter = $callArgs[0]
                     if (Is-PhpArray $iter) { return [long]$iter.Items.Count }
                     if (Is-PhpObject $iter) {
@@ -4898,8 +4925,12 @@
                     return (To-PhpBytes ([string]$state.AutoloadExtensions))
                 }
                 'get_object_vars' {
-                    if ($callArgs.Count -ne 1 -or -not (Is-PhpObject $callArgs[0])) { throw 'ALL PHP: get_object_vars() requires an object' }
-                    $obj = $callArgs[0]
+                    Assert-PhpStringBuiltinArity 'get_object_vars' $callArgs 1 1
+                    $govArg = $callArgs[0]; if (Is-PhpRefCell $govArg) { $govArg = $govArg.Value }
+                    if (-not (Is-PhpObject $govArg)) {
+                        Throw-PhpError 'TypeError' ('get_object_vars(): Argument #1 ($object) must be of type object, ' + (Get-PhpBuiltinTypeName $govArg) + ' given')
+                    }
+                    $obj = $govArg
                     [void](Initialize-PhpLazyObject $obj)
                     $realObj = Resolve-PhpRealObject $obj
                     $out = New-PhpArray
@@ -4921,13 +4952,13 @@
                     return (Convert-PhpCast $obj 'array')
                 }
                 'spl_object_id' {
-                    if ($callArgs.Count -ne 1) { throw 'ALL PHP: spl_object_id() requires 1 argument' }
+                    Assert-PhpStringBuiltinArity 'spl_object_id' $callArgs 1 1
                     $obj = $callArgs[0]; if (Is-PhpRefCell $obj) { $obj = $obj.Value }
                     if ($null -ne $obj -and $obj.PSObject.Properties['Id']) { return [long]$obj.Id }
-                    Throw-PhpError 'TypeError' 'spl_object_id(): Argument #1 ($object) must be of type object'
+                    Throw-PhpError 'TypeError' ('spl_object_id(): Argument #1 ($object) must be of type object, ' + (Get-PhpBuiltinTypeName $obj) + ' given')
                 }
                 'var_export' {
-                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 2) { throw 'ALL PHP: var_export() requires 1 or 2 arguments' }
+                    Assert-PhpStringBuiltinArity 'var_export' $callArgs 1 2
                     $ret = if ($callArgs.Count -eq 2) { Is-Truthy $callArgs[1] } else { $false }
                     $escapeExportStr = {
                         param([string]$s)
@@ -5006,7 +5037,7 @@
                     return $null
                 }
                 'serialize' {
-                    if ($callArgs.Count -ne 1) { throw 'ALL PHP: serialize() requires 1 argument' }
+                    Assert-PhpStringBuiltinArity 'serialize' $callArgs 1 1
                     $savedSerBuiltin = $state.ActiveBuiltinFrame
                     if ($null -ne $savedSerBuiltin) { [void]$state.CallStack.Add($savedSerBuiltin); $state.ActiveBuiltinFrame = $null }
                     try {
@@ -5274,8 +5305,8 @@
                     }
                 }
                 'unserialize' {
-                    if ($callArgs.Count -lt 1) { throw 'ALL PHP: unserialize() requires 1 argument' }
-                    $rawPhpBytes = ConvertTo-PhpBuiltinBytes $callArgs[0]
+                    Assert-PhpStringBuiltinArity 'unserialize' $callArgs 1 2
+                    $rawPhpBytes = ConvertTo-PhpBuiltinBytes $callArgs[0] 'unserialize' 1 'data'
                     $rawBytes = $rawPhpBytes.ToArray()
                     $rawLen = $rawBytes.Length
                     if ($rawLen -eq 0) { return $false }
@@ -6141,8 +6172,9 @@
                     return (To-PhpBytes $code.ToString())
                 }
                 'array_diff_assoc' {
-                    if ($callArgs.Count -lt 1 -or -not (Is-PhpArray $callArgs[0])) {
-                        throw 'ALL PHP: array_diff_assoc() requires arrays'
+                    Assert-PhpStringBuiltinArity 'array_diff_assoc' $callArgs 1 ([int]::MaxValue)
+                    for ($ai = 0; $ai -lt $callArgs.Count; $ai++) {
+                        [void](Assert-PhpBuiltinArrayArg $callArgs[$ai] 'array_diff_assoc' ($ai + 1) $(if ($ai -eq 0) { 'array' } else { 'arrays' }))
                     }
                     $base = $callArgs[0]
                     $out = New-PhpArray

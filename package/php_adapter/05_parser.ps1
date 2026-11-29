@@ -1683,8 +1683,9 @@
                     }
                 }
                 'index' {
+                    if ($null -eq $expr.Key) { Throw-PhpStrictCompileError 'Cannot use [] for reading' $errLine }
                     Assert-PhpConstantExpression $expr.Base $errLine $allowNew
-                    if ($null -ne $expr.Key) { Assert-PhpConstantExpression $expr.Key $errLine $allowNew }
+                    Assert-PhpConstantExpression $expr.Key $errLine $allowNew
                 }
                 'property' { Assert-PhpConstantExpression $expr.Base $errLine $allowNew }
                 'static_property' { Throw-PhpStrictCompileError 'Constant expression contains invalid operations' $errLine 'ALL PHP: Static property in constant expression' }
@@ -5449,6 +5450,10 @@
                 $compilerReturnTypePosition=[long]$state.Pos
                 $retExpAfter = if ($declarationOnly) { '";"' } else { '"{"' }
                 $returnType=Read-PhpTypeAnnotation $retExpAfter
+            }
+            if ($isCli -and -not $state.ParsingInternalPrelude -and $returnByRef -and $returnType -ieq 'void') {
+                $voidRefDisp = if ($classOwner.Length -gt 0) { (Format-PhpClassDisplayName $classOwner) + '::' + $name } elseif ($interfaceOwner.Length -gt 0) { (Format-PhpClassDisplayName $interfaceOwner) + '::' + $name } else { $name }
+                [void]$state.LiteralWarnings.Add([pscustomobject]@{ Level=[long]8192; Message=($voidRefDisp + '(): Returning by reference from a void function is deprecated'); Line=$phpStrictDefinitionLine })
             }
             $body=$null
             $fnEndLine=$phpStrictDefinitionLine

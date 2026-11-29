@@ -2569,7 +2569,12 @@
                         $pBase = Invoke-PhpExpr $updTarget.Base
                         Assert-PhpNotIncompleteObject $pBase 'modify a property on'
                         $pName = Resolve-PhpMemberNodeName $updTarget
-                        $updTarget = [pscustomobject]@{ Kind='property'; Base=[pscustomobject]@{ Kind='literal'; Value=$pBase }; Name=$pName; NullSafe=[bool]$updTarget.NullSafe }
+                        $updDynEmitted = $false
+                        if ((Is-PhpObject $pBase) -and $pBase.Class -ne 'stdClass' -and $null -eq (Find-PhpPropertyForScope $pBase.Class $pName $false) -and $null -eq (Find-OptionalPhpMethod $pBase.Class '__get') -and $null -eq (Find-OptionalPhpMethod $pBase.Class '__set')) {
+                            Invoke-PhpDynamicPropCreateDeprecationIfNeeded $pBase $pName
+                            $updDynEmitted = $true
+                        }
+                        $updTarget = [pscustomobject]@{ Kind='property'; Base=[pscustomobject]@{ Kind='literal'; Value=$pBase }; Name=$pName; NullSafe=[bool]$updTarget.NullSafe; DynamicDeprecationEmitted=$updDynEmitted }
                     } elseif ($updTarget.Kind -ceq 'index') {
                         $uBase = Invoke-PhpExpr $updTarget.Base
                         if ($null -eq $updTarget.Key) {

@@ -32,6 +32,9 @@
                 return (Format-PhpAstExpression $defaultExpr)
             }
             if ($defaultExpr.Kind -ceq 'class_const' -and -not ($defaultExpr.PSObject.Properties['Name'] -and [string]$defaultExpr.Name -ieq 'class')) {
+                if ([string]::IsNullOrEmpty([string]$defaultExpr.Name) -and $defaultExpr.PSObject.Properties['NameExpr'] -and $null -ne $defaultExpr.NameExpr) {
+                    return '<expression>'
+                }
                 if ($null -ne $defaultExpr.Base -and $defaultExpr.Base.PSObject.Properties['Kind'] -and $defaultExpr.Base.Kind -ceq 'class_name') {
                     $bResolved = ([string]$defaultExpr.Base.Name).TrimStart('\')
                     return ($bResolved + '::' + [string]$defaultExpr.Name)
@@ -2092,6 +2095,37 @@
             }
             return (Invoke-PhpExpr $rhsNode)
         }
+        function Invoke-PhpDynamicPropCreateDeprecationIfNeeded($storageBase, [string]$propName) {
+            if (-not (Is-PhpObject $storageBase) -or $storageBase.Class -eq 'stdClass') { return }
+            if ($null -ne (Find-PhpPropertyForScope $storageBase.Class $propName $false)) { return }
+            if ($state.Classes[$storageBase.Class].Readonly) {
+                Throw-PhpError 'Error' ('Cannot create dynamic property ' + (Format-PhpClassDisplayName $storageBase.Class) + '::$' + $propName) 'ALL PHP: Cannot create dynamic property on readonly class'
+            }
+            if ($state.Classes[$storageBase.Class].PSObject.Properties['IsInternalPrelude'] -and [bool]$state.Classes[$storageBase.Class].IsInternalPrelude -and
+                ($storageBase.Class -in @('Closure','Generator','Fiber','WeakReference','WeakMap','WeakMapIterator','SensitiveParameterValue') -or
+                 $storageBase.Class -like 'Reflection*' -or $storageBase.Class -like 'Random\*' -or $storageBase.Class -like 'Uri\*')) {
+                Throw-PhpError 'Error' ('Cannot create dynamic property ' + (Format-PhpClassDisplayName $storageBase.Class) + '::$' + $propName) 'ALL PHP: Cannot create dynamic property on internal class'
+            }
+            if (-not $isCli -or (Test-PhpInstanceOf $storageBase.Class 'stdClass')) { return }
+            $dynPropExists = if ($storageBase.Props -is [System.Collections.Specialized.OrderedDictionary]) {
+                $storageBase.Props.Contains($propName)
+            } else { $storageBase.Props.ContainsKey($propName) }
+            if ($dynPropExists) { return }
+            $allowsDyn = $false
+            foreach ($chainCls in (Get-PhpClassChain $storageBase.Class)) {
+                if ($chainCls.PSObject.Properties['Attributes'] -and $null -ne $chainCls.Attributes) {
+                    foreach ($ca in @($chainCls.Attributes)) {
+                        if (Test-PhpNameEqual ([string]$ca.Name).TrimStart([char]92) 'AllowDynamicProperties') {
+                            $allowsDyn = $true; break
+                        }
+                    }
+                }
+                if ($allowsDyn) { break }
+            }
+            if (-not $allowsDyn) {
+                Write-PhpDiagnostic 8192 ('Creation of dynamic property ' + (Format-PhpClassDisplayName $storageBase.Class) + '::$' + $propName + ' is deprecated')
+            }
+        }
         function Set-LValue($node, $value, [string]$op, $AssignmentResult=$null) {
             if ($null -ne $node -and $node.PSObject.Properties['OverloadedNoEffect'] -and [bool]$node.OverloadedNoEffect) {
                 return
@@ -2235,6 +2269,7 @@
                                 }
                                 $usedFastRoot = $true
                             } elseif (-not $hasMagicGet -and $op -ceq '=' -and -not $state.Classes[$propTargetObj.Class].Readonly) {
+                                Invoke-PhpDynamicPropCreateDeprecationIfNeeded $propTargetObj $propRootName
                                 $autoArr = New-PhpArray
                                 $propTargetObj.Props[$propRootName] = $autoArr
                                 if ($propTargetObj.PSObject.Properties['UnsetProps'] -and $null -ne $propTargetObj.UnsetProps) {
@@ -2703,7 +2738,12 @@
                     $pBase = Invoke-PhpExpr $node.Base
                     Assert-PhpNotIncompleteObject $pBase 'modify a property on'
                     $pName = Resolve-PhpMemberNodeName $node
-                    $node = [pscustomobject]@{ Kind='property'; Base=[pscustomobject]@{ Kind='literal'; Value=$pBase }; Name=$pName; NullSafe=[bool]$node.NullSafe }
+                    $opDynEmitted = $false
+                    if ((Is-PhpObject $pBase) -and $pBase.Class -ne 'stdClass' -and $null -eq (Find-PhpPropertyForScope $pBase.Class $pName $false) -and $null -eq (Find-OptionalPhpMethod $pBase.Class '__get') -and $null -eq (Find-OptionalPhpMethod $pBase.Class '__set')) {
+                        Invoke-PhpDynamicPropCreateDeprecationIfNeeded $pBase $pName
+                        $opDynEmitted = $true
+                    }
+                    $node = [pscustomobject]@{ Kind='property'; Base=[pscustomobject]@{ Kind='literal'; Value=$pBase }; Name=$pName; NullSafe=[bool]$node.NullSafe; DynamicDeprecationEmitted=$opDynEmitted }
                 }
                 $handledPrevious = $false
                 $previous = $null
@@ -3148,7 +3188,7 @@
                         Assert-PhpVisibility $staticShadowWrite.Visibility $staticShadowWrite.Owner 'property' $propName
                         Write-PhpDiagnostic 8 ('Accessing static property ' + (Format-PhpClassDisplayName $storageBase.Class) + '::$' + $propName + ' as non static')
                     }
-                    if (-not $present -and $isCli -and -not (Test-PhpInstanceOf $storageBase.Class 'stdClass')) {
+                    if (-not $present -and $isCli -and -not (Test-PhpInstanceOf $storageBase.Class 'stdClass') -and -not ($node.PSObject.Properties['DynamicDeprecationEmitted'] -and [bool]$node.DynamicDeprecationEmitted)) {
                         $allowsDyn = $false
                         foreach ($chainCls in (Get-PhpClassChain $storageBase.Class)) {
                             if ($chainCls.PSObject.Properties['Attributes'] -and $null -ne $chainCls.Attributes) {
