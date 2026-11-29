@@ -680,7 +680,22 @@
                         Throw-PhpInvalidValueCallable 'Cannot access "parent" when current class scope has no parent' 'cannot access "parent" when current class scope has no parent' $callbackFunction
                     }
                 }
-                Write-PhpDiagnostic 8192 ('Use of "' + $relSelfLower + '" in callables is deprecated')
+                try {
+                    Write-PhpDiagnostic 8192 ('Use of "' + $relSelfLower + '" in callables is deprecated')
+                } catch {
+                    $depCbTh = Get-PhpThrown $_
+                    if ($null -ne $depCbTh -and $callbackFunction.Length -gt 0 -and $callbackFunction -cne 'Closure::fromCallable') {
+                        Remove-PhpCaughtThrown $_
+                        try {
+                            Throw-PhpInvalidValueCallable '' '(null)' $callbackFunction
+                        } catch {
+                            $chainedCbErr = Get-PhpThrown $_
+                            if ($null -ne $chainedCbErr) { Link-PhpExceptionPrevious $chainedCbErr $depCbTh }
+                            throw
+                        }
+                    }
+                    throw
+                }
                 if ($relSelfLower -in @('self','parent')) {
                     $fwdSrc = if ($state.ContainsKey('CalledClass') -and -not [string]::IsNullOrEmpty([string]$state['CalledClass'])) { [string]$state['CalledClass'] } elseif (-not [string]::IsNullOrEmpty([string]$state.ClassContext)) { [string]$state.ClassContext } else { '' }
                     if ($fwdSrc.Length -gt 0) { $script:LastCallableForwardClass = $fwdSrc }
@@ -4335,11 +4350,18 @@
                         $oNum = if ($a -is [double]) { [double]1.0 } else { [long]1 }
                         return (Compare-PhpNumbers $a $oNum)
                     }
+                    if ($aObj -and (Is-PhpStringValue $b) -and (Is-PhpObject $a) -and $null -ne (Find-OptionalPhpMethod $a.Class '__toString')) {
+                        return (Compare-Values (To-PhpBytes $a) $b ($depth + 1))
+                    }
+                    if ($bObj -and (Is-PhpStringValue $a) -and (Is-PhpObject $b) -and $null -ne (Find-OptionalPhpMethod $b.Class '__toString')) {
+                        return (Compare-Values $a (To-PhpBytes $b) ($depth + 1))
+                    }
                     if ($aObj) { return 1 }
                     if ($bObj) { return -1 }
                 $aArr = Is-PhpArray $a
                 $bArr = Is-PhpArray $b
                 if ($aArr -and $bArr) {
+                    if ([object]::ReferenceEquals($a.ReferenceBacking, $b.ReferenceBacking)) { return 0 }
                     if ($a.Items.Count -ne $b.Items.Count) { return $a.Items.Count.CompareTo($b.Items.Count) }
                     foreach ($ak in $a.Items.Keys) {
                         if (-not $b.Items.Contains($ak)) { return [int]::MaxValue }

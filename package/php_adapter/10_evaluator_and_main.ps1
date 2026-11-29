@@ -3480,6 +3480,37 @@
                         if ($null -ne $rawAnyM -and -not (Test-PhpVisibilityAllowed $rawAnyM.Visibility $rawAnyM.Owner 'method' $rawAnyM.Name)) {
                             Assert-PhpVisibility $rawAnyM.Visibility $rawAnyM.Owner 'method' $rawAnyM.Name
                         }
+                        if ($state.PreludeLoaded -and (Test-PhpInstanceOf $base.Class 'IteratorIterator') -and $base.PSObject.Properties['InnerIterator'] -and $null -ne $base.InnerIterator) {
+                            $itInnerCur = $base
+                            $itGuard = 0
+                            while ($itGuard -lt 64 -and $null -ne $itInnerCur -and (Is-PhpObject $itInnerCur) -and (Test-PhpInstanceOf $itInnerCur.Class 'IteratorIterator') -and $itInnerCur.PSObject.Properties['InnerIterator'] -and $null -ne $itInnerCur.InnerIterator) {
+                                $itInnerCur = $itInnerCur.InnerIterator
+                                $itGuard++
+                                if (-not (Is-PhpObject $itInnerCur)) { break }
+                                $itInnerDef = Find-OptionalPhpMethodForScope $itInnerCur.Class $methodName
+                                if ($null -ne $itInnerDef -and -not (Test-PhpVisibilityAllowed $itInnerDef.Visibility $itInnerDef.Owner 'method' $itInnerDef.Name)) {
+                                    if (-not (Test-PhpNameEqual $methodName '__call') -and $null -ne (Find-OptionalPhpMethod $itInnerCur.Class '__call')) { $itInnerDef = $null }
+                                }
+                                if ($null -ne $itInnerDef) {
+                                    if ([bool]$itInnerDef.Abstract) {
+                                        Throw-PhpError 'Error' ('Cannot call abstract method ' + (Format-PhpClassDisplayName $itInnerDef.Owner) + '::' + $itInnerDef.Name + '()') 'ALL PHP: Cannot invoke an abstract method'
+                                    }
+                                    $itArgs = Evaluate-PhpUserArguments $node.Args $itInnerDef
+                                    $state['DiscardPendingCall'] = $isDiscardedMethod
+                                    $itRet = Invoke-PhpMethod $itInnerCur $methodName $itArgs
+                                    if ($node.Base.Kind -notin @('variable','dynamic_variable','property','static_property','index') -and $state.TrackedObjects.Count -gt 0) {
+                                        [void](Reclaim-PhpUnreachableObjects $itRet $null $false $true)
+                                    }
+                                    return $itRet
+                                }
+                                if (-not (Test-PhpNameEqual $methodName '__call') -and $null -ne (Find-OptionalPhpMethod $itInnerCur.Class '__call')) {
+                                    $itCollected = ConvertTo-PhpCallCollectedArray $node.Args
+                                    $state['DiscardPendingCall'] = $isDiscardedMethod
+                                    $state['DiscardMagicMethodName'] = $methodName
+                                    return (Invoke-PhpMethod $itInnerCur '__call' @($methodName, $itCollected))
+                                }
+                            }
+                        }
                         Throw-PhpError 'Error' ('Call to undefined method ' + (Format-PhpClassDisplayName $base.Class) + '::' + $methodName + '()') "ALL PHP: Undefined method '$methodName'"
                     }
                     $collected=ConvertTo-PhpCallCollectedArray $node.Args

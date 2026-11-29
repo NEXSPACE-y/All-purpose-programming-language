@@ -1455,7 +1455,8 @@
                             }
                         }
                         if ($parsedLim -ge 0 -and $state.MemoryBytes -gt $parsedLim) {
-                            Throw-PhpRuntimeFatalError ('Allowed memory size of ' + $parsedLim + ' bytes exhausted (tried to allocate ' + ([Math]::Max([long]4096, $state.MemoryBytes - $parsedLim)) + ' bytes)')
+                            Write-PhpDiagnostic 2 ("Failed to set memory limit to " + $parsedLim + " bytes (Current memory usage is " + $state.MemoryBytes + " bytes)")
+                            return $false
                         }
                         $state.MemoryLimitBytes = $parsedLim
                         $state.Ini['memory_limit'] = $newVal
@@ -4500,7 +4501,22 @@
                     }
                     if (-not $state.Classes.ContainsKey($cName)) { return $false }
                     $foundMethod = Find-OptionalPhpMethod $cName $mName
-                    if ($null -eq $foundMethod) { return $false }
+                    if ($null -eq $foundMethod) {
+                        if ((Is-PhpObject $target) -and $state.PreludeLoaded -and (Test-PhpInstanceOf $cName 'IteratorIterator')) {
+                            $innerCur = $target
+                            $guardIt = 0
+                            while ($guardIt -lt 64 -and $null -ne $innerCur -and (Is-PhpObject $innerCur) -and (Test-PhpInstanceOf $innerCur.Class 'IteratorIterator') -and $innerCur.PSObject.Properties['InnerIterator'] -and $null -ne $innerCur.InnerIterator) {
+                                $innerCur = $innerCur.InnerIterator
+                                $guardIt++
+                                if (-not (Is-PhpObject $innerCur)) { break }
+                                $innerM = Find-OptionalPhpMethod ([string]$innerCur.Class) $mName
+                                if ($null -ne $innerM -and -not ($innerM.Visibility -ceq 'private' -and -not (Test-PhpNameEqual $innerM.Owner ([string]$innerCur.Class)))) {
+                                    return $true
+                                }
+                            }
+                        }
+                        return $false
+                    }
                     if ($foundMethod.Visibility -ceq 'private' -and -not (Test-PhpNameEqual $foundMethod.Owner $cName)) { return $false }
                     return $true
                 }
@@ -9315,6 +9331,19 @@
                     $rawAny = Find-OptionalPhpMethod $object.Class $name
                     if ($null -ne $rawAny -and -not (Test-PhpVisibilityAllowed $rawAny.Visibility $rawAny.Owner 'method' $rawAny.Name)) {
                         Assert-PhpVisibility $rawAny.Visibility $rawAny.Owner 'method' $rawAny.Name
+                    }
+                    if ($state.PreludeLoaded -and (Test-PhpInstanceOf $object.Class 'IteratorIterator') -and $object.PSObject.Properties['InnerIterator'] -and $null -ne $object.InnerIterator) {
+                        $innerCur = $object
+                        $guardIt = 0
+                        while ($guardIt -lt 64 -and $null -ne $innerCur -and (Is-PhpObject $innerCur) -and (Test-PhpInstanceOf $innerCur.Class 'IteratorIterator') -and $innerCur.PSObject.Properties['InnerIterator'] -and $null -ne $innerCur.InnerIterator) {
+                            $innerCur = $innerCur.InnerIterator
+                            $guardIt++
+                            if (-not (Is-PhpObject $innerCur)) { break }
+                            if ($null -ne (Find-OptionalPhpMethodForScope $innerCur.Class $name) -or (-not (Test-PhpNameEqual $name '__call') -and $null -ne (Find-OptionalPhpMethod $innerCur.Class '__call'))) {
+                                $state['DiscardPendingCall'] = $discardMethod
+                                return (Invoke-PhpMethod $innerCur $name $callArgs $callPolicy)
+                            }
+                        }
                     }
                     Throw-PhpError 'Error' ('Call to undefined method ' + (Format-PhpClassDisplayName $object.Class) + '::' + $name + '()') "ALL PHP: Undefined method '$name'"
                 }

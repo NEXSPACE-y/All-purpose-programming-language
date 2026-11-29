@@ -2724,6 +2724,29 @@
                         if (-not $hasResolvedIndexBase) {
                             $resolvedIndexBase=Invoke-PhpExpr $node.Base;$hasResolvedIndexBase=$true
                         }
+                        if ($node.Base.Kind -in @('variable','dynamic_variable','property','static_property','refcell_target') -and
+                            ($null -eq $resolvedIndexBase -or (($isCli -or $PhpDiagnostics) -and $resolvedIndexBase -is [bool] -and -not $resolvedIndexBase))) {
+                            if ($resolvedIndexBase -is [bool]) {
+                                Write-PhpDiagnostic 8192 'Automatic conversion of false to array is deprecated'
+                            }
+                            $avNewArr = New-PhpArray
+                            if ($node.Base.Kind -ceq 'refcell_target') {
+                                Set-PhpRefCellValue $node.Base.Cell $avNewArr ([bool](Get-PhpDirectCallPolicy).ArgumentStrict) 'property_ref_auto_array'
+                                $resolvedIndexBase = $node.Base.Cell.Value
+                            } else {
+                                Set-LValue $node.Base $avNewArr '='
+                                if ($node.Base.Kind -in @('variable','dynamic_variable')) {
+                                    $avName = if ($node.Base.Kind -ceq 'variable') { $node.Base.Name } else { Resolve-PhpDynamicVariableName $node.Base }
+                                    $avSlot = Get-PhpVariableSlot $avName
+                                    if ($avSlot.Store.ContainsKey($avSlot.Key)) {
+                                        $avRaw = $avSlot.Store[$avSlot.Key]
+                                        $resolvedIndexBase = if (Is-PhpRefCell $avRaw) { $avRaw.Value } else { $avRaw }
+                                    }
+                                } else {
+                                    $resolvedIndexBase = Invoke-PhpExpr $node.Base
+                                }
+                            }
+                        }
                         if (Is-PhpStringValue $resolvedIndexBase) {
                             if ($null -eq $node.Key) { Throw-PhpError 'Error' '[] operator not supported for strings' }
                             [void](ConvertTo-PhpStringOffset (Invoke-PhpExpr $node.Key))
@@ -2759,7 +2782,15 @@
                             } elseif (Is-PhpArray $resolvedIndexBase) {
                                 $resolvedPhpKey = To-PhpKey $arrKeyVal
                                 $preEvaluatedIndexKey = $resolvedPhpKey; $hasPreEvaluatedIndexKey = $true
+                                $wasMissingDimKey = (-not $resolvedIndexBase.Items.Contains($resolvedPhpKey))
                                 $previous = Get-PhpArrayItem $resolvedIndexBase $resolvedPhpKey
+                                if ($wasMissingDimKey -and $resolvedIndexBase.Items.Contains($resolvedPhpKey)) {
+                                    if ($null -ne $AssignmentResult) {
+                                        $AssignmentResult | Add-Member -NotePropertyName HasValue -NotePropertyValue $true -Force
+                                        $AssignmentResult | Add-Member -NotePropertyName Value -NotePropertyValue $null -Force
+                                    }
+                                    return
+                                }
                             } else {
                                 $preEvaluatedIndexKey = $arrKeyVal; $hasPreEvaluatedIndexKey = $true
                                 $previous = Get-PhpArrayItem $resolvedIndexBase $arrKeyVal

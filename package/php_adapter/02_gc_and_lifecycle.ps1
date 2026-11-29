@@ -35,7 +35,7 @@
                         return (To-PhpBytes $converted)
                     }
                     $retTypeDisp = if ($null -eq $converted -and $state.ContainsKey('LastCallableReturnedWithExpr') -and -not [bool]$state['LastCallableReturnedWithExpr']) { 'none' } else { Get-PhpBuiltinTypeName $converted }
-                    Throw-PhpError 'Error' ((Format-PhpClassDisplayName $value.Class) + '::__toString(): Return value must be of type string, ' + $retTypeDisp + ' returned') 'ALL PHP: __toString must return string'
+                    Throw-PhpError 'TypeError' ((Format-PhpClassDisplayName $value.Class) + '::__toString(): Return value must be of type string, ' + $retTypeDisp + ' returned') 'ALL PHP: __toString must return string'
                 }
                 Throw-PhpError 'Error' ('Object of class ' + (Format-PhpClassDisplayName $value.Class) + ' could not be converted to string') 'ALL PHP: Object to string conversion is not supported'
             }

@@ -439,7 +439,7 @@
                             [void]$nsDeclClasses.Add($t)
                             $emit = & $prefix $t
                         } elseif ($prev -ieq 'function' -or ($prev -ceq '&' -and $i -gt 1 -and $tokens[$i - 2] -ieq 'function')) {
-                            if (-not $inClass) {
+                            if (-not $atMember) {
                                 if ($useFunc.ContainsKey($t)) {
                                     $declFullName = & $prefix $t
                                     $message = 'Cannot redeclare function ' + $declFullName + '() (previously declared as local import)'
@@ -6193,11 +6193,17 @@
         }
         function Write-PhpDiagnostic([long]$level, $message) {
             $messageBytes=To-PhpBytes $message
-            if ($null -ne $state.ErrorHandler -and -not $state.InErrorHandler -and
+            if (-not $state.ContainsKey('ActiveErrorHandlerDepths') -or $null -eq $state['ActiveErrorHandlerDepths']) {
+                $state['ActiveErrorHandlerDepths'] = [System.Collections.Generic.HashSet[int]]::new()
+            }
+            $activeErrDepths = $state['ActiveErrorHandlerDepths']
+            $curErrDepth = [int]$state.ErrorHandlerStack.Count
+            if ($null -ne $state.ErrorHandler -and -not $activeErrDepths.Contains($curErrDepth) -and
                 (($state.ErrorHandlerMask -band $level) -ne 0)) {
                 $handlerArgs=@($level,$messageBytes,(To-PhpBytes ([string]$state.ScriptName)),[long]$state.Line)
                 # PHP supplies four actual arguments independently of the
                 # user handler's declared fixed or variadic parameter count.
+                [void]$activeErrDepths.Add($curErrDepth)
                 $state.InErrorHandler=$true
                 $handled=$null
                 $savedLine=$state.Line
@@ -6218,7 +6224,8 @@
                     $state.NextCallbackInternalFrame = $savedNextInternalFrame
                     if ($pushedBuiltin -and $state.CallStack.Count -gt 0) { $state.CallStack.RemoveAt($state.CallStack.Count - 1) }
                     $state.ActiveBuiltinFrame=$savedBuiltin
-                    $state.InErrorHandler=$false
+                    [void]$activeErrDepths.Remove($curErrDepth)
+                    $state.InErrorHandler=($activeErrDepths.Count -gt 0)
                     $state.Line=$savedLine
                 }
                 if (-not ($handled -is [bool] -and -not $handled)) { return }
