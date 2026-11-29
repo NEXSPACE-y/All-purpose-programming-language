@@ -1790,6 +1790,8 @@
             $cachedConstants['PSFS_PASS_ON'] = [long]2
             $cachedConstants['PSFS_FEED_ME'] = [long]1
             $cachedConstants['PSFS_ERR_FATAL'] = [long]0
+            $cachedConstants['STREAM_URL_STAT_LINK'] = [long]1
+            $cachedConstants['STREAM_URL_STAT_QUIET'] = [long]2
             # The compatibility target (see docs/COMPAT_TARGET.md).
             $cachedConstants['PHP_VERSION'] = '8.5.12'
             $cachedConstants['PHP_BUILD_DATE'] = 'Oct 26 2026 09:50:37'

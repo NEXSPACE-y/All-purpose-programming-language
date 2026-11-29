@@ -1110,7 +1110,7 @@
             return $v
         }
         function Invoke-PhpArrayWalk($target, $cb, $userdata, [bool]$hasUserdata, [bool]$recursive, [string]$funcName) {
-            $cb = Assert-PhpValueCallable $cb
+            $cb = Assert-PhpValueCallable $cb $funcName
             $def = Get-PhpValueCallableDefinition $cb
             $passByRef = ($null -ne $def -and $def.Params.Count -gt 0 -and $def.Params[0].ByRef)
             if (Is-PhpArray $target) {

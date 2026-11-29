@@ -1583,9 +1583,10 @@
             if ((Peek-Token) -cne $close) {
                 while ($true) {
                     if ((Peek-Token) -ceq ',') {
+                        $skipArrLine = if ($entries.Count -gt 0 -and $state.Pos -gt 0) { [long]$state.TokenLines[$state.Pos - 1] } else { [long]$state.TokenLines[$state.Pos] }
                         [void](Next-Token)
                         [void]$entries.Add([pscustomobject]@{
-                            Key=$null; Value=$null; Spread=$false; ByReference=$false; Skipped=$true
+                            Key=$null; Value=$null; Spread=$false; ByReference=$false; Skipped=$true; Line=$skipArrLine
                         })
                         if ((Peek-Token) -ceq $close) { break }
                         continue
@@ -3055,7 +3056,8 @@
                 $memberLine = [long]$state.TokenLines[$state.Pos]
                 if ($isCli -and -not $state.ParsingInternalPrelude -and -not ($state.ContainsKey('InConstExprParseDepth') -and [int]$state['InConstExprParseDepth'] -gt 0)) {
                     if (($expr.Kind -ceq 'literal' -and -not (Is-PhpStringValue $expr.Value)) -or
-                        ($expr.Kind -ceq 'unary' -and $expr.Op -in @('+','-') -and $expr.Arg.Kind -ceq 'literal' -and -not (Is-PhpStringValue $expr.Arg.Value))) {
+                        ($expr.Kind -ceq 'unary' -and $expr.Op -in @('+','-') -and $expr.Arg.Kind -ceq 'literal' -and -not (Is-PhpStringValue $expr.Arg.Value)) -or
+                        $expr.Kind -ceq 'array') {
                         Throw-PhpStrictCompileError 'Illegal class name' $memberLine
                     }
                     if ($expr.Kind -ceq 'class_name' -and $expr.Name -cin @('self','parent') -and
@@ -3439,7 +3441,8 @@
             }
             foreach ($item in @($node.Entries)) {
                 if ($item.PSObject.Properties['Skipped'] -and [bool]$item.Skipped) {
-                    Throw-PhpStrictCompileError 'Cannot use empty array elements in arrays' $arrLine
+                    $skLine = if ($item.PSObject.Properties['Line'] -and [long]$item.Line -gt 0) { [long]$item.Line } else { $arrLine }
+                    Throw-PhpStrictCompileError 'Cannot use empty array elements in arrays' $skLine
                 }
                 if ($null -ne $item.Key -and $item.Key.PSObject.Properties['Kind'] -and $item.Key.Kind -ceq 'array') {
                     Assert-PhpValueArrayExpression $item.Key
@@ -6232,6 +6235,26 @@
             if ($state.Ini.ContainsKey('display_errors')) {
                 $dispVal = ([string]$state.Ini['display_errors']).Trim().ToLowerInvariant()
                 if ($dispVal -in @('0','off','false','no','')) { $displayDiag = $false }
+            }
+            if ($displayDiag -and $state.Ini.ContainsKey('ignore_repeated_errors')) {
+                $igRepVal = ([string]$state.Ini['ignore_repeated_errors']).Trim().ToLowerInvariant()
+                if ($igRepVal -in @('1','on','true','yes')) {
+                    $igSrcOn = $false
+                    if ($state.Ini.ContainsKey('ignore_repeated_source')) {
+                        $igSrcVal = ([string]$state.Ini['ignore_repeated_source']).Trim().ToLowerInvariant()
+                        $igSrcOn = ($igSrcVal -in @('1','on','true','yes'))
+                    }
+                    $curMsgText = To-PhpText $messageBytes
+                    $curFileText = [string]$state.ScriptName
+                    $curLineNum = [long]$state.Line
+                    $lastRep = if ($state.ContainsKey('LastRepeatedDiag')) { $state['LastRepeatedDiag'] } else { $null }
+                    if ($null -ne $lastRep -and $lastRep.Type -eq $level -and $lastRep.Message -ceq $curMsgText -and
+                        ($igSrcOn -or ($lastRep.File -ceq $curFileText -and $lastRep.Line -eq $curLineNum))) {
+                        $displayDiag = $false
+                    } else {
+                        $state['LastRepeatedDiag'] = @{ Type=$level; Message=$curMsgText; File=$curFileText; Line=$curLineNum }
+                    }
+                }
             }
             if ($displayDiag) {
                 $label='Warning'

@@ -852,8 +852,8 @@
                     return (Trim-PhpBytes $bytes $mask)
                 }
                 'abs' {
-                    if ($callArgs.Count -ne 1) { throw 'ALL PHP: abs() requires one argument' }
-                    $number = To-Number $callArgs[0]
+                    Assert-PhpStringBuiltinArity 'abs' $callArgs 1 1
+                    $number = ConvertTo-PhpBuiltinNumber $callArgs[0] 'abs' 1 'num'
                     if ($number -is [long]) {
                         if ($number -eq [long]::MinValue) { return (-[double]$number) }
                         return [long][Math]::Abs($number)
@@ -886,7 +886,7 @@
                     return $callArgs[1].Items.Contains($key)
                 }
                 'is_array' {
-                    if ($callArgs.Count -ne 1) { throw 'ALL PHP: is_array() requires one argument' }
+                    Assert-PhpStringBuiltinArity 'is_array' $callArgs 1 1
                     return (Is-PhpArray $callArgs[0])
                 }
                 'is_string' {
@@ -894,7 +894,7 @@
                     return (Is-PhpStringValue $callArgs[0])
                 }
                 'is_bool' {
-                    if ($callArgs.Count -ne 1) { throw 'ALL PHP: is_bool() requires one argument' }
+                    Assert-PhpStringBuiltinArity 'is_bool' $callArgs 1 1
                     return ($callArgs[0] -is [bool])
                 }
                 'array_push' {
@@ -1836,8 +1836,9 @@
                     return $bytes.Repeat($times)
                 }
                 'function_exists' {
-                    if ($callArgs.Count -ne 1) { throw 'ALL PHP: function_exists() requires one argument' }
+                    Assert-PhpStringBuiltinArity 'function_exists' $callArgs 1 1
                     $functionName = (To-PhpText $callArgs[0]).TrimStart('\')
+                    if ($state.ContainsKey('DisabledFunctions') -and $null -ne $state['DisabledFunctions'] -and $state['DisabledFunctions'].Contains($functionName)) { return $false }
                     return ($state.Functions.ContainsKey($functionName) -or ($isCli -and $functionName -ine '__all_throwable_string' -and $phpBuiltinNames.Contains($functionName)) -or (Test-PhpNativeFunction $functionName))
                 }
                 { $_ -in @('call_user_func','forward_static_call') } {
@@ -1926,19 +1927,19 @@
                     return [AllPhp.ByteValues.PhpBytes]::FromUtf8($type)
                 }
                 { $_ -in @('is_int', 'is_integer', 'is_long') } {
-                    if ($callArgs.Count -ne 1) { throw "ALL PHP: $name() requires one argument" }
+                    Assert-PhpStringBuiltinArity (ConvertTo-PhpAsciiLower $name) $callArgs 1 1
                     return ($callArgs[0] -is [long])
                 }
                 { $_ -in @('is_float', 'is_double') } {
-                    if ($callArgs.Count -ne 1) { throw "ALL PHP: $name() requires one argument" }
+                    Assert-PhpStringBuiltinArity (ConvertTo-PhpAsciiLower $name) $callArgs 1 1
                     return ($callArgs[0] -is [double])
                 }
                 'is_null' {
-                    if ($callArgs.Count -ne 1) { throw 'ALL PHP: is_null() requires one argument' }
+                    Assert-PhpStringBuiltinArity 'is_null' $callArgs 1 1
                     return ($null -eq $callArgs[0])
                 }
                 'is_numeric' {
-                    if ($callArgs.Count -ne 1) { throw 'ALL PHP: is_numeric() requires one argument' }
+                    Assert-PhpStringBuiltinArity 'is_numeric' $callArgs 1 1
                     if (Is-PhpNum $callArgs[0]) { return $true }
                     if (Is-PhpStringValue $callArgs[0]) {
                         return ($null -ne (ConvertFrom-PhpNumericString $callArgs[0] $false))
@@ -1946,19 +1947,20 @@
                     return $false
                 }
                 'intval' {
-                    if ($callArgs.Count -ne 1) { throw 'ALL PHP: intval() supports one argument; base is not implemented' }
+                    Assert-PhpStringBuiltinArity 'intval' $callArgs 1 2
+                    if ($callArgs.Count -gt 1) { throw 'ALL PHP: intval() supports one argument; base is not implemented' }
                     return (Convert-PhpCast $callArgs[0] 'int')
                 }
                 { $_ -in @('floatval', 'doubleval') } {
-                    if ($callArgs.Count -ne 1) { throw "ALL PHP: $name() requires one argument" }
+                    Assert-PhpStringBuiltinArity (ConvertTo-PhpAsciiLower $name) $callArgs 1 1
                     return (Convert-PhpCast $callArgs[0] 'float')
                 }
                 'boolval' {
-                    if ($callArgs.Count -ne 1) { throw 'ALL PHP: boolval() requires one argument' }
+                    Assert-PhpStringBuiltinArity 'boolval' $callArgs 1 1
                     return [bool](Is-Truthy $callArgs[0])
                 }
                 'intdiv' {
-                    if ($callArgs.Count -ne 2) { throw 'ALL PHP: intdiv() requires two arguments' }
+                    Assert-PhpStringBuiltinArity 'intdiv' $callArgs 2 2
                     $dividend = ConvertTo-PhpBuiltinInteger $callArgs[0] 'intdiv' 1 'num1'
                     $divisor = ConvertTo-PhpBuiltinInteger $callArgs[1] 'intdiv' 2 'num2'
                     if ($divisor -eq 0) {
@@ -1971,35 +1973,35 @@
                     return [long][Math]::DivRem([long]$dividend, [long]$divisor, [ref]$rem)
                 }
                 'fdiv' {
-                    if ($callArgs.Count -ne 2) { throw 'ALL PHP: fdiv() requires two arguments' }
+                    Assert-PhpStringBuiltinArity 'fdiv' $callArgs 2 2
                     return ((ConvertTo-PhpBuiltinFloat $callArgs[0] 'fdiv' 1 'num1') / (ConvertTo-PhpBuiltinFloat $callArgs[1] 'fdiv' 2 'num2'))
                 }
                 'pow' {
-                    if ($callArgs.Count -ne 2) { throw 'ALL PHP: pow() requires two arguments' }
+                    Assert-PhpStringBuiltinArity 'pow' $callArgs 2 2
                     return (Php-Pow (To-Number $callArgs[0]) (To-Number $callArgs[1]))
                 }
                 'sqrt' {
-                    if ($callArgs.Count -ne 1) { throw 'ALL PHP: sqrt() requires one argument' }
+                    Assert-PhpStringBuiltinArity 'sqrt' $callArgs 1 1
                     return [Math]::Sqrt((ConvertTo-PhpBuiltinFloat $callArgs[0] 'sqrt' 1 'num'))
                 }
                 'floor' {
-                    if ($callArgs.Count -ne 1) { throw 'ALL PHP: floor() requires one argument' }
+                    Assert-PhpStringBuiltinArity 'floor' $callArgs 1 1
                     return [Math]::Floor([double](ConvertTo-PhpBuiltinNumber $callArgs[0] 'floor' 1 'num'))
                 }
                 'ceil' {
-                    if ($callArgs.Count -ne 1) { throw 'ALL PHP: ceil() requires one argument' }
+                    Assert-PhpStringBuiltinArity 'ceil' $callArgs 1 1
                     return [Math]::Ceiling([double](ConvertTo-PhpBuiltinNumber $callArgs[0] 'ceil' 1 'num'))
                 }
                 'is_nan' {
-                    if ($callArgs.Count -ne 1) { throw 'ALL PHP: is_nan() requires one argument' }
+                    Assert-PhpStringBuiltinArity 'is_nan' $callArgs 1 1
                     return [double]::IsNaN((ConvertTo-PhpBuiltinFloat $callArgs[0] 'is_nan' 1 'num'))
                 }
                 'is_infinite' {
-                    if ($callArgs.Count -ne 1) { throw 'ALL PHP: is_infinite() requires one argument' }
+                    Assert-PhpStringBuiltinArity 'is_infinite' $callArgs 1 1
                     return [double]::IsInfinity((ConvertTo-PhpBuiltinFloat $callArgs[0] 'is_infinite' 1 'num'))
                 }
                 'is_finite' {
-                    if ($callArgs.Count -ne 1) { throw 'ALL PHP: is_finite() requires one argument' }
+                    Assert-PhpStringBuiltinArity 'is_finite' $callArgs 1 1
                     $number = ConvertTo-PhpBuiltinFloat $callArgs[0] 'is_finite' 1 'num'
                     return (-not [double]::IsNaN($number) -and -not [double]::IsInfinity($number))
                 }
@@ -2335,6 +2337,12 @@
                             if ($icValid) { $icResolvedName = (Format-PhpClassDisplayName ([string]$icTarget.Class)) + '::__invoke' }
                         }
                     } else {
+                        if (Is-PhpStringValue $icTarget) {
+                            $icFnChk = (Get-PhpHostText $icTarget).TrimStart('\')
+                            if ($icFnChk.IndexOf('::') -lt 0 -and $state.ContainsKey('DisabledFunctions') -and $null -ne $state['DisabledFunctions'] -and $state['DisabledFunctions'].Contains($icFnChk)) {
+                                return $false
+                            }
+                        }
                         $prevInIsCallable = ($state.ContainsKey('InIsCallableCheck') -and [bool]$state['InIsCallableCheck'])
                         $state['InIsCallableCheck'] = $true
                         try {
@@ -2373,18 +2381,18 @@
                     return $icValid
                 }
                 'is_iterable' {
-                    if ($callArgs.Count -ne 1) { throw 'ALL PHP: is_iterable() requires one argument' }
+                    Assert-PhpStringBuiltinArity 'is_iterable' $callArgs 1 1
                     return (Test-PhpTypeAtom $callArgs[0] 'iterable')
                 }
                 'is_countable' {
-                    if ($callArgs.Count -ne 1) { throw 'ALL PHP: is_countable() requires one argument' }
+                    Assert-PhpStringBuiltinArity 'is_countable' $callArgs 1 1
                     $v = $callArgs[0]; if (Is-PhpRefCell $v) { $v = $v.Value }
                     if (Is-PhpArray $v) { return $true }
                     if (Is-PhpObject $v) { Ensure-PhpPrelude; return (Test-PhpInstanceOf $v.Class 'Countable') }
                     return $false
                 }
                 'get_debug_type' {
-                    if ($callArgs.Count -ne 1) { throw 'ALL PHP: get_debug_type() requires one argument' }
+                    Assert-PhpStringBuiltinArity 'get_debug_type' $callArgs 1 1
                     $v = $callArgs[0]; if (Is-PhpRefCell $v) { $v = $v.Value }
                     if ($null -eq $v) { return (To-PhpBytes 'null') }
                     if ($v -is [bool]) { return (To-PhpBytes 'bool') }
@@ -3377,7 +3385,7 @@
                     return $bytesOut
                 }
                 'array_map' {
-                    if ($callArgs.Count -lt 2) { throw 'ALL PHP: array_map() requires callback and at least one array' }
+                    if ($callArgs.Count -lt 2) { Throw-PhpError 'ArgumentCountError' ('array_map() expects at least 2 arguments, ' + $callArgs.Count + ' given') }
                     $cb = $callArgs[0]
                     if (Is-PhpRefCell $cb) { $cb = $cb.Value }
                     if ($null -ne $cb) {
@@ -4293,13 +4301,21 @@
                         return $finalBytes
                     }
                     $rawPat = To-PhpText $callArgs[0]
-                    if ($rawPat.Length -lt 2) { Throw-PhpError 'ValueError' "$pFn(): Empty regular expression" }
-                    $delim = $rawPat[0]
+                    $trimmedPat = $rawPat.TrimStart([char[]]@(' ', "`t", "`r", "`n", "`v", "`f"))
+                    if ($trimmedPat.Length -eq 0) { Throw-PhpError 'ValueError' "$pFn(): Empty regular expression" }
+                    $delim = $trimmedPat[0]
+                    if ($delim -cmatch '^[A-Za-z0-9\\]$' -or $delim -eq [char]0) {
+                        Write-PhpDiagnostic 2 ($pFn + '(): Delimiter must not be alphanumeric, backslash, or NUL byte')
+                        return $false
+                    }
+                    if ($trimmedPat.Length -lt 2) {
+                        Throw-PhpError 'ValueError' "$pFn(): No ending delimiter '$delim' found"
+                    }
                     $closeDelim = switch ($delim) { '(' {')'} '[' {']'} '{' {'}'} '<' {'>'} default {$delim} }
-                    $lastIdx = $rawPat.LastIndexOf($closeDelim)
+                    $lastIdx = $trimmedPat.LastIndexOf($closeDelim)
                     if ($lastIdx -le 0) { Throw-PhpError 'ValueError' "$pFn(): No ending delimiter '$closeDelim' found" }
-                    $innerPat = $rawPat.Substring(1, $lastIdx - 1)
-                    $mods = $rawPat.Substring($lastIdx + 1)
+                    $innerPat = $trimmedPat.Substring(1, $lastIdx - 1)
+                    $mods = $trimmedPat.Substring($lastIdx + 1)
                     $opts = [Text.RegularExpressions.RegexOptions]::None
                     if ($mods.Contains('i')) { $opts = $opts -bor [Text.RegularExpressions.RegexOptions]::IgnoreCase }
                     if ($mods.Contains('m')) { $opts = $opts -bor [Text.RegularExpressions.RegexOptions]::Multiline }
@@ -4483,7 +4499,10 @@
                         return $false
                     }
                     if (-not $state.Classes.ContainsKey($cName)) { return $false }
-                    return ($null -ne (Find-OptionalPhpMethod $cName $mName))
+                    $foundMethod = Find-OptionalPhpMethod $cName $mName
+                    if ($null -eq $foundMethod) { return $false }
+                    if ($foundMethod.Visibility -ceq 'private' -and -not (Test-PhpNameEqual $foundMethod.Owner $cName)) { return $false }
+                    return $true
                 }
                 'property_exists' {
                     $target = $callArgs[0]; if (Is-PhpRefCell $target) { $target = $target.Value }
@@ -4558,9 +4577,6 @@
                             if (-not (Test-PhpNameEqual $ifObj.Name $tName) -and (Test-PhpNameEqual $ifObj.Name $resolvedTargetCls)) { return $true }
                         }
                         return $false
-                    }
-                    if (-not $state.Classes.ContainsKey($cName) -and -not $state.Interfaces.ContainsKey($cName)) {
-                        [void](Invoke-PhpAutoload $cName)
                     }
                     return (Test-PhpInstanceOf $tName $cName)
                 }

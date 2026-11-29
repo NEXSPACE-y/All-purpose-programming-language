@@ -657,7 +657,8 @@
             }
             if ($callbackFunction.Length -gt 0) {
                 $nullableSuffix = if ($callbackFunction -cin @('set_exception_handler','set_error_handler')) { ' or null' } else { '' }
-                Throw-PhpError 'TypeError' ($callbackFunction+'(): Argument #1 ($callback) must be a valid callback'+$nullableSuffix+', '+$callbackReason) $legacyText
+                $cbArgDesc = if ($callbackFunction -cin @('array_walk','array_walk_recursive')) { 'Argument #2 ($callback)' } else { 'Argument #1 ($callback)' }
+                Throw-PhpError 'TypeError' ($callbackFunction+'(): '+$cbArgDesc+' must be a valid callback'+$nullableSuffix+', '+$callbackReason) $legacyText
             }
             Throw-PhpError 'Error' $message $legacyText
         }
@@ -1104,7 +1105,23 @@
                 if ($state.Functions.ContainsKey($callee)) {
                     return (Invoke-PhpCallable $state.Functions[$callee] $values $null '' $null $false $callPolicy)
                 }
-                return (Invoke-PhpFunction $callee $values $callPolicy)
+                $pushedStrBuiltin = $false
+                if ($state.ContainsKey('NextCallbackInternalFrame') -and [bool]$state['NextCallbackInternalFrame']) {
+                    $sbFrame = [pscustomobject]@{
+                        Name = (ConvertTo-PhpAsciiLower $callee.TrimStart('\'))
+                        Line = [long]0; SourcePath = ''
+                        Args = @($values); IsInternalCallback = $true
+                    }
+                    [void]$state.CallStack.Add($sbFrame)
+                    $pushedStrBuiltin = $true
+                }
+                try {
+                    return (Invoke-PhpFunction $callee $values $callPolicy)
+                } finally {
+                    if ($pushedStrBuiltin -and $state.CallStack.Count -gt 0) {
+                        $state.CallStack.RemoveAt($state.CallStack.Count - 1)
+                    }
+                }
             }
             throw 'ALL PHP: Value is not callable'
             } finally {
@@ -1920,8 +1937,12 @@
                 $snapshot = New-PhpArray
                 foreach ($globalName in @($state.Globals.Keys)) {
                     $globalValue = $state.Globals[$globalName]
-                    if (Is-PhpRefCell $globalValue) { $globalValue = $globalValue.Value }
-                    Set-PhpArrayItem $snapshot ([string]$globalName) $globalValue $false
+                    if (Is-PhpRefCell $globalValue) {
+                        $gKeyObj = To-PhpKey ([string]$globalName)
+                        $snapshot.Items[$gKeyObj] = $globalValue
+                    } else {
+                        Set-PhpArrayItem $snapshot ([string]$globalName) $globalValue $false
+                    }
                 }
                 return $snapshot
             }
@@ -1932,7 +1953,8 @@
                     Throw-PhpError 'Error' 'Using $this when not in object context' 'ALL PHP: Using $this when not in object context'
                 }
                 if (($PhpDiagnostics -or $isCli) -and $state.QuietDepth -eq 0) {
-                    Write-PhpDiagnostic 2 ('Undefined variable $' + $name)
+                    $undefLabel = if ($name -cin @('_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','GLOBALS')) { 'Undefined global variable $' } else { 'Undefined variable $' }
+                    Write-PhpDiagnostic 2 ($undefLabel + $name)
                     return $null
                 }
                 throw "ALL PHP: Undefined variable '$name'"

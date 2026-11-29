@@ -2302,6 +2302,16 @@
                                 $rawCcName = Invoke-PhpExpr $node.NameExpr
                                 if (Is-PhpRefCell $rawCcName) { $rawCcName = $rawCcName.Value }
                                 if (-not (Is-PhpStringValue $rawCcName)) {
+                                    if ($node.Base.Kind -ceq 'class_name') {
+                                        $chkClsName = Resolve-PhpClass ([string]$node.Base.Name) $false
+                                        if ($phpPreludeTriggers.Contains($chkClsName)) { Ensure-PhpPrelude }
+                                        if ($chkClsName -ine 'stdClass' -and -not $state.Classes.ContainsKey($chkClsName) -and -not $state.Interfaces.ContainsKey($chkClsName) -and -not $state.Traits.ContainsKey($chkClsName)) {
+                                            [void](Invoke-PhpAutoload $chkClsName)
+                                        }
+                                        if ($chkClsName -ine 'stdClass' -and -not $state.Classes.ContainsKey($chkClsName) -and -not $state.Interfaces.ContainsKey($chkClsName) -and -not $state.Traits.ContainsKey($chkClsName)) {
+                                            Throw-PhpError 'Error' ('Class "' + (Format-PhpClassDisplayName $chkClsName) + '" not found') "ALL PHP: Undefined class '$chkClsName'"
+                                        }
+                                    }
                                     Throw-PhpError 'Error' ('Cannot use value of type ' + (Get-PhpBuiltinTypeName $rawCcName) + ' as class constant name')
                                 }
                                 $cConstName = To-PhpText $rawCcName
@@ -2419,6 +2429,16 @@
                     }
                     $isForwardingStatic = ($node.Base.Kind -ceq 'class_name' -and $node.Base.Name -in @('self','parent','static'))
                     $fwdCalledCls = if ($isForwardingStatic -and $state.ContainsKey('CalledClass') -and -not [string]::IsNullOrEmpty([string]$state['CalledClass'])) { [string]$state['CalledClass'] } else { $klass }
+                    if ($state.Interfaces.ContainsKey($klass)) {
+                        $ifObjSite = $state.Interfaces[$klass]
+                        $ifStaticName = [string]$ifObjSite.Name
+                        foreach ($ifChainEntry in (Get-PhpInterfaceChain $ifStaticName)) {
+                            if ($ifChainEntry.Methods.ContainsKey($methodName) -or $ifChainEntry.Methods.ContainsKey('__callStatic')) {
+                                Throw-PhpError 'Error' ('Cannot call abstract method ' + (Format-PhpClassDisplayName $ifStaticName) + '::' + $methodName + '()') 'ALL PHP: Cannot invoke an abstract method'
+                            }
+                        }
+                        Throw-PhpError 'Error' ('Call to undefined method ' + (Format-PhpClassDisplayName $ifStaticName) + '::' + $methodName + '()') "ALL PHP: Undefined method '$methodName'"
+                    }
                     if ($state.Traits.ContainsKey($klass)) {
                         $trStaticObj = $state.Traits[$klass]
                         $trStaticName = [string]$trStaticObj.Name
@@ -2493,6 +2513,9 @@
                     $magic=Find-OptionalPhpMethod $klass '__callStatic'
                     if ($null -eq $magic) {
                         Throw-PhpError 'Error' ('Call to undefined method ' + (Format-PhpClassDisplayName $klass) + '::' + $methodName + '()') "ALL PHP: Undefined method '$methodName'"
+                    }
+                    if ([bool]$magic.Abstract) {
+                        Throw-PhpError 'Error' ('Cannot call abstract method ' + (Format-PhpClassDisplayName $klass) + '::' + $methodName + '()') 'ALL PHP: Cannot invoke an abstract method'
                     }
                     $collected=ConvertTo-PhpCallCollectedArray $node.Args
                     $state['DiscardPendingCall'] = $isDiscardedStatic
@@ -2870,6 +2893,9 @@
                                         if ($state.Globals.ContainsKey($varName)) { $removedVal = $state.Globals[$varName] }
                                         [void]$state.Globals.Remove($varName)
                                     }
+                                } elseif ($varName -cin @('_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and -not $state.Vars.ContainsKey($varName)) {
+                                    if ($state.Globals.ContainsKey($varName)) { $removedVal = $state.Globals[$varName] }
+                                    [void]$state.Globals.Remove($varName)
                                 } elseif ($state.StaticBindings.Contains($varName)) {
                                     $callableScope = if ([string]::IsNullOrEmpty($state.CurrentCallable)) { '{main}' } else { $state.CurrentCallable }
                                     $sKey = $callableScope + '|' + $varName
@@ -2979,7 +3005,7 @@
                                     $canWarnFalseToArr = $true
                                     $uVarName = if ($walkNode.Kind -ceq 'variable') { $walkNode.Name } else { Resolve-PhpDynamicVariableName $walkNode }
                                     $uVarFound = $false
-                                    if ($state.GlobalBindings.Contains($uVarName)) {
+                                    if ($state.GlobalBindings.Contains($uVarName) -or ($uVarName -cin @('_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and -not $state.Vars.ContainsKey($uVarName))) {
                                         $uVarFound = $state.Globals.ContainsKey($uVarName)
                                         if ($uVarFound) { $array = $state.Globals[$uVarName] }
                                     } elseif ($state.StaticBindings.Contains($uVarName)) {
@@ -2992,7 +3018,8 @@
                                         if ($uVarFound) { $array = $state.Vars[$uVarName] }
                                     }
                                     if (-not $uVarFound) {
-                                        Write-PhpDiagnostic 2 ('Undefined variable $' + $uVarName)
+                                        $uVarLabel = if ($uVarName -cin @('_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','GLOBALS')) { 'Undefined global variable $' } else { 'Undefined variable $' }
+                                        Write-PhpDiagnostic 2 ($uVarLabel + $uVarName)
                                         continue
                                     }
                                     if (Is-PhpRefCell $array) { $array = $array.Value }
@@ -4589,6 +4616,9 @@
                 'interfacedef' {
                     if ($node.PSObject.Properties['Hoisted'] -and [bool]$node.Hoisted) { return }
                     $ifErrLine = if ($node.PSObject.Properties['Line'] -and $null -ne $node.Line) { [long]$node.Line } else { [long]$state.Line }
+                    if (-not $state.ParsingInternalPrelude -and $node.Name -ieq 'stdClass') {
+                        Throw-PhpStrictCompileError 'Cannot redeclare class stdClass' $ifErrLine "ALL PHP: Type already declared 'stdClass'"
+                    }
                     if ($state.Classes.ContainsKey($node.Name) -or
                         $state.Interfaces.ContainsKey($node.Name) -or
                         $state.Traits.ContainsKey($node.Name)) {
