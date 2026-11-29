@@ -328,7 +328,10 @@
                                 if (Is-PhpRefCell $av) { $av = $av.Value }
                                 Set-PhpArrayItem $argsArr $null (Copy-PhpValue $av) $true
                             } else {
-                                Set-PhpArrayItem $argsArr $null $null $true
+                                $av = $a
+                                if ($null -ne $av -and $av.PSObject.Properties['PhpType'] -and $av.PhpType -ceq 'refargument') { $av = $av.Cell.Value }
+                                if (Is-PhpRefCell $av) { $av = $av.Value }
+                                Set-PhpArrayItem $argsArr $null (Copy-PhpValue $av) $true
                             }
                         } else {
                             $av = $a
@@ -4220,10 +4223,13 @@
         function Is-StrictEqual($a, $b) {
             return (Php-Equal $a $b $true)
         }
-        function Resolve-PhpClass([string]$name) {
+        function Resolve-PhpClass([string]$name, [bool]$forClassNameConst = $false) {
             if ($name -in @('self','parent','static')) {
                 $inConstScope = ($state.ContainsKey('InConstExpr') -and [bool]$state['InConstExpr'])
                 if ($null -eq $state.ClassContext) {
+                    if ($forClassNameConst -and $inConstScope) {
+                        Throw-PhpError 'Error' ('Cannot use "' + $name + '" when no class scope is active') ("ALL PHP: '$name' used outside class context")
+                    }
                     if ($inConstScope) {
                         Throw-PhpError 'Error' ('Cannot access "' + $name + '" when no class scope is active') ("ALL PHP: '$name' used outside class context")
                     }
@@ -4752,6 +4758,11 @@
             }
             foreach ($traitName in $uniqueUsedTraits) {
                 $trait = $state.Traits[$traitName]
+                foreach ($alItem in $aliasedList) {
+                    if (-not (Test-PhpNameEqual ([string]$alItem.OriginTrait) $traitName)) { continue }
+                    $alCopy = Copy-PhpTraitMethod $alItem.Method $alItem.Alias $alItem.Visibility ([bool]$alItem.Final)
+                    & $registerConcreteOrAbstract $alCopy $alItem.OriginTrait
+                }
                 foreach ($method in $trait.Methods) {
                     if ($excluded.Contains(($method.Name + '|' + $traitName))) { continue }
                     $modVis = ''
@@ -4764,11 +4775,6 @@
                     }
                     $methodCopy = Copy-PhpTraitMethod $method $method.Name $modVis $modFin
                     & $registerConcreteOrAbstract $methodCopy $traitName
-                }
-                foreach ($alItem in $aliasedList) {
-                    if (-not (Test-PhpNameEqual ([string]$alItem.OriginTrait) $traitName)) { continue }
-                    $alCopy = Copy-PhpTraitMethod $alItem.Method $alItem.Alias $alItem.Visibility ([bool]$alItem.Final)
-                    & $registerConcreteOrAbstract $alCopy $alItem.OriginTrait
                 }
                 foreach ($prop in $trait.Properties) {
                     $matchedCompatible = $false

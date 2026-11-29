@@ -2287,7 +2287,8 @@
                                 $ccBadType = Get-PhpBuiltinTypeName $ccBaseVal
                                 Throw-PhpError 'TypeError' ('Cannot use "::class" on ' + $ccBadType) 'ALL PHP: Cannot use ::class on non-object'
                             }
-                            $klass = if ($null -ne $node.Base -and $node.Base.Kind -cne 'class_name') { Resolve-PhpClassRef $ccBaseVal } else { Resolve-PhpClass ([string]$node.Base.Name) }
+                            $isClassNameConst = (Test-PhpNameEqual $cConstName 'class')
+                            $klass = if ($null -ne $node.Base -and $node.Base.Kind -cne 'class_name') { Resolve-PhpClassRef $ccBaseVal } else { Resolve-PhpClass ([string]$node.Base.Name) $isClassNameConst }
                             if ($state.Traits.ContainsKey($klass) -and $rawBase -ceq 'self' -and -not (Test-PhpNameEqual $cConstName 'class')) {
                                 Throw-PhpError 'Error' ('Undefined constant self::' + $cConstName) "ALL PHP: Undefined class constant '$cConstName'"
                             }
@@ -4122,11 +4123,7 @@
                         catch {
                             if (($isCli -and (Test-PhpCliExit $_)) -or ((Test-PhpGeneratorYield $_) -or (Test-PhpGeneratorYieldFrom $_)) -or (Test-PhpFiberForceClose $_)) { throw }
                             if (Test-PhpGeneratorForceClose $_) {
-                                $origFcPending = if ($null -ne $pendingThrown) { $pendingThrown } elseif ($null -ne $pending) { Get-PhpThrown $pending } else { $null }
                                 if ($null -ne $pending) { Remove-PhpCaughtThrown $pending }
-                                if ($null -ne $origFcPending) {
-                                    Throw-PhpObject $origFcPending
-                                }
                                 throw
                             }
                             # An exception raised by finally replaces the pending one and keeps it
@@ -4970,12 +4967,13 @@
                     }
                     if ($state.TrackedObjects.Count -gt 0) {
                         $isAssignExprStmt = ($node.Expr.Kind -in @('assign_expr','assign_ref'))
+                        $reclaimNonDestr = ($state.TrackedObjects.Count -le 64 -and ($isAssignExprStmt -or $node.Expr.Kind -in @('new','call','method','static_method','invoke')))
                         if ([bool]$state.GcEnabled -and [long]$state['GcRootBufferCount'] -ge 10000) {
                             [void](Reclaim-PhpUnreachableObjects $null $null $false $true)
                         } elseif (([bool]$state['HasDestructibleTracked'] -or $state.TrackedObjects.Count -le 64) -and
-                            ([bool]$state['HasDestructibleTracked'] -or $state.ActiveWeakMaps.Count -gt 0 -or $state.WeakRefSingletons.Count -gt 0 -or ($isAssignExprStmt -and $state.TrackedObjects.Count -le 64) -or [long]$state['ObjAllocCount'] -ne [long]$state['LastAutoReclaimAlloc'] -or [long]$state['LastGcCollected'] -ne 0) -and
-                            $state.ReferenceTemporaryRoots.Count -eq 0 -and ([long]$state['ObjAllocCount'] -ne $prevExprAlloc -or $node.Expr.Kind -in @('call','method','static_method','invoke','assign_expr','assign_ref','update'))) {
-                            [void](Reclaim-PhpUnreachableObjects $null $null $false (-not ($isAssignExprStmt -and $state.TrackedObjects.Count -le 64)))
+                            ([bool]$state['HasDestructibleTracked'] -or $state.ActiveWeakMaps.Count -gt 0 -or $state.WeakRefSingletons.Count -gt 0 -or $reclaimNonDestr -or [long]$state['ObjAllocCount'] -ne [long]$state['LastAutoReclaimAlloc'] -or [long]$state['LastGcCollected'] -ne 0) -and
+                            $state.ReferenceTemporaryRoots.Count -eq 0 -and ([long]$state['ObjAllocCount'] -ne $prevExprAlloc -or $node.Expr.Kind -in @('new','call','method','static_method','invoke','assign_expr','assign_ref','update'))) {
+                            [void](Reclaim-PhpUnreachableObjects $null $null $false (-not $reclaimNonDestr))
                         }
                     }
                     return
@@ -5796,6 +5794,112 @@
                         $objIter = Resolve-PhpAggregateIterator $iterVal
                         if ($objIter.Class -ieq 'Generator') {
                             $gs = $objIter.GeneratorState
+                            $feActiveGen = $state.ActiveGenerator
+                            $useFeGenCap = $false
+                            $capFeRec = $null
+                            if ($null -ne $feActiveGen) {
+                                $feGenCapIdx = $feActiveGen.ForeachGenIndex
+                                $feActiveGen.ForeachGenIndex++
+                                if (-not $feActiveGen.State.CapturedForeachGenerators.ContainsKey($feGenCapIdx)) {
+                                    $feActiveGen.State.CapturedForeachGenerators[$feGenCapIdx] = [pscustomobject]@{
+                                        ObjIter = $objIter
+                                        Items = [System.Collections.Generic.List[object]]::new()
+                                        Exhausted = $false
+                                        Primed = $false
+                                    }
+                                    $capFeRec = $feActiveGen.State.CapturedForeachGenerators[$feGenCapIdx]
+                                    $useFeGenCap = $true
+                                } else {
+                                    $candFeRec = $feActiveGen.State.CapturedForeachGenerators[$feGenCapIdx]
+                                    if ([object]::ReferenceEquals($candFeRec.ObjIter, $objIter)) {
+                                        $capFeRec = $candFeRec
+                                        $useFeGenCap = $true
+                                    }
+                                }
+                            }
+                            if ($useFeGenCap) {
+                                $foreachObjRoot = $state.ReferenceTemporaryRoots.Count
+                                [void]$state.ReferenceTemporaryRoots.Add($iterVal)
+                                [void]$state.ReferenceTemporaryRoots.Add($objIter)
+                                $feGenIterId = New-PhpObjectId
+                                $state.Flow.LoopDepth++
+                                try {
+                                    $fePos = 0
+                                    while (-not $state.Flow.Returned -and $null -eq $state.Flow['GotoLabel']) {
+                                        $feItem = $null
+                                        if ($fePos -lt $capFeRec.Items.Count) {
+                                            $feItem = $capFeRec.Items[$fePos]
+                                        } elseif ([bool]$capFeRec.Exhausted) {
+                                            break
+                                        } else {
+                                            if (-not [bool]$capFeRec.Primed) {
+                                                if ([bool]$gs.Running) { Throw-PhpError 'Error' 'Cannot resume an already running generator' }
+                                                if ($node.ByReference -and -not [bool]$gs.Definition.ReturnByRef) {
+                                                    Throw-PhpError 'Exception' 'You can only iterate a generator by-reference if it declared that it yields by-reference'
+                                                }
+                                                if ([bool]$gs.Finished) {
+                                                    Throw-PhpError 'Exception' 'Cannot traverse an already closed generator'
+                                                }
+                                                if ([bool]$gs.Started -and ([bool]$gs.HasAdvanced -or $gs.TargetStep -gt 0)) {
+                                                    Throw-PhpError 'Exception' 'Cannot rewind a generator that was already run'
+                                                }
+                                                $capFeRec.Primed = $true
+                                                Invoke-PhpGeneratorAction $objIter 'prime'
+                                            } elseif (-not [bool]$gs.Finished) {
+                                                Invoke-PhpGeneratorAction $objIter 'next'
+                                            }
+                                            $eff = Get-PhpGeneratorEffectiveState $objIter
+                                            if (-not $eff.Valid) {
+                                                $capFeRec.Exhausted = $true
+                                                break
+                                            }
+                                            $feItem = [pscustomobject]@{
+                                                Key = Copy-PhpValue $eff.Key
+                                                Value = Copy-PhpValue $eff.Value
+                                                RefCell = if ($null -ne $eff.RefCell -and (Is-PhpRefCell $eff.RefCell)) { $eff.RefCell } else { $null }
+                                            }
+                                            [void]$capFeRec.Items.Add($feItem)
+                                        }
+                                        $fePos++
+                                        if ($node.ByReference) {
+                                            $curCell = if ($null -ne $feItem.RefCell) { $feItem.RefCell } else { [pscustomobject]@{ PhpType='refcell'; Value=(Copy-PhpValue $feItem.Value) } }
+                                            if ($null -ne $node.ValueTarget) {
+                                                [void](Set-PhpReferenceTarget $node.ValueTarget $curCell)
+                                            } else {
+                                                $vSlot = Get-PhpVariableSlot $node.ValueName
+                                                $vSlot.Store[$vSlot.Key] = $curCell
+                                            }
+                                        } else {
+                                            $curVal = Copy-PhpValue $feItem.Value
+                                        }
+                                        if ($null -ne $node.KeyName) {
+                                            Set-PhpVariableValue $node.KeyName (Copy-PhpValue $feItem.Key)
+                                        } elseif ($node.PSObject.Properties['KeyTarget'] -and $null -ne $node.KeyTarget) {
+                                            Set-LValue $node.KeyTarget (Copy-PhpValue $feItem.Key) '='
+                                        }
+                                        if (-not $node.ByReference) {
+                                            Set-PhpForeachValue $node $curVal
+                                        }
+                                        Invoke-PhpStatement $node.Body
+                                        if ($null -ne $state.Flow['GotoLabel']) { break }
+                                        if ($null -ne $state.Flow.LoopControl) {
+                                            $remLv = if ($state.Flow.ContainsKey('LoopLevels')) { [long]$state.Flow['LoopLevels'] } else { [long]1 }
+                                            if ($remLv -gt 1) { $state.Flow['LoopLevels'] = $remLv - 1; break }
+                                            $lcAct = $state.Flow.LoopControl; $state.Flow.LoopControl = $null; $state.Flow['LoopLevels'] = [long]0
+                                            if ($lcAct -ceq 'break') { break }
+                                        }
+                                        if ($state.Flow.Returned) { break }
+                                    }
+                                } finally {
+                                    $state.FreeObjectIds.Push([long]$feGenIterId)
+                                    Remove-PhpReferenceTemporaryRoots $foreachObjRoot
+                                    $state.Flow.LoopDepth--
+                                    if ($state.TrackedObjects.Count -gt 0) {
+                                        Reclaim-PhpUnreachableObjects $null $null $false $true
+                                    }
+                                }
+                                return
+                            }
                             if ([bool]$gs.Running) { Throw-PhpError 'Error' 'Cannot resume an already running generator' }
                             if ($node.ByReference -and -not [bool]$gs.Definition.ReturnByRef) {
                                 Throw-PhpError 'Exception' 'You can only iterate a generator by-reference if it declared that it yields by-reference'

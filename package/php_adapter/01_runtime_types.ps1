@@ -162,6 +162,7 @@ namespace AllPhp.Runtime
         public Dictionary<long, object> ThrownExceptions { get; set; }
         public Dictionary<long, object> FiberSuspendResults { get; set; }
         public Dictionary<long, object> CapturedTryPendings { get; set; }
+        public Dictionary<long, object> CapturedForeachGenerators { get; set; }
         public Dictionary<long, object> YieldFromResults { get; set; }
         public List<object> LiveYieldRefs { get; set; }
         public Dictionary<string, object> LiveYieldVars { get; set; }
@@ -180,6 +181,7 @@ namespace AllPhp.Runtime
             ThrownExceptions = new Dictionary<long, object>();
             FiberSuspendResults = new Dictionary<long, object>();
             CapturedTryPendings = new Dictionary<long, object>();
+            CapturedForeachGenerators = new Dictionary<long, object>();
             YieldFromResults = new Dictionary<long, object>();
             LiveYieldRefs = new List<object>();
             Delegators = new List<object>();

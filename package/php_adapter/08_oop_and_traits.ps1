@@ -22,7 +22,20 @@
                 if (@($defaultExpr.Entries).Count -eq 0) { return '[]' }
                 return '[...]'
             }
-            if ($defaultExpr.Kind -ceq 'const' -or ($defaultExpr.Kind -ceq 'class_const' -and -not ($defaultExpr.PSObject.Properties['Name'] -and [string]$defaultExpr.Name -ieq 'class'))) {
+            if ($defaultExpr.Kind -ceq 'class_name') {
+                $cnRaw = [string]$defaultExpr.Name
+                if ($cnRaw -inotmatch '^(?:null|true|false)$') {
+                    return $cnRaw.TrimStart('\')
+                }
+            }
+            if ($defaultExpr.Kind -ceq 'const') {
+                return (Format-PhpAstExpression $defaultExpr)
+            }
+            if ($defaultExpr.Kind -ceq 'class_const' -and -not ($defaultExpr.PSObject.Properties['Name'] -and [string]$defaultExpr.Name -ieq 'class')) {
+                if ($null -ne $defaultExpr.Base -and $defaultExpr.Base.PSObject.Properties['Kind'] -and $defaultExpr.Base.Kind -ceq 'class_name') {
+                    $bResolved = ([string]$defaultExpr.Base.Name).TrimStart('\')
+                    return ($bResolved + '::' + [string]$defaultExpr.Name)
+                }
                 return (Format-PhpAstExpression $defaultExpr)
             }
             $val = $null

@@ -4661,83 +4661,109 @@
                 }
                 'unserialize' {
                     if ($callArgs.Count -lt 1) { throw 'ALL PHP: unserialize() requires 1 argument' }
-                    $str = To-PhpText $callArgs[0]
-                    if ($str.Length -eq 0) { return $false }
+                    $rawPhpBytes = ConvertTo-PhpBuiltinBytes $callArgs[0]
+                    $rawBytes = $rawPhpBytes.ToArray()
+                    $rawLen = $rawBytes.Length
+                    if ($rawLen -eq 0) { return $false }
                     $savedUnserBuiltin = $state.ActiveBuiltinFrame
                     if ($null -ne $savedUnserBuiltin) { [void]$state.CallStack.Add($savedUnserBuiltin); $state.ActiveBuiltinFrame = $null }
                     try {
                     $unserFail = { param([int]$off) throw [System.FormatException]::new('ALLPHP_UNSER_ERR:' + $off) }
+                    $uFindByte = {
+                        param([byte]$bVal, [int]$from)
+                        for ($fi = $from; $fi -lt $rawLen; $fi++) {
+                            if ($rawBytes[$fi] -eq $bVal) { return $fi }
+                        }
+                        return -1
+                    }
+                    $uAsciiStr = {
+                        param([int]$st, [int]$cnt)
+                        if ($cnt -le 0) { return '' }
+                        return [Text.Encoding]::ASCII.GetString($rawBytes, $st, $cnt)
+                    }
+                    $uUtf8Str = {
+                        param([int]$st, [int]$cnt)
+                        if ($cnt -le 0) { return '' }
+                        return [Text.Encoding]::UTF8.GetString($rawBytes, $st, $cnt)
+                    }
+                    $uSliceBytes = {
+                        param([int]$st, [int]$cnt)
+                        if ($cnt -le 0) { return [AllPhp.ByteValues.PhpBytes]::Empty }
+                        $buf = [byte[]]::new($cnt)
+                        [Array]::Copy($rawBytes, $st, $buf, 0, $cnt)
+                        return [AllPhp.ByteValues.PhpBytes]::FromBytes($buf)
+                    }
                     $script:unserPos = 0
                     $unserRefs = [System.Collections.Generic.List[object]]::new()
                     [void]$unserRefs.Add($null)
                     $unserRefCells = [System.Collections.Generic.Dictionary[int,object]]::new()
                     $unser = {
                         param([bool]$track = $true)
-                        if ($script:unserPos -ge $str.Length) { & $unserFail $str.Length }
-                        $tag = $str[$script:unserPos]
+                        if ($script:unserPos -ge $rawLen) { & $unserFail $rawLen }
+                        $tag = [char]$rawBytes[$script:unserPos]
                         if ($tag -ceq 'N') {
-                            if ($script:unserPos + 2 -gt $str.Length -or $str.Substring($script:unserPos, 2) -cne 'N;') { & $unserFail $script:unserPos }
+                            if ($script:unserPos + 2 -gt $rawLen -or $rawBytes[$script:unserPos + 1] -ne 59) { & $unserFail $script:unserPos }
                             $script:unserPos += 2
                             if ($track) { [void]$unserRefs.Add($null) }
                             return $null
                         }
                         if ($tag -ceq 'b') {
-                            if ($script:unserPos + 4 -gt $str.Length -or $str[$script:unserPos + 1] -cne ':' -or $str[$script:unserPos + 3] -cne ';') { & $unserFail $script:unserPos }
-                            $val = ($str[$script:unserPos + 2] -ceq '1')
+                            if ($script:unserPos + 4 -gt $rawLen -or $rawBytes[$script:unserPos + 1] -ne 58 -or $rawBytes[$script:unserPos + 3] -ne 59) { & $unserFail $script:unserPos }
+                            $val = ($rawBytes[$script:unserPos + 2] -eq 49)
                             $script:unserPos += 4
                             if ($track) { [void]$unserRefs.Add($val) }
                             return $val
                         }
                         if ($tag -ceq 'i') {
-                            if ($script:unserPos + 2 -gt $str.Length -or $str[$script:unserPos + 1] -cne ':') { & $unserFail $script:unserPos }
-                            $semi = $str.IndexOf(';', $script:unserPos + 2)
-                            if ($semi -lt 0) { & $unserFail $str.Length }
+                            if ($script:unserPos + 2 -gt $rawLen -or $rawBytes[$script:unserPos + 1] -ne 58) { & $unserFail $script:unserPos }
+                            $semi = & $uFindByte 59 ($script:unserPos + 2)
+                            if ($semi -lt 0) { & $unserFail $rawLen }
                             [long]$num = 0
-                            if (-not [long]::TryParse($str.Substring($script:unserPos + 2, $semi - ($script:unserPos + 2)), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$num)) { & $unserFail $script:unserPos }
+                            if (-not [long]::TryParse((& $uAsciiStr ($script:unserPos + 2) ($semi - ($script:unserPos + 2))), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$num)) { & $unserFail $script:unserPos }
                             $script:unserPos = $semi + 1
                             if ($track) { [void]$unserRefs.Add($num) }
                             return $num
                         }
                         if ($tag -ceq 'd') {
-                            if ($script:unserPos + 2 -gt $str.Length -or $str[$script:unserPos + 1] -cne ':') { & $unserFail $script:unserPos }
-                            $semi = $str.IndexOf(';', $script:unserPos + 2)
-                            if ($semi -lt 0) { & $unserFail $str.Length }
-                            $dSub = $str.Substring($script:unserPos + 2, $semi - ($script:unserPos + 2))
+                            if ($script:unserPos + 2 -gt $rawLen -or $rawBytes[$script:unserPos + 1] -ne 58) { & $unserFail $script:unserPos }
+                            $semi = & $uFindByte 59 ($script:unserPos + 2)
+                            if ($semi -lt 0) { & $unserFail $rawLen }
+                            $dSub = & $uAsciiStr ($script:unserPos + 2) ($semi - ($script:unserPos + 2))
                             $num = if ($dSub -ceq 'INF') { [double]::PositiveInfinity } elseif ($dSub -ceq '-INF') { [double]::NegativeInfinity } elseif ($dSub -ceq 'NAN') { [double]::NaN } else { Parse-PhpExactFloat $dSub }
                             $script:unserPos = $semi + 1
                             if ($track) { [void]$unserRefs.Add($num) }
                             return $num
                         }
                         if ($tag -ceq 's') {
-                            if ($script:unserPos + 2 -gt $str.Length -or $str[$script:unserPos + 1] -cne ':') { & $unserFail $script:unserPos }
-                            $colon = $str.IndexOf(':', $script:unserPos + 2)
-                            if ($colon -lt 0) { & $unserFail $str.Length }
+                            if ($script:unserPos + 2 -gt $rawLen -or $rawBytes[$script:unserPos + 1] -ne 58) { & $unserFail $script:unserPos }
+                            $colon = & $uFindByte 58 ($script:unserPos + 2)
+                            if ($colon -lt 0) { & $unserFail $rawLen }
                             [int]$len = 0
-                            if (-not [int]::TryParse($str.Substring($script:unserPos + 2, $colon - ($script:unserPos + 2)), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$len) -or $len -lt 0) { & $unserFail $script:unserPos }
+                            if (-not [int]::TryParse((& $uAsciiStr ($script:unserPos + 2) ($colon - ($script:unserPos + 2))), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$len) -or $len -lt 0) { & $unserFail $script:unserPos }
                             $start = $colon + 2
-                            if ($start + $len + 2 -gt $str.Length) { & $unserFail $str.Length }
-                            $val = To-PhpBytes $str.Substring($start, $len)
+                            if ($start + $len + 2 -gt $rawLen) { & $unserFail $rawLen }
+                            $val = & $uSliceBytes $start $len
                             $script:unserPos = $start + $len + 2
                             if ($track) { [void]$unserRefs.Add($val) }
                             return $val
                         }
                         if ($tag -ceq 'r') {
-                            if ($script:unserPos + 2 -gt $str.Length -or $str[$script:unserPos + 1] -cne ':') { & $unserFail $script:unserPos }
-                            $semi = $str.IndexOf(';', $script:unserPos + 2)
-                            if ($semi -lt 0) { & $unserFail $str.Length }
+                            if ($script:unserPos + 2 -gt $rawLen -or $rawBytes[$script:unserPos + 1] -ne 58) { & $unserFail $script:unserPos }
+                            $semi = & $uFindByte 59 ($script:unserPos + 2)
+                            if ($semi -lt 0) { & $unserFail $rawLen }
                             [int]$refIdx = 0
-                            if (-not [int]::TryParse($str.Substring($script:unserPos + 2, $semi - ($script:unserPos + 2)), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$refIdx)) { & $unserFail $script:unserPos }
+                            if (-not [int]::TryParse((& $uAsciiStr ($script:unserPos + 2) ($semi - ($script:unserPos + 2))), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$refIdx)) { & $unserFail $script:unserPos }
                             $script:unserPos = $semi + 1
                             $rTarget = if ($refIdx -gt 0 -and $refIdx -lt $unserRefs.Count) { $unserRefs[$refIdx] } else { $null }
                             if (Is-PhpRefCell $rTarget) { $rTarget = $rTarget.Value }
                             return $rTarget
                         }
                         if ($tag -ceq 'R') {
-                            if ($script:unserPos + 2 -gt $str.Length -or $str[$script:unserPos + 1] -cne ':') { & $unserFail $script:unserPos }
-                            $semi = $str.IndexOf(';', $script:unserPos + 2)
-                            if ($semi -lt 0) { & $unserFail $str.Length }
+                            if ($script:unserPos + 2 -gt $rawLen -or $rawBytes[$script:unserPos + 1] -ne 58) { & $unserFail $script:unserPos }
+                            $semi = & $uFindByte 59 ($script:unserPos + 2)
+                            if ($semi -lt 0) { & $unserFail $rawLen }
                             [int]$refIdx = 0
-                            if (-not [int]::TryParse($str.Substring($script:unserPos + 2, $semi - ($script:unserPos + 2)), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$refIdx)) { & $unserFail $script:unserPos }
+                            if (-not [int]::TryParse((& $uAsciiStr ($script:unserPos + 2) ($semi - ($script:unserPos + 2))), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$refIdx)) { & $unserFail $script:unserPos }
                             $script:unserPos = $semi + 1
                             if (-not $unserRefCells.ContainsKey($refIdx)) {
                                 $rTarget = if ($refIdx -gt 0 -and $refIdx -lt $unserRefs.Count) { $unserRefs[$refIdx] } else { $null }
@@ -4748,19 +4774,19 @@
                         }
                         if ($tag -ceq 'E') {
                             $eStartOff = $script:unserPos
-                            if ($script:unserPos + 2 -gt $str.Length -or $str[$script:unserPos + 1] -cne ':') { & $unserFail $eStartOff }
-                            $colon = $str.IndexOf(':', $script:unserPos + 2)
-                            if ($colon -lt 0) { & $unserFail $str.Length }
+                            if ($script:unserPos + 2 -gt $rawLen -or $rawBytes[$script:unserPos + 1] -ne 58) { & $unserFail $eStartOff }
+                            $colon = & $uFindByte 58 ($script:unserPos + 2)
+                            if ($colon -lt 0) { & $unserFail $rawLen }
                             [int]$len = 0
-                            if (-not [int]::TryParse($str.Substring($script:unserPos + 2, $colon - ($script:unserPos + 2)), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$len) -or $len -lt 0) { & $unserFail $eStartOff }
+                            if (-not [int]::TryParse((& $uAsciiStr ($script:unserPos + 2) ($colon - ($script:unserPos + 2))), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$len) -or $len -lt 0) { & $unserFail $eStartOff }
                             $start = $colon + 2
-                            if ($start + $len + 2 -gt $str.Length) { & $unserFail $str.Length }
-                            $eTag = $str.Substring($start, $len)
+                            if ($start + $len + 2 -gt $rawLen) { & $unserFail $rawLen }
+                            $eTag = & $uUtf8Str $start $len
                             $script:unserPos = $start + $len + 2
                             $sp = $eTag.IndexOf(':')
                             if ($sp -lt 0) {
                                 Write-PhpDiagnostic 2 ("unserialize(): Invalid enum name '" + $eTag + "' (missing colon)")
-                                Write-PhpDiagnostic 2 ('unserialize(): Error at offset ' + $eStartOff + ' of ' + $str.Length + ' bytes')
+                                Write-PhpDiagnostic 2 ('unserialize(): Error at offset ' + $eStartOff + ' of ' + $rawLen + ' bytes')
                                 return $false
                             }
                             $eCls = $eTag.Substring(0, $sp)
@@ -4770,25 +4796,25 @@
                             }
                             if (-not $state.Classes.ContainsKey($eCls) -or -not ($state.Classes[$eCls].PSObject.Properties['Enum'] -and [bool]$state.Classes[$eCls].Enum)) {
                                 Write-PhpDiagnostic 2 ("unserialize(): Class '" + $eCls + "' is not an enum")
-                                Write-PhpDiagnostic 2 ('unserialize(): Error at offset ' + $eStartOff + ' of ' + $str.Length + ' bytes')
+                                Write-PhpDiagnostic 2 ('unserialize(): Error at offset ' + $eStartOff + ' of ' + $rawLen + ' bytes')
                                 return $false
                             }
                             $eObj = $state.Classes[$eCls]
                             Ensure-PhpEnumCasesInitialized $eObj
                             if (-not $eObj.Constants.ContainsKey($eCase)) {
                                 Write-PhpDiagnostic 2 ('unserialize(): Undefined constant ' + (Format-PhpClassDisplayName $eCls) + '::' + $eCase)
-                                Write-PhpDiagnostic 2 ('unserialize(): Error at offset ' + $script:unserPos + ' of ' + $str.Length + ' bytes')
+                                Write-PhpDiagnostic 2 ('unserialize(): Error at offset ' + $script:unserPos + ' of ' + $rawLen + ' bytes')
                                 return $false
                             }
                             $eEntry = $eObj.Constants[$eCase]
                             if (-not ($eEntry.PSObject.Properties['IsEnumCase'] -and [bool]$eEntry.IsEnumCase)) {
                                 Write-PhpDiagnostic 2 ('unserialize(): ' + (Format-PhpClassDisplayName $eCls) + '::' + $eCase + ' is not an enum case')
-                                Write-PhpDiagnostic 2 ('unserialize(): Error at offset ' + $script:unserPos + ' of ' + $str.Length + ' bytes')
+                                Write-PhpDiagnostic 2 ('unserialize(): Error at offset ' + $script:unserPos + ' of ' + $rawLen + ' bytes')
                                 return $false
                             }
                             $eVal = Evaluate-PhpLazyConstantEntry $eEntry $eCase
                             if (-not (Is-PhpObject $eVal) -or -not $eVal.PSObject.Properties['EnumCase']) {
-                                Write-PhpDiagnostic 2 ('unserialize(): Error at offset ' + $script:unserPos + ' of ' + $str.Length + ' bytes')
+                                Write-PhpDiagnostic 2 ('unserialize(): Error at offset ' + $script:unserPos + ' of ' + $rawLen + ' bytes')
                                 return $false
                             }
                             Ensure-PhpEnumCaseId $eVal
@@ -4796,12 +4822,12 @@
                             return $eVal
                         }
                         if ($tag -ceq 'a') {
-                            if ($script:unserPos + 2 -gt $str.Length -or $str[$script:unserPos + 1] -cne ':') { & $unserFail $script:unserPos }
-                            $colon = $str.IndexOf(':', $script:unserPos + 2)
-                            if ($colon -lt 0) { & $unserFail $str.Length }
+                            if ($script:unserPos + 2 -gt $rawLen -or $rawBytes[$script:unserPos + 1] -ne 58) { & $unserFail $script:unserPos }
+                            $colon = & $uFindByte 58 ($script:unserPos + 2)
+                            if ($colon -lt 0) { & $unserFail $rawLen }
                             [int]$cnt = 0
-                            if (-not [int]::TryParse($str.Substring($script:unserPos + 2, $colon - ($script:unserPos + 2)), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$cnt) -or $cnt -lt 0) { & $unserFail $script:unserPos }
-                            if ($colon + 2 -gt $str.Length -or $str[$colon + 1] -cne '{') { & $unserFail ($colon + 1) }
+                            if (-not [int]::TryParse((& $uAsciiStr ($script:unserPos + 2) ($colon - ($script:unserPos + 2))), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$cnt) -or $cnt -lt 0) { & $unserFail $script:unserPos }
+                            if ($colon + 2 -gt $rawLen -or $rawBytes[$colon + 1] -ne 123) { & $unserFail ($colon + 1) }
                             $script:unserPos = $colon + 2
                             $arr = New-PhpArray
                             if ($track) { [void]$unserRefs.Add($arr) }
@@ -4819,28 +4845,28 @@
                                     Set-PhpArrayItem $arr $k $v $false
                                 }
                             }
-                            if ($script:unserPos -ge $str.Length -or $str[$script:unserPos] -cne '}') {
-                                & $unserFail $(if ($script:unserPos -ge $str.Length) { $str.Length } else { $script:unserPos })
+                            if ($script:unserPos -ge $rawLen -or $rawBytes[$script:unserPos] -ne 125) {
+                                & $unserFail $(if ($script:unserPos -ge $rawLen) { $rawLen } else { $script:unserPos })
                             }
                             $script:unserPos++
                             return $arr
                         }
                         if ($tag -ceq 'C') {
-                            if ($script:unserPos + 2 -gt $str.Length -or $str[$script:unserPos + 1] -cne ':') { & $unserFail $script:unserPos }
-                            $colon1 = $str.IndexOf(':', $script:unserPos + 2)
-                            if ($colon1 -lt 0) { & $unserFail $str.Length }
+                            if ($script:unserPos + 2 -gt $rawLen -or $rawBytes[$script:unserPos + 1] -ne 58) { & $unserFail $script:unserPos }
+                            $colon1 = & $uFindByte 58 ($script:unserPos + 2)
+                            if ($colon1 -lt 0) { & $unserFail $rawLen }
                             [int]$cLen = 0
-                            if (-not [int]::TryParse($str.Substring($script:unserPos + 2, $colon1 - ($script:unserPos + 2)), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$cLen) -or $cLen -lt 0) { & $unserFail $script:unserPos }
-                            if ($colon1 + 2 + $cLen + 2 -gt $str.Length) { & $unserFail $str.Length }
-                            $cName = $str.Substring($colon1 + 2, $cLen)
+                            if (-not [int]::TryParse((& $uAsciiStr ($script:unserPos + 2) ($colon1 - ($script:unserPos + 2))), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$cLen) -or $cLen -lt 0) { & $unserFail $script:unserPos }
+                            if ($colon1 + 2 + $cLen + 2 -gt $rawLen) { & $unserFail $rawLen }
+                            $cName = & $uUtf8Str ($colon1 + 2) $cLen
                             $colon2Start = $colon1 + 2 + $cLen + 2
-                            $colon2 = $str.IndexOf(':', $colon2Start)
-                            if ($colon2 -lt 0) { & $unserFail $str.Length }
+                            $colon2 = & $uFindByte 58 $colon2Start
+                            if ($colon2 -lt 0) { & $unserFail $rawLen }
                             [int]$pLen = 0
-                            if (-not [int]::TryParse($str.Substring($colon2Start, $colon2 - $colon2Start), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$pLen) -or $pLen -lt 0) { & $unserFail $colon2Start }
+                            if (-not [int]::TryParse((& $uAsciiStr $colon2Start ($colon2 - $colon2Start)), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$pLen) -or $pLen -lt 0) { & $unserFail $colon2Start }
                             $pStart = $colon2 + 2
-                            if ($pStart + $pLen + 1 -gt $str.Length) { & $unserFail $str.Length }
-                            $payload = $str.Substring($pStart, $pLen)
+                            if ($pStart + $pLen + 1 -gt $rawLen) { & $unserFail $rawLen }
+                            $payloadBytes = & $uSliceBytes $pStart $pLen
                             $script:unserPos = $pStart + $pLen + 1
                             if ($phpPreludeTriggers.Contains($cName)) { Ensure-PhpPrelude }
                             if ($cName -in @('WeakReference','WeakMap','WeakMapIterator','Closure','Generator')) {
@@ -4865,7 +4891,7 @@
                                     $script:unserPos = $pStart
                                     $dllFlags = & $unser $false
                                     $dllList = New-PhpArray
-                                    while ($script:unserPos -lt $payloadEnd -and $str[$script:unserPos] -ceq ':') {
+                                    while ($script:unserPos -lt $payloadEnd -and $rawBytes[$script:unserPos] -eq 58) {
                                         $script:unserPos++
                                         $dllEl = & $unser $true
                                         if (Is-PhpRefCell $dllEl) {
@@ -4889,7 +4915,7 @@
                                         $inst.PrivateProps['SplDoublyLinkedList::dllist'] = $dllList
                                     }
                                 } else {
-                                    [void](Invoke-PhpMethod $inst 'unserialize' @((To-PhpBytes $payload)))
+                                    [void](Invoke-PhpMethod $inst 'unserialize' @($payloadBytes))
                                 }
                                 if ($null -ne (Find-OptionalPhpMethod $inst.Class '__destruct')) {
                                     $inst | Add-Member -NotePropertyName Destructed -NotePropertyValue $false -Force
@@ -4908,19 +4934,19 @@
                             return $inc
                         }
                         if ($tag -ceq 'O') {
-                            if ($script:unserPos + 2 -gt $str.Length -or $str[$script:unserPos + 1] -cne ':') { & $unserFail $script:unserPos }
-                            $colon1 = $str.IndexOf(':', $script:unserPos + 2)
-                            if ($colon1 -lt 0) { & $unserFail $str.Length }
+                            if ($script:unserPos + 2 -gt $rawLen -or $rawBytes[$script:unserPos + 1] -ne 58) { & $unserFail $script:unserPos }
+                            $colon1 = & $uFindByte 58 ($script:unserPos + 2)
+                            if ($colon1 -lt 0) { & $unserFail $rawLen }
                             [int]$cLen = 0
-                            if (-not [int]::TryParse($str.Substring($script:unserPos + 2, $colon1 - ($script:unserPos + 2)), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$cLen) -or $cLen -lt 0) { & $unserFail $script:unserPos }
-                            if ($colon1 + 2 + $cLen + 2 -ge $str.Length) { & $unserFail $str.Length }
-                            $cName = $str.Substring($colon1 + 2, $cLen)
+                            if (-not [int]::TryParse((& $uAsciiStr ($script:unserPos + 2) ($colon1 - ($script:unserPos + 2))), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$cLen) -or $cLen -lt 0) { & $unserFail $script:unserPos }
+                            if ($colon1 + 2 + $cLen + 2 -ge $rawLen) { & $unserFail $rawLen }
+                            $cName = & $uUtf8Str ($colon1 + 2) $cLen
                             $colon2Start = $colon1 + 2 + $cLen + 2
-                            $colon2 = $str.IndexOf(':', $colon2Start)
-                            if ($colon2 -lt 0) { & $unserFail $str.Length }
+                            $colon2 = & $uFindByte 58 $colon2Start
+                            if ($colon2 -lt 0) { & $unserFail $rawLen }
                             [int]$pCnt = 0
-                            if (-not [int]::TryParse($str.Substring($colon2Start, $colon2 - $colon2Start), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$pCnt) -or $pCnt -lt 0) { & $unserFail $colon2Start }
-                            if ($colon2 + 2 -gt $str.Length -or $str[$colon2 + 1] -cne '{') { & $unserFail ($colon2 + 1) }
+                            if (-not [int]::TryParse((& $uAsciiStr $colon2Start ($colon2 - $colon2Start)), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$pCnt) -or $pCnt -lt 0) { & $unserFail $colon2Start }
+                            if ($colon2 + 2 -gt $rawLen -or $rawBytes[$colon2 + 1] -ne 123) { & $unserFail ($colon2 + 1) }
                             $script:unserPos = $colon2 + 2
                             if ($phpPreludeTriggers.Contains($cName)) { Ensure-PhpPrelude }
                             if ($cName -in @('WeakReference','WeakMap','WeakMapIterator','Closure','Generator')) {
@@ -4978,8 +5004,8 @@
                                 [void]$pValOffsets.Add($valOff)
                                 [void]$pPropEntries.Add([pscustomobject]@{ Key=$ok; Val=$ov; Offset=$valOff })
                             }
-                            if ($script:unserPos -ge $str.Length -or $str[$script:unserPos] -cne '}') {
-                                & $unserFail $(if ($script:unserPos -ge $str.Length) { $str.Length } else { $script:unserPos })
+                            if ($script:unserPos -ge $rawLen -or $rawBytes[$script:unserPos] -ne 125) {
+                                & $unserFail $(if ($script:unserPos -ge $rawLen) { $rawLen } else { $script:unserPos })
                             }
                             $script:unserPos++
                             if ($cName -in @('Uri\Rfc3986\Uri','Uri\WhatWg\Url')) {
@@ -5018,7 +5044,7 @@
                                             }
                                             if ($null -ne $uDecl -and (Test-PhpPropertyIsVirtual $uDecl)) {
                                                 Write-PhpDiagnostic 2 ('unserialize(): Cannot unserialize value for virtual property ' + (Format-PhpClassDisplayName $uDecl.Owner) + '::$' + $uDecl.Name)
-                                                Write-PhpDiagnostic 2 ('unserialize(): Error at offset ' + $pEntry.Offset + ' of ' + $str.Length + ' bytes')
+                                                Write-PhpDiagnostic 2 ('unserialize(): Error at offset ' + $pEntry.Offset + ' of ' + $rawLen + ' bytes')
                                                 return $false
                                             }
                                             if ($null -ne $uDecl -and -not [string]::IsNullOrEmpty([string]$uDecl.TypeName)) {
@@ -5045,7 +5071,7 @@
                                     $uDecl = Find-PhpProperty $realCls $rawKeyStr $false
                                     if ($null -ne $uDecl -and (Test-PhpPropertyIsVirtual $uDecl)) {
                                         Write-PhpDiagnostic 2 ('unserialize(): Cannot unserialize value for virtual property ' + (Format-PhpClassDisplayName $uDecl.Owner) + '::$' + $uDecl.Name)
-                                        Write-PhpDiagnostic 2 ('unserialize(): Error at offset ' + $pEntry.Offset + ' of ' + $str.Length + ' bytes')
+                                        Write-PhpDiagnostic 2 ('unserialize(): Error at offset ' + $pEntry.Offset + ' of ' + $rawLen + ' bytes')
                                         return $false
                                     }
                                     if ($null -ne $uDecl -and -not [string]::IsNullOrEmpty([string]$uDecl.TypeName)) {
@@ -5123,7 +5149,7 @@
                     } catch {
                         if ($_.Exception -is [System.FormatException] -and $_.Exception.Message -like 'ALLPHP_UNSER_ERR:*') {
                             $errOff = [int]$_.Exception.Message.Substring(17)
-                            Write-PhpDiagnostic 2 ('unserialize(): Error at offset ' + $errOff + ' of ' + $str.Length + ' bytes')
+                            Write-PhpDiagnostic 2 ('unserialize(): Error at offset ' + $errOff + ' of ' + $rawLen + ' bytes')
                             return $false
                         }
                         throw
@@ -7283,51 +7309,71 @@
                         }
                         [void]$toks.Add($sbArg.ToString())
                     }
-                    if ($toks.Count -eq 0 -or $toks[0] -cne '__ALL_PHP_SELF__') {
-                        throw ('ALL PHP: External command execution is not supported in exec(): ' + $cmdStr)
-                    }
-                    $childCode = $null
-                    $childMode = 'file'
-                    $childPath = ''
-                    $childScriptArgs = [System.Collections.Generic.List[string]]::new()
-                    for ($ai = 1; $ai -lt $toks.Count; $ai++) {
-                        $tk = $toks[$ai]
-                        if ($tk -in @('-n','--no-php-ini')) { continue }
-                        if ($tk -ceq '-r' -and $ai + 1 -lt $toks.Count) {
-                            $childCode = $toks[$ai + 1]
-                            $childMode = 'body'
-                            $childPath = 'Command line code'
-                            $ai++
+                    $allBinExec = [Environment]::GetEnvironmentVariable('ALL_PHP_BINARY')
+                    $isSelfExec = ($toks.Count -gt 0 -and ($toks[0] -ceq '__ALL_PHP_SELF__' -or (-not [string]::IsNullOrEmpty($allBinExec) -and $toks[0] -ieq $allBinExec)))
+                    $rawOutStr = ''
+                    $exitCodeVal = [long]0
+                    if ($isSelfExec) {
+                        $childCode = $null
+                        $childMode = 'file'
+                        $childPath = ''
+                        $childScriptArgs = [System.Collections.Generic.List[string]]::new()
+                        for ($ai = 1; $ai -lt $toks.Count; $ai++) {
+                            $tk = $toks[$ai]
+                            if ($tk -in @('-n','--no-php-ini')) { continue }
+                            if ($tk -ceq '-r' -and $ai + 1 -lt $toks.Count) {
+                                $childCode = $toks[$ai + 1]
+                                $childMode = 'body'
+                                $childPath = 'Command line code'
+                                $ai++
+                                for ($ri = $ai + 1; $ri -lt $toks.Count; $ri++) { [void]$childScriptArgs.Add($toks[$ri]) }
+                                break
+                            }
+                            if ($tk.StartsWith('-')) { continue }
+                            $childPath = Resolve-PhpFilesystemPath $tk $false
+                            $childCode = [IO.File]::ReadAllText($childPath, [Text.Encoding]::UTF8)
+                            [void]$childScriptArgs.Add($childPath)
                             for ($ri = $ai + 1; $ri -lt $toks.Count; $ri++) { [void]$childScriptArgs.Add($toks[$ri]) }
                             break
                         }
-                        if ($tk.StartsWith('-')) { continue }
-                        $childPath = Resolve-PhpFilesystemPath $tk $false
-                        $childCode = [IO.File]::ReadAllText($childPath, [Text.Encoding]::UTF8)
-                        [void]$childScriptArgs.Add($childPath)
-                        for ($ri = $ai + 1; $ri -lt $toks.Count; $ri++) { [void]$childScriptArgs.Add($toks[$ri]) }
-                        break
+                        $childMem = [System.IO.MemoryStream]::new()
+                        $childCtx = @{
+                            SourceMode = $childMode
+                            SourcePath = $childPath
+                            OutputByteStream = $childMem
+                            ErrorByteStream = $childMem
+                            InitialIni = @{}
+                            ScriptArguments = @($childScriptArgs)
+                        }
+                        $savedFwdCls = $script:LastCallableForwardClass
+                        $savedSubMissing = $script:LastSubtypeMissingClass
+                        try {
+                            [void](& $allPhpSelfRunBlock -Code $childCode -PhpDiagnostics -CliContext $childCtx)
+                        } finally {
+                            $script:LastCallableForwardClass = $savedFwdCls
+                            $script:LastSubtypeMissingClass = $savedSubMissing
+                        }
+                        $rawOutBytes = $childMem.ToArray()
+                        $childMem.Dispose()
+                        $rawOutStr = [Text.Encoding]::UTF8.GetString($rawOutBytes)
+                        $exitCodeVal = if ($childCtx.ContainsKey('ExitCode')) { [long]$childCtx['ExitCode'] } else { [long]0 }
+                    } else {
+                        $psi = [System.Diagnostics.ProcessStartInfo]::new()
+                        $psi.UseShellExecute = $false
+                        $psi.RedirectStandardOutput = $true
+                        $psi.CreateNoWindow = $true
+                        if ($state.ContainsKey('Cwd') -and [IO.Directory]::Exists([string]$state['Cwd'])) { $psi.WorkingDirectory = [string]$state['Cwd'] }
+                        if ([IO.Path]::PathSeparator -ceq ';') { $psi.FileName = 'cmd.exe'; $psi.Arguments = '/c ' + $cmdStr }
+                        else { $psi.FileName = '/bin/sh'; $psi.Arguments = '-c "' + $cmdStr.Replace('"', '\"') + '"' }
+                        $proc = [System.Diagnostics.Process]::Start($psi)
+                        $msOut = [IO.MemoryStream]::new()
+                        $tOut = $proc.StandardOutput.BaseStream.CopyToAsync($msOut)
+                        $proc.WaitForExit()
+                        [void]$tOut.Wait()
+                        $exitCodeVal = [long]$proc.ExitCode
+                        $rawOutStr = [Text.Encoding]::UTF8.GetString($msOut.ToArray())
+                        $msOut.Dispose(); $proc.Dispose()
                     }
-                    $childMem = [System.IO.MemoryStream]::new()
-                    $childCtx = @{
-                        SourceMode = $childMode
-                        SourcePath = $childPath
-                        OutputByteStream = $childMem
-                        ErrorByteStream = $childMem
-                        InitialIni = @{}
-                        ScriptArguments = @($childScriptArgs)
-                    }
-                    $savedFwdCls = $script:LastCallableForwardClass
-                    $savedSubMissing = $script:LastSubtypeMissingClass
-                    try {
-                        [void](& $allPhpSelfRunBlock -Code $childCode -PhpDiagnostics -CliContext $childCtx)
-                    } finally {
-                        $script:LastCallableForwardClass = $savedFwdCls
-                        $script:LastSubtypeMissingClass = $savedSubMissing
-                    }
-                    $rawOutBytes = $childMem.ToArray()
-                    $childMem.Dispose()
-                    $rawOutStr = [Text.Encoding]::UTF8.GetString($rawOutBytes)
                     $outLines = [System.Collections.Generic.List[string]]::new()
                     if ($rawOutStr.Length -gt 0) {
                         if ($rawOutStr.EndsWith("`r`n")) { $rawOutStr = $rawOutStr.Substring(0, $rawOutStr.Length - 2) }
@@ -7346,7 +7392,6 @@
                             Set-PhpArrayItem $outArr $null (To-PhpBytes $ol) $true
                         }
                     }
-                    $exitCodeVal = if ($childCtx.ContainsKey('ExitCode')) { [long]$childCtx['ExitCode'] } else { [long]0 }
                     if ($callArgs.Count -ge 3 -and $null -ne $callArgs[2] -and (Is-PhpRefCell $callArgs[2])) {
                         $callArgs[2].Value = $exitCodeVal
                     }

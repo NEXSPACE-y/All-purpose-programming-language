@@ -2452,6 +2452,7 @@ class Directory {
                 NextAutoKey = [long]0
                 FiberSuspendIndex = [long]0
                 TryCaptureIndex = [long]0
+                ForeachGenIndex = [long]0
                 ForceCloseThrown = $false
                 RefTmpStart = $state.ReferenceTemporaryRoots.Count
             }
@@ -2637,6 +2638,7 @@ class Directory {
                 $gs.InitialVars.Clear()
                 $varsCopy.Clear()
                 if ($gs.PSObject.Properties['CapturedTryPendings']) { $gs.CapturedTryPendings.Clear() }
+                if ($gs.PSObject.Properties['CapturedForeachGenerators']) { $gs.CapturedForeachGenerators.Clear() }
                 if ($state.GeneratorReplayMute -eq 0 -and -not $hasYfParent -and $state.TrackedObjects.Count -gt 0 -and [bool]$state['HasDestructibleTracked']) {
                     Reclaim-PhpUnreachableObjects $gs.ReturnValue $null $false ($state.TrackedObjects.Count -gt 64)
                 }
@@ -2663,6 +2665,7 @@ class Directory {
                     if ($null -ne $gs.LiveYieldVars) { $gs.LiveYieldVars.Clear() }
                     $gs.InitialVars.Clear()
                     if ($gs.PSObject.Properties['CapturedTryPendings']) { $gs.CapturedTryPendings.Clear() }
+                    if ($gs.PSObject.Properties['CapturedForeachGenerators']) { $gs.CapturedForeachGenerators.Clear() }
                     if ($state.TrackedObjects.Count -le 128) { Update-PhpHasDestructibleTracked }
                 } else {
                     $gs.Finished = $true
@@ -2679,6 +2682,7 @@ class Directory {
                     $gs.InitialVars.Clear()
                     $varsCopy.Clear()
                     if ($gs.PSObject.Properties['CapturedTryPendings']) { $gs.CapturedTryPendings.Clear() }
+                    if ($gs.PSObject.Properties['CapturedForeachGenerators']) { $gs.CapturedForeachGenerators.Clear() }
                     if ($state.TrackedObjects.Count -le 128) { Update-PhpHasDestructibleTracked }
                     throw
                 }
@@ -2760,6 +2764,7 @@ class Directory {
                 $gs.YieldFromResults.Clear()
                 $gs.CapturedGlobals.Clear()
                 if ($gs.PSObject.Properties['CapturedTryPendings']) { $gs.CapturedTryPendings.Clear() }
+                if ($gs.PSObject.Properties['CapturedForeachGenerators']) { $gs.CapturedForeachGenerators.Clear() }
                 if ($state.TrackedObjects.Count -le 128) { Update-PhpHasDestructibleTracked }
                 return
             }
@@ -2779,6 +2784,7 @@ class Directory {
                 $gs.InitialVars.Clear()
                 $gs.CapturedGlobals.Clear()
                 if ($gs.PSObject.Properties['CapturedTryPendings']) { $gs.CapturedTryPendings.Clear() }
+                if ($gs.PSObject.Properties['CapturedForeachGenerators']) { $gs.CapturedForeachGenerators.Clear() }
                 if ($state.TrackedObjects.Count -le 128) { Update-PhpHasDestructibleTracked }
             }
         }
@@ -4686,10 +4692,11 @@ class Directory {
                                     $caIdx = 0
                                     foreach ($caArg in @($ca.Args)) {
                                         if ($null -ne $caArg -and $caArg.PSObject.Properties['Kind'] -and $caArg.Kind -ceq 'named_argument') {
-                                            if ($caArg.Name -ceq 'flags') {
+                                            if ($caArg.Name -ceq 'flags' -or $caIdx -eq 0) {
                                                 $flagsRawVal = Invoke-PhpExpr $caArg.Expr
                                                 $flagsExplicit = $true
                                             }
+                                            $caIdx++
                                         } else {
                                             $evCa = Invoke-PhpExpr $caArg
                                             if ($caIdx -eq 0) {

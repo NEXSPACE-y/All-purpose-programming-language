@@ -192,13 +192,15 @@ pub fn parse_phpt(path: &Path) -> Option<PhptCase> {
     })
 }
 
-fn collect_phpt_files(dir: &Path, out: &mut Vec<PathBuf>) {
+fn collect_phpt_files(dir: &Path, out: &mut Vec<PathBuf>, recursive: bool) {
     if let Ok(entries) = fs::read_dir(dir) {
         let mut children: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
         children.sort();
         for p in children {
             if p.is_dir() {
-                collect_phpt_files(&p, out);
+                if recursive {
+                    collect_phpt_files(&p, out, true);
+                }
             } else if p.extension().and_then(|e| e.to_str()) == Some("phpt") {
                 out.push(p);
             }
@@ -1861,7 +1863,7 @@ fn cmd_scan_phpt(dir_arg: &str) {
     let start = Instant::now();
     let root = Path::new(dir_arg);
     let mut files = Vec::new();
-    collect_phpt_files(root, &mut files);
+    collect_phpt_files(root, &mut files, true);
     let total_files = files.len();
 
     let workers = thread::available_parallelism()
@@ -2289,6 +2291,7 @@ fn cmd_run_phpt(args: &[String]) {
     let mut oracle_path: Option<PathBuf> = None;
     let mut report_path: Option<PathBuf> = None;
     let mut timeout_sec: u64 = 0;
+    let mut top_only = false;
     let mut workers = thread::available_parallelism()
         .map(|n| n.get().min(8))
         .unwrap_or(4);
@@ -2353,6 +2356,10 @@ fn cmd_run_phpt(args: &[String]) {
                 }
                 i += 2;
             }
+            "--top-only" => {
+                top_only = true;
+                i += 1;
+            }
             other => {
                 eprintln!("Unknown option: {}", other);
                 std::process::exit(2);
@@ -2367,7 +2374,7 @@ fn cmd_run_phpt(args: &[String]) {
 
     let start = Instant::now();
     let mut files = Vec::new();
-    collect_phpt_files(&root, &mut files);
+    collect_phpt_files(&root, &mut files, !top_only);
     files.sort();
     if let Some(ref f) = filter {
         let fl = f.to_lowercase();
@@ -2426,7 +2433,10 @@ fn cmd_run_phpt(args: &[String]) {
             let nres_arc = Arc::clone(&native_results);
             let fb_arc = Arc::clone(&fallback_cases);
             let is_rust_only = engine_mode == EngineMode::Rust;
-            native_handles.push(thread::spawn(move || {
+            native_handles.push(
+                thread::Builder::new()
+                    .stack_size(16 * 1024 * 1024)
+                    .spawn(move || {
                 let mut local_ok = Vec::new();
                 let mut local_fb = Vec::new();
                 for (idx, case) in bucket {
@@ -2449,7 +2459,9 @@ fn cmd_run_phpt(args: &[String]) {
                 if !local_fb.is_empty() {
                     fb_arc.lock().unwrap().extend(local_fb);
                 }
-            }));
+            })
+            .expect("spawn native worker"),
+            );
         }
         for h in native_handles {
             let _ = h.join();
@@ -2487,10 +2499,15 @@ fn cmd_run_phpt(args: &[String]) {
         }
         let res_arc = Arc::clone(&all_results);
         let adp = Arc::clone(&adapter_arc);
-        handles.push(thread::spawn(move || {
-            let batch_res = run_worker_batch(wid, &bucket, &adp, timeout_sec);
-            res_arc.lock().unwrap().extend(batch_res);
-        }));
+        handles.push(
+            thread::Builder::new()
+                .stack_size(16 * 1024 * 1024)
+                .spawn(move || {
+                    let batch_res = run_worker_batch(wid, &bucket, &adp, timeout_sec);
+                    res_arc.lock().unwrap().extend(batch_res);
+                })
+                .expect("spawn ps worker"),
+        );
     }
     for h in handles {
         let _ = h.join();

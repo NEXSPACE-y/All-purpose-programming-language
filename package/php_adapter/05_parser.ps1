@@ -1440,7 +1440,7 @@
                             Kind='spread_argument'; Expr=$spreadExpr
                         })
                     } else {
-                        if ($sawNamed) {
+                        if ($sawNamed -and -not ($state.ContainsKey('InAssertArgDepth') -and [int]$state.InAssertArgDepth -gt 0)) {
                             Throw-PhpStrictCompileError 'Cannot use positional argument after named argument' $argLine
                         }
                         if ($sawSpread) {
@@ -2662,7 +2662,7 @@
                             }
                             $capShortName = $name.Substring(1)
                             foreach ($pCheck in $params) {
-                                if ($pCheck.Name -ceq $capShortName) {
+                                if ($pCheck.Name -ceq $capShortName -and -not ($state.ContainsKey('InAssertArgDepth') -and [int]$state.InAssertArgDepth -gt 0)) {
                                     Throw-PhpStrictCompileError ('Cannot use lexical variable ' + $name + ' as a parameter name') $capVarLine 'ALL PHP: Cannot use lexical variable as parameter name'
                                 }
                             }
@@ -6246,12 +6246,32 @@
             }
         }
         $mbOptRaw = if ($state.Ini.ContainsKey('zend.multibyte')) { ([string]$state.Ini['zend.multibyte']).Trim().ToLowerInvariant() } else { '0' }
-        if ($mbOptRaw -in @('1','on','true','yes') -and $source.Length -ge 4) {
+        if ($mbOptRaw -in @('1','on','true','yes')) {
             $detectedMbEnc = $null
-            if ($source[0] -eq [char]0xFFFD -and $source[1] -eq [char]0xFFFD -and $source[2] -eq [char]0 -and $source[3] -eq [char]0) {
-                $detectedMbEnc = 'UTF-32LE'
-            } elseif ($source[0] -eq [char]0 -and $source[1] -eq [char]0 -and $source[2] -eq [char]0xFFFD -and $source[3] -eq [char]0xFFFD) {
-                $detectedMbEnc = 'UTF-32BE'
+            if ($source.Length -ge 4) {
+                if ((($source[0] -eq [char]0xFFFD -and $source[1] -eq [char]0xFFFD) -or ($source[0] -eq [char]0x00FF -and $source[1] -eq [char]0x00FE)) -and $source[2] -eq [char]0 -and $source[3] -eq [char]0) {
+                    $detectedMbEnc = 'UTF-32LE'
+                } elseif ($source[0] -eq [char]0 -and $source[1] -eq [char]0 -and (($source[2] -eq [char]0xFFFD -and $source[3] -eq [char]0xFFFD) -or ($source[2] -eq [char]0x00FE -and $source[3] -eq [char]0x00FF))) {
+                    $detectedMbEnc = 'UTF-32BE'
+                }
+            }
+            if ($null -eq $detectedMbEnc -and -not [string]::IsNullOrEmpty([string]$state.ScriptName) -and [System.IO.File]::Exists([string]$state.ScriptName)) {
+                try {
+                    $mbFs = [System.IO.File]::Open([string]$state.ScriptName, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+                    try {
+                        $hdr4 = [byte[]]::new(4)
+                        $nRead4 = $mbFs.Read($hdr4, 0, 4)
+                        if ($nRead4 -eq 4) {
+                            if ($hdr4[0] -eq 0xFF -and $hdr4[1] -eq 0xFE -and $hdr4[2] -eq 0x00 -and $hdr4[3] -eq 0x00) {
+                                $detectedMbEnc = 'UTF-32LE'
+                            } elseif ($hdr4[0] -eq 0x00 -and $hdr4[1] -eq 0x00 -and $hdr4[2] -eq 0xFE -and $hdr4[3] -eq 0xFF) {
+                                $detectedMbEnc = 'UTF-32BE'
+                            }
+                        }
+                    } finally {
+                        $mbFs.Dispose()
+                    }
+                } catch {}
             }
             if ($null -ne $detectedMbEnc) {
                 if ($isCli) {
@@ -6313,20 +6333,31 @@
             } elseif ($null -ne $state.LiteralWarnings -and $state.LiteralWarnings.Count -gt 0) {
                 $compLitWarnings = @($state.LiteralWarnings)
             }
+            $emittedCompLitWarn = $false
             if ($null -ne $compLitWarnings) {
+                $dispOnComp = $true
+                if ($state.Ini.ContainsKey('display_errors')) {
+                    $dvComp = ([string]$state.Ini['display_errors']).Trim().ToLowerInvariant()
+                    if ($dvComp -in @('0','off','false','no','')) { $dispOnComp = $false }
+                }
                 $savedCwLine = $state.Line
                 try {
                     foreach ($cw in $compLitWarnings) {
                         $state.Line = [long]$cw.Line
                         Write-PhpDiagnostic ([long]$cw.Level) ([string]$cw.Message)
+                        if ($dispOnComp -and (($state.ErrorReporting -band [long]$cw.Level) -ne 0)) {
+                            $emittedCompLitWarn = $true
+                        }
                     }
+                    $state.LiteralWarnings.Clear()
                 } finally {
                     $state.Line = $savedCwLine
                 }
             }
             $compileError = $CliContext['CompileError']
             $compilePrefix=if($compileError.Type-ceq'CompileError'){'Fatal error: '}else{'Parse error: '}
-            Write-PhpBytes (To-PhpBytes ($compilePrefix + $compileError.Message + ' in ' +
+            $leadNlCompile = if ($emittedCompLitWarn) { "`n" } else { '' }
+            Write-PhpBytes (To-PhpBytes ($leadNlCompile + $compilePrefix + $compileError.Message + ' in ' +
                 $compileError.SourcePath + ' on line ' + $compileError.Line + "`n")) $true
             $CliContext['ExitCode'] = [long]255
             $CliContext['Terminated'] = $true

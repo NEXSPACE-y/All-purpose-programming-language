@@ -939,11 +939,12 @@ struct FuncDef {
 struct Parser<'a> {
     tokens: &'a [Token],
     pos: usize,
+    depth: usize,
 }
 
 impl<'a> Parser<'a> {
     fn new(tokens: &'a [Token]) -> Self {
-        Self { tokens, pos: 0 }
+        Self { tokens, pos: 0, depth: 0 }
     }
 
     fn peek(&self) -> &Token {
@@ -1006,6 +1007,16 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_stmt(&mut self) -> Result<Stmt, String> {
+        if self.depth >= 64 {
+            return Err("parser nesting depth exceeded".to_string());
+        }
+        self.depth += 1;
+        let res = self.parse_stmt_inner();
+        self.depth -= 1;
+        res
+    }
+
+    fn parse_stmt_inner(&mut self) -> Result<Stmt, String> {
         let tok = self.peek().clone();
         match &tok.kind {
             TokKind::InlineHtml(bytes) => {
@@ -1494,7 +1505,13 @@ impl<'a> Parser<'a> {
 
     // Expressions (precedence climbing)
     fn parse_expr(&mut self) -> Result<Expr, String> {
-        self.parse_or_word()
+        if self.depth >= 64 {
+            return Err("expression nesting depth exceeded".to_string());
+        }
+        self.depth += 1;
+        let res = self.parse_or_word();
+        self.depth -= 1;
+        res
     }
 
     fn parse_or_word(&mut self) -> Result<Expr, String> {
@@ -1964,6 +1981,7 @@ struct Vm<'a> {
     error_reporting: i64,
     steps: usize,
     call_depth: usize,
+    eval_depth: usize,
     current_func: String,
     line: usize,
 }
@@ -2022,6 +2040,7 @@ impl<'a> Vm<'a> {
             error_reporting: err_rep,
             steps: 0,
             call_depth: 0,
+            eval_depth: 0,
             current_func: String::new(),
             line: 1,
         }
@@ -2185,6 +2204,22 @@ impl<'a> Vm<'a> {
     }
 
     fn exec_stmt(
+        &mut self,
+        stmt: &Stmt,
+        vars: &mut HashMap<String, PhpVal>,
+        scope_id: &str,
+        global_links: &HashSet<String>,
+    ) -> Result<(), RuntimeSignal> {
+        if self.eval_depth >= 64 {
+            return Err(RuntimeSignal::Unsupported("eval depth exceeded".into()));
+        }
+        self.eval_depth += 1;
+        let res = self.exec_stmt_inner(stmt, vars, scope_id, global_links);
+        self.eval_depth -= 1;
+        res
+    }
+
+    fn exec_stmt_inner(
         &mut self,
         stmt: &Stmt,
         vars: &mut HashMap<String, PhpVal>,
@@ -2458,6 +2493,16 @@ impl<'a> Vm<'a> {
     }
 
     fn eval_expr(&mut self, expr: &Expr, vars: &mut HashMap<String, PhpVal>) -> Result<PhpVal, RuntimeSignal> {
+        if self.eval_depth >= 64 {
+            return Err(RuntimeSignal::Unsupported("eval depth exceeded".into()));
+        }
+        self.eval_depth += 1;
+        let res = self.eval_expr_inner(expr, vars);
+        self.eval_depth -= 1;
+        res
+    }
+
+    fn eval_expr_inner(&mut self, expr: &Expr, vars: &mut HashMap<String, PhpVal>) -> Result<PhpVal, RuntimeSignal> {
         self.tick()?;
         match expr {
             Expr::Literal(v) => Ok(v.clone()),
@@ -3139,6 +3184,9 @@ impl<'a> Vm<'a> {
     }
 
     fn call_function(&mut self, name: &str, args: Vec<PhpVal>) -> Result<PhpVal, RuntimeSignal> {
+        if self.call_depth >= 128 {
+            return Err(RuntimeSignal::Unsupported("call depth exceeded".into()));
+        }
         let low = name.to_ascii_lowercase();
         if let Some(def) = self.functions.get(&low).cloned() {
             return self.invoke_user_func(&def, args);
