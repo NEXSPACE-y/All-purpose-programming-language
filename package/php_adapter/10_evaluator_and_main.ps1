@@ -124,6 +124,11 @@
             try {
             # A function declared with & returns the same cell as its lvalue.
             # Ordinary function calls continue to return the dereferenced value.
+            if ($node.Kind -ceq 'binary' -and $node.Op -ceq '|>') {
+                $lhsPipe = Invoke-PhpExpr $node.Left
+                $rhsPipe = Invoke-PhpExpr $node.Right
+                return (Invoke-PhpPipeOperator $lhsPipe $rhsPipe $false $true $nonRefNotice $deferNonRefNotice)
+            }
             if ($node.Kind -eq 'call') {
                 if ($node.Name -ceq '__all_internal_dispatch') {
                     $dispRes = Invoke-PhpInternalDispatch $node.Args
@@ -4962,7 +4967,7 @@
                         if ($state.ReturnByRef) {
                             if ($node.Expr.Kind -in @('variable','dynamic_variable','index','property','static_property')) {
                                 $cell=Get-PhpLValueCell $node.Expr
-                            } elseif ($node.Expr.Kind -in @('call','method','static_method','invoke')) {
+                            } elseif ($node.Expr.Kind -in @('call','method','static_method','invoke') -or ($node.Expr.Kind -ceq 'binary' -and $node.Expr.Op -ceq '|>')) {
                                 $cell=Invoke-PhpReferenceCall $node.Expr $null 'Only variable references should be returned by reference'
                             } elseif ($node.Expr.Kind -ceq 'internal_dispatch') {
                                 $dispRetVal = Invoke-PhpInternalDispatch $node.Expr.Args

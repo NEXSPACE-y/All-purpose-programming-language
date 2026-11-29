@@ -2976,7 +2976,7 @@
                 $cur = $cur.Base
             }
             if ($null -ne $cur -and $cur.PSObject.Properties['Kind'] -and (
-                $cur.Kind -in @('array','double_string','class_const') -or
+                $cur.Kind -in @('array','double_string','class_const','class_name') -or
                 ($cur.Kind -ceq 'literal' -and -not ($cur.PSObject.Properties['IsTemporary'] -and [bool]$cur.IsTemporary)))) {
                 return $true
             }
@@ -3525,15 +3525,22 @@
             if (Test-PhpIsTemporaryWriteChain $left) {
                 Throw-PhpStrictCompileError 'Cannot use temporary expression in write context' $assignOpLine
             }
+            $testBuiltInWriteCall = {
+                param($chkNode)
+                if ($null -ne $chkNode -and $chkNode.Kind -ceq 'call') {
+                    $chkCallName = if ($chkNode.PSObject.Properties['Fallback'] -and -not [string]::IsNullOrEmpty([string]$chkNode.Fallback)) { [string]$chkNode.Fallback } else { [string]$chkNode.Name }
+                    if ($chkCallName -cnotmatch '\\' -and (ConvertTo-PhpAsciiLower $chkCallName) -cin @('strlen','is_null','is_bool','is_int','is_integer','is_long','is_float','is_double','is_string','is_array','is_object','is_resource','is_scalar','boolval','intval','floatval','doubleval','strval','defined','chr','ord','count','sizeof','in_array','array_key_exists','get_class','get_called_class','gettype','func_num_args','func_get_args','call_user_func','call_user_func_array','sprintf')) {
+                        return $true
+                    }
+                }
+                return $false
+            }
             $assignmentOp = Next-Token
             if ($left.Kind -ceq 'index') {
                 $idxRoot = $left.Base
                 while ($null -ne $idxRoot -and $idxRoot.Kind -ceq 'index') { $idxRoot = $idxRoot.Base }
-                if ($null -ne $idxRoot -and $idxRoot.Kind -ceq 'call') {
-                    $chkCallName = if ($idxRoot.PSObject.Properties['Fallback'] -and -not [string]::IsNullOrEmpty([string]$idxRoot.Fallback)) { [string]$idxRoot.Fallback } else { [string]$idxRoot.Name }
-                    if ($chkCallName -cnotmatch '\\' -and (ConvertTo-PhpAsciiLower $chkCallName) -cin @('strlen','is_null','is_bool','is_int','is_integer','is_long','is_float','is_double','is_string','is_array','is_object','is_resource','is_scalar','boolval','intval','floatval','doubleval','strval','defined','chr','ord','count','sizeof','in_array','array_key_exists','get_class','get_called_class','gettype','func_num_args','func_get_args','call_user_func','call_user_func_array','sprintf')) {
-                        Throw-PhpStrictCompileError 'Cannot use result of built-in function in write context' $assignOpLine
-                    }
+                if (& $testBuiltInWriteCall $idxRoot) {
+                    Throw-PhpStrictCompileError 'Cannot use result of built-in function in write context' $assignOpLine
                 }
             }
             if ($assignmentOp -ceq '=' -and (Peek-Token) -ceq '&') {
@@ -3548,6 +3555,13 @@
                         Throw-PhpLiteralParseError ('syntax error, unexpected token "' + (Peek-Token) + '"') ([long]$state.TokenLines[$state.Pos])
                     }
                     throw 'ALL PHP: Reference source must be a writable value'
+                }
+                if ($isCli -and -not $state.ParsingInternalPrelude) {
+                    $refRoot = $refTarget
+                    while ($null -ne $refRoot -and $refRoot.Kind -ceq 'index') { $refRoot = $refRoot.Base }
+                    if (& $testBuiltInWriteCall $refRoot) {
+                        Throw-PhpStrictCompileError 'Cannot use result of built-in function in write context' $assignRefLine
+                    }
                 }
                 if (Test-PhpContainsNullsafeChain $left) {
                     Throw-PhpStrictCompileError "Can't use nullsafe operator in write context" $assignRefLine 'ALL PHP: Cannot create reference through nullsafe access'

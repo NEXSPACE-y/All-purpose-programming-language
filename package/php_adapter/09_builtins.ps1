@@ -9450,7 +9450,7 @@
             }
             return $copy
         }
-        function Invoke-PhpPipeOperator($lhsVal, $rhsVal, [bool]$discardResult = $false) {
+        function Invoke-PhpPipeOperator($lhsVal, $rhsVal, [bool]$discardResult = $false, [bool]$referenceContext = $false, [string]$nonRefNotice = 'Only variables should be assigned by reference', [bool]$deferNonRefNotice = $false) {
             $callee = Assert-PhpValueCallable $rhsVal
             $def = Get-PhpValueCallableDefinition $callee
             if ($null -ne $def -and $def.Params.Count -ge 1) {
@@ -9469,6 +9469,47 @@
             $prevPending = [bool]$state['DiscardPendingCall']
             $state['DiscardPendingCall'] = $discardResult
             try {
+                if ($referenceContext) {
+                    $refPolicy = Get-PhpDirectCallPolicy
+                    if ($null -ne $callee -and $callee.PSObject.Properties['PhpType'] -and $callee.PhpType -ceq 'closure') {
+                        return (Invoke-PhpCallable $callee.Definition @($lhsVal) $callee.BoundThis '' $callee $true $refPolicy $nonRefNotice $deferNonRefNotice)
+                    }
+                    if ($null -ne $callee -and $callee.PSObject.Properties['PhpType'] -and $callee.PhpType -ceq 'first_class_callable') {
+                        $savedPipeScope = $state.ClassContext
+                        $savedPipeCalled = $state['CalledClass']
+                        $hasPipeScope = ($callee.PSObject.Properties['ScopeClass'] -and -not [string]::IsNullOrEmpty([string]$callee.ScopeClass))
+                        if ($hasPipeScope) {
+                            $state.ClassContext = [string]$callee.ScopeClass
+                            if ($callee.PSObject.Properties['CalledClass'] -and -not [string]::IsNullOrEmpty([string]$callee.CalledClass)) {
+                                $state['CalledClass'] = [string]$callee.CalledClass
+                            }
+                        }
+                        try {
+                            if ($null -ne $def) {
+                                $recv = if ($callee.Mode -ceq 'method') { $callee.BoundThis } else { $null }
+                                $fccOwner = if ($callee.Mode -ceq 'function') { '' } else { [string]$def.Owner }
+                                $fccCalled = if ($callee.PSObject.Properties['CalledClass']) { [string]$callee.CalledClass } else { $fccOwner }
+                                return (Invoke-PhpCallable $def @($lhsVal) $recv $fccOwner $null $true $refPolicy $nonRefNotice $deferNonRefNotice $fccCalled)
+                            }
+                        } finally {
+                            if ($hasPipeScope) {
+                                $state.ClassContext = $savedPipeScope
+                                $state['CalledClass'] = $savedPipeCalled
+                            }
+                        }
+                    }
+                    if ($callee -is [string] -and $state.Functions.ContainsKey($callee)) {
+                        return (Invoke-PhpCallable $state.Functions[$callee] @($lhsVal) $null '' $null $true $refPolicy $nonRefNotice $deferNonRefNotice)
+                    }
+                    $pipeVal = Invoke-PhpValueCallable $callee @($lhsVal)
+                    if (-not $deferNonRefNotice) {
+                        Write-PhpDiagnostic 8 $nonRefNotice
+                    }
+                    return [pscustomobject]@{
+                        PhpType='refcell'; Value=(Copy-PhpValue $pipeVal)
+                        PendingNonRefNotice=$(if ($deferNonRefNotice) { $nonRefNotice } else { '' })
+                    }
+                }
                 return (Invoke-PhpValueCallable $callee @($lhsVal))
             } finally {
                 $state['DiscardPendingCall'] = $prevPending

@@ -3054,6 +3054,16 @@
                 if ($null -ne $param -and $param.ByRef -and (Test-PhpIsTemporaryWriteChain $expr)) {
                     Throw-PhpError 'Error' 'Cannot use temporary expression in write context'
                 }
+                if ($null -ne $param -and $param.ByRef -and $expr.Kind -in @('index','property')) {
+                    $tmpCallRoot = $expr
+                    while ($null -ne $tmpCallRoot -and $tmpCallRoot.Kind -in @('index','property')) { $tmpCallRoot = $tmpCallRoot.Base }
+                    if ($null -ne $tmpCallRoot -and $tmpCallRoot.Kind -ceq 'call' -and
+                        (-not $tmpCallRoot.PSObject.Properties['Fallback'] -or [string]::IsNullOrEmpty([string]$tmpCallRoot.Fallback)) -and
+                        ([string]$tmpCallRoot.Name) -ieq 'func_get_args' -and
+                        -not $state.Functions.ContainsKey('func_get_args')) {
+                        Throw-PhpError 'Error' 'Cannot use temporary expression in write context'
+                    }
+                }
                 if ($null -ne $param -and $param.ByRef -and $expr.Kind -ceq 'variable' -and $expr.Name -ceq 'GLOBALS') {
                     Throw-PhpError 'Error' ((Get-PhpTypedDisplayName $definition) + '(): Argument #' + $argNum + ' ($' + $param.Name + ') could not be passed by reference')
                 }

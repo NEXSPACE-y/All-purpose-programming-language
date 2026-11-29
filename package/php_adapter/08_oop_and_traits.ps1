@@ -3944,7 +3944,7 @@
                             if ($null -ne $cell) { $cell.Value = $checked }
                             else { $state.Vars[$param.Name] = $checked }
                         }
-                    } elseif ($null -ne $param.Default) {
+                    } elseif ($null -ne $param.Default -and -not ($param.PSObject.Properties['DefaultIgnoredBeforeRequired'] -and [bool]$param.DefaultIgnoredBeforeRequired)) {
                         $prevArgConst = ($state.ContainsKey('InConstExpr') -and [bool]$state['InConstExpr'])
                         $state['InConstExpr'] = $true
                         try {
@@ -3968,7 +3968,8 @@
                             } else {
                                 $minReq = 0; $hasOpt = $false
                                 foreach ($cp in $definition.Params) {
-                                    if ($cp.Variadic -or $null -ne $cp.Default) { $hasOpt = $true }
+                                    $cpIsOpt = ($cp.Variadic -or ($null -ne $cp.Default -and -not ($cp.PSObject.Properties['DefaultIgnoredBeforeRequired'] -and [bool]$cp.DefaultIgnoredBeforeRequired)))
+                                    if ($cpIsOpt) { $hasOpt = $true }
                                     elseif (-not $hasOpt) { $minReq++ }
                                 }
                                 $passedCnt = if ($null -ne $callArgs) { $callArgs.Count } else { 0 }
