@@ -2339,7 +2339,7 @@
                         Visibility=$visibility; SetVisibility=$setVisibility; Static=$isStatic; Owner=$name
                         TypeName=$propertyType; Readonly=$isReadOnly; Abstract=$isAbstractMethod; Final=$isFinalMethod
                         GetHook=$getHook; SetHook=$setHook; HookBacked=$hookBacked; HasHooks=$hasHooks; Attributes=$memberAttrs; Promoted=$false
-                        ContinueGroup=$false
+                        ContinueGroup=$false; DocComment=$memberDoc
                     })
                     if (-not $hasHooks) {
                         while ((Peek-Token) -ceq ',') {
@@ -2623,10 +2623,12 @@
                 $oldClParseHookKind = $state.ParseHookKind
                 $oldClParseReturnByRef = ($state.ContainsKey('ParseReturnByRef') -and [bool]$state['ParseReturnByRef'])
                 $oldClParseConstDepth = if ($state.ContainsKey('InConstExprParseDepth')) { [int]$state['InConstExprParseDepth'] } else { 0 }
+                $oldClLoopDepth = if ($state.ContainsKey('ParserLoopDepth')) { [int]$state['ParserLoopDepth'] } else { 0 }
                 $state.ParseHookPropName = ''
                 $state.ParseHookKind = ''
                 $state['ParseReturnByRef'] = [bool]$returnByRef
                 $state['InConstExprParseDepth'] = 0
+                $state['ParserLoopDepth'] = 0
                 try {
                 if ($arrow) {
                     if ((Peek-Token) -ceq ':') {
@@ -2692,6 +2694,7 @@
                     $state.ParseHookKind = $oldClParseHookKind
                     $state['ParseReturnByRef'] = $oldClParseReturnByRef
                     $state['InConstExprParseDepth'] = $oldClParseConstDepth
+                    $state['ParserLoopDepth'] = $oldClLoopDepth
                 }
                 Assert-PhpBuiltinAttributeTargets $primaryAttrs 'function'
                 $isClosGen = if ($arrow) { Test-PhpContainsYield $expr } else { Test-PhpContainsYield $body }
@@ -3941,7 +3944,13 @@
                     }
                     if ((Peek-Token) -eq 'function') {
                         $method=Read-Function $true $false $name
-                        if ($ifVis -cne 'public' -or $ifFinal -or $ifAbstract) {
+                        if ($ifFinal) {
+                            Throw-PhpStrictCompileError ('Interface method ' + (Format-PhpClassDisplayName $name) + '::' + $method.Name + '() must not be final') ([long]$method.DefinitionLine) 'ALL PHP: Invalid interface method modifier'
+                        }
+                        if ($ifAbstract) {
+                            Throw-PhpStrictCompileError ('Interface method ' + (Format-PhpClassDisplayName $name) + '::' + $method.Name + '() must not be abstract') ([long]$method.DefinitionLine) 'ALL PHP: Invalid interface method modifier'
+                        }
+                        if ($ifVis -cne 'public') {
                             Throw-PhpStrictCompileError ('Access type for interface method ' + (Format-PhpClassDisplayName $name) + '::' + $method.Name + '() must be public') ([long]$method.DefinitionLine) 'ALL PHP: Invalid interface method modifier'
                         }
                         $method.Owner=$name
@@ -4039,7 +4048,7 @@
                 Assert-PhpBuiltinAttributeTargets $stmtAttributes 'interface' 'interface' $name
                 return [pscustomobject]@{
                     Kind='interfacedef'; Name=$name; Parents=$parents.ToArray()
-                    Methods=$methods.ToArray(); Properties=$properties.ToArray(); Constants=$constants.ToArray(); Attributes=$stmtAttributes; Line=$ifDeclLine
+                    Methods=$methods.ToArray(); Properties=$properties.ToArray(); Constants=$constants.ToArray(); Attributes=$stmtAttributes; Line=$ifDeclLine; DocComment=$stmtDoc
                 }
             }
             if ((Test-PhpNameEqual $token 'enum') -and ($state.Pos + 2 -lt $state.Tokens.Count) -and
@@ -4410,7 +4419,7 @@
                     Methods=$body.Methods; Properties=$body.Properties
                     Constants=$body.Constants; Interfaces=$interfaces.ToArray()
                     Abstract=$isAbstract; Final=$isFinal; Readonly=$isReadonlyClass; Traits=$body.Traits
-                    TraitUses=$body.TraitUses; Attributes=$stmtAttributes; Line=$clsDeclLine; EndLine=$body.EndLine
+                    TraitUses=$body.TraitUses; Attributes=$stmtAttributes; Line=$clsDeclLine; EndLine=$body.EndLine; DocComment=$stmtDoc
                 }
             }
             if ((Test-PhpNameEqual $token 'switch')) {
@@ -4423,6 +4432,9 @@
                 $endSwitchTok = if ($useColonSwitch) { 'endswitch' } else { '}' }
                 $cases = [System.Collections.Generic.List[object]]::new()
                 $defaultSeen = $false
+                $oldSwLoopDepth = if ($state.ContainsKey('ParserLoopDepth')) { [int]$state['ParserLoopDepth'] } else { 0 }
+                $state['ParserLoopDepth'] = $oldSwLoopDepth + 1
+                try {
                 while (-not (Test-PhpNameEqual (Peek-Token) $endSwitchTok)) {
                     $label = Peek-Token
                     if ($label -ceq '(EOF)') { throw 'ALL PHP: Missing switch closing brace' }
@@ -4461,6 +4473,9 @@
                     [void]$cases.Add([pscustomobject]@{
                         IsDefault=$isDefault; Test=$test; Body=$body.ToArray()
                     })
+                }
+                } finally {
+                    $state['ParserLoopDepth'] = $oldSwLoopDepth
                 }
                 Expect-Token $endSwitchTok
                 if ($useColonSwitch) { Expect-Token ';' }
@@ -4523,12 +4538,24 @@
                 $levels = [long]1
                 if ((Peek-Token) -cne ';') {
                     $lvlExpr = Read-Expr 1
-                    if ($lvlExpr.Kind -cne 'literal' -or $lvlExpr.Value -isnot [long] -or [long]$lvlExpr.Value -le 0) {
+                    if ($lvlExpr.Kind -cne 'literal' -or $lvlExpr.Value -isnot [long]) {
+                        Throw-PhpStrictCompileError ("'" + $act + "' operator with non-integer operand is no longer supported") $lcLine "ALL PHP: Invalid $act level"
+                    }
+                    if ([long]$lvlExpr.Value -le 0) {
                         Throw-PhpStrictCompileError ("'" + $act + "' operator accepts only positive integers") $lcLine "ALL PHP: Invalid $act level"
                     }
                     $levels = [long]$lvlExpr.Value
                 }
                 Expect-Token ';'
+                if (-not $state.ParsingInternalPrelude) {
+                    $curLoopD = if ($state.ContainsKey('ParserLoopDepth')) { [int]$state['ParserLoopDepth'] } else { 0 }
+                    if ($curLoopD -le 0) {
+                        Throw-PhpStrictCompileError ("'" + $act + "' not in the 'loop' or 'switch' context") $lcLine "ALL PHP: $act outside loop or switch"
+                    }
+                    if ($levels -gt $curLoopD) {
+                        Throw-PhpStrictCompileError ("Cannot '" + $act + "' " + $levels + ' levels') $lcLine "ALL PHP: Cannot $act $levels levels"
+                    }
+                }
                 return [pscustomobject]@{ Kind='loopcontrol'; Action=$act; Levels=$levels; Line=$lcLine }
             }
             if ((Test-PhpNameEqual $token 'for')) {
@@ -4558,6 +4585,9 @@
                 }
                 Expect-Token ';'
                 $update = Read-ForMutations ')'
+                $oldForLoopDepth = if ($state.ContainsKey('ParserLoopDepth')) { [int]$state['ParserLoopDepth'] } else { 0 }
+                $state['ParserLoopDepth'] = $oldForLoopDepth + 1
+                try {
                 if ((Peek-Token) -ceq ':') {
                     [void](Next-Token)
                     $body = Read-PhpColonBlock @('endfor')
@@ -4566,13 +4596,22 @@
                 } else {
                     $body = Read-Statement
                 }
+                } finally {
+                    $state['ParserLoopDepth'] = $oldForLoopDepth
+                }
                 return [pscustomobject]@{
                     Kind='for'; Init=@($init); TestPre=@($condPre.ToArray()); Test=$condition; Update=@($update); Body=$body
                 }
             }
             if ((Test-PhpNameEqual $token 'do')) {
                 [void](Next-Token)
-                $body = Read-Statement
+                $oldDoLoopDepth = if ($state.ContainsKey('ParserLoopDepth')) { [int]$state['ParserLoopDepth'] } else { 0 }
+                $state['ParserLoopDepth'] = $oldDoLoopDepth + 1
+                try {
+                    $body = Read-Statement
+                } finally {
+                    $state['ParserLoopDepth'] = $oldDoLoopDepth
+                }
                 Expect-Token 'while'
                 Expect-Token '('
                 $condition = Read-Expr 1
@@ -4585,6 +4624,9 @@
                 Expect-Token '('
                 $condition = Read-Expr 1
                 Expect-Token ')'
+                $oldWhLoopDepth = if ($state.ContainsKey('ParserLoopDepth')) { [int]$state['ParserLoopDepth'] } else { 0 }
+                $state['ParserLoopDepth'] = $oldWhLoopDepth + 1
+                try {
                 if ((Peek-Token) -ceq ':') {
                     [void](Next-Token)
                     $body = Read-PhpColonBlock @('endwhile')
@@ -4592,6 +4634,9 @@
                     Expect-Token ';'
                 } else {
                     $body = Read-Statement
+                }
+                } finally {
+                    $state['ParserLoopDepth'] = $oldWhLoopDepth
                 }
                 return [pscustomobject]@{
                     Kind='while'; Test=$condition; Body=$body
@@ -4705,6 +4750,9 @@
                     }
                 }
                 Expect-Token ')'
+                $oldFeLoopDepth = if ($state.ContainsKey('ParserLoopDepth')) { [int]$state['ParserLoopDepth'] } else { 0 }
+                $state['ParserLoopDepth'] = $oldFeLoopDepth + 1
+                try {
                 if ((Peek-Token) -ceq ':') {
                     [void](Next-Token)
                     $body = Read-PhpColonBlock @('endforeach')
@@ -4712,6 +4760,9 @@
                     Expect-Token ';'
                 } else {
                     $body = Read-Statement
+                }
+                } finally {
+                    $state['ParserLoopDepth'] = $oldFeLoopDepth
                 }
                 return [pscustomobject]@{
                     Kind='foreach'; Iter=$iter; KeyName=$keyName; KeyTarget=$keyTarget
@@ -4770,9 +4821,13 @@
                     Expect-Token '('
                     $types = [System.Collections.Generic.List[string]]::new()
                     while ($true) {
+                        $cTypeLine = [long]$state.TokenLines[$state.Pos]
                         $typeName = Next-Token
                         if ($typeName -cnotmatch '^[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff\\]*$') {
                             throw "ALL PHP: Expected class name in catch, got '$typeName'"
+                        }
+                        if ($typeName -ieq 'static') {
+                            Throw-PhpStrictCompileError 'Bad class name in the catch statement' $cTypeLine
                         }
                         [void]$types.Add($typeName)
                         if ((Peek-Token) -cne '|') { break }
@@ -5303,7 +5358,9 @@
             $oldFnParseHookKind = $state.ParseHookKind
             $oldFnParseReturnByRef = ($state.ContainsKey('ParseReturnByRef') -and [bool]$state['ParseReturnByRef'])
             $oldFnParseDepth = if ($state.ContainsKey('ParserFunctionDepth')) { [long]$state['ParserFunctionDepth'] } else { [long]0 }
+            $oldFnLoopDepth = if ($state.ContainsKey('ParserLoopDepth')) { [int]$state['ParserLoopDepth'] } else { 0 }
             $state['ParserFunctionDepth'] = $oldFnParseDepth + 1
+            $state['ParserLoopDepth'] = 0
             $state.ParseHookPropName = ''
             $state.ParseHookKind = ''
             try {
@@ -5323,6 +5380,9 @@
             }
             if ($isCli -and $classOwner.Length -eq 0 -and $interfaceOwner.Length -eq 0 -and -not $state.ParsingInternalPrelude) {
                 $fnShortLow = ConvertTo-PhpAsciiLower (($name -split '\\')[-1])
+                if ($fnShortLow -ceq 'assert') {
+                    Throw-PhpStrictCompileError 'Defining a custom assert() function is not allowed, as the function has special semantics' $phpStrictDefinitionLine
+                }
                 if ($fnShortLow -in @('abstract','and','array','as','break','callable','case','catch','class','clone','const','continue','declare','default','do','echo','else','elseif','empty','enddeclare','endfor','endforeach','endif','endswitch','endwhile','eval','exit','die','extends','final','finally','fn','for','foreach','function','global','goto','if','implements','include','include_once','instanceof','insteadof','interface','isset','list','match','namespace','new','or','print','private','protected','public','require','require_once','return','static','switch','throw','trait','try','unset','use','var','while','xor','yield')) {
                     $tokDispF = if ($fnShortLow -ceq 'die') { 'exit' } else { $fnShortLow }
                     Throw-PhpLiteralParseError ('syntax error, unexpected token "' + $tokDispF + '", expecting "("') $fnNameLine
@@ -5380,6 +5440,7 @@
             }
             } finally {
                 $state['ParserFunctionDepth'] = $oldFnParseDepth
+                $state['ParserLoopDepth'] = $oldFnLoopDepth
                 $state.ParseHookPropName = $oldFnParseHookProp
                 $state.ParseHookKind = $oldFnParseHookKind
                 $state['ParseReturnByRef'] = $oldFnParseReturnByRef
@@ -5845,7 +5906,7 @@
                     $pathSetting = Get-PhpSourceIncludePath
                     $incFrame = [pscustomobject]@{Name=$node.Construct;Line=$state.Line;SourcePath=$state.ScriptName;Args=@()}
                     $wObj = Invoke-PhpExpr ([pscustomobject]@{ Kind='new'; Name=$swClass; Args=@() })
-                    $openedPathRef = [pscustomobject]@{ PhpType='refcell'; Value=$null }
+                    $openedPathRef = [pscustomobject]@{ PhpType='refargument'; Cell=[pscustomobject]@{ PhpType='refcell'; Value=$null } }
                     $openRes = Invoke-PhpMethod $wObj 'stream_open' @((To-PhpBytes $streamUrlToOpen), (To-PhpBytes 'rb'), [long]0, $openedPathRef)
                     if (-not (Is-Truthy $openRes)) {
                         [void]$state.CallStack.Add($incFrame)
@@ -5952,6 +6013,7 @@
             $state.SourceCompileDiagnostic=$null
             $state['LastCompiledHaltOffset'] = $null
             $state['ParserFunctionDepth'] = [long]0
+            $state['ParserLoopDepth'] = 0
             try {
                 if($sourceMode-in@('body','file','stdin')) {
                     ConvertTo-PhpTokens $sourceText $state.Tokens $state.TokenLines $true ($sourceMode-ceq'body')

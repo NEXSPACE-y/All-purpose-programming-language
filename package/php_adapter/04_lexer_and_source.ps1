@@ -1780,7 +1780,16 @@
             $cachedConstants['E_RECOVERABLE_ERROR'] = [long]4096
             $cachedConstants['E_DEPRECATED'] = [long]8192
             $cachedConstants['E_USER_DEPRECATED'] = [long]16384
+            $cachedConstants['E_STRICT'] = [long]2048
             $cachedConstants['E_ALL'] = [long]30719
+            $cachedConstants['FILE_USE_INCLUDE_PATH'] = [long]1
+            $cachedConstants['FILE_IGNORE_NEW_LINES'] = [long]2
+            $cachedConstants['FILE_SKIP_EMPTY_LINES'] = [long]4
+            $cachedConstants['FILE_APPEND'] = [long]8
+            $cachedConstants['LOCK_EX'] = [long]2
+            $cachedConstants['PSFS_PASS_ON'] = [long]2
+            $cachedConstants['PSFS_FEED_ME'] = [long]1
+            $cachedConstants['PSFS_ERR_FATAL'] = [long]0
             # The compatibility target (see docs/COMPAT_TARGET.md).
             $cachedConstants['PHP_VERSION'] = '8.5.12'
             $cachedConstants['PHP_BUILD_DATE'] = 'Oct 26 2026 09:50:37'
@@ -1939,6 +1948,7 @@
                 'basename','fwrite','is_resource','escapeshellarg','exec','shell_exec','strtr','var_export','serialize','unserialize','func_num_args','func_get_args','func_get_arg','version_compare',
                 'html_entity_decode','header_register_callback','stream_context_create','stream_filter_append','sleep','usleep','proc_open','proc_get_status','proc_terminate','proc_close','dl','fsockopen',
                 'base_convert','putenv','strip_tags','similar_text','feof','fgets','get_resource_type','get_resources',
+                'get_extension_funcs','sscanf','stream_filter_register','stream_bucket_make_writeable','stream_bucket_append','readfile',
                 'all_eval','all_call','__all_inline_exec'
             )) { [void]$builtNames.Add($builtinName) }
             if ($isCli) {

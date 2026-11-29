@@ -587,8 +587,13 @@
                     } elseif (Test-PhpNativeFunction $name) {
                         Throw-PhpNativeUnsupported 'named native arguments are not implemented'
                     } else {
-                        $callArgs = Resolve-PhpBuiltinNamedArguments $builtinLower $callArgs
+                        try {
+                            $callArgs = Resolve-PhpBuiltinNamedArguments $builtinLower $callArgs
+                        } finally {
+                            $state['BuiltinDisplayOverride'] = ''
+                        }
                     }
+                    $state['BuiltinDisplayOverride'] = ''
                 }
             }
             switch ((ConvertTo-PhpAsciiLower $name)) {
@@ -1339,7 +1344,12 @@
                             }
                             return (ConvertTo-PhpOwnedValue $state.Constants[$constName])
                         }
-                        if ($phpConstants.ContainsKey($constName)) { return (ConvertTo-PhpOwnedValue $phpConstants[$constName]) }
+                        if ($phpConstants.ContainsKey($constName)) {
+                            if ($constName -ceq 'E_STRICT' -and ($isCli -or $PhpDiagnostics)) {
+                                Write-PhpDiagnostic 8192 'Constant E_STRICT is deprecated since 8.4, the error level was removed'
+                            }
+                            return (ConvertTo-PhpOwnedValue $phpConstants[$constName])
+                        }
                         Throw-PhpError 'Error' ('Undefined constant "' + $constName + '"')
                     } finally {
                         if ($null -ne $savedConstBuiltin) {
@@ -1553,7 +1563,8 @@
                     $procSec = if ($callArgs.Count -ge 2) { ConvertTo-PhpBuiltinBoolean $callArgs[1] 'parse_ini_file' 2 'process_sections' } else { $false }
                     $scanMode = if ($callArgs.Count -ge 3) { ConvertTo-PhpBuiltinInteger $callArgs[2] 'parse_ini_file' 3 'scanner_mode' } else { [long]0 }
                     if ($scanMode -notin @([long]0, [long]1, [long]2)) {
-                        Throw-PhpError 'ValueError' 'parse_ini_file(): Argument #3 ($scanner_mode) must be one of INI_SCANNER_NORMAL, INI_SCANNER_RAW, or INI_SCANNER_TYPED'
+                        Write-PhpDiagnostic 2 'Invalid scanner mode'
+                        return $false
                     }
                     $canonIni = Get-PhpCanonicalPath $iniFileRaw
                     if (-not (Test-PhpOpenBasedir $iniFileRaw 'parse_ini_file' $true $canonIni)) {
@@ -1683,6 +1694,54 @@
                     }
                     $state['StreamWrappers'][$proto] = $wCls
                     return $true
+                }
+                'stream_filter_register' {
+                    if ($callArgs.Count -ne 2) {
+                        Throw-PhpError 'ArgumentCountError' ('stream_filter_register() expects exactly 2 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    $fltName = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'stream_filter_register' 1 'filter_name')
+                    $fltCls = (Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'stream_filter_register' 2 'class')).TrimStart('\')
+                    if ([string]::IsNullOrEmpty($fltName)) {
+                        Throw-PhpError 'ValueError' 'stream_filter_register(): Argument #1 ($filter_name) cannot be empty'
+                    }
+                    if ([string]::IsNullOrEmpty($fltCls)) {
+                        Throw-PhpError 'ValueError' 'stream_filter_register(): Argument #2 ($class) cannot be empty'
+                    }
+                    if (-not $state.ContainsKey('StreamFilters') -or $null -eq $state['StreamFilters']) {
+                        $state['StreamFilters'] = [System.Collections.Generic.Dictionary[string,string]]::new([System.StringComparer]::Ordinal)
+                    }
+                    if ($state['StreamFilters'].ContainsKey($fltName)) {
+                        Write-PhpDiagnostic 2 ('stream_filter_register(): Filter ' + $fltName + ' is already registered')
+                        return $false
+                    }
+                    $state['StreamFilters'][$fltName] = $fltCls
+                    return $true
+                }
+                'stream_bucket_make_writeable' {
+                    if ($callArgs.Count -ne 1) {
+                        Throw-PhpError 'ArgumentCountError' ('stream_bucket_make_writeable() expects exactly 1 argument, ' + $callArgs.Count + ' given')
+                    }
+                    $brig = $callArgs[0]; if (Is-PhpRefCell $brig) { $brig = $brig.Value }
+                    if ($null -eq $brig -or -not ($brig -is [pscustomobject] -and $brig.PSObject.Properties['Buckets'] -and $null -ne $brig.Buckets)) {
+                        Throw-PhpError 'TypeError' ('stream_bucket_make_writeable(): Argument #1 ($brigade) must be of type resource, ' + (Get-PhpBuiltinTypeName $brig) + ' given')
+                    }
+                    if ($brig.Buckets.Count -gt 0) { return ($brig.Buckets.Dequeue()) }
+                    return $null
+                }
+                'stream_bucket_append' {
+                    if ($callArgs.Count -ne 2) {
+                        Throw-PhpError 'ArgumentCountError' ('stream_bucket_append() expects exactly 2 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    $brig = $callArgs[0]; if (Is-PhpRefCell $brig) { $brig = $brig.Value }
+                    $bkt = $callArgs[1]; if (Is-PhpRefCell $bkt) { $bkt = $bkt.Value }
+                    if ($null -eq $brig -or -not ($brig -is [pscustomobject] -and $brig.PSObject.Properties['Buckets'] -and $null -ne $brig.Buckets)) {
+                        Throw-PhpError 'TypeError' ('stream_bucket_append(): Argument #1 ($brigade) must be of type resource, ' + (Get-PhpBuiltinTypeName $brig) + ' given')
+                    }
+                    if ($null -eq $bkt -or -not (Is-PhpObject $bkt)) {
+                        Throw-PhpError 'TypeError' ('stream_bucket_append(): Argument #2 ($bucket) must be of type object, ' + (Get-PhpBuiltinTypeName $bkt) + ' given')
+                    }
+                    $brig.Buckets.Enqueue($bkt)
+                    return $null
                 }
                 'stream_wrapper_unregister' {
                     Assert-PhpStringBuiltinArity 'stream_wrapper_unregister' $callArgs 1 1
@@ -1964,6 +2023,177 @@
                     if ($v.PSObject.Properties['IsClosed'] -and [bool]$v.IsClosed) { return (To-PhpBytes 'Unknown') }
                     $rCls = if ($v.PSObject.Properties['Class'] -and -not [string]::IsNullOrEmpty([string]$v.Class)) { [string]$v.Class } else { 'stream' }
                     return (To-PhpBytes $rCls)
+                }
+                'get_extension_funcs' {
+                    if ($callArgs.Count -ne 1) {
+                        Throw-PhpError 'ArgumentCountError' ('get_extension_funcs() expects exactly 1 argument, ' + $callArgs.Count + ' given')
+                    }
+                    $extMod = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'get_extension_funcs' 1 'extension')
+                    $extLow = $extMod.ToLowerInvariant()
+                    $modList = switch ($extLow) {
+                        'standard' { @('fopen','fclose','fread','fwrite','fgets','feof','file_get_contents','file_put_contents','strlen','strpos','substr','str_replace','sprintf','sscanf','gettype','var_dump','print_r','count','is_array','array_merge','constant','define','defined','extension_loaded','get_extension_funcs','get_loaded_extensions','get_resource_type','get_resources','stream_filter_register','stream_filter_append') }
+                        'zend' { @('zend_version','func_num_args','func_get_arg','func_get_args','get_defined_functions','get_defined_constants','get_defined_vars','get_declared_classes','get_declared_interfaces','get_declared_traits','get_class','get_called_class','debug_backtrace','debug_print_backtrace','error_reporting') }
+                        'core' { @('zend_version','strlen','strcmp','strcasecmp','func_num_args','func_get_arg','func_get_args','get_defined_functions','get_defined_constants','get_defined_vars','get_declared_classes','get_declared_interfaces','get_declared_traits','get_class','get_called_class','error_reporting','define','defined','extension_loaded','get_extension_funcs','get_loaded_extensions','get_resource_type','get_resources') }
+                        'date' { @('date','time','mktime','strtotime','gmdate') }
+                        'hash' { @('hash','hash_hmac','hash_algos') }
+                        'json' { @('json_encode','json_decode') }
+                        'pcre' { @('preg_match','preg_match_all','preg_replace','preg_split') }
+                        'random' { @('random_int','random_bytes') }
+                        'reflection' { @() }
+                        'spl' { @('spl_autoload_register','spl_autoload_unregister','spl_object_id','spl_object_hash') }
+                        'uri' { @() }
+                        default { $null }
+                    }
+                    if ($null -eq $modList) { return $false }
+                    $arrExt = New-PhpArray
+                    foreach ($efn in $modList) { Set-PhpArrayItem $arrExt $null (To-PhpBytes $efn) $true }
+                    return $arrExt
+                }
+                'sscanf' {
+                    if ($callArgs.Count -lt 2) {
+                        Throw-PhpError 'ArgumentCountError' ('sscanf() expects at least 2 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    $srcText = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'sscanf' 1 'string')
+                    $fmtText = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'sscanf' 2 'format')
+                    $parsedVals = [System.Collections.Generic.List[object]]::new()
+                    $si = 0; $fi = 0
+                    $srcLen = $srcText.Length; $fmtLen = $fmtText.Length
+                    $scanAborted = $false
+                    while ($fi -lt $fmtLen -and -not $scanAborted) {
+                        $fc = $fmtText[$fi]
+                        if ([char]::IsWhiteSpace($fc)) {
+                            while ($fi -lt $fmtLen -and [char]::IsWhiteSpace($fmtText[$fi])) { $fi++ }
+                            while ($si -lt $srcLen -and [char]::IsWhiteSpace($srcText[$si])) { $si++ }
+                            continue
+                        }
+                        if ($fc -cne '%') {
+                            if ($si -ge $srcLen -or $srcText[$si] -cne $fc) { $scanAborted = $true; break }
+                            $fi++; $si++; continue
+                        }
+                        $fi++
+                        if ($fi -ge $fmtLen) { break }
+                        if ($fmtText[$fi] -ceq '%') {
+                            if ($si -ge $srcLen -or $srcText[$si] -cne '%') { $scanAborted = $true; break }
+                            $fi++; $si++; continue
+                        }
+                        $suppress = $false
+                        if ($fmtText[$fi] -ceq '*') { $suppress = $true; $fi++ }
+                        $wStart = $fi
+                        while ($fi -lt $fmtLen -and $fmtText[$fi] -ge '0' -and $fmtText[$fi] -le '9') { $fi++ }
+                        $maxW = if ($fi -gt $wStart) { [int]$fmtText.Substring($wStart, $fi - $wStart) } else { -1 }
+                        if ($fi -ge $fmtLen) { break }
+                        $spec = $fmtText[$fi]; $fi++
+                        $charSetSpec = ''
+                        if ($spec -ceq '[') {
+                            $csBuf = [System.Text.StringBuilder]::new()
+                            if ($fi -lt $fmtLen -and $fmtText[$fi] -ceq '^') { [void]$csBuf.Append('^'); $fi++ }
+                            if ($fi -lt $fmtLen -and $fmtText[$fi] -ceq ']') { [void]$csBuf.Append('\]'); $fi++ }
+                            while ($fi -lt $fmtLen -and $fmtText[$fi] -cne ']') {
+                                $cc = $fmtText[$fi]
+                                if ($cc -in @('\','[',']')) { [void]$csBuf.Append('\') }
+                                [void]$csBuf.Append($cc); $fi++
+                            }
+                            if ($fi -lt $fmtLen -and $fmtText[$fi] -ceq ']') { $fi++ }
+                            $charSetSpec = $csBuf.ToString()
+                        }
+                        $mVal = $null; $didMatch = $false
+                        if ($spec -cin @('d','i','u','o','x','X','f','e','E','g','G','s')) {
+                            while ($si -lt $srcLen -and [char]::IsWhiteSpace($srcText[$si])) { $si++ }
+                        }
+                        $avail = if ($maxW -gt 0) { [Math]::Min($maxW, $srcLen - $si) } else { $srcLen - $si }
+                        $sub = if ($avail -gt 0) { $srcText.Substring($si, $avail) } else { '' }
+                        switch ($spec) {
+                            { $_ -cin @('d','u') } {
+                                if ($sub -cmatch '^[+-]?[0-9]+') {
+                                    $tok = $Matches[0]; $si += $tok.Length; $didMatch = $true
+                                    $outL = [long]0
+                                    if ([long]::TryParse($tok, [ref]$outL)) { $mVal = $outL } else { $mVal = [long]0 }
+                                }
+                            }
+                            { $_ -ceq 'x' -or $_ -ceq 'X' } {
+                                if ($sub -cmatch '^([+-]?)(?:0[xX])?([0-9A-Fa-f]+)') {
+                                    $tok = $Matches[0]; $sgn = $Matches[1]; $hx = $Matches[2]
+                                    $si += $tok.Length; $didMatch = $true
+                                    try {
+                                        $uVal = [Convert]::ToInt64($hx, 16)
+                                        $mVal = if ($sgn -ceq '-') { [long](-$uVal) } else { [long]$uVal }
+                                    } catch { $mVal = [long]0 }
+                                }
+                            }
+                            'o' {
+                                if ($sub -cmatch '^([+-]?)([0-7]+)') {
+                                    $tok = $Matches[0]; $sgn = $Matches[1]; $oc = $Matches[2]
+                                    $si += $tok.Length; $didMatch = $true
+                                    try {
+                                        $uVal = [Convert]::ToInt64($oc, 8)
+                                        $mVal = if ($sgn -ceq '-') { [long](-$uVal) } else { [long]$uVal }
+                                    } catch { $mVal = [long]0 }
+                                }
+                            }
+                            'i' {
+                                if ($sub -cmatch '^([+-]?)(?:0[xX]([0-9A-Fa-f]+)|0([0-7]*)|([1-9][0-9]*))') {
+                                    $tok = $Matches[0]; $sgn = $Matches[1]
+                                    $si += $tok.Length; $didMatch = $true
+                                    try {
+                                        if (-not [string]::IsNullOrEmpty($Matches[2])) { $uVal = [Convert]::ToInt64($Matches[2], 16) }
+                                        elseif ($Matches[3] -is [string] -and $Matches[3].Length -gt 0) { $uVal = [Convert]::ToInt64($Matches[3], 8) }
+                                        elseif ($tok -cmatch '^[+-]?0$') { $uVal = [long]0 }
+                                        else { $uVal = [long]$Matches[4] }
+                                        $mVal = if ($sgn -ceq '-') { [long](-$uVal) } else { [long]$uVal }
+                                    } catch { $mVal = [long]0 }
+                                }
+                            }
+                            { $_ -cin @('f','e','E','g','G') } {
+                                if ($sub -cmatch '^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?') {
+                                    $tok = $Matches[0]; $si += $tok.Length; $didMatch = $true
+                                    $dVal = [double]0.0
+                                    [void][double]::TryParse($tok, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$dVal)
+                                    $mVal = $dVal
+                                }
+                            }
+                            's' {
+                                if ($sub -cmatch '^\S+') {
+                                    $tok = $Matches[0]; $si += $tok.Length; $didMatch = $true
+                                    $mVal = To-PhpBytes $tok
+                                }
+                            }
+                            'c' {
+                                $takeC = if ($maxW -gt 0) { $maxW } else { 1 }
+                                if ($si + $takeC -le $srcLen) {
+                                    $mVal = To-PhpBytes ($srcText.Substring($si, $takeC))
+                                    $si += $takeC; $didMatch = $true
+                                }
+                            }
+                            '[' {
+                                if ($charSetSpec.Length -gt 0 -and $sub -cmatch ('^[' + $charSetSpec + ']+')) {
+                                    $tok = $Matches[0]; $si += $tok.Length; $didMatch = $true
+                                    $mVal = To-PhpBytes $tok
+                                }
+                            }
+                            'n' {
+                                $mVal = [long]$si; $didMatch = $true
+                            }
+                        }
+                        if (-not $didMatch) { $scanAborted = $true; break }
+                        if (-not $suppress) { [void]$parsedVals.Add($mVal) }
+                    }
+                    if ($callArgs.Count -ge 3) {
+                        $assigned = [long]0
+                        for ($vi = 0; $vi -lt ($callArgs.Count - 2) -and $vi -lt $parsedVals.Count; $vi++) {
+                            $tgtArg = $callArgs[$vi + 2]
+                            if ($null -ne $tgtArg -and $tgtArg.PSObject.Properties['PhpType'] -and $tgtArg.PhpType -ceq 'refargument') {
+                                $tgtArg.Cell.Value = $parsedVals[$vi]
+                            } elseif (Is-PhpRefCell $tgtArg) {
+                                $tgtArg.Value = $parsedVals[$vi]
+                            }
+                            $assigned++
+                        }
+                        if ($srcLen -eq 0 -and $parsedVals.Count -eq 0) { return [long]-1 }
+                        return $assigned
+                    }
+                    $retScan = New-PhpArray
+                    foreach ($pv in $parsedVals) { Set-PhpArrayItem $retScan $null $pv $true }
+                    return $retScan
                 }
                 'get_resources' {
                     if ($callArgs.Count -gt 1) {
@@ -6180,15 +6410,29 @@
                         Throw-PhpError 'TypeError' 'stream_filter_append(): Argument #1 ($stream) must be of type resource'
                     }
                     $fName = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'stream_filter_append' 2 'filter_name')
+                    $fDir = if ($callArgs.Count -ge 3 -and $null -ne $callArgs[2]) { ConvertTo-PhpBuiltinInteger $callArgs[2] 'stream_filter_append' 3 'mode' } else { [long]0 }
+                    $fParams = if ($callArgs.Count -ge 4) { $callArgs[3] } else { $null }
                     if (-not $stream.PSObject.Properties['Filters'] -or $null -eq $stream.Filters) {
-                        $stream | Add-Member -NotePropertyName Filters -NotePropertyValue ([System.Collections.Generic.List[string]]::new()) -Force
+                        $stream | Add-Member -NotePropertyName Filters -NotePropertyValue ([System.Collections.Generic.List[object]]::new()) -Force
                     }
-                    [void]$stream.Filters.Add($fName)
-                    return [pscustomobject]@{
+                    $fltObj = $null
+                    if ($state.ContainsKey('StreamFilters') -and $null -ne $state['StreamFilters'] -and $state['StreamFilters'].ContainsKey($fName)) {
+                        $fltCls = [string]$state['StreamFilters'][$fName]
+                        $fltObj = Invoke-PhpExpr ([pscustomobject]@{ Kind='new'; Name=$fltCls; Args=@() })
+                        $fltObj.Props['filtername'] = To-PhpBytes $fName
+                        $fltObj.Props['params'] = $fParams
+                        if ($null -ne (Find-OptionalPhpMethod $fltCls 'onCreate')) {
+                            $onCr = Invoke-PhpMethod $fltObj 'onCreate' @()
+                            if (-not (Is-Truthy $onCr)) { return $false }
+                        }
+                    }
+                    $fltRes = [pscustomobject]@{
                         PhpType='object'; Id=(New-PhpObjectId); ResourceId=(New-PhpResourceId); Class='stream-filter'
                         Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
-                        IsPhpResource=$true; FilterName=$fName
+                        IsPhpResource=$true; FilterName=$fName; FilterObj=$fltObj; FilterDir=$fDir
                     }
+                    [void]$stream.Filters.Add($fltRes)
+                    return $fltRes
                 }
                 'dl' {
                     Write-PhpDiagnostic 2 'dl(): Dynamically loaded extensions are not supported in this runtime'
@@ -7032,13 +7276,21 @@
                         if ($null -ne (Find-OptionalPhpMethod $swCls 'stream_open')) {
                             $openedRef = [pscustomobject]@{ PhpType='refargument'; Cell=[pscustomobject]@{ PhpType='refcell'; Value=$null } }
                             $okOpen = Invoke-PhpMethod $wObj 'stream_open' @((To-PhpBytes $fileText), (To-PhpBytes $modeText), [long]0, $openedRef)
-                            if (-not (Is-Truthy $okOpen)) { return $false }
+                            if (-not (Is-Truthy $okOpen)) {
+                                Write-PhpDiagnostic 2 ('fopen(' + $fileText + '): Failed to open stream: "' + $swCls + '::stream_open" call failed')
+                                return $false
+                            }
                         }
-                        return [pscustomobject]@{
+                        $uStreamObj = [pscustomobject]@{
                             PhpType='object'; Id=(New-PhpObjectId); ResourceId=(New-PhpResourceId); Class='stream'
                             Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
                             StreamPath=$fileText; StreamKind='user'; WrapperObject=$wObj; IsPhpResource=$true; StreamPos=[long]0
                         }
+                        if (-not $state.ContainsKey('UserOpenStreams') -or $null -eq $state['UserOpenStreams']) {
+                            $state['UserOpenStreams'] = [System.Collections.Generic.List[object]]::new()
+                        }
+                        [void]$state['UserOpenStreams'].Add($uStreamObj)
+                        return $uStreamObj
                     }
                     if ([string]::IsNullOrEmpty($fileText) -or $fileText.IndexOf([char]0) -ge 0 -or $fileText -match '^[A-Za-z][A-Za-z0-9+.-]*://') {
                         Write-PhpDiagnostic 2 ('fopen(' + $fileText + '): Failed to open stream: No such file or directory')
@@ -7098,6 +7350,54 @@
                     if ($stRes -is [pscustomobject] -and ($stRes.PSObject.Properties['IsPhpResource'] -and [bool]$stRes.IsPhpResource)) {
                         if ($stRes.PSObject.Properties['IsClosed'] -and [bool]$stRes.IsClosed) {
                             Throw-PhpError 'TypeError' 'fclose(): supplied resource is not a valid stream resource'
+                        }
+                        if ($stRes.PSObject.Properties['Filters'] -and $null -ne $stRes.Filters -and $stRes.Filters.Count -gt 0) {
+                            $closeBytes = [byte[]]@()
+                            $hasUserFlt = $false
+                            foreach ($flt in $stRes.Filters) {
+                                if ($null -ne $flt -and ($flt -is [pscustomobject]) -and $flt.PSObject.Properties['FilterObj'] -and $null -ne $flt.FilterObj) {
+                                    $hasUserFlt = $true
+                                    $inB = [pscustomobject]@{ PhpType='object'; Class='stream_bucket_brigade'; IsPhpResource=$true; Buckets=[System.Collections.Generic.Queue[object]]::new() }
+                                    if ($closeBytes.Length -gt 0) {
+                                        $bProps = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                                        $bProps['bucket'] = $null; $bProps['data'] = [AllPhp.ByteValues.PhpBytes]::FromBytes($closeBytes); $bProps['datalen'] = [long]$closeBytes.Length
+                                        $inB.Buckets.Enqueue([pscustomobject]@{ PhpType='object'; Id=(New-PhpObjectId); Class='stdClass'; Props=$bProps })
+                                    }
+                                    $outB = [pscustomobject]@{ PhpType='object'; Class='stream_bucket_brigade'; IsPhpResource=$true; Buckets=[System.Collections.Generic.Queue[object]]::new() }
+                                    $consumedArg = [pscustomobject]@{ PhpType='refargument'; Cell=[pscustomobject]@{ PhpType='refcell'; Value=[long]0 } }
+                                    [void](Invoke-PhpMethod $flt.FilterObj 'filter' @($inB, $outB, $consumedArg, $true))
+                                    $ms = [System.IO.MemoryStream]::new()
+                                    while ($outB.Buckets.Count -gt 0) {
+                                        $ob = $outB.Buckets.Dequeue()
+                                        if ($null -ne $ob -and (Is-PhpObject $ob) -and $ob.Props.ContainsKey('data')) {
+                                            $obBytes = (To-PhpBytes $ob.Props['data']).ToArray()
+                                            if ($obBytes.Length -gt 0) { $ms.Write($obBytes, 0, $obBytes.Length) }
+                                        }
+                                    }
+                                    $closeBytes = $ms.ToArray(); $ms.Dispose()
+                                    if ($null -ne (Find-OptionalPhpMethod $flt.FilterObj.Class 'onClose')) {
+                                        [void](Invoke-PhpMethod $flt.FilterObj 'onClose' @())
+                                    }
+                                }
+                            }
+                            if ($hasUserFlt -and $closeBytes.Length -gt 0) {
+                                $cResId = if ($stRes.PSObject.Properties['ResourceId']) { [long]$stRes.ResourceId } else { [long]0 }
+                                if ($cResId -eq 2) { Write-PhpBytesDirect ([AllPhp.ByteValues.PhpBytes]::FromBytes($closeBytes)) $false }
+                                elseif ($cResId -eq 3) { Write-PhpBytesDirect ([AllPhp.ByteValues.PhpBytes]::FromBytes($closeBytes)) $true }
+                                else {
+                                    $csPath = if ($stRes.PSObject.Properties['StreamPath']) { [string]$stRes.StreamPath } else { '' }
+                                    if (-not [string]::IsNullOrEmpty($csPath) -and -not ($csPath -cmatch '^data:')) {
+                                        $cPos = if ($stRes.PSObject.Properties['StreamPos']) { [long]$stRes.StreamPos } else { [long]0 }
+                                        $cfs = [IO.File]::Open($csPath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::Write, [IO.FileShare]::ReadWrite)
+                                        try { [void]$cfs.Seek($cPos, [IO.SeekOrigin]::Begin); $cfs.Write($closeBytes, 0, $closeBytes.Length) } finally { $cfs.Dispose() }
+                                    }
+                                }
+                            }
+                        }
+                        if ($stRes.PSObject.Properties['StreamKind'] -and $stRes.StreamKind -ceq 'user' -and $stRes.PSObject.Properties['WrapperObject'] -and $null -ne $stRes.WrapperObject) {
+                            if ($null -ne (Find-OptionalPhpMethod $stRes.WrapperObject.Class 'stream_close')) {
+                                [void](Invoke-PhpMethod $stRes.WrapperObject 'stream_close' @())
+                            }
                         }
                         $stRes | Add-Member -NotePropertyName IsClosed -NotePropertyValue $true -Force
                     }
@@ -7352,14 +7652,38 @@
                         if ($maxLen -le 0) { $wBytes = [AllPhp.ByteValues.PhpBytes]::Empty }
                         elseif ($maxLen -lt $wBytes.Length) { $wBytes = $wBytes.Slice([long]0, [long]$maxLen) }
                     }
+                    $rawWInput = $wBytes.ToArray()
+                    $filteredW = $rawWInput
+                    if ($stream.PSObject.Properties['Filters'] -and $null -ne $stream.Filters -and $stream.Filters.Count -gt 0) {
+                        foreach ($flt in $stream.Filters) {
+                            if ($null -ne $flt -and ($flt -is [pscustomobject]) -and $flt.PSObject.Properties['FilterObj'] -and $null -ne $flt.FilterObj) {
+                                $inB = [pscustomobject]@{ PhpType='object'; Class='stream_bucket_brigade'; IsPhpResource=$true; Buckets=[System.Collections.Generic.Queue[object]]::new() }
+                                $bProps = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                                $bProps['bucket'] = $null; $bProps['data'] = [AllPhp.ByteValues.PhpBytes]::FromBytes($filteredW); $bProps['datalen'] = [long]$filteredW.Length
+                                $inB.Buckets.Enqueue([pscustomobject]@{ PhpType='object'; Id=(New-PhpObjectId); Class='stdClass'; Props=$bProps })
+                                $outB = [pscustomobject]@{ PhpType='object'; Class='stream_bucket_brigade'; IsPhpResource=$true; Buckets=[System.Collections.Generic.Queue[object]]::new() }
+                                $consumedArg = [pscustomobject]@{ PhpType='refargument'; Cell=[pscustomobject]@{ PhpType='refcell'; Value=[long]0 } }
+                                [void](Invoke-PhpMethod $flt.FilterObj 'filter' @($inB, $outB, $consumedArg, $false))
+                                $ms = [System.IO.MemoryStream]::new()
+                                while ($outB.Buckets.Count -gt 0) {
+                                    $ob = $outB.Buckets.Dequeue()
+                                    if ($null -ne $ob -and (Is-PhpObject $ob) -and $ob.Props.ContainsKey('data')) {
+                                        $obBytes = (To-PhpBytes $ob.Props['data']).ToArray()
+                                        if ($obBytes.Length -gt 0) { $ms.Write($obBytes, 0, $obBytes.Length) }
+                                    }
+                                }
+                                $filteredW = $ms.ToArray(); $ms.Dispose()
+                            }
+                        }
+                    }
                     $resId = if ($stream.PSObject.Properties['ResourceId']) { [long]$stream.ResourceId } else { [long]0 }
                     if ($resId -eq 2) {
-                        Write-PhpBytesDirect $wBytes $false
-                        return [long]$wBytes.Length
+                        Write-PhpBytesDirect ([AllPhp.ByteValues.PhpBytes]::FromBytes($filteredW)) $false
+                        return [long]$rawWInput.Length
                     }
                     if ($resId -eq 3) {
-                        Write-PhpBytesDirect $wBytes $true
-                        return [long]$wBytes.Length
+                        Write-PhpBytesDirect ([AllPhp.ByteValues.PhpBytes]::FromBytes($filteredW)) $true
+                        return [long]$rawWInput.Length
                     }
                     $sPath = if ($stream.PSObject.Properties['StreamPath']) { [string]$stream.StreamPath } else { '' }
                     if (-not [string]::IsNullOrEmpty($sPath) -and -not ($sPath -cmatch '^data:')) {
@@ -7367,12 +7691,11 @@
                         $fs = [IO.File]::Open($sPath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::Write, [IO.FileShare]::ReadWrite)
                         try {
                             [void]$fs.Seek($curPos, [IO.SeekOrigin]::Begin)
-                            $rawW = $wBytes.ToArray()
-                            $fs.Write($rawW, 0, $rawW.Length)
-                            $newWPos = $curPos + $rawW.Length
+                            $fs.Write($filteredW, 0, $filteredW.Length)
+                            $newWPos = $curPos + $filteredW.Length
                             if ($stream.PSObject.Properties['StreamPos']) { $stream.StreamPos = $newWPos }
                             else { $stream | Add-Member -NotePropertyName StreamPos -NotePropertyValue $newWPos -Force }
-                            return [long]$rawW.Length
+                            return [long]$rawWInput.Length
                         } finally {
                             $fs.Dispose()
                         }
@@ -7398,6 +7721,31 @@
                         return [long]$raw.Length
                     } catch {
                         Write-PhpDiagnostic 2 ('file_put_contents(' + $fileText + '): Failed to open stream: ' + $_.Exception.Message)
+                        return $false
+                    }
+                }
+                'readfile' {
+                    Assert-PhpStringBuiltinArity 'readfile' $callArgs 1 3
+                    $fileText = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'readfile' 1 'filename')
+                    if ([string]::IsNullOrEmpty($fileText) -or $fileText.IndexOf([char]0) -ge 0) {
+                        Write-PhpDiagnostic 2 ('readfile(' + $fileText + '): Failed to open stream: No such file or directory')
+                        return $false
+                    }
+                    if (-not (Test-PhpOpenBasedir $fileText 'readfile' $true)) {
+                        Write-PhpDiagnostic 2 ('readfile(' + $fileText + '): Failed to open stream: Operation not permitted')
+                        return $false
+                    }
+                    $resolved = Resolve-PhpFilesystemPath $fileText $false
+                    if (-not [IO.File]::Exists($resolved)) {
+                        Write-PhpDiagnostic 2 ('readfile(' + $fileText + '): Failed to open stream: No such file or directory')
+                        return $false
+                    }
+                    try {
+                        $raw = [IO.File]::ReadAllBytes($resolved)
+                        Write-PhpBytes ([AllPhp.ByteValues.PhpBytes]::FromBytes($raw))
+                        return [long]$raw.Length
+                    } catch {
+                        Write-PhpDiagnostic 2 ('readfile(' + $fileText + '): Failed to open stream: ' + $_.Exception.Message)
                         return $false
                     }
                 }

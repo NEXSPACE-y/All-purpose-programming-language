@@ -1052,7 +1052,13 @@
                         $arrInvStrict = ($null -ne $callPolicy -and [bool]$callPolicy.ArgumentStrict)
                         $arrInvInternal = ($null -ne $callPolicy -and $callPolicy.PSObject.Properties['InternalFrame'] -and [bool]$callPolicy.InternalFrame)
                         $arrInvPolicy = New-PhpCallPolicy $arrInvStrict 'InternalCallback' $arrInvInternal
-                        return (Invoke-PhpValueCallable $pair[0] $values '' $arrInvPolicy $true)
+                        $prevDispOv = if ($state.ContainsKey('BuiltinDisplayOverride')) { [string]$state['BuiltinDisplayOverride'] } else { '' }
+                        $state['BuiltinDisplayOverride'] = 'Closure::__invoke'
+                        try {
+                            return (Invoke-PhpValueCallable $pair[0] $values '' $arrInvPolicy $true)
+                        } finally {
+                            $state['BuiltinDisplayOverride'] = $prevDispOv
+                        }
                     }
                     $mCol = $mPart.IndexOf('::')
                     if ($mCol -gt 0) {
@@ -1746,7 +1752,38 @@
             foreach($key in @($array.Items.Keys)) {
                 $entry=$array.Items[$key]
                 if(Is-PhpRefCell $entry) {
-                    if((Get-PhpReferenceOwnerCount $context $entry)-le1){$array.Items[$key]=Copy-PhpValue $entry.Value}
+                    if((Get-PhpReferenceOwnerCount $context $entry)-le1){
+                        $isSelfRefCycle = $false
+                        if ($null -ne $entry.Value -and $entry.Value -is [pscustomobject]) {
+                            $cyVisArr = [Collections.Generic.HashSet[int]]::new()
+                            $cyVisCell = [Collections.Generic.HashSet[int]]::new()
+                            $cyStack = [Collections.Generic.Stack[object]]::new()
+                            $cyStack.Push($entry.Value)
+                            while ($cyStack.Count -gt 0) {
+                                $curCy = $cyStack.Pop()
+                                if ($null -eq $curCy -or $curCy -isnot [pscustomobject]) { continue }
+                                if (Is-PhpRefCell $curCy) {
+                                    if ($cyVisCell.Add([Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($curCy)) -and $null -ne $curCy.Value -and $curCy.Value -is [pscustomobject]) {
+                                        $cyStack.Push($curCy.Value)
+                                    }
+                                    continue
+                                }
+                                if (Is-PhpArray $curCy) {
+                                    if ([object]::ReferenceEquals($curCy, $array) -or [object]::ReferenceEquals($curCy.ReferenceBacking, $array.ReferenceBacking)) {
+                                        $isSelfRefCycle = $true
+                                        break
+                                    }
+                                    if ($cyVisArr.Add([Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($curCy))) {
+                                        foreach ($cyEl in $curCy.Items.Values) {
+                                            if ($null -ne $cyEl -and $cyEl -is [pscustomobject]) { $cyStack.Push($cyEl) }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if ($isSelfRefCycle) { $array.ReferenceCellsKnownAbsent=$false }
+                        else { $array.Items[$key]=Copy-PhpValue $entry.Value }
+                    }
                     else{$array.ReferenceCellsKnownAbsent=$false}
                 }
             }
@@ -2344,10 +2381,10 @@
                 }
                 if ($null -ne $magicGetGuard) {
                     try {
-                        if ($forWriteRef) {
-                            return [pscustomobject]@{ Store=$null; Key=''; IsOverloadedRefTarget=$true }
-                        }
                         if ($mGetDef.PSObject.Properties['ReturnByRef'] -and [bool]$mGetDef.ReturnByRef) {
+                            if ($forWriteRef) {
+                                return [pscustomobject]@{ Store=$null; Key=''; IsOverloadedRefTarget=$true }
+                            }
                             $gRefRes = Invoke-PhpCallable $mGetDef @((To-PhpBytes $propName)) $object $mGetDef.Owner $null $true
                             if ($null -ne $declared -and -not [string]::IsNullOrEmpty([string]$declared.TypeName)) {
                                 $magicUnitRef = Get-PhpDefinitionUnit $mGetDef
@@ -2382,7 +2419,9 @@
                     } finally {
                         Exit-PhpMagicGuard '__get' $magicGetGuard
                     }
-                    Write-PhpDiagnostic 8 ('Indirect modification of overloaded property ' + (Format-PhpClassDisplayName $storageObj.Class) + '::$' + $propName + ' has no effect')
+                    if (-not (Is-PhpObject $gVal)) {
+                        Write-PhpDiagnostic 8 ('Indirect modification of overloaded property ' + (Format-PhpClassDisplayName $storageObj.Class) + '::$' + $propName + ' has no effect')
+                    }
                     return [pscustomobject]@{ Store=@{ v = (Copy-PhpValue $gVal) }; Key='v'; IsOverloadedRefTarget=$true }
                 }
                 if ($propName.Length -gt 0 -and $propName[0] -ceq [char]0) {
@@ -4292,7 +4331,7 @@
                         Throw-PhpError 'Error' ('Cannot access "' + $name + '" when no class scope is active') ("ALL PHP: '$name' used outside class context")
                     }
                     if ($state.CallDepth -le 0) {
-                        Throw-PhpError 'Error' ('Cannot use "' + $name + '" in the global scope') ("ALL PHP: '$name' used outside class context")
+                        Throw-PhpError 'Error' ('Cannot access "' + $name + '" when no class scope is active') ("ALL PHP: '$name' used outside class context")
                     }
                     Throw-PhpError 'Error' ('Cannot use "' + $name + '" when no class scope is active') ("ALL PHP: '$name' used outside class context")
                 }

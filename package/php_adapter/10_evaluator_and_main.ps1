@@ -391,6 +391,27 @@
                     }
                 }
             }
+            $implIter = $false; $implIterAgg = $false
+            $curIterAnc = $node.Parent
+            while ($null -ne $curIterAnc -and $state.Classes.ContainsKey($curIterAnc)) {
+                $ancDefIter = $state.Classes[$curIterAnc]
+                foreach ($ancIf in @($ancDefIter.Interfaces)) {
+                    foreach ($ancIfNode in (Get-PhpInterfaceChain $ancIf)) {
+                        if (Test-PhpNameEqual $ancIfNode.Name 'Iterator') { $implIter = $true }
+                        if (Test-PhpNameEqual $ancIfNode.Name 'IteratorAggregate') { $implIterAgg = $true }
+                    }
+                }
+                $curIterAnc = $ancDefIter.Parent
+            }
+            foreach ($ownIf in @($node.Interfaces)) {
+                foreach ($ownIfNode in (Get-PhpInterfaceChain $ownIf)) {
+                    if (Test-PhpNameEqual $ownIfNode.Name 'Iterator') { $implIter = $true }
+                    if (Test-PhpNameEqual $ownIfNode.Name 'IteratorAggregate') { $implIterAgg = $true }
+                }
+            }
+            if ($implIter -and $implIterAgg) {
+                Throw-PhpStrictCompileError ('Class ' + (Format-PhpClassDisplayName $node.Name) + ' cannot implement both Iterator and IteratorAggregate at the same time') $clsErrLine
+            }
             foreach ($tu in @($node.TraitUses)) {
                 foreach ($tn in @($tu.Names)) {
                     if (-not $state.Traits.ContainsKey($tn) -and -not $state.Classes.ContainsKey($tn) -and -not $state.Interfaces.ContainsKey($tn)) {
@@ -1102,6 +1123,7 @@
                 Line=$clsErrLine
                 DefinitionLine=$(if($node.PSObject.Properties['Line']){[long]$node.Line}else{[long]0})
                 EndLine=$(if($node.PSObject.Properties['EndLine'] -and $null -ne $node.EndLine){[long]$node.EndLine}else{$clsErrLine})
+                DocComment=$(if($node.PSObject.Properties['DocComment']){[string]$node.DocComment}else{''})
             }
             if (-not $state.ParsingInternalPrelude -and $composition.PSObject.Properties['AbstractRequirements'] -and $null -ne $composition.AbstractRequirements) {
                 $ownMethodNameSet = [System.Collections.Generic.HashSet[string]]::new([AllPhp.ValidTextSymbols.Comparers]::Ascii)
@@ -1464,7 +1486,7 @@
                             }
                         } else {
                             $cLow = [AllPhp.ValidTextSymbols.Comparers]::LowerAscii($cn)
-                            if ($cLow -ceq 'ob_start' -or $cLow -ceq 'ob_get_clean' -or $cLow -ceq 'var_dump' -or $cLow -ceq 'str_replace' -or $cLow -ceq 'count' -or $cLow -ceq 'strlen') {
+                            if ($cLow -ceq 'ob_start' -or $cLow -ceq 'ob_get_clean' -or $cLow -ceq 'var_dump' -or ($cLow -ceq 'str_replace' -and $rawArgList.Count -eq 3) -or $cLow -ceq 'count' -or $cLow -ceq 'strlen') {
                                 $isDiscardedCall = [object]::ReferenceEquals($node, $state['DiscardReturnTarget'])
                                 if ($isDiscardedCall) { $state['DiscardReturnTarget'] = $null }
                                 $oldCallLine = $state.Line
@@ -1865,7 +1887,12 @@
                             }
                             return (ConvertTo-PhpOwnedValue $state.Constants[$constantName])
                         }
-                        if ($phpConstants.ContainsKey($constantName)) { return (ConvertTo-PhpOwnedValue $phpConstants[$constantName]) }
+                        if ($phpConstants.ContainsKey($constantName)) {
+                            if ($constantName -ceq 'E_STRICT' -and ($isCli -or $PhpDiagnostics)) {
+                                Write-PhpDiagnostic 8192 'Constant E_STRICT is deprecated since 8.4, the error level was removed'
+                            }
+                            return (ConvertTo-PhpOwnedValue $phpConstants[$constantName])
+                        }
                         if ($isCli -or $PhpDiagnostics) {
                             Throw-PhpError 'Error' ('Undefined constant "' + $constantName + '"') ("ALL PHP: Undefined constant '$constantName'")
                         }
@@ -4711,6 +4738,7 @@
                         Line=$ifErrLine
                         DefinitionLine=$ifErrLine
                         EndLine=$ifErrLine
+                        DocComment=$(if($node.PSObject.Properties['DocComment']){[string]$node.DocComment}else{''})
                     }
                     Resolve-PhpDelayedVarianceObligations $false $null
                     return
@@ -6837,6 +6865,20 @@
                 }
             }
         } finally {
+            if ($null -ne $state -and $state.ContainsKey('UserOpenStreams') -and $null -ne $state['UserOpenStreams'] -and $state['UserOpenStreams'].Count -gt 0) {
+                for ($ui = $state['UserOpenStreams'].Count - 1; $ui -ge 0; $ui--) {
+                    $uSt = $state['UserOpenStreams'][$ui]
+                    if ($null -eq $uSt -or ($uSt.PSObject.Properties['IsClosed'] -and [bool]$uSt.IsClosed)) { continue }
+                    $uSt | Add-Member -NotePropertyName IsClosed -NotePropertyValue $true -Force
+                    if ($uSt.PSObject.Properties['WrapperObject'] -and $null -ne $uSt.WrapperObject -and $null -ne (Find-OptionalPhpMethod $uSt.WrapperObject.Class 'stream_close')) {
+                        try {
+                            [void](Invoke-PhpMethod $uSt.WrapperObject 'stream_close' @())
+                            Flush-PhpOutputBuffers
+                        } catch {}
+                    }
+                }
+                $state['UserOpenStreams'].Clear()
+            }
             Dispose-AllPhpFibers
             if ($null -ne $state -and $state.ContainsKey('SpawnedProcesses') -and $null -ne $state['SpawnedProcesses']) {
                 foreach ($sp in $state['SpawnedProcesses']) {

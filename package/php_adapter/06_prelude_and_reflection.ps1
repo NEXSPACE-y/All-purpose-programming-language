@@ -218,6 +218,7 @@ class ReflectionProperty {
     public function setRawValueWithoutLazyInitialization(object $object, mixed $value): void { __all_internal_dispatch('ReflectionProperty::setRawValueWithoutLazyInitialization', $this, $object, $value); }
     public function skipLazyInitialization(object $object): void { __all_internal_dispatch('ReflectionProperty::skipLazyInitialization', $this, $object); }
     public function isLazy(object $object): bool { return __all_internal_dispatch('ReflectionProperty::isLazy', $this, $object); }
+    public function getDocComment(): string|false { return __all_internal_dispatch('ReflectionProperty::getDocComment', $this); }
     public function getAttributes(?string $name = null, int $flags = 0) { return __all_internal_dispatch('ReflectionProperty::getAttributes', $this, $name, $flags); }
     public function __toString(): string { return __all_internal_dispatch('ReflectionProperty::__toString', $this); }
 }
@@ -763,6 +764,59 @@ class InfiniteIterator extends IteratorIterator {
         }
     }
 }
+class LimitIterator extends IteratorIterator {
+    private int $offset = 0;
+    private int $limit = -1;
+    private int $position = 0;
+    public function __construct(Iterator $iterator, int $offset = 0, int $limit = -1) {
+        if ($offset < 0) {
+            throw new ValueError('LimitIterator::__construct(): Argument #2 ($offset) must be greater than or equal to 0');
+        }
+        if ($limit < -1) {
+            throw new ValueError('LimitIterator::__construct(): Argument #3 ($limit) must be greater than or equal to -1');
+        }
+        parent::__construct($iterator);
+        $this->offset = $offset;
+        $this->limit = $limit;
+    }
+    public function rewind(): void {
+        parent::rewind();
+        $this->position = 0;
+        while ($this->position < $this->offset && parent::valid()) {
+            parent::next();
+            $this->position++;
+        }
+    }
+    public function valid(): bool {
+        if ($this->limit >= 0 && $this->position >= ($this->offset + $this->limit)) {
+            return false;
+        }
+        return parent::valid();
+    }
+    public function next(): void {
+        parent::next();
+        $this->position++;
+    }
+    public function getPosition(): int {
+        return $this->position;
+    }
+}
+class ReflectionReference {
+    private string $id = '';
+    private function __construct() {}
+    public static function fromArrayElement(array $array, int|string $key): ?ReflectionReference {
+        return __all_internal_dispatch('ReflectionReference::fromArrayElement', $array, $key);
+    }
+    public function getId(): string { return $this->id; }
+}
+class php_user_filter {
+    public string $filtername = '';
+    public mixed $params = null;
+    public mixed $stream = null;
+    public function filter($in, $out, &$consumed, bool $closing): int { return 0; }
+    public function onCreate(): bool { return true; }
+    public function onClose(): void {}
+}
 class SplFileInfo {
     private string $pathname;
     public function __construct(string $filename) { $this->pathname = $filename; }
@@ -1040,7 +1094,7 @@ class Directory {
                 'DomainException','InvalidArgumentException','LengthException','OutOfRangeException',
                 'OutOfBoundsException','OverflowException','RangeException','UnderflowException',
                 'UnexpectedValueException','JsonException','TypeError','ArgumentCountError','ValueError',
-                'ArithmeticError','DivisionByZeroError','AssertionError','UnhandledMatchError','Traversable','Iterator','EmptyIterator','OuterIterator','RecursiveIterator','IteratorAggregate','Countable','JsonSerializable','ArrayAccess','Serializable','__PHP_Incomplete_Class','Attribute','AllowDynamicProperties','Deprecated','NoDiscard','Override','DelayedTargetValidation','ReturnTypeWillChange','SensitiveParameter','SensitiveParameterValue','WeakReference','WeakMap','WeakMapIterator','MultipleIterator','Random\Engine','Random\Engine\Secure','Random\Engine\Xoshiro256StarStar','Random\IntervalBoundary','Generator','ClosedGeneratorException','Fiber','FiberError','ReflectionException','ReflectionType','ReflectionNamedType','ReflectionUnionType','ReflectionIntersectionType','ReflectionAttribute','ReflectionParameter','ReflectionProperty','ReflectionFunction','ReflectionMethod','ReflectionClass','ReflectionObject','ReflectionConstant','ReflectionClassConstant','UnitEnum','BackedEnum','PropertyHookType','RoundingMode','ReflectionEnum','ReflectionEnumUnitCase','ReflectionEnumBackedCase','SplObjectStorage','ArrayIterator','ArrayObject','IteratorIterator','InfiniteIterator','SplFileInfo','RecursiveDirectoryIterator','FilterIterator','CallbackFilterIterator','RegexIterator','RecursiveArrayIterator','RecursiveIteratorIterator','SplDoublyLinkedList','SplStack','SplFixedArray','SplObserver','SplSubject','Closure','DateTimeInterface','DateInterval','DateTimeZone','DateTime','DateTimeImmutable','Uri\UriComparisonMode','Uri\UriError','Uri\UriException','Uri\InvalidUriException','Uri\Rfc3986\Uri','Uri\WhatWg\UrlValidationErrorType','Uri\WhatWg\UrlValidationError','Uri\WhatWg\InvalidUrlException','Uri\WhatWg\Url','Directory','dir','yield')) {
+                'ArithmeticError','DivisionByZeroError','AssertionError','UnhandledMatchError','Traversable','Iterator','EmptyIterator','OuterIterator','RecursiveIterator','IteratorAggregate','Countable','JsonSerializable','ArrayAccess','Serializable','__PHP_Incomplete_Class','Attribute','AllowDynamicProperties','Deprecated','NoDiscard','Override','DelayedTargetValidation','ReturnTypeWillChange','SensitiveParameter','SensitiveParameterValue','WeakReference','WeakMap','WeakMapIterator','MultipleIterator','Random\Engine','Random\Engine\Secure','Random\Engine\Xoshiro256StarStar','Random\IntervalBoundary','Generator','ClosedGeneratorException','Fiber','FiberError','ReflectionException','ReflectionType','ReflectionNamedType','ReflectionUnionType','ReflectionIntersectionType','ReflectionAttribute','ReflectionParameter','ReflectionProperty','ReflectionFunction','ReflectionMethod','ReflectionClass','ReflectionObject','ReflectionConstant','ReflectionClassConstant','UnitEnum','BackedEnum','PropertyHookType','RoundingMode','ReflectionEnum','ReflectionEnumUnitCase','ReflectionEnumBackedCase','SplObjectStorage','ArrayIterator','ArrayObject','IteratorIterator','InfiniteIterator','LimitIterator','SplFileInfo','RecursiveDirectoryIterator','FilterIterator','CallbackFilterIterator','RegexIterator','RecursiveArrayIterator','RecursiveIteratorIterator','SplDoublyLinkedList','SplStack','SplFixedArray','SplObserver','SplSubject','ReflectionReference','php_user_filter','Closure','DateTimeInterface','DateInterval','DateTimeZone','DateTime','DateTimeImmutable','Uri\UriComparisonMode','Uri\UriError','Uri\UriException','Uri\InvalidUriException','Uri\Rfc3986\Uri','Uri\WhatWg\UrlValidationErrorType','Uri\WhatWg\UrlValidationError','Uri\WhatWg\InvalidUrlException','Uri\WhatWg\Url','Directory','dir','yield')) {
                 [void]$triggers.Add($word)
             }
             $script:ALLPhpPreludeTriggersV18 = $triggers
@@ -5914,6 +5968,9 @@ class Directory {
                     if ($null -ne $self.TargetClosure) {
                         return (Invoke-PhpCallable $self.TargetDef $vals $self.TargetClosure.BoundThis '' $self.TargetClosure)
                     }
+                    if ($null -ne $self.TargetDef -and $self.TargetDef.PSObject.Properties['IsInternal'] -and [bool]$self.TargetDef.IsInternal) {
+                        return (Invoke-PhpFunction ([string]$self.TargetDef.Name) $vals)
+                    }
                     return (Invoke-PhpCallable $self.TargetDef $vals $null)
                 }
                 'ReflectionMethod::__construct' {
@@ -6374,6 +6431,30 @@ class Directory {
                     if ($null -eq $effDecl -or (Test-PhpPropertyIsVirtual $effDecl)) { return $false }
                     $slotKey = Get-PhpLazySlotKeyForDeclared $leaf.Class $effDecl
                     return ($null -ne $leaf.LazyState.LazyProps -and $leaf.LazyState.LazyProps.Contains($slotKey))
+                }
+                'ReflectionProperty::getDocComment' {
+                    $saveComments = if ($state.Ini.ContainsKey('opcache.save_comments')) { [string]$state.Ini['opcache.save_comments'] } else { '1' }
+                    if ($saveComments -in @('0','false','off','no','')) { return $false }
+                    $doc = if ($self.TargetProp.PSObject.Properties['DocComment']) { [string]$self.TargetProp.DocComment } else { '' }
+                    if ([string]::IsNullOrEmpty($doc)) { return $false }
+                    return (To-PhpBytes $doc)
+                }
+                'ReflectionReference::fromArrayElement' {
+                    $rArr = $evalArgs[1]
+                    $rKey = To-PhpKey $evalArgs[2]
+                    if (-not (Is-PhpArray $rArr) -or -not $rArr.Items.Contains($rKey)) { return $null }
+                    $el = $rArr.Items[$rKey]
+                    if (-not (Is-PhpRefCell $el)) { return $null }
+                    Ensure-PhpPrelude
+                    $rrObj = [pscustomobject]@{
+                        PhpType='object'; Id=(New-PhpObjectId); Class='ReflectionReference'
+                        Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                        PrivateProps=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                    }
+                    $rrId = [string][System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($el)
+                    $rrObj.PrivateProps['ReflectionReference::id'] = To-PhpBytes $rrId
+                    if (-not $state.ParsingInternalPrelude) { [void]$state.TrackedObjects.Add($rrObj) }
+                    return $rrObj
                 }
                 'ReflectionProperty::skipLazyInitialization' {
                     $p = $self.TargetProp
