@@ -2687,7 +2687,15 @@
                     return (Expand-PhpDoubleString $node.Raw $isBody $heredoc $false $stringLine)
                 }
                 'shell_exec' {
-                    throw 'ALL PHP: Backtick operator execution is not implemented'
+                    $btLine = if ($node.PSObject.Properties['Line'] -and $null -ne $node.Line) { [long]$node.Line } else { [long]$state.Line }
+                    $state.Line = $btLine
+                    if ($isCli -or $PhpDiagnostics) {
+                        Write-PhpDiagnostic 8192 'The backtick (`) operator is deprecated, use shell_exec() instead'
+                    }
+                    $rawBt = [string]$node.Raw
+                    $innerBt = if ($rawBt.Length -ge 2) { $rawBt.Substring(1, $rawBt.Length - 2) } else { '' }
+                    $cmdBytes = Expand-PhpDoubleString $innerBt $true $false $false $btLine
+                    return (Invoke-PhpFunctionCore 'shell_exec' @($cmdBytes))
                 }
                 'variable' { return (Get-LValue $node) }
                 'dynamic_variable' { return (Get-LValue $node) }
@@ -3734,7 +3742,14 @@
                         $stepRes = switch ($curOp) {
                             'xor' { ([bool](Is-Truthy $a) -ne [bool](Is-Truthy $b)) }
                             '**' { $nums = Convert-PhpBinaryNumericOperands $a $b '**'; (Php-Pow $nums[0] $nums[1]) }
-                            '.' { (To-PhpBytes $a).Concat((To-PhpBytes $b)) }
+                            '.' {
+                                $ba = To-PhpBytes $a
+                                $bb = To-PhpBytes $b
+                                if ($state.MemoryLimitBytes -ge 0 -and ($ba.Length + $bb.Length) -gt 65536) {
+                                    Add-PhpMemoryAllocation ($ba.Length + $bb.Length)
+                                }
+                                $ba.Concat($bb)
+                            }
                             '+' {
                                 if ((Is-PhpArray $a) -and (Is-PhpArray $b)) {
                                     $union = Copy-PhpValue $a

@@ -1270,6 +1270,8 @@
             $ps = switch ($low) {
                 'strrev' { @((New-PhpBuiltinSigParam 'string')) }
                 'strlen' { @((New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string')) }
+                'strcmp' { @((New-PhpBuiltinSigParam 'string1'), (New-PhpBuiltinSigParam 'string2')) }
+                'strcasecmp' { @((New-PhpBuiltinSigParam 'string1'), (New-PhpBuiltinSigParam 'string2')) }
                 'sin' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'float')) }
                 'iterator_to_array' { @((New-PhpBuiltinSigParam 'iterator' $false $false $false $true $null 'Traversable|array'), (New-PhpBuiltinSigParam 'preserve_keys' $true $false $false $true $true 'bool')) }
                 'assert' { @((New-PhpBuiltinSigParam 'assertion'), (New-PhpBuiltinSigParam 'description' $true $false $false $true $null)) }
@@ -1282,8 +1284,19 @@
                 'strtolower' { @((New-PhpBuiltinSigParam 'string')) }
                 'strtoupper' { @((New-PhpBuiltinSigParam 'string')) }
                 'strpos' { @((New-PhpBuiltinSigParam 'haystack'), (New-PhpBuiltinSigParam 'needle'), (New-PhpBuiltinSigParam 'offset' $true $false $false $true ([long]0))) }
+                'str_replace' { @((New-PhpBuiltinSigParam 'search'), (New-PhpBuiltinSigParam 'replace'), (New-PhpBuiltinSigParam 'subject'), (New-PhpBuiltinSigParam 'count' $true $true $false $true $null)) }
+                'str_ireplace' { @((New-PhpBuiltinSigParam 'search'), (New-PhpBuiltinSigParam 'replace'), (New-PhpBuiltinSigParam 'subject'), (New-PhpBuiltinSigParam 'count' $true $true $false $true $null)) }
                 'is_callable' { @((New-PhpBuiltinSigParam 'value'), (New-PhpBuiltinSigParam 'syntax_only' $true $false $false $true $false), (New-PhpBuiltinSigParam 'callable_name' $true $true $false $true $null)) }
                 'count' { @((New-PhpBuiltinSigParam 'value'), (New-PhpBuiltinSigParam 'mode' $true $false $false $true ([long]0))) }
+                'json_decode' { @((New-PhpBuiltinSigParam 'json'), (New-PhpBuiltinSigParam 'associative' $true $false $false $true $null), (New-PhpBuiltinSigParam 'depth' $true $false $false $true ([long]512)), (New-PhpBuiltinSigParam 'flags' $true $false $false $true ([long]0))) }
+                'base_convert' { @((New-PhpBuiltinSigParam 'num'), (New-PhpBuiltinSigParam 'from_base'), (New-PhpBuiltinSigParam 'to_base')) }
+                'strip_tags' { @((New-PhpBuiltinSigParam 'string'), (New-PhpBuiltinSigParam 'allowed_tags' $true $false $false $true $null)) }
+                'similar_text' { @((New-PhpBuiltinSigParam 'string1'), (New-PhpBuiltinSigParam 'string2'), (New-PhpBuiltinSigParam 'percent' $true $true $false $true $null)) }
+                'putenv' { @((New-PhpBuiltinSigParam 'assignment')) }
+                'feof' { @((New-PhpBuiltinSigParam 'stream')) }
+                'fgets' { @((New-PhpBuiltinSigParam 'stream'), (New-PhpBuiltinSigParam 'length' $true $false $false $true $null)) }
+                'get_resource_type' { @((New-PhpBuiltinSigParam 'resource')) }
+                'get_resources' { @((New-PhpBuiltinSigParam 'type' $true $false $false $true $null)) }
                 'random_int' { @((New-PhpBuiltinSigParam 'min'), (New-PhpBuiltinSigParam 'max')) }
                 'random_bytes' { @((New-PhpBuiltinSigParam 'length')) }
                 'array_map' { @((New-PhpBuiltinSigParam 'callback'), (New-PhpBuiltinSigParam 'array'), (New-PhpBuiltinSigParam 'arrays' $true $false $true)) }
@@ -2065,13 +2078,15 @@
             $isParseStr=($lowerName -ceq 'parse_str')
             $isProcOpen=($lowerName -ceq 'proc_open')
             $isFsockopen=($lowerName -ceq 'fsockopen')
+            $isStrReplace=($lowerName -cin @('str_replace','str_ireplace'))
+            $isSimilarText=($lowerName -ceq 'similar_text')
             $posIndex=0
             $sawNamed=$false
             for($i=0;$i-lt$expressions.Count;$i++) {
                 $expression=$expressions[$i]
                 if($expression.Kind-ceq'named_argument') {
                     $sawNamed=$true
-                    if(($isSettype -and $expression.Name -ceq 'var') -or ($isHeadersSent -and $expression.Name -in @('filename','line')) -or ($isIsCallable -and $expression.Name -ceq 'callable_name') -or ($isExec -and $expression.Name -in @('output','result_code')) -or ($isParseStr -and $expression.Name -ceq 'result') -or ($isProcOpen -and $expression.Name -ceq 'pipes') -or ($isFsockopen -and $expression.Name -in @('error_code','error_message'))) {
+                    if(($isSettype -and $expression.Name -ceq 'var') -or ($isHeadersSent -and $expression.Name -in @('filename','line')) -or ($isIsCallable -and $expression.Name -ceq 'callable_name') -or ($isExec -and $expression.Name -in @('output','result_code')) -or ($isParseStr -and $expression.Name -ceq 'result') -or ($isProcOpen -and $expression.Name -ceq 'pipes') -or ($isFsockopen -and $expression.Name -in @('error_code','error_message')) -or ($isStrReplace -and $expression.Name -ceq 'count') -or ($isSimilarText -and $expression.Name -ceq 'percent')) {
                         $exprInner=$expression.Expr
                         if($exprInner.Kind -notin @('variable','dynamic_variable','index','property','static_property') -or ($exprInner.Kind -ceq 'variable' -and $exprInner.Name -ceq 'GLOBALS')) {
                             Throw-PhpError 'Error' ($lowerName + '(): Argument ($' + $expression.Name + ') could not be passed by reference') ('ALL PHP: ' + $lowerName + '() argument must be passed by reference')
@@ -2114,9 +2129,10 @@
                     if ($sawNamed) {
                         Throw-PhpError 'Error' 'Cannot use positional argument after named argument' 'ALL PHP: Positional argument after named argument'
                     }
-                    if(($isSettype -and $posIndex -eq 0) -or ($isPregMatch -and $posIndex -eq 2) -or ($isHeadersSent -and ($posIndex -eq 0 -or $posIndex -eq 1)) -or ($isIsCallable -and $posIndex -eq 2) -or ($isExec -and ($posIndex -eq 1 -or $posIndex -eq 2)) -or ($isParseStr -and $posIndex -eq 1) -or ($isProcOpen -and $posIndex -eq 2) -or ($isFsockopen -and ($posIndex -eq 2 -or $posIndex -eq 3))) {
+                    if(($isSettype -and $posIndex -eq 0) -or ($isPregMatch -and $posIndex -eq 2) -or ($isHeadersSent -and ($posIndex -eq 0 -or $posIndex -eq 1)) -or ($isIsCallable -and $posIndex -eq 2) -or ($isExec -and ($posIndex -eq 1 -or $posIndex -eq 2)) -or ($isParseStr -and $posIndex -eq 1) -or ($isProcOpen -and $posIndex -eq 2) -or ($isFsockopen -and ($posIndex -eq 2 -or $posIndex -eq 3)) -or ($isStrReplace -and $posIndex -eq 3) -or ($isSimilarText -and $posIndex -eq 2)) {
                         if($expression.Kind -notin @('variable','dynamic_variable','index','property','static_property') -or ($expression.Kind -ceq 'variable' -and $expression.Name -ceq 'GLOBALS')) {
-                            Throw-PhpError 'Error' ($lowerName + '(): Argument #' + ($posIndex + 1) + ' could not be passed by reference') ('ALL PHP: ' + $lowerName + '() reference argument must be passed by reference')
+                            $refParamLabel = if ($isStrReplace -and $posIndex -eq 3) { ' ($count)' } elseif ($isSimilarText -and $posIndex -eq 2) { ' ($percent)' } else { '' }
+                            Throw-PhpError 'Error' ($lowerName + '(): Argument #' + ($posIndex + 1) + $refParamLabel + ' could not be passed by reference') ('ALL PHP: ' + $lowerName + '() reference argument must be passed by reference')
                         }
                         $cell=Get-PhpLValueCell $expression
                         [void]$result.Add($cell)

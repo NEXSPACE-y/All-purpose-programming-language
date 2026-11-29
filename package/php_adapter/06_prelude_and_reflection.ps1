@@ -237,6 +237,7 @@ class ReflectionFunction {
     public function getParameters() { return __all_internal_dispatch('ReflectionFunction::getParameters', $this); }
     public function hasReturnType() { return __all_internal_dispatch('ReflectionFunction::hasReturnType', $this); }
     public function getReturnType() { return __all_internal_dispatch('ReflectionFunction::getReturnType', $this); }
+    public function getDocComment(): string|false { return __all_internal_dispatch('ReflectionFunction::getDocComment', $this); }
     public function getAttributes($name = null, int $flags = 0) { return __all_internal_dispatch('ReflectionFunction::getAttributes', $this, $name, $flags); }
     public function getClosureScopeClass(): ?ReflectionClass { return __all_internal_dispatch('ReflectionFunction::getClosureScopeClass', $this); }
     public function getClosureCalledClass(): ?ReflectionClass { return __all_internal_dispatch('ReflectionFunction::getClosureCalledClass', $this); }
@@ -265,6 +266,7 @@ class ReflectionMethod {
     public function getParameters() { return __all_internal_dispatch('ReflectionMethod::getParameters', $this); }
     public function hasReturnType() { return __all_internal_dispatch('ReflectionMethod::hasReturnType', $this); }
     public function getReturnType() { return __all_internal_dispatch('ReflectionMethod::getReturnType', $this); }
+    public function getDocComment(): string|false { return __all_internal_dispatch('ReflectionMethod::getDocComment', $this); }
     public function getAttributes($name = null, int $flags = 0) { return __all_internal_dispatch('ReflectionMethod::getAttributes', $this, $name, $flags); }
     public function getClosure(?object $object = null): Closure { return __all_internal_dispatch('ReflectionMethod::getClosure', $this, $object); }
     public function invoke($object, ...$args) { return __all_internal_dispatch('ReflectionMethod::invoke', $this, $object, $args); }
@@ -956,6 +958,51 @@ class SplFixedArray implements Iterator, ArrayAccess, Countable, JsonSerializabl
     public function key(): int { return $this->cursor; }
     public function next(): void { $this->cursor++; }
     public function jsonSerialize(): array { return $this->data; }
+    public static function fromArray(array $array, bool $preserveKeys = true): SplFixedArray {
+        if ($preserveKeys) {
+            $maxKey = -1;
+            foreach ($array as $k => $v) {
+                if (!is_int($k) || $k < 0) {
+                    throw new InvalidArgumentException('array must contain only positive integer keys');
+                }
+                if ($k > $maxKey) { $maxKey = $k; }
+            }
+            $inst = new SplFixedArray($maxKey + 1);
+            foreach ($array as $k => $v) {
+                $inst->data[$k] = $v;
+            }
+            return $inst;
+        }
+        $inst = new SplFixedArray(count($array));
+        $idx = 0;
+        foreach ($array as $v) {
+            $inst->data[$idx++] = $v;
+        }
+        return $inst;
+    }
+    public function __wakeup(): void {
+        __all_internal_dispatch('SplFixedArray::__wakeup', $this);
+    }
+    public function __serialize(): array {
+        return $this->data;
+    }
+    public function __unserialize(array $data): void {
+        $this->data = [];
+        $this->cursor = 0;
+        $maxKey = -1;
+        foreach ($data as $k => $v) {
+            if (!is_int($k) || $k < 0) {
+                throw new InvalidArgumentException('array must contain only positive integer keys');
+            }
+            if ($k > $maxKey) { $maxKey = $k; }
+        }
+        $size = $maxKey + 1;
+        $this->size = $size;
+        $this->data = $size > 0 ? array_fill(0, $size, null) : [];
+        foreach ($data as $k => $v) {
+            $this->data[$k] = $v;
+        }
+    }
 }
 class MultipleIterator implements Iterator {
     public const MIT_NEED_ANY = 0;
@@ -5772,6 +5819,13 @@ class Directory {
                 'ReflectionFunction::getReturnType' {
                     return (New-PhpReflectionNamedType ([string]$self.TargetDef.ReturnType))
                 }
+                'ReflectionFunction::getDocComment' {
+                    $saveComments = if ($state.Ini.ContainsKey('opcache.save_comments')) { [string]$state.Ini['opcache.save_comments'] } else { '1' }
+                    if ($saveComments -in @('0','false','off','no','')) { return $false }
+                    $doc = if ($null -ne $self.TargetDef -and $self.TargetDef.PSObject.Properties['DocComment']) { [string]$self.TargetDef.DocComment } else { '' }
+                    if ([string]::IsNullOrEmpty($doc)) { return $false }
+                    return (To-PhpBytes $doc)
+                }
                 'ReflectionFunction::getAttributes' {
                     $attrs = if ($self.TargetDef.PSObject.Properties['Attributes']) { $self.TargetDef.Attributes } else { @() }
                     $filter = if ($evalArgs.Count -ge 3) { $evalArgs[2] } else { $null }
@@ -5965,6 +6019,24 @@ class Directory {
                 }
                 'ReflectionMethod::hasReturnType' { return (-not [string]::IsNullOrEmpty([string]$self.TargetDef.ReturnType)) }
                 'ReflectionMethod::getReturnType' { return (New-PhpReflectionNamedType ([string]$self.TargetDef.ReturnType)) }
+                'ReflectionMethod::getDocComment' {
+                    $saveComments = if ($state.Ini.ContainsKey('opcache.save_comments')) { [string]$state.Ini['opcache.save_comments'] } else { '1' }
+                    if ($saveComments -in @('0','false','off','no','')) { return $false }
+                    $doc = if ($null -ne $self.TargetDef -and $self.TargetDef.PSObject.Properties['DocComment']) { [string]$self.TargetDef.DocComment } else { '' }
+                    if ([string]::IsNullOrEmpty($doc)) { return $false }
+                    return (To-PhpBytes $doc)
+                }
+                'SplFixedArray::__wakeup' {
+                    Write-PhpDiagnostic 8192 'Method SplFixedArray::__wakeup() is deprecated since 8.4, this method is obsolete, as serialization hooks are provided by __unserialize() and __serialize()'
+                    if ($self.Props.ContainsKey('data') -and (Is-PhpArray $self.Props['data'])) {
+                        $sfCnt = [long]$self.Props['data'].Items.Count
+                        if ($sfCnt -gt 0 -and $state.MemoryLimitBytes -ge 0) {
+                            Add-PhpMemoryAllocation ($sfCnt * 32)
+                        }
+                        $self.Props['size'] = $sfCnt
+                    }
+                    return $null
+                }
                 'ReflectionMethod::getAttributes' {
                     $attrs = if ($self.TargetDef.PSObject.Properties['Attributes']) { $self.TargetDef.Attributes } else { @() }
                     $filter = if ($evalArgs.Count -ge 3) { $evalArgs[2] } else { $null }

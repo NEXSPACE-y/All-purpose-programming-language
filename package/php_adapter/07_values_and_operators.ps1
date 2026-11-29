@@ -2097,6 +2097,14 @@
                     }
                 } elseif ($node.Base.Kind -in @('index','property','static_property')) {
                     $baseSlot = Resolve-PhpLValueSlot $node.Base
+                    if (Is-PhpRefCell $baseSlot) {
+                        if ($null -eq $baseSlot.Value) { $baseSlot.Value = New-PhpArray }
+                        elseif ($baseSlot.Value -is [bool] -and -not $baseSlot.Value -and ($isCli -or $PhpDiagnostics)) {
+                            Write-PhpDiagnostic 8192 'Automatic conversion of false to array is deprecated'
+                            $baseSlot.Value = New-PhpArray
+                        }
+                        $array = $baseSlot.Value
+                    } else {
                     $bPresent = if ($baseSlot.Store -is [System.Collections.Specialized.OrderedDictionary]) { $baseSlot.Store.Contains($baseSlot.Key) } else { $baseSlot.Store.ContainsKey($baseSlot.Key) }
                     if (-not $bPresent) {
                         $newArr = New-PhpArray
@@ -2124,6 +2132,7 @@
                         } else {
                             $array = $bCur
                         }
+                    }
                     }
                 } else {
                     $array=Invoke-PhpExpr $node.Base
@@ -2210,8 +2219,25 @@
                     Throw-PhpError 'Error' 'Cannot use temporary expression in write context'
                 }
                 $object=Invoke-PhpExpr $node.Base
-                if (-not (Is-PhpObject $object)) { throw 'ALL PHP: Reference property requires object' }
                 $propName = Resolve-PhpMemberNodeName $node
+                if (-not (Is-PhpObject $object)) {
+                    if ($isCli -or $PhpDiagnostics) {
+                        if ($node.Base.Kind -ceq 'index') {
+                            $strCheck = $node.Base
+                            while ($null -ne $strCheck -and $strCheck.Kind -ceq 'index') { $strCheck = $strCheck.Base }
+                            $rootBase = if ($null -ne $strCheck) {
+                                $state.QuietDepth++
+                                try { Invoke-PhpExpr $strCheck } catch { $null } finally { $state.QuietDepth-- }
+                            } else { $null }
+                            if (Is-PhpStringValue $rootBase) {
+                                Throw-PhpError 'Error' 'Cannot use string offset as an object'
+                            }
+                        }
+                        $nonObjType = if ($object -is [bool]) { if ($object) { 'true' } else { 'false' } } else { Get-PhpBuiltinTypeName $object }
+                        Throw-PhpError 'Error' ('Attempt to modify property "' + $propName + '" on ' + $nonObjType) 'ALL PHP: Reference property requires object'
+                    }
+                    throw 'ALL PHP: Reference property requires object'
+                }
                 if ($object.PSObject.Properties['EnumCase']) {
                     Throw-PhpError 'Error' ('Cannot indirectly modify readonly property ' + (Format-PhpClassDisplayName $object.Class) + '::$' + $propName) 'ALL PHP: Enum case properties cannot be referenced'
                 }
@@ -2318,6 +2344,9 @@
                 }
                 if ($null -ne $magicGetGuard) {
                     try {
+                        if ($forWriteRef) {
+                            return [pscustomobject]@{ Store=$null; Key=''; IsOverloadedRefTarget=$true }
+                        }
                         if ($mGetDef.PSObject.Properties['ReturnByRef'] -and [bool]$mGetDef.ReturnByRef) {
                             $gRefRes = Invoke-PhpCallable $mGetDef @((To-PhpBytes $propName)) $object $mGetDef.Owner $null $true
                             if ($null -ne $declared -and -not [string]::IsNullOrEmpty([string]$declared.TypeName)) {
@@ -2466,7 +2495,7 @@
                 [void]$state.Vars.Remove([string]$target.Name)
             }
             $slot=Resolve-PhpLValueSlot $target $true
-            if ($slot.PSObject.Properties['IsOverloadedRefTarget'] -and [bool]$slot.IsOverloadedRefTarget) {
+            if ((Is-PhpRefCell $slot) -or ($slot.PSObject.Properties['IsOverloadedRefTarget'] -and [bool]$slot.IsOverloadedRefTarget)) {
                 Throw-PhpError 'Error' 'Cannot assign by reference to overloaded object' 'ALL PHP: Cannot assign by reference to overloaded object'
             }
             if ($slot.PSObject.Properties['IsArrayAccessObj'] -and [bool]$slot.IsArrayAccessObj) {
@@ -4003,29 +4032,54 @@
             if (Is-PhpRefCell $value) { return $value.Value }
             return $value
         }
-        function Compare-PhpArrays($a, $b, [bool]$strict, [int]$depth = 0) {
-            if ($depth -ge 64) { throw 'ALL PHP: Array comparison recursion depth exceeded' }
+        function Compare-PhpArrays($a, $b, [bool]$strict, [int]$depth = 0, $activeA = $null, $activeB = $null) {
+            if ([object]::ReferenceEquals($a.ReferenceBacking, $b.ReferenceBacking)) { return $true }
+            if ($null -eq $activeA) { $activeA = [System.Collections.Generic.List[object]]::new() }
+            if ($null -eq $activeB) { $activeB = [System.Collections.Generic.List[object]]::new() }
+            foreach ($aaItem in $activeA) {
+                if ([object]::ReferenceEquals($aaItem, $a.ReferenceBacking)) {
+                    if ($isCli -or $PhpDiagnostics) { Throw-PhpError 'Error' 'Nesting level too deep - recursive dependency?' 'ALL PHP: Array comparison recursion depth exceeded' }
+                    throw 'ALL PHP: Array comparison recursion depth exceeded'
+                }
+            }
+            foreach ($abItem in $activeB) {
+                if ([object]::ReferenceEquals($abItem, $b.ReferenceBacking)) {
+                    if ($isCli -or $PhpDiagnostics) { Throw-PhpError 'Error' 'Nesting level too deep - recursive dependency?' 'ALL PHP: Array comparison recursion depth exceeded' }
+                    throw 'ALL PHP: Array comparison recursion depth exceeded'
+                }
+            }
+            if ($depth -ge 64) {
+                if ($isCli -or $PhpDiagnostics) { Throw-PhpError 'Error' 'Nesting level too deep - recursive dependency?' 'ALL PHP: Array comparison recursion depth exceeded' }
+                throw 'ALL PHP: Array comparison recursion depth exceeded'
+            }
             if ($a.Items.Count -ne $b.Items.Count) { return $false }
-            if ($strict) {
-                $aKeys = @($a.Items.Keys)
-                $bKeys = @($b.Items.Keys)
-                for ($i=0; $i -lt $aKeys.Count; $i++) {
-                    if (-not $aKeys[$i].Equals($bKeys[$i])) { return $false }
-                    $x = $a.Items[$aKeys[$i]]
-                    $y = $b.Items[$bKeys[$i]]
-                    if (-not (Php-Equal $x $y $true ($depth + 1))) { return $false }
+            [void]$activeA.Add($a.ReferenceBacking)
+            [void]$activeB.Add($b.ReferenceBacking)
+            try {
+                if ($strict) {
+                    $aKeys = @($a.Items.Keys)
+                    $bKeys = @($b.Items.Keys)
+                    for ($i=0; $i -lt $aKeys.Count; $i++) {
+                        if (-not $aKeys[$i].Equals($bKeys[$i])) { return $false }
+                        $x = $a.Items[$aKeys[$i]]
+                        $y = $b.Items[$bKeys[$i]]
+                        if (-not (Php-Equal $x $y $true ($depth + 1) $activeA $activeB)) { return $false }
+                    }
+                    return $true
+                }
+                foreach ($key in $a.Items.Keys) {
+                    if (-not $b.Items.Contains($key)) { return $false }
+                    if (-not (Php-Equal $a.Items[$key] $b.Items[$key] $false ($depth + 1) $activeA $activeB)) {
+                        return $false
+                    }
                 }
                 return $true
+            } finally {
+                $activeA.RemoveAt($activeA.Count - 1)
+                $activeB.RemoveAt($activeB.Count - 1)
             }
-            foreach ($key in $a.Items.Keys) {
-                if (-not $b.Items.Contains($key)) { return $false }
-                if (-not (Php-Equal $a.Items[$key] $b.Items[$key] $false ($depth + 1))) {
-                    return $false
-                }
-            }
-            return $true
         }
-        function Php-Equal($a, $b, [bool]$strict, [int]$depth = 0) {
+        function Php-Equal($a, $b, [bool]$strict, [int]$depth = 0, $activeA = $null, $activeB = $null) {
             if ($a -is [long] -and $b -is [long]) { return ($a -eq $b) }
             $aPs = ($a -is [pscustomobject])
             $bPs = ($b -is [pscustomobject])
@@ -4034,7 +4088,7 @@
             if ($aPs -or $bPs) {
                 if (($aPs -and (Is-PhpArray $a)) -or ($bPs -and (Is-PhpArray $b))) {
                     if ($aPs -and $bPs -and (Is-PhpArray $a) -and (Is-PhpArray $b)) {
-                        return (Compare-PhpArrays $a $b $strict $depth)
+                        return (Compare-PhpArrays $a $b $strict $depth $activeA $activeB)
                     }
                     if (-not $strict) {
                         $other = if ($aPs -and (Is-PhpArray $a)) { $b } else { $a }
@@ -4075,7 +4129,11 @@
             }
             return ((Compare-Values $a $b) -eq 0)
         }
-        function Compare-Values($a, $b) {
+        function Compare-Values($a, $b, [int]$depth = 0) {
+            if ($depth -ge 64) {
+                if ($isCli -or $PhpDiagnostics) { Throw-PhpError 'Error' 'Nesting level too deep - recursive dependency?' }
+                throw 'ALL PHP: Array comparison recursion depth exceeded'
+            }
             if ($a -is [long] -and $b -is [long]) {
                 if ($a -lt $b) { return -1 }
                 if ($a -gt $b) { return 1 }
@@ -4159,7 +4217,7 @@
                             if ($candBe.Name -ceq $ae.Name -and $candBe.Suffix -ceq $ae.Suffix) { $be = $candBe; break }
                         }
                         if ($null -eq $be) { return [int]::MaxValue }
-                        $pc = Compare-Values $ae.Value $be.Value
+                        $pc = Compare-Values $ae.Value $be.Value ($depth + 1)
                         if ($pc -ne 0) { return $pc }
                     }
                     return 0
@@ -4184,7 +4242,7 @@
                     if ($a.Items.Count -ne $b.Items.Count) { return $a.Items.Count.CompareTo($b.Items.Count) }
                     foreach ($ak in $a.Items.Keys) {
                         if (-not $b.Items.Contains($ak)) { return [int]::MaxValue }
-                        $ac = Compare-Values $a.Items[$ak] $b.Items[$ak]
+                        $ac = Compare-Values $a.Items[$ak] $b.Items[$ak] ($depth + 1)
                         if ($ac -ne 0) { return $ac }
                     }
                     return 0

@@ -3741,6 +3741,8 @@
             return $node
         }
         function Read-StatementCore {
+            $stmtStartDocPos = [long]$state.Pos
+            $stmtDoc = if ($state.ContainsKey('TokenDocs') -and $state.TokenDocs.ContainsKey($stmtStartDocPos)) { [string]$state.TokenDocs[$stmtStartDocPos] } else { '' }
             $stmtAttributes = @()
             if ((Peek-Token) -ceq '#[') {
                 $stmtAttributes = Read-PhpAttributes
@@ -3784,6 +3786,9 @@
                   $state.Tokens[$state.Pos + 2] -cmatch '^[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff\\]*$'))) {
                 $fnNode = Read-Function
                 $fnNode | Add-Member -NotePropertyName Attributes -NotePropertyValue $stmtAttributes -Force
+                if ($stmtDoc.Length -gt 0 -and (-not $fnNode.PSObject.Properties['DocComment'] -or [string]::IsNullOrEmpty([string]$fnNode.DocComment))) {
+                    $fnNode | Add-Member -NotePropertyName DocComment -NotePropertyValue $stmtDoc -Force
+                }
                 Assert-PhpBuiltinAttributeTargets $stmtAttributes 'function'
                 Assert-PhpNoDiscardCallable $fnNode $stmtAttributes ''
                 return $fnNode
@@ -5161,7 +5166,7 @@
                             $pPos = [long]$state.Pos
                             $pRawName = $fastPTok.Substring(1)
                             if (-not $seenParamNames.Add($pRawName)) {
-                                throw 'ALL PHP: Duplicate function parameter'
+                                Throw-PhpStrictCompileError ('Redefinition of parameter $' + $pRawName) $pLine 'ALL PHP: Duplicate function parameter'
                             }
                             [void]$parameters.Add([pscustomobject]@{
                                 Name=$pRawName; Default=$null; Variadic=$false; DefinitionLine=$pLine; CompilerPosition=$pPos
@@ -5270,7 +5275,7 @@
                     }
                     $pRawName = $param.Substring(1)
                     if (-not $seenParamNames.Add($pRawName)) {
-                        throw 'ALL PHP: Duplicate function parameter'
+                        Throw-PhpStrictCompileError ('Redefinition of parameter $' + $pRawName) $phpStrictParameterLine 'ALL PHP: Duplicate function parameter'
                     }
                     $isPromotedParam = (-not [string]::IsNullOrEmpty($visibility) -or -not [string]::IsNullOrEmpty($setVisibility))
                     Assert-PhpBuiltinAttributeTargets $paramAttrs $(if ($isPromotedParam) { 'promoted_parameter' } else { 'parameter' })
@@ -5363,12 +5368,14 @@
                 $body = Read-Statement
                 $fnEndLine = if ($state.Pos - 1 -ge 0 -and $state.Pos - 1 -lt $state.TokenLines.Count) { [long]$state.TokenLines[$state.Pos - 1] } else { $phpStrictDefinitionLine }
             }
+            $fnDoc = if ($state.ContainsKey('TokenDocs') -and $state.TokenDocs.ContainsKey($compilerDefinitionPosition)) { [string]$state.TokenDocs[$compilerDefinitionPosition] } else { '' }
             return [pscustomobject]@{
                 Kind='functiondef'; Name=$name; Params=@($parameters); Body=$body
                 Visibility='public'; Static=$false; Owner=$null
                 Abstract=$declarationOnly; Final=$false
                 ReturnByRef=$returnByRef; ReturnType=$returnType; DefinitionLine=$phpStrictDefinitionLine; EndLine=$fnEndLine; SourcePath=([string]$state.ScriptName); CompilerPosition=$compilerDefinitionPosition; CompilerEndPosition=([long]$state.Pos-1); ReturnTypePosition=$compilerReturnTypePosition
                 Attributes=@(); IsGenerator=(Test-PhpContainsYield $body)
+                DocComment=$fnDoc
                 InAssertArg=($state.ContainsKey('InAssertArgDepth') -and [long]$state['InAssertArgDepth'] -gt 0)
             }
             } finally {
@@ -5804,6 +5811,25 @@
                 $physical = $null
                 $streamUrlToOpen = $null
                 $streamScheme = $null
+                if ($pathText -cmatch '^data:([^,]*),(.*)$') {
+                    $allowUrlInc = if ($state.Ini.ContainsKey('allow_url_include')) { [string]$state.Ini['allow_url_include'] } else { '0' }
+                    if ($allowUrlInc -iin @('1','on','true','yes')) {
+                        $dataMeta = $Matches[1]
+                        $dataPayload = $Matches[2]
+                        $rawBytes = if ($dataMeta -imatch '(?:^|;)base64(?:;|$)') {
+                            [Convert]::FromBase64String($dataPayload)
+                        } else {
+                            [System.Text.Encoding]::UTF8.GetBytes([System.Uri]::UnescapeDataString($dataPayload))
+                        }
+                        $dataBytes = [AllPhp.ByteValues.PhpBytes]::FromBytes($rawBytes)
+                        $dataText = $null
+                        if (-not $dataBytes.TryDecodeUtf8([ref]$dataText)) { Throw-PhpSourceUnsupported 'raw non-UTF8 source lexer; original source bytes were not replaced' }
+                        $compiled = Compile-PhpNestedSourceUnit $dataText $pathText $false
+                        if (-not $compiled.Succeeded) { Raise-PhpLoadedCompileFailure $compiled }
+                        $compiled | Add-Member -NotePropertyName RawSourceBytes -NotePropertyValue $dataBytes -Force
+                        return (Invoke-PhpLoadedUnit $compiled $false $node.Construct $operand)
+                    }
+                }
                 if ($pathText -cmatch '^([A-Za-z][A-Za-z0-9+.-]*)://' -and $state.ContainsKey('StreamWrappers') -and $state['StreamWrappers'].ContainsKey($Matches[1])) {
                     $streamUrlToOpen = $pathText
                     $streamScheme = $Matches[1]

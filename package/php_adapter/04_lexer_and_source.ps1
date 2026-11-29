@@ -1938,6 +1938,7 @@
                 'spl_autoload_register','spl_autoload_unregister','spl_autoload_functions','spl_autoload_call','spl_autoload','spl_autoload_extensions',
                 'basename','fwrite','is_resource','escapeshellarg','exec','shell_exec','strtr','var_export','serialize','unserialize','func_num_args','func_get_args','func_get_arg','version_compare',
                 'html_entity_decode','header_register_callback','stream_context_create','stream_filter_append','sleep','usleep','proc_open','proc_get_status','proc_terminate','proc_close','dl','fsockopen',
+                'base_convert','putenv','strip_tags','similar_text','feof','fgets','get_resource_type','get_resources',
                 'all_eval','all_call','__all_inline_exec'
             )) { [void]$builtNames.Add($builtinName) }
             if ($isCli) {
@@ -2244,6 +2245,13 @@
                         elseif ($dqTok.IndexOf([char]10) -ge 0) { $line += ($dqTok.Split([char]10).Count - 1) }
                         $offset += $dqTok.Length
                         continue
+                    }
+                }
+                if ($text[$offset] -ceq '/' -and $offset + 1 -lt $text.Length -and $text[$offset + 1] -ceq '*') {
+                    if ($text.IndexOf('*/', $offset + 2, [System.StringComparison]::Ordinal) -lt 0) {
+                        $remComText = $text.Substring($offset)
+                        $eofComLine = $line + $(if ($FileMode) { [regex]::Matches($remComText, "`r`n|`r|`n").Count } else { $remComText.Split([char]10).Count - 1 })
+                        Throw-PhpLiteralParseError ('Unterminated comment starting line ' + $line) $eofComLine
                     }
                 }
                 $match = $tokenRx.Match($text, $offset)
