@@ -3074,6 +3074,9 @@
                     $mExpr = Read-Expr 1
                     Expect-Token '}'
                     if ($allowCalls -and (Peek-Token) -ceq '(') {
+                        if ($isCli -and -not $state.ParsingInternalPrelude -and $null -ne $mExpr -and $mExpr.Kind -ceq 'literal' -and -not (Is-PhpStringValue $mExpr.Value)) {
+                            Throw-PhpStrictCompileError 'Method name must be a string' $memberLine
+                        }
                         if (Take-PhpFirstClassCallableArgs) {
                             return [pscustomobject]@{ Kind='first_class_static'; Base=$expr; Name=''; NameExpr=$mExpr }
                         }
@@ -3201,6 +3204,9 @@
                     throw "ALL PHP: Expected member name, got '$mTok'"
                 }
                 if ($allowCalls -and (Peek-Token) -ceq '(') {
+                    if ($isCli -and -not $state.ParsingInternalPrelude -and $null -ne $mExpr -and $mExpr.Kind -ceq 'literal' -and -not (Is-PhpStringValue $mExpr.Value)) {
+                        Throw-PhpStrictCompileError 'Method name must be a string' $memberLine
+                    }
                     if (Take-PhpFirstClassCallableArgs) {
                         $hasNullSafeChain = $nullSafe
                         $nsWalk = $expr

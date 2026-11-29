@@ -1564,6 +1564,9 @@
                         $state.Ini['memory_limit'] = $newVal
                         return $previous
                     }
+                    if ($iniName -ceq 'arg_separator.output' -and $newVal.Length -eq 0) {
+                        return $false
+                    }
                     $state.Ini[$iniName] = $newVal
                     if ($iniName -ceq 'error_reporting') { $state.ErrorReporting = To-PhpInt (To-Number $callArgs[1]) }
                     elseif ($iniName -ceq 'max_execution_time') {
@@ -5053,9 +5056,20 @@
                     $realObj = Resolve-PhpRealObject $obj
                     $out = New-PhpArray
                     $seenGovNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
-                    foreach ($entry in (Get-PhpObjectHookedEntries $realObj $true)) {
+                    $govEntries = Get-PhpObjectHookedEntries $realObj $true $true
+                    $govRefCtx = $null
+                    foreach ($entry in $govEntries) {
                         if (-not $entry.Present -or -not $seenGovNames.Add([string]$entry.Name)) { continue }
-                        Set-PhpArrayItem $out $entry.Name $entry.Value $false
+                        $govVal = $entry.Value
+                        if (Is-PhpRefCell $govVal) {
+                            if ($null -eq $govRefCtx) { $govRefCtx = New-PhpReferenceContext @($realObj) }
+                            if ((Get-PhpRefCellCount $govRefCtx $govVal) -le 1) {
+                                $govVal = Copy-PhpValue $govVal.Value
+                            }
+                        } elseif (Is-PhpArray $govVal) {
+                            $govVal = Copy-PhpValue $govVal
+                        }
+                        Set-PhpArrayItem $out $entry.Name $govVal $false
                     }
                     return $out
                 }
@@ -7061,7 +7075,7 @@
                             Set-PhpArrayItem $out $k (Copy-PhpValue $v) $false
                         }
                     }
-                    $callableScope = if ([string]::IsNullOrEmpty($state.CurrentCallable)) { '{main}' } else { $state.CurrentCallable }
+                    $callableScope = Get-PhpStaticScopeKey
                     foreach ($k in $state.StaticBindings) {
                         $sKey = $callableScope + '|' + $k
                         if ($state.FunctionStatics.ContainsKey($sKey)) {

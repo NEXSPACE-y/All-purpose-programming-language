@@ -2738,6 +2738,12 @@
                     $pBase = Invoke-PhpExpr $node.Base
                     Assert-PhpNotIncompleteObject $pBase 'modify a property on'
                     $pName = Resolve-PhpMemberNodeName $node
+                    if (-not (Is-PhpObject $pBase)) {
+                        if ($null -ne $pBase -and $pBase -is [pscustomobject] -and $pBase.PSObject.Properties['PhpType'] -and $pBase.PhpType -in @('closure','first_class_callable')) {
+                            Throw-PhpError 'Error' ('Cannot create dynamic property Closure::$' + $pName) 'ALL PHP: Cannot create dynamic property on Closure'
+                        }
+                        Throw-PhpError 'Error' ('Attempt to assign property "' + $pName + '" on ' + (Get-PhpStrictUnionActualType $pBase)) 'ALL PHP: Property assignment requires object'
+                    }
                     $opDynEmitted = $false
                     if ((Is-PhpObject $pBase) -and $pBase.Class -ne 'stdClass' -and $null -eq (Find-PhpPropertyForScope $pBase.Class $pName $false) -and $null -eq (Find-OptionalPhpMethod $pBase.Class '__get') -and $null -eq (Find-OptionalPhpMethod $pBase.Class '__set')) {
                         Invoke-PhpDynamicPropCreateDeprecationIfNeeded $pBase $pName
@@ -3583,6 +3589,7 @@
             $oldGlobals = $state.GlobalBindings
             $oldStatics = $state.StaticBindings
             $oldCallable = $state.CurrentCallable
+            $oldStaticScope = $state['CurrentStaticScope']
             $oldContext = $state.ClassContext
             $oldCalledClass = $state['CalledClass']
             $oldTraitContext = $state.TraitContext
@@ -3641,6 +3648,7 @@
                 $state.CurrentPropertyName = if ($definition.PSObject.Properties['PropertyHookName'] -and -not [string]::IsNullOrEmpty([string]$definition.PropertyHookName)) { [string]$definition.PropertyHookName } else { '' }
             }
             $state.CurrentCallable = if ($null -ne $closure) { $closureDispName } elseif ($owner.Length -gt 0) { $owner + '::' + $definition.Name } else { $definition.Name }
+            $state['CurrentStaticScope'] = if ($null -ne $closure) { '{closure#' + [string]$closure.Id + '}' } else { $state.CurrentCallable }
             $state.CallDepth++
             $oldLine = $state.Line
             $oldQuiet = $state.QuietDepth
@@ -3768,6 +3776,7 @@
                                 if ($null -ne $oldFileContext) { Exit-PhpSourceUnitContext $oldFileContext; $oldFileContext = $null }
                                 $state.ActiveSourceUnit = $oldSourceUnit
                                 $state.CurrentCallable = $oldCallable
+                                $state['CurrentStaticScope'] = $oldStaticScope
                                 $state.Line = $oldLine
                                 Throw-PhpError 'Error' ('Unknown named parameter $' + $arg.Name) "ALL PHP: Unknown named parameter '$($arg.Name)'"
                             }
@@ -3776,6 +3785,7 @@
                                 if ($null -ne $oldFileContext) { Exit-PhpSourceUnitContext $oldFileContext; $oldFileContext = $null }
                                 $state.ActiveSourceUnit = $oldSourceUnit
                                 $state.CurrentCallable = $oldCallable
+                                $state['CurrentStaticScope'] = $oldStaticScope
                                 $state.Line = $oldLine
                                 Throw-PhpError 'Error' ('Named parameter $' + $arg.Name + ' overwrites previous argument') 'ALL PHP: Named parameter overwrites previous argument'
                             }
@@ -3787,6 +3797,7 @@
                             if ($null -ne $oldFileContext) { Exit-PhpSourceUnitContext $oldFileContext; $oldFileContext = $null }
                             $state.ActiveSourceUnit = $oldSourceUnit
                             $state.CurrentCallable = $oldCallable
+                            $state['CurrentStaticScope'] = $oldStaticScope
                             $state.Line = $oldLine
                             Throw-PhpError 'Error' ('Named parameter $' + $arg.Name + ' overwrites previous argument') 'ALL PHP: Named parameter overwrites previous argument'
                         }
@@ -3797,6 +3808,7 @@
                             if ($null -ne $oldFileContext) { Exit-PhpSourceUnitContext $oldFileContext; $oldFileContext = $null }
                             $state.ActiveSourceUnit = $oldSourceUnit
                             $state.CurrentCallable = $oldCallable
+                            $state['CurrentStaticScope'] = $oldStaticScope
                             $state.Line = $oldLine
                             Throw-PhpError 'Error' 'Cannot use positional argument after named argument' 'ALL PHP: Positional argument after named argument'
                         }
@@ -4206,6 +4218,7 @@
                 $state.GlobalBindings = $oldGlobals
                 $state.StaticBindings = $oldStatics
                 $state.CurrentCallable = $oldCallable
+                $state['CurrentStaticScope'] = $oldStaticScope
                 $state.ClassContext = $oldContext
                 $state['CalledClass'] = $oldCalledClass
                 $state.TraitContext = $oldTraitContext

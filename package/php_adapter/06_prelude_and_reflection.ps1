@@ -2535,6 +2535,7 @@ class Directory {
             $oldGlobals = $state.GlobalBindings
             $oldStatics = $state.StaticBindings
             $oldCallable = $state.CurrentCallable
+            $oldStaticScope = $state['CurrentStaticScope']
             $oldContext = $state.ClassContext
             $oldCalledClass = $state['CalledClass']
             $oldTraitContext = $state.TraitContext
@@ -2598,7 +2599,8 @@ class Directory {
                 $state.CurrentMethodName = [string]$definition.Name
                 $state.CurrentPropertyName = if ($definition.PSObject.Properties['PropertyHookName'] -and -not [string]::IsNullOrEmpty([string]$definition.PropertyHookName)) { [string]$definition.PropertyHookName } else { '' }
             }
-            $state.CurrentCallable = if ($gs.Owner.Length -gt 0) { $gs.Owner + '::' + $definition.Name } else { $definition.Name }
+            $state.CurrentCallable = if ($null -ne $gs.Closure) { $state.CurrentFunctionName } elseif ($gs.Owner.Length -gt 0) { $gs.Owner + '::' + $definition.Name } else { $definition.Name }
+            $state['CurrentStaticScope'] = if ($null -ne $gs.Closure) { '{closure#' + [string]$gs.Closure.Id + '}' } else { $state.CurrentCallable }
             $state.CallDepth++
             $isClosureGenFrame = ($null -ne $gs.Closure -or [string]::IsNullOrEmpty([string]$definition.Name) -or $definition.Name -ceq '(closure)')
             $calledFromGenMethod = (-not [bool]$gs.ForceClosing -and $state.CallStack.Count -gt 0 -and [string]$state.CallStack[$state.CallStack.Count - 1].Name -like 'Generator->*')
@@ -2798,6 +2800,7 @@ class Directory {
                 $state.GlobalBindings = $oldGlobals
                 $state.StaticBindings = $oldStatics
                 $state.CurrentCallable = $oldCallable
+                $state['CurrentStaticScope'] = $oldStaticScope
                 $state.ClassContext = $oldContext
                 $state['CalledClass'] = $oldCalledClass
                 $state.TraitContext = $oldTraitContext

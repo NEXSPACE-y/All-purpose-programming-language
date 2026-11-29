@@ -1701,9 +1701,16 @@
                     }
                     $kVal = $null
                     $hasKey = ($null -ne $node.Key)
-                    if ($hasKey) { $kVal = Invoke-PhpExpr $node.Key }
+                    $skipYieldReplayEval = ($null -ne $state.ActiveGenerator -and
+                        $state.ActiveGenerator.YieldIndex -lt $state.ActiveGenerator.State.TargetStep -and
+                        (-not $hasKey -or -not (Test-PhpContainsYield $node.Key)) -and
+                        ($null -eq $node.Value -or -not (Test-PhpContainsYield $node.Value)))
+                    if ($hasKey -and -not $skipYieldReplayEval) { $kVal = Invoke-PhpExpr $node.Key }
                     $isByRefGen = ($null -ne $state.ActiveGenerator -and [bool]$state.ActiveGenerator.State.Definition.ReturnByRef)
                     if ($isByRefGen) {
+                        if ($skipYieldReplayEval) {
+                            return (Invoke-PhpSingleYield $kVal $null $hasKey $null)
+                        }
                         $valCell = $null
                         $emitNonRefYieldNotice = {
                             if ($state.GeneratorReplayMute -eq 0 -and -not [bool]$state.ActiveGenerator.State.ForceClosing -and $state.ActiveGenerator.YieldIndex -eq $state.ActiveGenerator.State.TargetStep) {
@@ -1732,6 +1739,9 @@
                             $valCell = [pscustomobject]@{ PhpType='refcell'; Value=(Copy-PhpValue $vTmp) }
                         }
                         return (Invoke-PhpSingleYield $kVal $valCell.Value $hasKey $valCell)
+                    }
+                    if ($skipYieldReplayEval) {
+                        return (Invoke-PhpSingleYield $kVal $null $hasKey)
                     }
                     $vVal = $null
                     if ($null -ne $node.Value) { $vVal = Invoke-PhpExpr $node.Value }
@@ -2902,7 +2912,7 @@
                                     if ($state.Globals.ContainsKey($varName)) { $removedVal = $state.Globals[$varName] }
                                     [void]$state.Globals.Remove($varName)
                                 } elseif ($state.StaticBindings.Contains($varName)) {
-                                    $callableScope = if ([string]::IsNullOrEmpty($state.CurrentCallable)) { '{main}' } else { $state.CurrentCallable }
+                                    $callableScope = Get-PhpStaticScopeKey
                                     $sKey = $callableScope + '|' + $varName
                                     if ($state.FunctionStatics.ContainsKey($sKey)) { $removedVal = $state.FunctionStatics[$sKey] }
                                     [void]$state.FunctionStatics.Remove($sKey)
@@ -3014,7 +3024,7 @@
                                         $uVarFound = $state.Globals.ContainsKey($uVarName)
                                         if ($uVarFound) { $array = $state.Globals[$uVarName] }
                                     } elseif ($state.StaticBindings.Contains($uVarName)) {
-                                        $uCallableScope = if ([string]::IsNullOrEmpty($state.CurrentCallable)) { '{main}' } else { $state.CurrentCallable }
+                                        $uCallableScope = Get-PhpStaticScopeKey
                                         $uSKey = $uCallableScope + '|' + $uVarName
                                         $uVarFound = $state.FunctionStatics.ContainsKey($uSKey)
                                         if ($uVarFound) { $array = $state.FunctionStatics[$uSKey] }
@@ -4323,7 +4333,7 @@
                     return
                 }
                 'staticdecl' {
-                    $callableScope = if ([string]::IsNullOrEmpty($state.CurrentCallable)) { '{main}' } else { $state.CurrentCallable }
+                    $callableScope = Get-PhpStaticScopeKey
                     foreach ($decl in $node.Decls) {
                         $key = $callableScope + '|' + $decl.Name
                         $init = $null

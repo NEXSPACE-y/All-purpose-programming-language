@@ -1216,7 +1216,7 @@
             }
             return ,($entries.ToArray())
         }
-        function Get-PhpObjectHookedEntries($object, [bool]$checkVisibility = $true) {
+        function Get-PhpObjectHookedEntries($object, [bool]$checkVisibility = $true, [bool]$preserveRefCell = $false) {
             $entries = [System.Collections.Generic.List[object]]::new()
             $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
             $realObj = Resolve-PhpRealObject $object
@@ -1260,7 +1260,7 @@
                         if ($isUninitLazy -and $null -ne $realObj.LazyState.LazyProps -and $realObj.LazyState.LazyProps.Contains($sKey)) { $present = $false }
                         if (-not $present) { continue }
                         $valOut = $storage[$sKey]
-                        if (Is-PhpRefCell $valOut) { $valOut = $valOut.Value }
+                        if (-not $preserveRefCell -and (Is-PhpRefCell $valOut)) { $valOut = $valOut.Value }
                         [void]$entries.Add([pscustomobject]@{
                             Name=[string]$prop.Name; Visibility=[string]$declared.Visibility; Owner=[string]$declared.Owner
                             Present=$true; Value=$valOut
@@ -1271,7 +1271,7 @@
             foreach ($key in @($realObj.Props.Keys)) {
                 if (-not $seen.Add([string]$key)) { continue }
                 $dVal = $realObj.Props[$key]
-                if (Is-PhpRefCell $dVal) { $dVal = $dVal.Value }
+                if (-not $preserveRefCell -and (Is-PhpRefCell $dVal)) { $dVal = $dVal.Value }
                 [void]$entries.Add([pscustomobject]@{
                     Name=[string]$key; Visibility='public'; Owner=''; Present=$true; Value=$dVal
                 })
@@ -1929,6 +1929,15 @@
             $copy.InternalPointer = if ($value.PSObject.Properties['InternalPointer']) { [int]$value.InternalPointer } else { 0 }
             return $copy
         }
+        function Get-PhpStaticScopeKey {
+            if ($state.ContainsKey('CurrentStaticScope') -and -not [string]::IsNullOrEmpty([string]$state['CurrentStaticScope'])) {
+                return [string]$state['CurrentStaticScope']
+            }
+            if (-not [string]::IsNullOrEmpty([string]$state.CurrentCallable)) {
+                return [string]$state.CurrentCallable
+            }
+            return '{main}'
+        }
         function Get-PhpVariableSlot([string]$name) {
             # CLI-provided server data is a superglobal, including inside user
             # function frames. Existing non-host runs retain their prior setup.
@@ -1939,7 +1948,7 @@
                 return [pscustomobject]@{ Store=$state.Globals; Key=$name }
             }
             if ($state.StaticBindings.Contains($name)) {
-                $callableScope = if ([string]::IsNullOrEmpty($state.CurrentCallable)) { '{main}' } else { $state.CurrentCallable }
+                $callableScope = Get-PhpStaticScopeKey
                 return [pscustomobject]@{
                     Store=$state.FunctionStatics; Key=($callableScope + '|' + $name)
                 }
@@ -4245,6 +4254,19 @@
             }
             return ((Compare-Values $a $b) -eq 0)
         }
+        function Get-PhpIntStringOverflowSign($text) {
+            $m = $phpNumericStringRx.Match((Get-PhpNumericView $text))
+            if (-not $m.Success) { return 0 }
+            $body = $m.Groups[1].Value
+            if ($body.IndexOfAny([char[]]'.eE') -lt 0) {
+                $unusedL = [long]0
+                if (-not [long]::TryParse($body, [System.Globalization.NumberStyles]::AllowLeadingSign, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$unusedL)) {
+                    if ($body.StartsWith('-')) { return -1 }
+                    return 1
+                }
+            }
+            return 0
+        }
         function Compare-Values($a, $b, [int]$depth = 0) {
             if ($depth -ge 64) {
                 if ($isCli -or $PhpDiagnostics) { Throw-PhpError 'Error' 'Nesting level too deep - recursive dependency?' }
@@ -4276,7 +4298,23 @@
                 $x = ConvertFrom-PhpNumericString $a $false
                 if ($null -ne $x) {
                     $y = ConvertFrom-PhpNumericString $b $false
-                    if ($null -ne $y) { return (Compare-PhpNumbers $x $y) }
+                    if ($null -ne $y) {
+                        if ($x -is [long] -and $y -is [double]) {
+                            $oy = Get-PhpIntStringOverflowSign $b
+                            if ($oy -ne 0) { return $(if ($oy -gt 0) { -1 } else { 1 }) }
+                        } elseif ($x -is [double] -and $y -is [long]) {
+                            $ox = Get-PhpIntStringOverflowSign $a
+                            if ($ox -ne 0) { return $(if ($ox -gt 0) { 1 } else { -1 }) }
+                        } elseif ($x -is [double] -and $y -is [double]) {
+                            $cmpDbl = Compare-PhpNumbers $x $y
+                            if ($cmpDbl -ne 0) { return $cmpDbl }
+                            if ((-not [double]::IsFinite($x)) -or ((Get-PhpIntStringOverflowSign $a) -ne 0 -and (Get-PhpIntStringOverflowSign $b) -ne 0)) {
+                                return (To-PhpBytes $a).CompareBinary((To-PhpBytes $b))
+                            }
+                            return 0
+                        }
+                        return (Compare-PhpNumbers $x $y)
+                    }
                 }
                 return (To-PhpBytes $a).CompareBinary((To-PhpBytes $b))
             }
