@@ -980,7 +980,22 @@
         function Assert-PhpNotDynamicScopeFunc([string]$fnName) {
             $low = ConvertTo-PhpAsciiLower ($fnName.TrimStart('\'))
             if ($low -in @('extract','compact','get_defined_vars','func_get_args','func_get_arg','func_num_args')) {
-                Throw-PhpError 'Error' ('Cannot call ' + $low + '() dynamically') ('ALL PHP: Cannot call ' + $low + '() dynamically')
+                $pushedIntDyn = $false
+                if ($state.ContainsKey('NextCallbackInternalFrame') -and [bool]$state['NextCallbackInternalFrame']) {
+                    $dynFrame = [pscustomobject]@{
+                        Name = $low; Line = [long]0; SourcePath = ''
+                        Args = @(); IsInternalCallback = $true
+                    }
+                    [void]$state.CallStack.Add($dynFrame)
+                    $pushedIntDyn = $true
+                }
+                try {
+                    Throw-PhpError 'Error' ('Cannot call ' + $low + '() dynamically') ('ALL PHP: Cannot call ' + $low + '() dynamically')
+                } finally {
+                    if ($pushedIntDyn -and $state.CallStack.Count -gt 0) {
+                        $state.CallStack.RemoveAt($state.CallStack.Count - 1)
+                    }
+                }
             }
         }
         # Call a PHP callable value (closure, function name, [object, method], invokable object)
@@ -1083,7 +1098,9 @@
                 if ($split -gt 0) {
                     return (Invoke-PhpStaticMethod $callee.Substring(0, $split) $callee.Substring($split + 2) $values $callPolicy $fwdCalledCls)
                 }
-                Assert-PhpNotDynamicScopeFunc $callee
+                if (-not ($values.Count -gt 0 -and ($callee.TrimStart('\').ToLowerInvariant() -in @('func_get_args', 'func_num_args')))) {
+                    Assert-PhpNotDynamicScopeFunc $callee
+                }
                 if ($state.Functions.ContainsKey($callee)) {
                     return (Invoke-PhpCallable $state.Functions[$callee] $values $null '' $null $false $callPolicy)
                 }
@@ -2369,10 +2386,10 @@
                     if ($state.Classes[$storageObj.Class].PSObject.Properties['IsInternalPrelude'] -and [bool]$state.Classes[$storageObj.Class].IsInternalPrelude -and $storageObj.Class -notin @('ArrayObject','__PHP_Incomplete_Class')) {
                         Throw-PhpError 'Error' ('Cannot create dynamic property ' + (Format-PhpClassDisplayName $storageObj.Class) + '::$' + $propName) 'ALL PHP: Cannot create dynamic property on internal class'
                     }
-                    $staticShadowRef = Find-PhpProperty $storageObj.Class $propName $true
+                    $staticShadowRef = Find-PhpPropertyForScope $storageObj.Class $propName $true
                     if ($null -ne $staticShadowRef) {
                         Assert-PhpVisibility $staticShadowRef.Visibility $staticShadowRef.Owner 'property' $propName
-                        Write-PhpDiagnostic 8 ('Accessing static property ' + (Format-PhpClassDisplayName $staticShadowRef.Owner) + '::$' + $propName + ' as non static')
+                        Write-PhpDiagnostic 8 ('Accessing static property ' + (Format-PhpClassDisplayName $storageObj.Class) + '::$' + $propName + ' as non static')
                     }
                 }
                 $mGetDef = Find-OptionalPhpMethod $object.Class '__get'
@@ -3584,6 +3601,11 @@
                         return (To-PhpInt $parsed)
                     }
                     if (Is-PhpArray $value) { if ($value.Items.Count -gt 0) { return [long]1 }; return [long]0 }
+                    if ($null -ne $value -and $value -is [pscustomobject] -and (($value.PSObject.Properties['PhpType'] -and $value.PhpType -ceq 'resource') -or ($value.PSObject.Properties['IsPhpResource'] -and [bool]$value.IsPhpResource))) {
+                        if ($value.PSObject.Properties['ResourceId'] -and $null -ne $value.ResourceId) { return [long]$value.ResourceId }
+                        if ($value.PSObject.Properties['Id'] -and $null -ne $value.Id) { return [long]$value.Id }
+                        return [long]0
+                    }
                     if ((Is-PhpObject $value) -or ($null -ne $value -and $value.PSObject.Properties['PhpType'] -and $value.PhpType -in @('closure','first_class_callable'))) {
                         if ($isCli -or $PhpDiagnostics) {
                             $castCls = if (Is-PhpObject $value) { Format-PhpClassDisplayName ([string]$value.Class) } else { 'Closure' }
@@ -3606,6 +3628,11 @@
                         return [double]$parsed
                     }
                     if (Is-PhpArray $value) { if ($value.Items.Count -gt 0) { return [double]1 }; return [double]0 }
+                    if ($null -ne $value -and $value -is [pscustomobject] -and (($value.PSObject.Properties['PhpType'] -and $value.PhpType -ceq 'resource') -or ($value.PSObject.Properties['IsPhpResource'] -and [bool]$value.IsPhpResource))) {
+                        if ($value.PSObject.Properties['ResourceId'] -and $null -ne $value.ResourceId) { return [double]$value.ResourceId }
+                        if ($value.PSObject.Properties['Id'] -and $null -ne $value.Id) { return [double]$value.Id }
+                        return [double]0
+                    }
                     if ((Is-PhpObject $value) -or ($null -ne $value -and $value.PSObject.Properties['PhpType'] -and $value.PhpType -in @('closure','first_class_callable'))) {
                         if ($isCli -or $PhpDiagnostics) {
                             $castCls = if (Is-PhpObject $value) { Format-PhpClassDisplayName ([string]$value.Class) } else { 'Closure' }
@@ -3632,31 +3659,44 @@
                         $value = Resolve-PhpRealObject $value
                         $arr = New-PhpArray
                         if ($value.Class -ceq 'SensitiveParameterValue') { return $arr }
+                        $castRefCtx = $null
+                        $resolveCastPropVal = {
+                            param($rawPVal)
+                            if (Is-PhpRefCell $rawPVal) {
+                                if ($null -eq $castRefCtx) { $castRefCtx = New-PhpReferenceContext @($value) }
+                                if ((Get-PhpReferenceOwnerCount $castRefCtx $rawPVal) -le 1) {
+                                    return (Copy-PhpValue $rawPVal.Value)
+                                }
+                            }
+                            return $rawPVal
+                        }
                         if ($value.Class -eq 'stdClass') {
                             foreach ($pk in $value.Props.Keys) {
+                                $pValResolved = & $resolveCastPropVal $value.Props[$pk]
                                 $intKey = [long]0
                                 if ($pk -cmatch '^(?:0|-?[1-9][0-9]*)$' -and [long]::TryParse($pk, [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$intKey)) {
-                                    Set-PhpArrayItem $arr $intKey $value.Props[$pk] $false
+                                    Set-PhpArrayItem $arr $intKey $pValResolved $false
                                 } else {
-                                    Set-PhpArrayItem $arr (To-PhpBytes $pk) $value.Props[$pk] $false
+                                    Set-PhpArrayItem $arr (To-PhpBytes $pk) $pValResolved $false
                                 }
                             }
                             return $arr
                         }
                         foreach ($pe in (Get-PhpObjectDumpEntries $value)) {
                             if (-not $pe.Present) { continue }
+                            $pValResolved = & $resolveCastPropVal $pe.Value
                             if ($pe.Visibility -ceq 'private') {
                                 $mKey = [string][char]0 + $pe.Owner + [char]0 + $pe.Name
-                                Set-PhpArrayItem $arr (To-PhpBytes $mKey) $pe.Value $false
+                                Set-PhpArrayItem $arr (To-PhpBytes $mKey) $pValResolved $false
                             } elseif ($pe.Visibility -ceq 'protected') {
                                 $mKey = [string][char]0 + '*' + [char]0 + $pe.Name
-                                Set-PhpArrayItem $arr (To-PhpBytes $mKey) $pe.Value $false
+                                Set-PhpArrayItem $arr (To-PhpBytes $mKey) $pValResolved $false
                             } else {
                                 $intKey = [long]0
                                 if ($pe.Name -cmatch '^(?:0|-?[1-9][0-9]*)$' -and [long]::TryParse($pe.Name, [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$intKey)) {
-                                    Set-PhpArrayItem $arr $intKey $pe.Value $false
+                                    Set-PhpArrayItem $arr $intKey $pValResolved $false
                                 } else {
-                                    Set-PhpArrayItem $arr (To-PhpBytes ([string]$pe.Name)) $pe.Value $false
+                                    Set-PhpArrayItem $arr (To-PhpBytes ([string]$pe.Name)) $pValResolved $false
                                 }
                             }
                         }
@@ -4324,16 +4364,10 @@
             if ($name -in @('self','parent','static')) {
                 $inConstScope = ($state.ContainsKey('InConstExpr') -and [bool]$state['InConstExpr'])
                 if ($null -eq $state.ClassContext) {
-                    if ($forClassNameConst -and $inConstScope) {
+                    if ($forClassNameConst) {
                         Throw-PhpError 'Error' ('Cannot use "' + $name + '" when no class scope is active') ("ALL PHP: '$name' used outside class context")
                     }
-                    if ($inConstScope) {
-                        Throw-PhpError 'Error' ('Cannot access "' + $name + '" when no class scope is active') ("ALL PHP: '$name' used outside class context")
-                    }
-                    if ($state.CallDepth -le 0) {
-                        Throw-PhpError 'Error' ('Cannot access "' + $name + '" when no class scope is active') ("ALL PHP: '$name' used outside class context")
-                    }
-                    Throw-PhpError 'Error' ('Cannot use "' + $name + '" when no class scope is active') ("ALL PHP: '$name' used outside class context")
+                    Throw-PhpError 'Error' ('Cannot access "' + $name + '" when no class scope is active') ("ALL PHP: '$name' used outside class context")
                 }
                 if ($name -eq 'self') { return $state.ClassContext }
                 if ($name -eq 'parent') {

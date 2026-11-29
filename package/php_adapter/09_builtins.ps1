@@ -333,10 +333,13 @@
                 if ($tln.Length -eq 0 -or $tln.StartsWith(';')) { continue }
                 if ($tln.StartsWith('[') -and $tln.EndsWith(']')) {
                     $secName = $tln.Substring(1, $tln.Length - 2).Trim()
+                    if ($secName.Length -ge 2 -and (($secName.StartsWith('"') -and $secName.EndsWith('"')) -or ($secName.StartsWith("'") -and $secName.EndsWith("'")))) {
+                        $secName = $secName.Substring(1, $secName.Length - 2)
+                    }
                     if ($procSec) {
                         $secArr = New-PhpArray
                         Set-PhpArrayItem $iniRes $secName $secArr $false
-                        $curTarget = $secArr
+                        $curTarget = $iniRes.Items[(To-PhpKey $secName)]
                     }
                     continue
                 }
@@ -347,10 +350,15 @@
                 }
                 $kPart = $tln.Substring(0, $eqPos).Trim()
                 $vPart = $tln.Substring($eqPos + 1).Trim()
-                if ($vPart.StartsWith('"') -and $vPart.EndsWith('"') -and $vPart.Length -ge 2) {
-                    $vPart = $vPart.Substring(1, $vPart.Length - 2)
-                } elseif ($vPart.StartsWith("'") -and $vPart.EndsWith("'") -and $vPart.Length -ge 2) {
-                    $vPart = $vPart.Substring(1, $vPart.Length - 2)
+                if ($vPart.Length -ge 2 -and ($vPart.StartsWith('"') -or $vPart.StartsWith("'"))) {
+                    $qCh = $vPart[0]
+                    $closeIdx = $vPart.IndexOf($qCh, 1)
+                    if ($closeIdx -gt 0) {
+                        $afterQuote = $vPart.Substring($closeIdx + 1).Trim()
+                        if ($afterQuote.Length -eq 0 -or $afterQuote.StartsWith(';')) {
+                            $vPart = $vPart.Substring(1, $closeIdx - 1)
+                        }
+                    }
                 } else {
                     $semiIdx = $vPart.IndexOf(';')
                     if ($semiIdx -ge 0) { $vPart = $vPart.Substring(0, $semiIdx).Trim() }
@@ -380,6 +388,7 @@
                     } else {
                         $existingArr = New-PhpArray
                         Set-PhpArrayItem $curTarget $arrKeyName $existingArr $false
+                        $existingArr = $curTarget.Items[$kPhp]
                     }
                     Set-PhpArrayItem $existingArr $null $valObj $true
                 } else {
@@ -405,6 +414,25 @@
             return $arr
         }
         function Open-PhpDirHandle([string]$rawPath, [string]$caller) {
+            if ($rawPath -cmatch '^([A-Za-z][A-Za-z0-9+.-]*)://' -and $state.ContainsKey('StreamWrappers') -and $state['StreamWrappers'].ContainsKey($Matches[1])) {
+                $swCls = [string]$state['StreamWrappers'][$Matches[1]]
+                $wObj = Invoke-PhpExpr ([pscustomobject]@{ Kind='new'; Name=$swCls; Args=@() })
+                if ($null -ne (Find-OptionalPhpMethod $swCls 'dir_opendir')) {
+                    $okDir = Invoke-PhpMethod $wObj 'dir_opendir' @((To-PhpBytes $rawPath), [long]0)
+                    if (-not (Is-Truthy $okDir)) {
+                        Write-PhpDiagnostic 2 ($caller + '(' + $rawPath + '): Failed to open directory: "' + $swCls + '::dir_opendir" call failed')
+                        return $null
+                    }
+                }
+                $h = [pscustomobject]@{
+                    PhpType='object'; Id=(New-PhpObjectId); ResourceId=(New-PhpResourceId); Class='stream'
+                    Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                    StreamPath=$rawPath; StreamKind='user'; WrapperObject=$wObj; IsPhpResource=$true
+                    DirEntries=[System.Collections.Generic.List[string]]::new(); DirPos=[long]0; DirClosed=$false
+                }
+                $state['LastDirHandle'] = $h
+                return $h
+            }
             if (-not (Test-PhpOpenBasedir $rawPath $caller $true)) {
                 Write-PhpDiagnostic 2 ($caller + '(' + $rawPath + '): Failed to open directory: Operation not permitted')
                 return $null
@@ -2024,6 +2052,50 @@
                     $rCls = if ($v.PSObject.Properties['Class'] -and -not [string]::IsNullOrEmpty([string]$v.Class)) { [string]$v.Class } else { 'stream' }
                     return (To-PhpBytes $rCls)
                 }
+                'get_resource_id' {
+                    if ($callArgs.Count -ne 1) {
+                        Throw-PhpError 'ArgumentCountError' ('get_resource_id() expects exactly 1 argument, ' + $callArgs.Count + ' given')
+                    }
+                    $v = $callArgs[0]; if (Is-PhpRefCell $v) { $v = $v.Value }
+                    if ($null -eq $v -or -not ($v -is [pscustomobject] -and (($v.PSObject.Properties['PhpType'] -and $v.PhpType -ceq 'resource') -or ($v.PSObject.Properties['IsPhpResource'] -and [bool]$v.IsPhpResource)))) {
+                        Throw-PhpError 'TypeError' ('get_resource_id(): Argument #1 ($resource) must be of type resource, ' + (Get-PhpBuiltinTypeName $v) + ' given')
+                    }
+                    if ($v.PSObject.Properties['ResourceId'] -and $null -ne $v.ResourceId) { return [long]$v.ResourceId }
+                    if ($v.PSObject.Properties['Id'] -and $null -ne $v.Id) { return [long]$v.Id }
+                    return [long]0
+                }
+                'stream_get_meta_data' {
+                    if ($callArgs.Count -ne 1) {
+                        Throw-PhpError 'ArgumentCountError' ('stream_get_meta_data() expects exactly 1 argument, ' + $callArgs.Count + ' given')
+                    }
+                    $v = $callArgs[0]; if (Is-PhpRefCell $v) { $v = $v.Value }
+                    if ($null -eq $v -or -not ($v -is [pscustomobject] -and (($v.PSObject.Properties['PhpType'] -and $v.PhpType -ceq 'resource') -or ($v.PSObject.Properties['IsPhpResource'] -and [bool]$v.IsPhpResource)))) {
+                        Throw-PhpError 'TypeError' ('stream_get_meta_data(): Argument #1 ($stream) must be of type resource, ' + (Get-PhpBuiltinTypeName $v) + ' given')
+                    }
+                    if ($v.PSObject.Properties['IsClosed'] -and [bool]$v.IsClosed) {
+                        Throw-PhpError 'TypeError' 'stream_get_meta_data(): Argument #1 ($stream) must be an open stream resource'
+                    }
+                    $sKind = if ($v.PSObject.Properties['StreamKind']) { [string]$v.StreamKind } else { 'file' }
+                    $wType = if ($sKind -eq 'user') { 'user-space' } elseif ($sKind -eq 'memory') { 'PHP' } else { 'plainfile' }
+                    $sType = if ($sKind -eq 'user') { 'user-space' } elseif ($sKind -eq 'memory') { 'MEMORY' } else { 'STDIO' }
+                    $sMode = if ($v.PSObject.Properties['StreamMode'] -and -not [string]::IsNullOrEmpty([string]$v.StreamMode)) { [string]$v.StreamMode } else { 'r' }
+                    $sUri = if ($v.PSObject.Properties['StreamPath'] -and -not [string]::IsNullOrEmpty([string]$v.StreamPath)) { [string]$v.StreamPath } else { '' }
+                    $isEof = ($v.PSObject.Properties['StreamPos'] -and $v.PSObject.Properties['StreamDataBytes'] -and $null -ne $v.StreamDataBytes -and ([long]$v.StreamPos -ge $v.StreamDataBytes.Length))
+                    $meta = New-PhpArray
+                    Set-PhpArrayItem $meta 'timed_out' $false $false
+                    Set-PhpArrayItem $meta 'blocked' $true $false
+                    Set-PhpArrayItem $meta 'eof' ([bool]$isEof) $false
+                    if ($v.PSObject.Properties['WrapperObject'] -and $null -ne $v.WrapperObject) {
+                        Set-PhpArrayItem $meta 'wrapper_data' $v.WrapperObject $false
+                    }
+                    Set-PhpArrayItem $meta 'wrapper_type' (To-PhpBytes $wType) $false
+                    Set-PhpArrayItem $meta 'stream_type' (To-PhpBytes $sType) $false
+                    Set-PhpArrayItem $meta 'mode' (To-PhpBytes $sMode) $false
+                    Set-PhpArrayItem $meta 'unread_bytes' ([long]0) $false
+                    Set-PhpArrayItem $meta 'seekable' $true $false
+                    Set-PhpArrayItem $meta 'uri' (To-PhpBytes $sUri) $false
+                    return $meta
+                }
                 'get_extension_funcs' {
                     if ($callArgs.Count -ne 1) {
                         Throw-PhpError 'ArgumentCountError' ('get_extension_funcs() expects exactly 1 argument, ' + $callArgs.Count + ' given')
@@ -2805,23 +2877,43 @@
                 }
                 'strcasecmp' {
                     Assert-PhpStringBuiltinArity 'strcasecmp' $callArgs 2 2
-                    $b1 = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'strcasecmp' 1 'string1').LowerAscii()
-                    $b2 = (ConvertTo-PhpBuiltinBytes $callArgs[1] 'strcasecmp' 2 'string2').LowerAscii()
-                    return [long]$b1.CompareBinary($b2)
+                    $a1 = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'strcasecmp' 1 'string1').LowerAscii().ToArray()
+                    $a2 = (ConvertTo-PhpBuiltinBytes $callArgs[1] 'strcasecmp' 2 'string2').LowerAscii().ToArray()
+                    $minLen = [Math]::Min($a1.Length, $a2.Length)
+                    for ($ci = 0; $ci -lt $minLen; $ci++) {
+                        if ($a1[$ci] -ne $a2[$ci]) { return ([long]$a1[$ci] - [long]$a2[$ci]) }
+                    }
+                    if ($a1.Length -lt $a2.Length) { return [long]-1 }
+                    if ($a1.Length -gt $a2.Length) { return [long]1 }
+                    return [long]0
                 }
                 'strncmp' {
                     Assert-PhpStringBuiltinArity 'strncmp' $callArgs 3 3
                     $len = ConvertTo-PhpBuiltinInteger $callArgs[2] 'strncmp' 3 'length'
-                    $b1 = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'strncmp' 1 'string1').Slice(0, $len)
-                    $b2 = (ConvertTo-PhpBuiltinBytes $callArgs[1] 'strncmp' 2 'string2').Slice(0, $len)
+                    if ($len -lt 0) {
+                        Throw-PhpError 'ValueError' 'strncmp(): Argument #3 ($length) must be greater than or equal to 0'
+                    }
+                    $sliceLen = [int][Math]::Min($len, [long][int]::MaxValue)
+                    $b1 = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'strncmp' 1 'string1').Slice(0, $sliceLen)
+                    $b2 = (ConvertTo-PhpBuiltinBytes $callArgs[1] 'strncmp' 2 'string2').Slice(0, $sliceLen)
                     return [long]$b1.CompareBinary($b2)
                 }
                 'strncasecmp' {
                     Assert-PhpStringBuiltinArity 'strncasecmp' $callArgs 3 3
                     $len = ConvertTo-PhpBuiltinInteger $callArgs[2] 'strncasecmp' 3 'length'
-                    $b1 = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'strncasecmp' 1 'string1').Slice(0, $len).LowerAscii()
-                    $b2 = (ConvertTo-PhpBuiltinBytes $callArgs[1] 'strncasecmp' 2 'string2').Slice(0, $len).LowerAscii()
-                    return [long]$b1.CompareBinary($b2)
+                    if ($len -lt 0) {
+                        Throw-PhpError 'ValueError' 'strncasecmp(): Argument #3 ($length) must be greater than or equal to 0'
+                    }
+                    $sliceLen = [int][Math]::Min($len, [long][int]::MaxValue)
+                    $a1 = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'strncasecmp' 1 'string1').Slice(0, $sliceLen).LowerAscii().ToArray()
+                    $a2 = (ConvertTo-PhpBuiltinBytes $callArgs[1] 'strncasecmp' 2 'string2').Slice(0, $sliceLen).LowerAscii().ToArray()
+                    $minLen = [Math]::Min($a1.Length, $a2.Length)
+                    for ($ci = 0; $ci -lt $minLen; $ci++) {
+                        if ($a1[$ci] -ne $a2[$ci]) { return ([long]$a1[$ci] - [long]$a2[$ci]) }
+                    }
+                    if ($a1.Length -lt $a2.Length) { return [long]-1 }
+                    if ($a1.Length -gt $a2.Length) { return [long]1 }
+                    return [long]0
                 }
                 'urlencode' {
                     Assert-PhpStringBuiltinArity 'urlencode' $callArgs 1 1
@@ -6747,7 +6839,7 @@
                     }
                     $user = New-PhpArray
                     foreach ($fn in $state.Functions.Values) {
-                        Set-PhpArrayItem $user $null (To-PhpBytes ([string]$fn.Name)) $true
+                        Set-PhpArrayItem $user $null (To-PhpBytes (ConvertTo-PhpAsciiLower ([string]$fn.Name))) $true
                     }
                     Set-PhpArrayItem $out 'internal' $internal $false
                     Set-PhpArrayItem $out 'user' $user $false
@@ -7397,6 +7489,9 @@
                         if ($stRes.PSObject.Properties['StreamKind'] -and $stRes.StreamKind -ceq 'user' -and $stRes.PSObject.Properties['WrapperObject'] -and $null -ne $stRes.WrapperObject) {
                             if ($null -ne (Find-OptionalPhpMethod $stRes.WrapperObject.Class 'stream_close')) {
                                 [void](Invoke-PhpMethod $stRes.WrapperObject 'stream_close' @())
+                            }
+                            if ($state.ContainsKey('UserOpenStreams') -and $null -ne $state['UserOpenStreams']) {
+                                [void]$state['UserOpenStreams'].Remove($stRes)
                             }
                         }
                         $stRes | Add-Member -NotePropertyName IsClosed -NotePropertyValue $true -Force
@@ -8479,7 +8574,15 @@
                     Assert-PhpStringBuiltinArity 'closedir' $callArgs 0 1
                     $h = if ($callArgs.Count -ge 1 -and $null -ne $callArgs[0]) { $callArgs[0] } elseif ($state.ContainsKey('LastDirHandle')) { $state['LastDirHandle'] } else { $null }
                     if (Is-PhpRefCell $h) { $h = $h.Value }
-                    if ($null -ne $h -and $h.PSObject.Properties['DirEntries']) { $h.DirEntries = $null; $h.DirClosed = $true }
+                    if ($null -ne $h) {
+                        if ($h.PSObject.Properties['StreamKind'] -and $h.StreamKind -ceq 'user' -and $h.PSObject.Properties['WrapperObject'] -and $null -ne $h.WrapperObject) {
+                            if ($null -ne (Find-OptionalPhpMethod $h.WrapperObject.Class 'dir_closedir')) {
+                                [void](Invoke-PhpMethod $h.WrapperObject 'dir_closedir' @())
+                            }
+                        }
+                        if ($h.PSObject.Properties['DirEntries']) { $h.DirEntries = $null; $h.DirClosed = $true }
+                        $h | Add-Member -NotePropertyName IsClosed -NotePropertyValue $true -Force
+                    }
                     return $null
                 }
                 'rewinddir' {

@@ -714,6 +714,9 @@
                     if ($phpNameRx.IsMatch($unexpected)) {
                         Throw-PhpLiteralParseError ('syntax error, unexpected identifier "' + $unexpected + '", expecting ")"') ([long]$state.TokenLines[$state.Pos])
                     }
+                    if ($unexpected -cmatch '^[0-9]+$') {
+                        Throw-PhpLiteralParseError ('syntax error, unexpected integer "' + $unexpected + '", expecting ")"') ([long]$state.TokenLines[$state.Pos])
+                    }
                     Throw-PhpLiteralParseError ('syntax error, unexpected token "' + $unexpected + '", expecting ")"') ([long]$state.TokenLines[$state.Pos])
                 }
                 throw "ALL PHP: Expected '$expected', got '$(Peek-Token)'"
@@ -2624,11 +2627,13 @@
                 $oldClParseReturnByRef = ($state.ContainsKey('ParseReturnByRef') -and [bool]$state['ParseReturnByRef'])
                 $oldClParseConstDepth = if ($state.ContainsKey('InConstExprParseDepth')) { [int]$state['InConstExprParseDepth'] } else { 0 }
                 $oldClLoopDepth = if ($state.ContainsKey('ParserLoopDepth')) { [int]$state['ParserLoopDepth'] } else { 0 }
+                $oldClClosureDepth = if ($state.ContainsKey('ParserClosureDepth')) { [int]$state['ParserClosureDepth'] } else { 0 }
                 $state.ParseHookPropName = ''
                 $state.ParseHookKind = ''
                 $state['ParseReturnByRef'] = [bool]$returnByRef
                 $state['InConstExprParseDepth'] = 0
                 $state['ParserLoopDepth'] = 0
+                $state['ParserClosureDepth'] = $oldClClosureDepth + 1
                 try {
                 if ($arrow) {
                     if ((Peek-Token) -ceq ':') {
@@ -2695,6 +2700,7 @@
                     $state['ParseReturnByRef'] = $oldClParseReturnByRef
                     $state['InConstExprParseDepth'] = $oldClParseConstDepth
                     $state['ParserLoopDepth'] = $oldClLoopDepth
+                    $state['ParserClosureDepth'] = $oldClClosureDepth
                 }
                 Assert-PhpBuiltinAttributeTargets $primaryAttrs 'function'
                 $isClosGen = if ($arrow) { Test-PhpContainsYield $expr } else { Test-PhpContainsYield $body }
@@ -2801,6 +2807,9 @@
                     $newSourceName = if ($state.ContainsKey('NamespaceSourceNames') -and $null -ne $state['NamespaceSourceNames'] -and $state['NamespaceSourceNames'].ContainsKey($newTokPos)) { [string]$state['NamespaceSourceNames'][$newTokPos] } else { $null }
                     $className = Next-Token
                     if ((Peek-Token) -ceq '::') {
+                        if ($isCli -and $className -ieq 'namespace') {
+                            Throw-PhpLiteralParseError 'syntax error, unexpected token "namespace", expecting ":"' ([long]$state.TokenLines[$newTokPos])
+                        }
                         $afterCol = if (($state.Pos + 1) -lt $state.Tokens.Count) { $state.Tokens[$state.Pos + 1] } else { '' }
                         if ($afterCol.StartsWith('$')) {
                             $classExpr = [pscustomobject]@{ Kind='class_name'; Name=$className; SourceName=$newSourceName }
@@ -3044,6 +3053,18 @@
                 [void](Next-Token)
                 $member = Peek-Token
                 $memberLine = [long]$state.TokenLines[$state.Pos]
+                if ($isCli -and -not $state.ParsingInternalPrelude -and -not ($state.ContainsKey('InConstExprParseDepth') -and [int]$state['InConstExprParseDepth'] -gt 0)) {
+                    if (($expr.Kind -ceq 'literal' -and -not (Is-PhpStringValue $expr.Value)) -or
+                        ($expr.Kind -ceq 'unary' -and $expr.Op -in @('+','-') -and $expr.Arg.Kind -ceq 'literal' -and -not (Is-PhpStringValue $expr.Arg.Value))) {
+                        Throw-PhpStrictCompileError 'Illegal class name' $memberLine
+                    }
+                    if ($expr.Kind -ceq 'class_name' -and $expr.Name -cin @('self','parent') -and
+                        ($state.ContainsKey('ParserFreeFunctionDepth') -and [int]$state['ParserFreeFunctionDepth'] -gt 0) -and
+                        (-not $state.ContainsKey('ParserClosureDepth') -or [int]$state['ParserClosureDepth'] -le 0) -and
+                        (-not $state.ContainsKey('InAssertArgDepth') -or [int]$state['InAssertArgDepth'] -le 0)) {
+                        Throw-PhpStrictCompileError ('Cannot use "' + $expr.Name.ToLowerInvariant() + '" when no class scope is active') $memberLine
+                    }
+                }
                 if ($member -ceq '{') {
                     [void](Next-Token)
                     $mExpr = Read-Expr 1
@@ -3642,11 +3663,27 @@
             # PHP 8+ ternary is non-associative. Keep chained forms unsupported
             # unless the author explicitly groups them with parentheses.
             if ($minPriority -le 4 -and (Peek-Token) -ceq '?') {
+                $ternQLine = [long]$state.TokenLines[$state.Pos]
                 [void](Next-Token)
                 $ifTrue = $null
                 if ((Peek-Token) -cne ':') { $ifTrue = Read-Expr 4 }
                 Expect-Token ':'
                 $ifFalse = Read-Expr 4
+                if ($isCli -and -not $state.ParsingInternalPrelude -and $null -ne $ifFalse -and $ifFalse.Kind -ceq 'ternary' -and
+                    -not ($ifFalse.PSObject.Properties['Parenthesized'] -and [bool]$ifFalse.Parenthesized)) {
+                    $outerElvis = ($null -eq $ifTrue)
+                    $innerElvis = ($null -eq $ifFalse.Yes)
+                    if (-not ($outerElvis -and $innerElvis)) {
+                        $ternMsg = if ($outerElvis) {
+                            'Unparenthesized `a ?: b ? c : d` is not supported. Use either `(a ?: b) ? c : d` or `a ?: (b ? c : d)`'
+                        } elseif ($innerElvis) {
+                            'Unparenthesized `a ? b : c ?: d` is not supported. Use either `(a ? b : c) ?: d` or `a ? b : (c ?: d)`'
+                        } else {
+                            'Unparenthesized `a ? b : c ? d : e` is not supported. Use either `(a ? b : c) ? d : e` or `a ? b : (c ? d : e)`'
+                        }
+                        Throw-PhpStrictCompileError $ternMsg $ternQLine
+                    }
+                }
                 $left = [pscustomobject]@{
                     Kind='ternary'; Test=$left; Yes=$ifTrue; No=$ifFalse
                 }
@@ -5358,9 +5395,13 @@
             $oldFnParseHookKind = $state.ParseHookKind
             $oldFnParseReturnByRef = ($state.ContainsKey('ParseReturnByRef') -and [bool]$state['ParseReturnByRef'])
             $oldFnParseDepth = if ($state.ContainsKey('ParserFunctionDepth')) { [long]$state['ParserFunctionDepth'] } else { [long]0 }
+            $oldFnFreeDepth = if ($state.ContainsKey('ParserFreeFunctionDepth')) { [int]$state['ParserFreeFunctionDepth'] } else { 0 }
             $oldFnLoopDepth = if ($state.ContainsKey('ParserLoopDepth')) { [int]$state['ParserLoopDepth'] } else { 0 }
+            $oldFnClosureDepth = if ($state.ContainsKey('ParserClosureDepth')) { [int]$state['ParserClosureDepth'] } else { 0 }
             $state['ParserFunctionDepth'] = $oldFnParseDepth + 1
+            $state['ParserFreeFunctionDepth'] = if ($classOwner.Length -eq 0 -and $interfaceOwner.Length -eq 0) { $oldFnFreeDepth + 1 } else { 0 }
             $state['ParserLoopDepth'] = 0
+            $state['ParserClosureDepth'] = 0
             $state.ParseHookPropName = ''
             $state.ParseHookKind = ''
             try {
@@ -5440,7 +5481,9 @@
             }
             } finally {
                 $state['ParserFunctionDepth'] = $oldFnParseDepth
+                $state['ParserFreeFunctionDepth'] = $oldFnFreeDepth
                 $state['ParserLoopDepth'] = $oldFnLoopDepth
+                $state['ParserClosureDepth'] = $oldFnClosureDepth
                 $state.ParseHookPropName = $oldFnParseHookProp
                 $state.ParseHookKind = $oldFnParseHookKind
                 $state['ParseReturnByRef'] = $oldFnParseReturnByRef

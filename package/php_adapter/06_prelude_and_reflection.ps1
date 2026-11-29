@@ -4640,13 +4640,20 @@ class Directory {
                     return [long]$self.WeakEntries.Count
                 }
                 'WeakMap::getIterator' {
+                    $firstKey = $null
+                    $firstCell = $null
+                    if ($self.WeakEntries.Count -gt 0) {
+                        $firstEntry = $self.WeakEntries[0]
+                        $firstKey = $firstEntry.KeyObj
+                        $firstCell = $firstEntry.ValueCell
+                    }
                     $it = [pscustomobject]@{
                         PhpType = 'object'; Id = (New-PhpObjectId); Class = 'WeakMapIterator'
                         Props = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
                         TargetMap = $self
                         Position = 0
-                        CurrentKey = $null
-                        CurrentCell = $null
+                        CurrentKey = $firstKey
+                        CurrentCell = $firstCell
                     }
                     if (-not $state.ParsingInternalPrelude) { [void]$state.TrackedObjects.Add($it) }
                     return $it
@@ -4668,13 +4675,13 @@ class Directory {
                 }
                 'WeakMapIterator::current' {
                     if ($null -eq $self.CurrentKey) {
-                        Throw-PhpError 'Error' 'Cannot access the current value of an invalid iterator'
+                        return $null
                     }
                     return $self.CurrentCell
                 }
                 'WeakMapIterator::key' {
                     if ($null -eq $self.CurrentKey) {
-                        Throw-PhpError 'Error' 'Cannot access the current key of an invalid iterator'
+                        return $null
                     }
                     return $self.CurrentKey
                 }

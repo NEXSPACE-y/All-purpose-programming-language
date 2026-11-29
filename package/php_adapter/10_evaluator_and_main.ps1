@@ -3206,10 +3206,10 @@
                                             [void]$storageObj.UnsetProps.Add($unsetTrackKey)
                                         }
                                     } elseif (-not $calledMagicUnset -and $null -eq $declared -and $storageObj.Class -ne 'stdClass') {
-                                        $staticShadowUnset = Find-PhpProperty $storageObj.Class $propName $true
+                                        $staticShadowUnset = Find-PhpPropertyForScope $storageObj.Class $propName $true
                                         if ($null -ne $staticShadowUnset) {
                                             Assert-PhpVisibility $staticShadowUnset.Visibility $staticShadowUnset.Owner 'property' $propName
-                                            Write-PhpDiagnostic 8 ('Accessing static property ' + (Format-PhpClassDisplayName $staticShadowUnset.Owner) + '::$' + $propName + ' as non static')
+                                            Write-PhpDiagnostic 8 ('Accessing static property ' + (Format-PhpClassDisplayName $storageObj.Class) + '::$' + $propName + ' as non static')
                                         }
                                     }
                                 }

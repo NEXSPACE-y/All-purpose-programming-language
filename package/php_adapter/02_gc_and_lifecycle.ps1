@@ -208,14 +208,26 @@
         function Invoke-PhpShutdownFunctions {
             if ($null -eq $state -or $state.ShutdownRan) { return }
             $state.ShutdownRan = $true
-            while ($state.ShutdownFunctions.Count -gt 0) {
-                $sd = $state.ShutdownFunctions[0]
-                $state.ShutdownFunctions.RemoveAt(0)
-                try { [void](Invoke-PhpValueCallable $sd.Callback $sd.Args 'register_shutdown_function' (New-PhpInternalCallPolicy)) }
-                catch {
-                    if ($isCli -and (Test-PhpCliExit $_)) { break }
-                    throw
+            $prevSdScript = $state.ScriptName
+            $prevSdLine = $state.Line
+            $state.CallStack.Clear()
+            $state.ScriptName = '[no active file]'
+            $state.Line = [long]0
+            $sdPolicy = New-PhpInternalCallPolicy
+            $sdPolicy | Add-Member -NotePropertyName InternalFrame -NotePropertyValue $true -Force
+            try {
+                while ($state.ShutdownFunctions.Count -gt 0) {
+                    $sd = $state.ShutdownFunctions[0]
+                    $state.ShutdownFunctions.RemoveAt(0)
+                    try { [void](Invoke-PhpValueCallable $sd.Callback $sd.Args 'register_shutdown_function' $sdPolicy) }
+                    catch {
+                        if ($isCli -and (Test-PhpCliExit $_)) { break }
+                        throw
+                    }
                 }
+            } finally {
+                $state.ScriptName = $prevSdScript
+                $state.Line = $prevSdLine
             }
         }
         function Push-PhpGeneratorStateRefs($stack, $genObj) {

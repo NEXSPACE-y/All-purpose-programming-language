@@ -1319,7 +1319,9 @@
                 'feof' { @((New-PhpBuiltinSigParam 'stream')) }
                 'fgets' { @((New-PhpBuiltinSigParam 'stream'), (New-PhpBuiltinSigParam 'length' $true $false $false $true $null)) }
                 'get_resource_type' { @((New-PhpBuiltinSigParam 'resource')) }
+                'get_resource_id' { @((New-PhpBuiltinSigParam 'resource')) }
                 'get_resources' { @((New-PhpBuiltinSigParam 'type' $true $false $false $true $null)) }
+                'stream_get_meta_data' { @((New-PhpBuiltinSigParam 'stream')) }
                 'get_extension_funcs' { @((New-PhpBuiltinSigParam 'extension')) }
                 'sscanf' { @((New-PhpBuiltinSigParam 'string'), (New-PhpBuiltinSigParam 'format'), (New-PhpBuiltinSigParam 'vars' $true $true $true)) }
                 'stream_filter_register' { @((New-PhpBuiltinSigParam 'filter_name'), (New-PhpBuiltinSigParam 'class')) }

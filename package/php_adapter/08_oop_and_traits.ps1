@@ -1012,11 +1012,11 @@
             return $null
         }
         function Find-PhpPropertyForScope([string]$className, [string]$propertyName, [bool]$staticOnly) {
-            if (-not $staticOnly -and $null -ne $state.ClassContext -and
+            if ($null -ne $state.ClassContext -and
                 $state.Classes.ContainsKey($state.ClassContext) -and
                 (Test-PhpInstanceOf $className $state.ClassContext)) {
                 foreach ($prop in $state.Classes[$state.ClassContext].Properties) {
-                    if (-not $prop.Static -and $prop.Visibility -eq 'private' -and (Test-PhpRawNameEqual $prop.Name $propertyName)) {
+                    if (([bool]$prop.Static -eq $staticOnly) -and $prop.Visibility -eq 'private' -and (Test-PhpRawNameEqual $prop.Name $propertyName)) {
                         return $prop
                     }
                 }
@@ -1818,10 +1818,10 @@
                 if ($present -and (Test-PhpTypedCellUninitialized $storageInfo.Store[$storageInfo.Key] $storageInfo.Store $storageInfo.Key)) { $present = $false }
                 if ($present -and (Test-PhpIsUninitializedLazy $storageBase) -and $null -ne $storageBase.LazyState.LazyProps -and $storageBase.LazyState.LazyProps.Contains($storageInfo.Key)) { $present = $false }
                 if ($null -eq $declared -and $storageBase.Class -ne 'stdClass' -and $state.QuietDepth -eq 0) {
-                    $staticShadow = Find-PhpProperty $storageBase.Class $propName $true
+                    $staticShadow = Find-PhpPropertyForScope $storageBase.Class $propName $true
                     if ($null -ne $staticShadow -and ($present -or $null -eq (Find-OptionalPhpMethod $base.Class '__get'))) {
                         Assert-PhpVisibility $staticShadow.Visibility $staticShadow.Owner 'property' $propName
-                        Write-PhpDiagnostic 8 ('Accessing static property ' + (Format-PhpClassDisplayName $staticShadow.Owner) + '::$' + $propName + ' as non static')
+                        Write-PhpDiagnostic 8 ('Accessing static property ' + (Format-PhpClassDisplayName $storageBase.Class) + '::$' + $propName + ' as non static')
                     }
                 }
                 if (-not $present) {
@@ -2825,6 +2825,13 @@
                     Throw-PhpError 'Error' 'Cannot re-assign $this' 'ALL PHP: Cannot re-assign $this'
                 }
                 Set-PhpVariableValue $dvName $value
+                if ($null -ne $AssignmentResult) {
+                    $vSlotRes = Get-PhpVariableSlot $dvName
+                    if ($null -ne $vSlotRes -and $vSlotRes.Store.ContainsKey($vSlotRes.Key) -and (Is-PhpRefCell $vSlotRes.Store[$vSlotRes.Key])) {
+                        $AssignmentResult | Add-Member -NotePropertyName HasValue -NotePropertyValue $true -Force
+                        $AssignmentResult | Add-Member -NotePropertyName Value -NotePropertyValue $vSlotRes.Store[$vSlotRes.Key].Value -Force
+                    }
+                }
                 return
             }
             if ($node.Kind -eq 'variable') {
@@ -2832,6 +2839,13 @@
                     Throw-PhpStrictCompileError 'Cannot re-assign $this' ([long]$state.Line) 'ALL PHP: Cannot re-assign $this'
                 }
                 Set-PhpVariableValue $node.Name $value
+                if ($null -ne $AssignmentResult) {
+                    $vSlotRes = Get-PhpVariableSlot $node.Name
+                    if ($null -ne $vSlotRes -and $vSlotRes.Store.ContainsKey($vSlotRes.Key) -and (Is-PhpRefCell $vSlotRes.Store[$vSlotRes.Key])) {
+                        $AssignmentResult | Add-Member -NotePropertyName HasValue -NotePropertyValue $true -Force
+                        $AssignmentResult | Add-Member -NotePropertyName Value -NotePropertyValue $vSlotRes.Store[$vSlotRes.Key].Value -Force
+                    }
+                }
                 return
             }
             if ($node.Kind -eq 'static_property') {
@@ -2910,6 +2924,14 @@
                     }
                     if (Is-PhpArray $storedArr) {
                         Set-PhpArrayItem $storedArr $key $value $append
+                        if ($null -ne $AssignmentResult -and -not $append) {
+                            $prevAssignResQ = $state.QuietDepth; $state.QuietDepth++
+                            try { $tkRes = To-PhpKey $key $true } finally { $state.QuietDepth = $prevAssignResQ }
+                            if ($storedArr.Items.Contains($tkRes) -and (Is-PhpRefCell $storedArr.Items[$tkRes])) {
+                                $AssignmentResult | Add-Member -NotePropertyName HasValue -NotePropertyValue $true -Force
+                                $AssignmentResult | Add-Member -NotePropertyName Value -NotePropertyValue $storedArr.Items[$tkRes].Value -Force
+                            }
+                        }
                     }
                     return
                 }
@@ -2946,6 +2968,14 @@
                     }
                 }
                 Set-PhpArrayItem $base $key $value $append
+                if ($null -ne $AssignmentResult -and -not $append -and (Is-PhpArray $base)) {
+                    $prevAssignResQ2 = $state.QuietDepth; $state.QuietDepth++
+                    try { $tkRes = To-PhpKey $key $true } finally { $state.QuietDepth = $prevAssignResQ2 }
+                    if ($base.Items.Contains($tkRes) -and (Is-PhpRefCell $base.Items[$tkRes])) {
+                        $AssignmentResult | Add-Member -NotePropertyName HasValue -NotePropertyValue $true -Force
+                        $AssignmentResult | Add-Member -NotePropertyName Value -NotePropertyValue $base.Items[$tkRes].Value -Force
+                    }
+                }
                 return
             }
             if ($node.Kind -eq 'property') {
@@ -3082,10 +3112,10 @@
                          $storageBase.Class -like 'Reflection*' -or $storageBase.Class -like 'Random\*' -or $storageBase.Class -like 'Uri\*')) {
                         Throw-PhpError 'Error' ('Cannot create dynamic property ' + (Format-PhpClassDisplayName $storageBase.Class) + '::$' + $propName) 'ALL PHP: Cannot create dynamic property on internal class'
                     }
-                    $staticShadowWrite = Find-PhpProperty $storageBase.Class $propName $true
+                    $staticShadowWrite = Find-PhpPropertyForScope $storageBase.Class $propName $true
                     if ($null -ne $staticShadowWrite) {
                         Assert-PhpVisibility $staticShadowWrite.Visibility $staticShadowWrite.Owner 'property' $propName
-                        Write-PhpDiagnostic 8 ('Accessing static property ' + (Format-PhpClassDisplayName $staticShadowWrite.Owner) + '::$' + $propName + ' as non static')
+                        Write-PhpDiagnostic 8 ('Accessing static property ' + (Format-PhpClassDisplayName $storageBase.Class) + '::$' + $propName + ' as non static')
                     }
                     if (-not $present -and $isCli -and -not (Test-PhpInstanceOf $storageBase.Class 'stdClass')) {
                         $allowsDyn = $false
