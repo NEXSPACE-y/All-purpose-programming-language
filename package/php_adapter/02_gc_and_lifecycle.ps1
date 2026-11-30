@@ -53,6 +53,11 @@
         }
         function Write-PhpBytesDirect([AllPhp.ByteValues.PhpBytes]$bytes, [bool]$ErrorStream=$false) {
             if (-not $ErrorStream -and $bytes.Length -gt 0) {
+                if ($null -ne $state -and -not ($state.ContainsKey('OutputStarted') -and [bool]$state['OutputStarted'])) {
+                    $state['OutputStarted'] = $true
+                    $state['OutputStartFile'] = [string]$state.ScriptName
+                    $state['OutputStartLine'] = [long]$state.Line
+                }
                 Invoke-PhpHeaderCallbackIfNeeded
             }
             $stream=$null
@@ -205,6 +210,33 @@
                 [void](Pop-PhpOutputBuffer $true $false '')
             }
         }
+        function Release-PhpUnreferencedObjectMetadata($obj, [int]$hid = 0) {
+            if ($null -eq $obj) { return }
+            if ($hid -eq 0) { $hid = [System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($obj) }
+            [void]$state.TrackedObjects.Remove($obj)
+            if ($state.ContainsKey('WeakRefSingletons') -and $state.WeakRefSingletons.ContainsKey($hid)) {
+                $wrObj = $state.WeakRefSingletons[$hid]
+                $wrObj.WeakTarget = $null
+                [void]$state.WeakRefSingletons.Remove($hid)
+            }
+            if ((Is-PhpObject $obj) -and $obj.Class -ieq 'WeakMap') {
+                [void]$state.ActiveWeakMaps.Remove($obj)
+                if ($obj.PSObject.Properties['WeakEntries']) { $obj.WeakEntries.Clear() }
+            }
+            if ($state.ContainsKey('ActiveWeakMaps') -and $state.ActiveWeakMaps.Count -gt 0) {
+                foreach ($wm in @($state.ActiveWeakMaps)) {
+                    for ($wi = $wm.WeakEntries.Count - 1; $wi -ge 0; $wi--) {
+                        if ([object]::ReferenceEquals($wm.WeakEntries[$wi].KeyObj, $obj)) {
+                            $wm.WeakEntries.RemoveAt($wi)
+                        }
+                    }
+                }
+            }
+            Clear-PhpObjectTypedTargetBindings $obj
+            if ($obj.PSObject.Properties['Id'] -and [long]$obj.Id -gt 0 -and ((Is-PhpObject $obj) -or ($obj.PSObject.Properties['PhpType'] -and $obj.PhpType -in @('closure','first_class_callable')))) {
+                $state.FreeObjectIds.Push([long]$obj.Id)
+            }
+        }
         function Invoke-PhpShutdownFunctions {
             if ($null -eq $state -or $state.ShutdownRan) { return }
             $state.ShutdownRan = $true
@@ -219,7 +251,7 @@
                 while ($state.ShutdownFunctions.Count -gt 0) {
                     $sd = $state.ShutdownFunctions[0]
                     $state.ShutdownFunctions.RemoveAt(0)
-                    try { [void](Invoke-PhpValueCallable $sd.Callback $sd.Args 'register_shutdown_function' $sdPolicy) }
+                    try { [void](Invoke-PhpValueCallable $sd.Callback $sd.Args 'register_shutdown_function' $sdPolicy $true) }
                     catch {
                         if ($isCli -and (Test-PhpCliExit $_)) { break }
                         throw
@@ -435,6 +467,7 @@
                     if ($null -ne $ignoreArray -and [object]::ReferenceEquals($cur.ReferenceBacking, $ignoreArray.ReferenceBacking)) { continue }
                     $hid = [System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($cur.ReferenceBacking)
                     if ($seen.Add($hid)) {
+                        if ($cur.PSObject.Properties['AllPhpBoundThis'] -and $null -ne $cur.AllPhpBoundThis) { $stack.Push($cur.AllPhpBoundThis) }
                         foreach ($elem in $cur.Items.Values) { $stack.Push($elem) }
                     }
                 } elseif (Is-PhpObject $cur) {
@@ -449,12 +482,16 @@
                             Push-PhpFiberStateRefs $stack $cur
                         }
                     }
-                } elseif ($cur -is [pscustomobject] -and $cur.PSObject.Properties['PhpType'] -and $cur.PhpType -in @('closure','first_class_callable')) {
+                } elseif ($cur -is [pscustomobject] -and $cur.PSObject.Properties['PhpType'] -and $cur.PhpType -in @('closure','first_class_callable','forwarded_callable')) {
                     $hid = [System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($cur)
                     if ($seen.Add($hid)) {
-                        if ($null -ne $cur.BoundThis) { $stack.Push($cur.BoundThis) }
-                        if ($null -ne $cur.Captures) {
-                            foreach ($cv in $cur.Captures.Values) { $stack.Push($cv) }
+                        if ($cur.PhpType -ceq 'forwarded_callable') {
+                            if ($cur.PSObject.Properties['AllPhpBoundThis'] -and $null -ne $cur.AllPhpBoundThis) { $stack.Push($cur.AllPhpBoundThis) }
+                        } else {
+                            if ($null -ne $cur.BoundThis) { $stack.Push($cur.BoundThis) }
+                            if ($null -ne $cur.Captures) {
+                                foreach ($cv in $cur.Captures.Values) { $stack.Push($cv) }
+                            }
                         }
                     }
                 }
@@ -564,6 +601,7 @@
                     if ([object]::ReferenceEquals($cur.ReferenceBacking, $targetRb)) { return $true }
                     $hid = [System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($cur.ReferenceBacking)
                     if ($seen.Add($hid)) {
+                        if ($cur.PSObject.Properties['AllPhpBoundThis'] -and $null -ne $cur.AllPhpBoundThis) { $stack.Push($cur.AllPhpBoundThis) }
                         foreach ($elem in $cur.Items.Values) { if ($null -ne $elem -and $elem -is [pscustomobject]) { $stack.Push($elem) } }
                     }
                 } elseif (Is-PhpObject $cur) {
@@ -576,12 +614,16 @@
                         if ($cur.PSObject.Properties['ArrayData'] -and $null -ne $cur.ArrayData) { $stack.Push($cur.ArrayData) }
                         if ($cur.PSObject.Properties['FiberState'] -and $null -ne $cur.FiberState) { Push-PhpFiberStateRefs $stack $cur }
                     }
-                } elseif ($cur.PhpType -in @('closure','first_class_callable')) {
+                } elseif ($cur.PhpType -in @('closure','first_class_callable','forwarded_callable')) {
                     $hid = [System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($cur)
                     if ($seen.Add($hid)) {
-                        if ($null -ne $cur.BoundThis) { $stack.Push($cur.BoundThis) }
-                        if ($null -ne $cur.Captures) {
-                            foreach ($cv in $cur.Captures.Values) { if ($null -ne $cv -and $cv -is [pscustomobject]) { $stack.Push($cv) } }
+                        if ($cur.PhpType -ceq 'forwarded_callable') {
+                            if ($cur.PSObject.Properties['AllPhpBoundThis'] -and $null -ne $cur.AllPhpBoundThis) { $stack.Push($cur.AllPhpBoundThis) }
+                        } else {
+                            if ($null -ne $cur.BoundThis) { $stack.Push($cur.BoundThis) }
+                            if ($null -ne $cur.Captures) {
+                                foreach ($cv in $cur.Captures.Values) { if ($null -ne $cv -and $cv -is [pscustomobject]) { $stack.Push($cv) } }
+                            }
                         }
                     }
                 }
@@ -645,21 +687,17 @@
                             try {
                                 if (Is-PhpObject $el) {
                                     $hasFiberEl = ($el.PSObject.Properties['FiberState'] -and $null -ne $el.FiberState)
-                                    $hasGenEl = ($el.PSObject.Properties['GeneratorState'] -and $null -ne $el.GeneratorState -and -not [bool]$el.GeneratorState.Finished)
-                                    if (($hasFiberEl -or $hasGenEl -or $null -ne (Find-OptionalPhpMethod $el.Class '__destruct')) -and -not ($el.PSObject.Properties['Destructed'] -and [bool]$el.Destructed)) {
-                                        if (-not (Test-PhpObjectStillReferenced $el $removedVal)) {
+                                    $hasGenEl = (Test-PhpGeneratorNeedsDestruct $el)
+                                    $elDestructed = ($el.PSObject.Properties['Destructed'] -and [bool]$el.Destructed)
+                                    $elHasDtor = ($hasFiberEl -or $hasGenEl -or $null -ne (Find-OptionalPhpMethod $el.Class '__destruct'))
+                                    $elHid = [System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($el)
+                                    $elHasWeakOrTracked = (($state.ContainsKey('WeakRefSingletons') -and $state.WeakRefSingletons.ContainsKey($elHid)) -or $state.TrackedObjects.Contains($el))
+                                    if ((($elHasDtor -and -not $elDestructed) -or ($elDestructed -and $elHasWeakOrTracked)) -and -not (Test-PhpObjectStillReferenced $el $removedVal)) {
+                                        if (-not $elDestructed) {
                                             Invoke-PhpSingleDestructor $el $false
-                                            if ($el.PSObject.Properties['Destructed'] -and [bool]$el.Destructed) {
-                                                [void]$state.TrackedObjects.Remove($el)
-                                                $ehid = [System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($el)
-                                                if ($state.ContainsKey('WeakRefSingletons') -and $state.WeakRefSingletons.ContainsKey($ehid)) {
-                                                    $state.WeakRefSingletons[$ehid].WeakTarget = $null
-                                                    [void]$state.WeakRefSingletons.Remove($ehid)
-                                                }
-                                                if ($el.PSObject.Properties['Id'] -and [long]$el.Id -gt 0) {
-                                                    $state.FreeObjectIds.Push([long]$el.Id)
-                                                }
-                                            }
+                                        }
+                                        if ($el.PSObject.Properties['Destructed'] -and [bool]$el.Destructed -and -not (Test-PhpObjectHasExternalRoots $el)) {
+                                            Release-PhpUnreferencedObjectMetadata $el $elHid
                                         }
                                     }
                                 } elseif (Is-PhpArray $el) {
@@ -688,22 +726,20 @@
                 return
             }
             if (-not (Is-PhpObject $removedVal)) { return }
-            if ($removedVal.PSObject.Properties['Destructed'] -and [bool]$removedVal.Destructed) { return }
+            $remDestructed = ($removedVal.PSObject.Properties['Destructed'] -and [bool]$removedVal.Destructed)
+            $rhid = [System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($removedVal)
+            $remHasWeakOrTracked = (($state.ContainsKey('WeakRefSingletons') -and $state.WeakRefSingletons.ContainsKey($rhid)) -or $state.TrackedObjects.Contains($removedVal))
+            if ($remDestructed -and -not $remHasWeakOrTracked) { return }
             $hasFiberState = ($removedVal.PSObject.Properties['FiberState'] -and $null -ne $removedVal.FiberState)
             $hasGenState = Test-PhpGeneratorNeedsDestruct $removedVal
-            if (-not $hasFiberState -and -not $hasGenState -and $null -eq (Find-OptionalPhpMethod $removedVal.Class '__destruct')) { return }
+            $remHasDtor = ($hasFiberState -or $hasGenState -or $null -ne (Find-OptionalPhpMethod $removedVal.Class '__destruct'))
+            if (-not $remDestructed -and -not $remHasDtor) { return }
             if (-not (Test-PhpObjectStillReferenced $removedVal)) {
-                Invoke-PhpSingleDestructor $removedVal $false
-                if ($removedVal.PSObject.Properties['Destructed'] -and [bool]$removedVal.Destructed) {
-                    [void]$state.TrackedObjects.Remove($removedVal)
-                    $rhid = [System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($removedVal)
-                    if ($state.ContainsKey('WeakRefSingletons') -and $state.WeakRefSingletons.ContainsKey($rhid)) {
-                        $state.WeakRefSingletons[$rhid].WeakTarget = $null
-                        [void]$state.WeakRefSingletons.Remove($rhid)
-                    }
-                    if ($removedVal.PSObject.Properties['Id'] -and [long]$removedVal.Id -gt 0) {
-                        $state.FreeObjectIds.Push([long]$removedVal.Id)
-                    }
+                if (-not $remDestructed) {
+                    Invoke-PhpSingleDestructor $removedVal $false
+                }
+                if ($removedVal.PSObject.Properties['Destructed'] -and [bool]$removedVal.Destructed -and -not (Test-PhpObjectHasExternalRoots $removedVal)) {
+                    Release-PhpUnreferencedObjectMetadata $removedVal $rhid
                 }
             }
         }
@@ -726,21 +762,19 @@
                 }
             }
             $state.DestructorsRan = $true
-            for ($di = 0; $di -lt $state.LiveObjects.Count; $di++) {
-                $obj = $state.LiveObjects[$di]
-                if ($null -eq $obj -or ($obj.PSObject.Properties['Destructed'] -and [bool]$obj.Destructed)) { continue }
-                try {
-                    Invoke-PhpSingleDestructor $obj $true
-                } catch {
-                    if ($isCli -and (Test-PhpCliExit $_)) { break }
-                    $exObj = Get-PhpThrown $_
-                    if ($null -eq $exObj) { throw }
-                    Remove-PhpCaughtThrown $_
-                    if ($null -eq $chainEx) {
+            if ($null -eq $chainEx) {
+                for ($di = 0; $di -lt $state.LiveObjects.Count; $di++) {
+                    $obj = $state.LiveObjects[$di]
+                    if ($null -eq $obj -or ($obj.PSObject.Properties['Destructed'] -and [bool]$obj.Destructed)) { continue }
+                    try {
+                        Invoke-PhpSingleDestructor $obj $true
+                    } catch {
+                        if ($isCli -and (Test-PhpCliExit $_)) { break }
+                        $exObj = Get-PhpThrown $_
+                        if ($null -eq $exObj) { throw }
+                        Remove-PhpCaughtThrown $_
                         $chainEx = $exObj
-                    } else {
-                        Link-PhpExceptionPrevious $exObj $chainEx
-                        $chainEx = $exObj
+                        break
                     }
                 }
             }
@@ -1041,14 +1075,19 @@
                 if ($pt -ceq 'array') {
                     $ahid = [System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($c.ReferenceBacking)
                     if ($seenA.Add($ahid)) {
+                        if ($c.PSObject.Properties['AllPhpBoundThis'] -and $null -ne $c.AllPhpBoundThis) { $st.Push($c.AllPhpBoundThis) }
                         foreach ($el in $c.Items.Values) {
                             if ($null -ne $el -and $el -is [pscustomobject]) { $st.Push($el) }
                         }
                     }
-                } elseif ($pt -ceq 'object' -or $pt -ceq 'closure' -or $pt -ceq 'first_class_callable') {
+                } elseif ($pt -ceq 'object' -or $pt -ceq 'closure' -or $pt -ceq 'first_class_callable' -or $pt -ceq 'forwarded_callable') {
                     $chid = [System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($c)
                     if ($idToObj.ContainsKey($chid)) {
                         [void]$found.Add($chid)
+                    } elseif ($pt -ceq 'forwarded_callable') {
+                        if ($seenA.Add($chid) -and $c.PSObject.Properties['AllPhpBoundThis'] -and $null -ne $c.AllPhpBoundThis) {
+                            $st.Push($c.AllPhpBoundThis)
+                        }
                     } elseif ($pt -ceq 'closure' -or $pt -ceq 'first_class_callable') {
                         if ($seenA.Add($chid)) {
                             if ($null -ne $c.BoundThis) { $st.Push($c.BoundThis) }
@@ -1131,13 +1170,16 @@
                 if ($pt -ceq 'array') {
                     $ahid = [System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($cur.ReferenceBacking)
                     if ($seenArrs.Add($ahid)) {
+                        if ($cur.PSObject.Properties['AllPhpBoundThis'] -and $null -ne $cur.AllPhpBoundThis) { $rootStack.Push($cur.AllPhpBoundThis) }
                         foreach ($elem in $cur.Items.Values) { if ($null -ne $elem -and $elem -is [pscustomobject]) { $rootStack.Push($elem) } }
                     }
-                } elseif ($pt -ceq 'object' -or $pt -ceq 'closure' -or $pt -ceq 'first_class_callable') {
+                } elseif ($pt -ceq 'object' -or $pt -ceq 'closure' -or $pt -ceq 'first_class_callable' -or $pt -ceq 'forwarded_callable') {
                     $chid = [System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($cur)
                     if ($chid -eq $targetHid) { return $true }
                     if ($seenObjs.Add($chid)) {
-                        if ($pt -ceq 'object') {
+                        if ($pt -ceq 'forwarded_callable') {
+                            if ($cur.PSObject.Properties['AllPhpBoundThis'] -and $null -ne $cur.AllPhpBoundThis) { $rootStack.Push($cur.AllPhpBoundThis) }
+                        } elseif ($pt -ceq 'object') {
                             foreach ($pv in $cur.Props.Values) { if ($null -ne $pv -and $pv -is [pscustomobject]) { $rootStack.Push($pv) } }
                             if ($null -ne $cur.PrivateProps -and $cur.PrivateProps.Count -gt 0) {
                                 foreach ($pv in $cur.PrivateProps.Values) { if ($null -ne $pv -and $pv -is [pscustomobject]) { $rootStack.Push($pv) } }
@@ -1308,14 +1350,19 @@
                         if ($pt -ceq 'array') {
                             $ahid = [System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($cur.ReferenceBacking)
                             if ($seenRootArr.Add($ahid)) {
+                                if ($cur.PSObject.Properties['AllPhpBoundThis'] -and $null -ne $cur.AllPhpBoundThis) { $rootStack.Push($cur.AllPhpBoundThis) }
                                 foreach ($elem in $cur.Items.Values) {
                                     if ($null -ne $elem -and $elem -is [pscustomobject]) { $rootStack.Push($elem) }
                                 }
                             }
-                        } elseif ($pt -ceq 'object' -or $pt -ceq 'closure' -or $pt -ceq 'first_class_callable') {
+                        } elseif ($pt -ceq 'object' -or $pt -ceq 'closure' -or $pt -ceq 'first_class_callable' -or $pt -ceq 'forwarded_callable') {
                             $chid = [System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($cur)
                             if ($inDegree.ContainsKey($chid)) {
                                 $inDegree[$chid] = $inDegree[$chid] + 1
+                            } elseif ($pt -ceq 'forwarded_callable') {
+                                if ($seenRootArr.Add($chid) -and $cur.PSObject.Properties['AllPhpBoundThis'] -and $null -ne $cur.AllPhpBoundThis) {
+                                    $rootStack.Push($cur.AllPhpBoundThis)
+                                }
                             } elseif ($pt -ceq 'closure' -or $pt -ceq 'first_class_callable') {
                                 if ($seenRootArr.Add($chid)) {
                                     if ($null -ne $cur.BoundThis) { $rootStack.Push($cur.BoundThis) }
@@ -1423,6 +1470,34 @@
                         param([int]$hid)
                         if (-not $deadSet.Add($hid)) { return }
                         $dObj = $idToObj[$hid]
+                        $isShutdownStopDtor = ($pendingDtorExList.Count -gt 0 -and $state.ContainsKey('InShutdownDestructors') -and [bool]$state['InShutdownDestructors'])
+                        if (-not $isShutdownStopDtor -and $dObj.PhpType -ceq 'object' -and -not ($dObj.PSObject.Properties['Destructed'] -and [bool]$dObj.Destructed)) {
+                            $savedInReclaim = $state.InReclaim
+                            $state.InReclaim = $false
+                            try {
+                                Invoke-PhpSingleDestructor $dObj ($state.ContainsKey('InShutdownDestructors') -and [bool]$state['InShutdownDestructors'])
+                            } catch {
+                                if ($isCli -and (Test-PhpCliExit $_)) {
+                                    [void]$pendingDtorExList.Add($_)
+                                } else {
+                                    $curDtorEx = $_
+                                    if ($pendingDtorExList.Count -gt 0) {
+                                        $curDtorThrown = Get-PhpThrown $curDtorEx
+                                        $prevDtorThrown = Get-PhpThrown $pendingDtorExList[$pendingDtorExList.Count - 1]
+                                        if ($null -ne $curDtorThrown -and $null -ne $prevDtorThrown) {
+                                            Link-PhpExceptionPrevious $curDtorThrown $prevDtorThrown
+                                        }
+                                    }
+                                    [void]$pendingDtorExList.Add($curDtorEx)
+                                }
+                            } finally {
+                                $state.InReclaim = $savedInReclaim
+                            }
+                            if (Test-PhpObjectHasExternalRoots $dObj) {
+                                [void]$deadSet.Remove($hid)
+                                return
+                            }
+                        }
                         if ($state.ContainsKey('WeakRefSingletons') -and $state.WeakRefSingletons.ContainsKey($hid)) {
                             $wrObj = $state.WeakRefSingletons[$hid]
                             $wrObj.WeakTarget = $null
@@ -1448,29 +1523,6 @@
                                         }
                                     }
                                 }
-                            }
-                        }
-                        if ($dObj.PhpType -ceq 'object' -and -not ($dObj.PSObject.Properties['Destructed'] -and [bool]$dObj.Destructed)) {
-                            $savedInReclaim = $state.InReclaim
-                            $state.InReclaim = $false
-                            try {
-                                Invoke-PhpSingleDestructor $dObj ($state.ContainsKey('InShutdownDestructors') -and [bool]$state['InShutdownDestructors'])
-                            } catch {
-                                if ($isCli -and (Test-PhpCliExit $_)) {
-                                    [void]$pendingDtorExList.Add($_)
-                                } else {
-                                    $curDtorEx = $_
-                                    if ($pendingDtorExList.Count -gt 0) {
-                                        $curDtorThrown = Get-PhpThrown $curDtorEx
-                                        $prevDtorThrown = Get-PhpThrown $pendingDtorExList[$pendingDtorExList.Count - 1]
-                                        if ($null -ne $curDtorThrown -and $null -ne $prevDtorThrown) {
-                                            Link-PhpExceptionPrevious $curDtorThrown $prevDtorThrown
-                                        }
-                                    }
-                                    [void]$pendingDtorExList.Add($curDtorEx)
-                                }
-                            } finally {
-                                $state.InReclaim = $savedInReclaim
                             }
                         }
                         foreach ($targetHid in $outEdges[$hid]) {
@@ -1608,6 +1660,7 @@
                         if ($pt -ceq 'array') {
                             $hid = [System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($cur.ReferenceBacking)
                             if ($seenArr.Add($hid)) {
+                                if ($cur.PSObject.Properties['AllPhpBoundThis'] -and $null -ne $cur.AllPhpBoundThis) { $stack.Push($cur.AllPhpBoundThis) }
                                 foreach ($elem in $cur.Items.Values) {
                                     if ($null -ne $elem -and $elem -is [pscustomobject]) { $stack.Push($elem) }
                                 }
@@ -1650,12 +1703,16 @@
                                     foreach ($rf in $cur.RecIterStack) { if ($null -ne $rf -and $null -ne $rf.Iter) { $stack.Push($rf.Iter) } }
                                 }
                             }
-                        } elseif ($pt -ceq 'closure' -or $pt -ceq 'first_class_callable') {
+                        } elseif ($pt -ceq 'closure' -or $pt -ceq 'first_class_callable' -or $pt -ceq 'forwarded_callable') {
                             $hid = [System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($cur)
                             if ($liveObjIds.Add($hid)) {
-                                if ($null -ne $cur.BoundThis) { $stack.Push($cur.BoundThis) }
-                                if ($null -ne $cur.Captures) {
-                                    foreach ($cv in $cur.Captures.Values) { if ($null -ne $cv -and $cv -is [pscustomobject]) { $stack.Push($cv) } }
+                                if ($pt -ceq 'forwarded_callable') {
+                                    if ($cur.PSObject.Properties['AllPhpBoundThis'] -and $null -ne $cur.AllPhpBoundThis) { $stack.Push($cur.AllPhpBoundThis) }
+                                } else {
+                                    if ($null -ne $cur.BoundThis) { $stack.Push($cur.BoundThis) }
+                                    if ($null -ne $cur.Captures) {
+                                        foreach ($cv in $cur.Captures.Values) { if ($null -ne $cv -and $cv -is [pscustomobject]) { $stack.Push($cv) } }
+                                    }
                                 }
                             }
                         }
@@ -1736,6 +1793,7 @@
                         if ($kpt -ceq 'array') {
                             $kh = [System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($kc.ReferenceBacking)
                             if ($seenArr.Add($kh)) {
+                                if ($kc.PSObject.Properties['AllPhpBoundThis'] -and $null -ne $kc.AllPhpBoundThis) { $keepStack.Push($kc.AllPhpBoundThis) }
                                 [void]$deadArrByHid.Remove($kh)
                                 foreach ($ke in $kc.Items.Values) {
                                     if ($null -ne $ke -and $ke -is [pscustomobject]) { $keepStack.Push($ke) }
@@ -1777,13 +1835,17 @@
                                     foreach ($rf in $kc.RecIterStack) { if ($null -ne $rf -and $null -ne $rf.Iter) { $keepStack.Push($rf.Iter) } }
                                 }
                             }
-                        } elseif ($kpt -ceq 'closure' -or $kpt -ceq 'first_class_callable') {
+                        } elseif ($kpt -ceq 'closure' -or $kpt -ceq 'first_class_callable' -or $kpt -ceq 'forwarded_callable') {
                             $kh = [System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($kc)
                             if ($liveObjIds.Add($kh)) {
                                 [void]$deadByHid.Remove($kh)
-                                if ($null -ne $kc.BoundThis) { $keepStack.Push($kc.BoundThis) }
-                                if ($null -ne $kc.Captures) {
-                                    foreach ($kcv in $kc.Captures.Values) { if ($null -ne $kcv -and $kcv -is [pscustomobject]) { $keepStack.Push($kcv) } }
+                                if ($kpt -ceq 'forwarded_callable') {
+                                    if ($kc.PSObject.Properties['AllPhpBoundThis'] -and $null -ne $kc.AllPhpBoundThis) { $keepStack.Push($kc.AllPhpBoundThis) }
+                                } else {
+                                    if ($null -ne $kc.BoundThis) { $keepStack.Push($kc.BoundThis) }
+                                    if ($null -ne $kc.Captures) {
+                                        foreach ($kcv in $kc.Captures.Values) { if ($null -ne $kcv -and $kcv -is [pscustomobject]) { $keepStack.Push($kcv) } }
+                                    }
                                 }
                             }
                         }
@@ -2034,7 +2096,40 @@
             if ($null -ne $state -and $state.ContainsKey('OutputBuffers')) {
                 $state.OutputBuffers.Clear()
             }
-            Write-PhpBytesDirect ([AllPhp.ByteValues.PhpBytes]::FromUtf8('Fatal error: ' + $message + ' in ' + $state.ScriptName + ' on line ' + $state.Line + "`n")) $true
+            $fatalFile = if ($null -ne $state) { [string]$state.ScriptName } else { 'Unknown' }
+            $fatalLine = if ($null -ne $state) { [long]$state.Line } else { [long]0 }
+            if ($null -ne $state -and -not [string]::IsNullOrEmpty([string]$state.ClassContext) -and
+                $state.Classes.ContainsKey($state.ClassContext) -and
+                $state.Classes[$state.ClassContext].PSObject.Properties['IsInternalPrelude'] -and
+                [bool]$state.Classes[$state.ClassContext].IsInternalPrelude -and
+                $state.CallStack.Count -gt 0) {
+                for ($fi = $state.CallStack.Count - 1; $fi -ge 0; $fi--) {
+                    $cFr = $state.CallStack[$fi]
+                    if ($null -eq $cFr) { continue }
+                    if ($cFr.PSObject.Properties['IsInternalCallback'] -and [bool]$cFr.IsInternalCallback) { continue }
+                    $frNameStr = if ($cFr.PSObject.Properties['Name']) { [string]$cFr.Name } else { '' }
+                    $frCls = ''
+                    $frSep = $frNameStr.IndexOf('::')
+                    if ($frSep -le 0) { $frSep = $frNameStr.IndexOf('->') }
+                    if ($frSep -gt 0) { $frCls = $frNameStr.Substring(0, $frSep) }
+                    $frIsInternalCls = (-not [string]::IsNullOrEmpty($frCls) -and $state.Classes.ContainsKey($frCls) -and $state.Classes[$frCls].PSObject.Properties['IsInternalPrelude'] -and [bool]$state.Classes[$frCls].IsInternalPrelude)
+                    if ($cFr.PSObject.Properties['Line'] -and [long]$cFr.Line -gt 0 -and
+                        $cFr.PSObject.Properties['SourcePath'] -and -not [string]::IsNullOrEmpty([string]$cFr.SourcePath)) {
+                        $fatalFile = [string]$cFr.SourcePath
+                        $fatalLine = [long]$cFr.Line
+                    }
+                    if (-not $frIsInternalCls) { break }
+                }
+            }
+            if ($null -ne $state) {
+                $state['LastError'] = @{
+                    type = [long]1
+                    message = (To-PhpBytes $message)
+                    file = (To-PhpBytes $fatalFile)
+                    line = [long]$fatalLine
+                }
+            }
+            Write-PhpBytesDirect ([AllPhp.ByteValues.PhpBytes]::FromUtf8('Fatal error: ' + $message + ' in ' + $fatalFile + ' on line ' + $fatalLine + "`n")) $true
             $CliContext['ExitCode'] = [long]255
             $CliContext['Terminated'] = $true
             $CliContext['TerminationReason'] = 'fatal_error'

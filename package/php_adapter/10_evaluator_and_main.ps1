@@ -2385,6 +2385,7 @@
                     $state['NullsafeChainDepth'] = 0
                     try {
                     $klass = if ($null -ne $node.Base -and $node.Base.Kind -cne 'class_name') { Resolve-PhpClassRef $smBaseVal } else { Resolve-PhpClass ([string]$node.Base.Name) }
+                    if ($state.Classes.ContainsKey($klass)) { $klass = [string]$state.Classes[$klass].Name }
                     if ($node.PSObject.Properties['NameExpr'] -and $null -ne $node.NameExpr) {
                         $rawSmName = Invoke-PhpExpr $node.NameExpr
                         if (-not (Is-PhpStringValue $rawSmName)) { Throw-PhpError 'Error' 'Method name must be a string' }
@@ -2675,8 +2676,18 @@
                                 if ($node.Prefix) { return $after }
                                 return $before
                             }
+                            if (Is-PhpStringValue $tmpUpd.BaseValue) {
+                                if ($null -eq $updTarget.Key) { Throw-PhpError 'Error' '[] operator not supported for strings' }
+                                [void](ConvertTo-PhpStringOffset (Invoke-PhpExpr $updTarget.Key))
+                                Throw-PhpError 'Error' 'Cannot increment/decrement string offsets'
+                            }
                         }
                         $uBase = Invoke-PhpExpr $updTarget.Base
+                        if (Is-PhpStringValue $uBase) {
+                            if ($null -eq $updTarget.Key) { Throw-PhpError 'Error' '[] operator not supported for strings' }
+                            [void](ConvertTo-PhpStringOffset (Invoke-PhpExpr $updTarget.Key))
+                            Throw-PhpError 'Error' 'Cannot increment/decrement string offsets'
+                        }
                         if ($null -eq $updTarget.Key) {
                             if (Is-PhpStringValue $uBase) { Throw-PhpError 'Error' '[] operator not supported for strings' }
                             if (Is-PhpArray $uBase) {
@@ -2717,6 +2728,9 @@
                             $after = Step-PhpIncrementDecrement $before $node.Op
                             if ($node.Prefix) { return $after }
                             return $before
+                        }
+                        if ($null -ne $updTarget.Key -and (Is-PhpArray $uBase) -and $null -ne $uKey -and $uKey -is [pscustomobject] -and (($uKey.PSObject.Properties['IsPhpResource'] -and [bool]$uKey.IsPhpResource) -or ($uKey.PSObject.Properties['PhpType'] -and $uKey.PhpType -ceq 'resource'))) {
+                            $uKey = Get-PhpKeyValue (To-PhpKey $uKey)
                         }
                         $updTarget = [pscustomobject]@{
                             Kind='index'
@@ -2876,8 +2890,13 @@
                         if ($entry.PSObject.Properties['ByReference'] -and $entry.ByReference) {
                             $key=$null
                             if ($null -ne $entry.Key) { $key=Invoke-PhpExpr $entry.Key }
-                            $cell=Get-PhpLValueCell $entry.Value
-                            Set-PhpArrayItem $array $key $cell ($null -eq $entry.Key)
+                            if ($entry.Value.Kind -ceq 'variable' -and $entry.Value.Name -ceq 'this') {
+                                $thisArrVal = Invoke-PhpExpr $entry.Value
+                                Set-PhpArrayItem $array $key $thisArrVal ($null -eq $entry.Key)
+                            } else {
+                                $cell=Get-PhpLValueCell $entry.Value
+                                Set-PhpArrayItem $array $key $cell ($null -eq $entry.Key)
+                            }
                             continue
                         }
                         if ($entry.Spread) {

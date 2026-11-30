@@ -1354,8 +1354,15 @@
                     $state['InTraitStaticTypeCheck'] = $prevInTrStatic
                 }
                 if ($trStore.ContainsKey($sPropName) -and (Is-PhpRefCell $trStore[$sPropName])) {
+                    $oldTrCellVal = $trStore[$sPropName].Value
                     Set-PhpRefCellValue $trStore[$sPropName] $typedVal $strictHere
-                } else { $trStore[$sPropName] = Copy-PhpValue $typedVal }
+                    Try-PhpDestructUnsetValue $oldTrCellVal
+                } else {
+                    $hasOldTrVal = $trStore.ContainsKey($sPropName)
+                    $oldTrVal = if ($hasOldTrVal) { $trStore[$sPropName] } else { $null }
+                    $trStore[$sPropName] = Copy-PhpValue $typedVal
+                    if ($hasOldTrVal) { Try-PhpDestructUnsetValue $oldTrVal }
+                }
                 if ($null -ne $AssignmentResult) {
                     $AssignmentResult | Add-Member -NotePropertyName HasValue -NotePropertyValue $true -Force
                     $AssignmentResult.Value = $typedVal
@@ -1381,8 +1388,15 @@
                 $state.ClassContext = $prevClsStaticCtx
             }
             if ($store.ContainsKey($sPropName) -and (Is-PhpRefCell $store[$sPropName])) {
+                $oldClsCellVal = $store[$sPropName].Value
                 Set-PhpRefCellValue $store[$sPropName] $value $strictHere
-            } else { $store[$sPropName] = Copy-PhpValue $value }
+                Try-PhpDestructUnsetValue $oldClsCellVal
+            } else {
+                $hasOldClsVal = $store.ContainsKey($sPropName)
+                $oldClsVal = if ($hasOldClsVal) { $store[$sPropName] } else { $null }
+                $store[$sPropName] = Copy-PhpValue $value
+                if ($hasOldClsVal) { Try-PhpDestructUnsetValue $oldClsVal }
+            }
             if ($null -ne $AssignmentResult) {
                 $AssignmentResult | Add-Member -NotePropertyName HasValue -NotePropertyValue $true -Force
                 $AssignmentResult.Value = $value
@@ -1964,11 +1978,15 @@
             }
             if ($null -eq $val) {
                 $val = New-PhpArray
+                return [pscustomobject]@{ Handled=$true; BaseValue=$val }
             } elseif ($val -is [bool] -and -not $val) {
                 if ($isCli -or $PhpDiagnostics) { Write-PhpDiagnostic 8192 'Automatic conversion of false to array is deprecated' }
                 $val = New-PhpArray
+                return [pscustomobject]@{ Handled=$true; BaseValue=$val }
+            } elseif (Is-PhpArray $val) {
+                return [pscustomobject]@{ Handled=$true; BaseValue=$val }
             }
-            return [pscustomobject]@{ Handled=$true; BaseValue=$val }
+            return [pscustomobject]@{ Handled=$false; BaseValue=$val }
         }
         function Resolve-PhpPropertyWriteBase($baseNode, [bool]$suppressRootUndefVar) {
             if ($null -eq $baseNode) { return $null }
@@ -3181,6 +3199,32 @@
                 }
                 $base = if ($hasResolvedIndexBase) {
                     $resolvedIndexBase
+                } elseif ($node.Base.Kind -ceq 'index' -and (Test-PhpHasTemporaryValueRoot $node.Base)) {
+                    $parentTmpVal = $null
+                    $state.QuietDepth++
+                    try { $parentTmpVal = Invoke-PhpExpr $node.Base.Base }
+                    catch {
+                        if (($isCli -and (Test-PhpCliExit $_)) -or ((Test-PhpGeneratorYield $_) -or (Test-PhpGeneratorYieldFrom $_))) { throw }
+                        if ($_.Exception.Message -notlike 'ALL PHP: Undefined *') { throw }
+                    }
+                    finally { $state.QuietDepth-- }
+                    if (Is-PhpStringValue $parentTmpVal) {
+                        if ($null -eq $node.Base.Key) { Throw-PhpError 'Error' '[] operator not supported for strings' }
+                        [void](ConvertTo-PhpStringOffset (Invoke-PhpExpr $node.Base.Key))
+                        Throw-PhpError 'Error' 'Cannot use string offset as an array'
+                    }
+                    $stepTmpKey = if ($null -eq $node.Base.Key) {
+                        Throw-PhpRuntimeFatalError 'Cannot use [] for reading' 'ALL PHP: Cannot read an empty [] index'
+                    } else { Invoke-PhpExpr $node.Base.Key }
+                    $qTmpBase = $null
+                    $state.QuietDepth++
+                    try { $qTmpBase = Get-PhpArrayItem $parentTmpVal $stepTmpKey }
+                    catch {
+                        if (($isCli -and (Test-PhpCliExit $_)) -or ((Test-PhpGeneratorYield $_) -or (Test-PhpGeneratorYieldFrom $_))) { throw }
+                        if ($_.Exception.Message -notlike 'ALL PHP: Undefined *') { throw }
+                    }
+                    finally { $state.QuietDepth-- }
+                    $qTmpBase
                 } elseif ($node.Base.Kind -in @('index','property','static_property')) {
                     $qBase = $null
                     $state.QuietDepth++
@@ -4484,7 +4528,8 @@
                     }
                     $stepUnwindOrigEx = $null
                     $allowStepFrameReclaim = $callableSucceeded
-                    if (-not $allowStepFrameReclaim -and $null -ne $caughtErrInCall -and -not (Test-PhpGeneratorYield $caughtErrInCall) -and -not (Test-PhpGeneratorYieldFrom $caughtErrInCall) -and -not ($isCli -and (Test-PhpCliExit $caughtErrInCall))) {
+                    $inShutdownUnwind = ($state.ContainsKey('InShutdownDestructors') -and [bool]$state['InShutdownDestructors'])
+                    if (-not $allowStepFrameReclaim -and -not $inShutdownUnwind -and $null -ne $caughtErrInCall -and -not (Test-PhpGeneratorYield $caughtErrInCall) -and -not (Test-PhpGeneratorYieldFrom $caughtErrInCall) -and -not ($isCli -and (Test-PhpCliExit $caughtErrInCall))) {
                         $stepUnwindOrigEx = Get-PhpThrown $caughtErrInCall
                         if ($null -ne $stepUnwindOrigEx -or (Test-PhpFiberForceClose $caughtErrInCall) -or (Test-PhpGeneratorForceClose $caughtErrInCall)) {
                             $allowStepFrameReclaim = $true
@@ -4536,7 +4581,7 @@
                     if ($forceFrameReclaim -or [bool]$state['HasDestructibleTracked'] -or $state.ActiveWeakMaps.Count -gt 0 -or $state.WeakRefSingletons.Count -gt 0 -or [long]$state['ObjAllocCount'] -ne [long]$state['LastAutoReclaimAlloc'] -or [long]$state['LastGcCollected'] -ne 0 -or ([bool]$state.GcEnabled -and [long]$state['GcRootBufferCount'] -ge 10000)) {
                         Reclaim-PhpUnreachableObjects $callableRet $object $false (-not $forceFrameReclaim)
                     }
-                } elseif (-not $callableSucceeded -and $null -ne $caughtErrInCall -and $state.TrackedObjects.Count -gt 0 -and -not [bool]$state.DestructorsRan -and -not (Test-PhpGeneratorYield $caughtErrInCall) -and -not (Test-PhpGeneratorYieldFrom $caughtErrInCall) -and -not ($isCli -and (Test-PhpCliExit $caughtErrInCall))) {
+                } elseif (-not $callableSucceeded -and -not $inShutdownUnwind -and $null -ne $caughtErrInCall -and $state.TrackedObjects.Count -gt 0 -and -not [bool]$state.DestructorsRan -and -not (Test-PhpGeneratorYield $caughtErrInCall) -and -not (Test-PhpGeneratorYieldFrom $caughtErrInCall) -and -not ($isCli -and (Test-PhpCliExit $caughtErrInCall))) {
                     $origEx = Get-PhpThrown $caughtErrInCall
                     $isFcUnwind = (Test-PhpFiberForceClose $caughtErrInCall) -or (Test-PhpGeneratorForceClose $caughtErrInCall)
                     if ($null -ne $origEx -or $isFcUnwind) {

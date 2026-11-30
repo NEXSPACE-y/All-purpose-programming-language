@@ -1344,6 +1344,7 @@
                 'die' { @((New-PhpBuiltinSigParam 'status' $true $false $false $true ([long]0))) }
                 'ob_start' { @((New-PhpBuiltinSigParam 'callback' $true $false $false $true $null), (New-PhpBuiltinSigParam 'chunk_size' $true $false $false $true ([long]0)), (New-PhpBuiltinSigParam 'flags' $true $false $false $true ([long]112))) }
                 'exec' { @((New-PhpBuiltinSigParam 'command'), (New-PhpBuiltinSigParam 'output' $true $true $false $true $null), (New-PhpBuiltinSigParam 'result_code' $true $true $false $true $null)) }
+                'getimagesize' { @((New-PhpBuiltinSigParam 'filename'), (New-PhpBuiltinSigParam 'image_info' $true $true $false $true $null)) }
                 default { $null }
             }
             if ($null -eq $ps) { return $null }
@@ -2113,13 +2114,14 @@
             $isStrReplace=($lowerName -cin @('str_replace','str_ireplace'))
             $isSimilarText=($lowerName -ceq 'similar_text')
             $isSscanf=($lowerName -ceq 'sscanf')
+            $isGetimagesize=($lowerName -ceq 'getimagesize')
             $posIndex=0
             $sawNamed=$false
             for($i=0;$i-lt$expressions.Count;$i++) {
                 $expression=$expressions[$i]
                 if($expression.Kind-ceq'named_argument') {
                     $sawNamed=$true
-                    if(($isSettype -and $expression.Name -ceq 'var') -or ($isHeadersSent -and $expression.Name -in @('filename','line')) -or ($isIsCallable -and $expression.Name -ceq 'callable_name') -or ($isExec -and $expression.Name -in @('output','result_code')) -or ($isParseStr -and $expression.Name -ceq 'result') -or ($isProcOpen -and $expression.Name -ceq 'pipes') -or ($isFsockopen -and $expression.Name -in @('error_code','error_message')) -or ($isStrReplace -and $expression.Name -ceq 'count') -or ($isSimilarText -and $expression.Name -ceq 'percent')) {
+                    if(($isSettype -and $expression.Name -ceq 'var') -or ($isHeadersSent -and $expression.Name -in @('filename','line')) -or ($isIsCallable -and $expression.Name -ceq 'callable_name') -or ($isExec -and $expression.Name -in @('output','result_code')) -or ($isParseStr -and $expression.Name -ceq 'result') -or ($isProcOpen -and $expression.Name -ceq 'pipes') -or ($isFsockopen -and $expression.Name -in @('error_code','error_message')) -or ($isStrReplace -and $expression.Name -ceq 'count') -or ($isSimilarText -and $expression.Name -ceq 'percent') -or ($isGetimagesize -and $expression.Name -ceq 'image_info')) {
                         $exprInner=$expression.Expr
                         if($exprInner.Kind -notin @('variable','dynamic_variable','index','property','static_property') -or ($exprInner.Kind -ceq 'variable' -and $exprInner.Name -ceq 'GLOBALS')) {
                             Throw-PhpError 'Error' ($lowerName + '(): Argument ($' + $expression.Name + ') could not be passed by reference') ('ALL PHP: ' + $lowerName + '() argument must be passed by reference')
@@ -2162,7 +2164,7 @@
                     if ($sawNamed) {
                         Throw-PhpError 'Error' 'Cannot use positional argument after named argument' 'ALL PHP: Positional argument after named argument'
                     }
-                    if(($isSettype -and $posIndex -eq 0) -or ($isPregMatch -and $posIndex -eq 2) -or ($isHeadersSent -and ($posIndex -eq 0 -or $posIndex -eq 1)) -or ($isIsCallable -and $posIndex -eq 2) -or ($isExec -and ($posIndex -eq 1 -or $posIndex -eq 2)) -or ($isParseStr -and $posIndex -eq 1) -or ($isProcOpen -and $posIndex -eq 2) -or ($isFsockopen -and ($posIndex -eq 2 -or $posIndex -eq 3)) -or ($isStrReplace -and $posIndex -eq 3) -or ($isSimilarText -and $posIndex -eq 2) -or ($isSscanf -and $posIndex -ge 2)) {
+                    if(($isSettype -and $posIndex -eq 0) -or ($isPregMatch -and $posIndex -eq 2) -or ($isHeadersSent -and ($posIndex -eq 0 -or $posIndex -eq 1)) -or ($isIsCallable -and $posIndex -eq 2) -or ($isExec -and ($posIndex -eq 1 -or $posIndex -eq 2)) -or ($isParseStr -and $posIndex -eq 1) -or ($isProcOpen -and $posIndex -eq 2) -or ($isFsockopen -and ($posIndex -eq 2 -or $posIndex -eq 3)) -or ($isStrReplace -and $posIndex -eq 3) -or ($isSimilarText -and $posIndex -eq 2) -or ($isSscanf -and $posIndex -ge 2) -or ($isGetimagesize -and $posIndex -eq 1)) {
                         if($expression.Kind -notin @('variable','dynamic_variable','index','property','static_property') -or ($expression.Kind -ceq 'variable' -and $expression.Name -ceq 'GLOBALS')) {
                             $refParamLabel = if ($isStrReplace -and $posIndex -eq 3) { ' ($count)' } elseif ($isSimilarText -and $posIndex -eq 2) { ' ($percent)' } else { '' }
                             Throw-PhpError 'Error' ($lowerName + '(): Argument #' + ($posIndex + 1) + $refParamLabel + ' could not be passed by reference') ('ALL PHP: ' + $lowerName + '() reference argument must be passed by reference')

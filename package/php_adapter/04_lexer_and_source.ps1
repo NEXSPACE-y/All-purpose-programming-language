@@ -67,12 +67,12 @@
             $fbRaw = ([string]$state.Ini['fatal_error_backtraces']).Trim().ToLowerInvariant()
             return ($fbRaw -in @('1','on','true','yes'))
         }
-        function Throw-PhpStrictCompileError([string]$message,[long]$line,[string]$legacyMessage='',[bool]$noFatalBacktrace=$false) {
+        function Throw-PhpStrictCompileError([string]$message,[long]$line,[string]$legacyMessage='',[bool]$noFatalBacktrace=$false,[bool]$catchableCompileError=$false) {
             $capTrace = if (-not $noFatalBacktrace -and (Test-PhpFatalBacktraceEnabled)) { Format-PhpStackTrace } else { '' }
             $errSrc = if ($line -le 0) { 'Unknown' } else { $state.ScriptName }
-            $state.SourceCompileDiagnostic=[pscustomobject]@{Type='CompileError';Reason='strict_types';Message=$message;SourcePath=$errSrc;Line=$line;StackTrace=$capTrace;NoFatalBacktrace=$noFatalBacktrace}
+            $state.SourceCompileDiagnostic=[pscustomobject]@{Type='CompileError';Reason='strict_types';Message=$message;SourcePath=$errSrc;Line=$line;StackTrace=$capTrace;NoFatalBacktrace=$noFatalBacktrace;CatchableCompileError=$catchableCompileError}
             if($isCli) {
-                $CliContext['CompileError']=[pscustomobject]@{Type='CompileError';Reason='strict_types';Message=$message;SourcePath=$errSrc;Line=$line;StackTrace=$capTrace;NoFatalBacktrace=$noFatalBacktrace}
+                $CliContext['CompileError']=[pscustomobject]@{Type='CompileError';Reason='strict_types';Message=$message;SourcePath=$errSrc;Line=$line;StackTrace=$capTrace;NoFatalBacktrace=$noFatalBacktrace;CatchableCompileError=$catchableCompileError}
             }
             if(-not$isCli -and -not$PhpDiagnostics -and -not[string]::IsNullOrEmpty($legacyMessage) -and -not$state.LoadedUnitBody) {
                 throw $legacyMessage
@@ -141,7 +141,7 @@
                 $literal=($expression.Kind-ceq'literal'-and$null-ne$expression.Value-and$expression.Value-isnot[bool])
                 if($expression.Kind-ceq'double_string'){$literal=Test-PhpDirectiveStringLiteral $expression.Raw}
                 if(-not$literal){
-                    if ($isEncoding) { Throw-PhpStrictCompileError 'Encoding must be a literal' $line }
+                    if ($isEncoding) { Throw-PhpStrictCompileError 'Encoding must be a literal' $line '' $false $true }
                     Throw-PhpStrictCompileError ('declare('+$entry.Name+') value must be a literal') $line
                 }
                 if(Test-PhpNameEqual $entry.Name 'strict_types') {
@@ -2202,7 +2202,7 @@
                 'explode','implode','join','print_r','define','defined','constant','assert','clone',
                 'error_reporting','error_get_last','error_clear_last','ini_set','ini_alter','ini_get','ini_restore','ini_parse_quantity','parse_ini_string','assert_options','set_error_handler','restore_error_handler','get_error_handler',
                 'set_exception_handler','restore_exception_handler','get_exception_handler','php_ini_loaded_file','php_ini_scanned_files',
-                'extension_loaded','get_loaded_extensions','trigger_error','user_error','headers_sent',
+                'extension_loaded','get_loaded_extensions','trigger_error','user_error','header','headers_sent',
                 'str_repeat','function_exists','call_user_func','call_user_func_array','forward_static_call','forward_static_call_array','get_class','get_called_class',
                 'var_dump','debug_zval_dump','gettype','is_int','is_integer','is_long','is_float','is_double',
                 'is_null','is_numeric','intval','floatval','doubleval','boolval','intdiv','fdiv',
@@ -2239,7 +2239,7 @@
                 'basename','fwrite','is_resource','escapeshellarg','exec','shell_exec','strtr','var_export','serialize','unserialize','func_num_args','func_get_args','func_get_arg','version_compare',
                 'html_entity_decode','header_register_callback','stream_context_create','stream_filter_append','sleep','usleep','proc_open','proc_get_status','proc_terminate','proc_close','dl','fsockopen',
                 'base_convert','putenv','strip_tags','similar_text','feof','fgets','get_resource_type','get_resource_id','get_resources','stream_get_meta_data',
-                'get_extension_funcs','sscanf','stream_filter_register','stream_bucket_make_writeable','stream_bucket_append','readfile',
+                'get_extension_funcs','sscanf','stream_filter_register','stream_bucket_make_writeable','stream_bucket_append','readfile','getimagesize',
                 'all_eval','all_call','__all_inline_exec'
             )) { [void]$builtNames.Add($builtinName) }
             if ($isCli) {
@@ -2582,7 +2582,7 @@
                     }
                     if ($token.Length -eq 15 -and $token -ieq '__halt_compiler' -and ($tokens.Count -eq 0 -or $tokens[$tokens.Count - 1] -cnotin @('->','?->','::','function','const'))) {
                         if ($tokNonNsBraceDepth -gt 0) {
-                            Throw-PhpStrictCompileError '__HALT_COMPILER() can only be used from the outermost scope' $line '' $true
+                            Throw-PhpStrictCompileError '__HALT_COMPILER() can only be used from the outermost scope' $line '' $true $true
                         }
                         $hPos = $offset + $token.Length
                         $skipWsCom = {

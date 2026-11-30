@@ -2603,7 +2603,7 @@ class Directory {
             $state['CurrentStaticScope'] = if ($null -ne $gs.Closure) { '{closure#' + [string]$gs.Closure.Id + '}' } else { $state.CurrentCallable }
             $state.CallDepth++
             $isClosureGenFrame = ($null -ne $gs.Closure -or [string]::IsNullOrEmpty([string]$definition.Name) -or $definition.Name -ceq '(closure)')
-            $calledFromGenMethod = (-not [bool]$gs.ForceClosing -and $state.CallStack.Count -gt 0 -and [string]$state.CallStack[$state.CallStack.Count - 1].Name -like 'Generator->*')
+            $calledFromGenMethod = (-not [bool]$gs.ForceClosing -and $state.CallStack.Count -gt 0 -and (([string]$state.CallStack[$state.CallStack.Count - 1].Name -like 'Generator->*') -or ([string]$state.CallStack[$state.CallStack.Count - 1].Name -in @('iterator_to_array','iterator_count'))))
             $isShutdownForceClose = ([bool]$gs.ForceClosing -and $gs.PSObject.Properties['ForceCloseInShutdown'] -and [bool]$gs.ForceCloseInShutdown)
             $genFrameName = if ($gs.Owner.Length -gt 0) {
                 if ($null -ne $gs.Object) { $gs.Owner + '->' + $definition.Name } else { $gs.Owner + '::' + $definition.Name }

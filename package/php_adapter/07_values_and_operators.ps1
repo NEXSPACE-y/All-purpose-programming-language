@@ -665,6 +665,7 @@
         function Assert-PhpMethodValueCallable([string]$className, [string]$methodName,
             [bool]$staticOnly, [string]$callbackFunction) {
             $script:LastCallableForwardClass = ''
+            $script:LastCallableBoundThis = $null
             if ([string]::IsNullOrEmpty($className)) {
                 Throw-PhpInvalidValueCallable 'Class "" not found' 'class "" not found' $callbackFunction
             }
@@ -748,6 +749,7 @@
                 $hasCompatMagicThis = ((Is-PhpObject $curThisMagic) -and (Test-PhpInstanceOf $curThisMagic.Class $lookupClass))
                 if ($hasCompatMagicThis -and ($callbackFunction.Length -gt 0 -or ($state.ContainsKey('InIsCallableCheck') -and [bool]$state['InIsCallableCheck']))) {
                     $hasMagic = $true
+                    $script:LastCallableBoundThis = $curThisMagic
                 } elseif ($callbackFunction.Length -eq 0) {
                     Throw-PhpInvalidValueCallable ('Non-static method ' + $lookupClass + '::' + $lookupMethod + '() cannot be called statically') ('non-static method ' + $lookupClass + '::' + $lookupMethod + '() cannot be called statically') $callbackFunction
                 }
@@ -774,6 +776,7 @@
                 if (-not $hasCompatThis) {
                     Throw-PhpInvalidValueCallable ('Non-static method '+$method.Owner+'::'+$method.Name+'() cannot be called statically') ('non-static method '+$method.Owner+'::'+$method.Name+'() cannot be called statically') $callbackFunction
                 }
+                $script:LastCallableBoundThis = $curThisVal
             }
             return $className
         }
@@ -789,13 +792,17 @@
                 if ($split -ge 0) {
                     $className=Assert-PhpMethodValueCallable $name.Substring(0,$split) $name.Substring($split+2) $true $callbackFunction
                     $fwdClsRes = [string]$script:LastCallableForwardClass
+                    $boundThisRes = $script:LastCallableBoundThis
                     $script:LastCallableForwardClass = ''
+                    $script:LastCallableBoundThis = $null
                     $resolvedMethodStr = $className+'::'+$name.Substring($split+2)
-                    if ($fwdClsRes.Length -gt 0) {
+                    if ($fwdClsRes.Length -gt 0 -or $null -ne $boundThisRes) {
                         return [pscustomobject]@{
                             PhpType='forwarded_callable'
                             Callable=$resolvedMethodStr
                             AllPhpForwardCalledClass=$fwdClsRes
+                            AllPhpBoundThis=$boundThisRes
+                            AllPhpValidatedCallable=$true
                         }
                     }
                     return $resolvedMethodStr
@@ -831,6 +838,7 @@
                     Throw-PhpInvalidValueCallable 'Second array member is not a valid method' 'second array member is not a valid method' $callbackFunction 'ALL PHP: Array is not a valid callable'
                 }
                 $fwdArrClsRes = ''
+                $boundArrThisRes = $null
                 if ($isCallableObjTarget) {
                     if ($member -ine '__invoke') {
                         Throw-PhpInvalidValueCallable ('Call to undefined method Closure::' + $member + '()') ('class Closure does not have a method "' + $member + '"') $callbackFunction
@@ -838,10 +846,13 @@
                 } elseif (Is-PhpObject $target) {
                     [void](Assert-PhpMethodValueCallable $target.Class $member $false $callbackFunction)
                     $script:LastCallableForwardClass = ''
+                    $script:LastCallableBoundThis = $null
                 } else {
                     $target=Assert-PhpMethodValueCallable $target $member $true $callbackFunction
                     $fwdArrClsRes = [string]$script:LastCallableForwardClass
+                    $boundArrThisRes = $script:LastCallableBoundThis
                     $script:LastCallableForwardClass = ''
+                    $script:LastCallableBoundThis = $null
                 }
                 # Bind the selected array target before argument expressions can
                 # mutate the source variable. Object identity is preserved.
@@ -851,6 +862,9 @@
                 $bound | Add-Member -NotePropertyName AllPhpValidatedCallable -NotePropertyValue $true -Force
                 if ($fwdArrClsRes.Length -gt 0) {
                     $bound | Add-Member -NotePropertyName AllPhpForwardCalledClass -NotePropertyValue $fwdArrClsRes -Force
+                }
+                if ($null -ne $boundArrThisRes) {
+                    $bound | Add-Member -NotePropertyName AllPhpBoundThis -NotePropertyValue $boundArrThisRes -Force
                 }
                 return $bound
             }
@@ -1021,6 +1035,7 @@
             if (Is-PhpBytes $callee) { $callee=Get-PhpHostText $callee }
             if (-not $skipAssert) { $callee = Assert-PhpValueCallable $callee $callbackFunction }
             $fwdCalledCls = if ($null -ne $callee -and $callee.PSObject.Properties['AllPhpForwardCalledClass']) { [string]$callee.AllPhpForwardCalledClass } else { '' }
+            $boundThisCb = if ($null -ne $callee -and $callee.PSObject.Properties['AllPhpBoundThis']) { $callee.AllPhpBoundThis } else { $null }
             if ($null -ne $callee -and $callee.PSObject.Properties['PhpType'] -and $callee.PhpType -ceq 'forwarded_callable') {
                 $callee = [string]$callee.Callable
             }
@@ -1074,6 +1089,19 @@
                 if ($null -eq (Find-OptionalPhpMethod $callee.Class '__invoke')) { throw 'ALL PHP: Object is not callable' }
                 return (Invoke-PhpMethod $callee '__invoke' $values $callPolicy)
             }
+            $invokeBoundInstanceCallable = {
+                param([string]$cName, [string]$mName)
+                $mDefB = Find-OptionalPhpMethod $cName $mName
+                if ($null -ne $mDefB -and -not $mDefB.Static) {
+                    return @{ Handled=$true; Value=(Invoke-PhpCallable $mDefB $values $boundThisCb $mDefB.Owner $null $false $callPolicy 'Only variables should be assigned by reference' $false ([string]$boundThisCb.Class)) }
+                }
+                if ($null -eq $mDefB -and $null -ne (Find-OptionalPhpMethod $cName '__call')) {
+                    $mArgsArr = New-PhpArray
+                    foreach ($bv in $values) { Set-PhpArrayItem $mArgsArr $null $bv $true }
+                    return @{ Handled=$true; Value=(Invoke-PhpMethod $boundThisCb '__call' @((To-PhpBytes $mName), $mArgsArr) $callPolicy) }
+                }
+                return @{ Handled=$false; Value=$null }
+            }
             if (Is-PhpArray $callee) {
                 $pair = @($callee.Items.Values)
                 for($i=0;$i-lt$pair.Count;$i++) { if (Is-PhpStringValue $pair[$i]) { $pair[$i]=Get-PhpHostText $pair[$i] } }
@@ -1105,14 +1133,26 @@
                         return (Invoke-PhpCallable $mDef $values $null $mDef.Owner $null $false $callPolicy 'Only variables should be assigned by reference' $false $relC)
                     }
                     if (Is-PhpObject $pair[0]) { return (Invoke-PhpMethod $pair[0] $pair[1] $values $callPolicy) }
-                    if ($pair[0] -is [string]) { return (Invoke-PhpStaticMethod $pair[0] $pair[1] $values $callPolicy $fwdCalledCls) }
+                    if ($pair[0] -is [string]) {
+                        if ($null -ne $boundThisCb) {
+                            $bResArr = & $invokeBoundInstanceCallable $pair[0] $pair[1]
+                            if ($bResArr.Handled) { return $bResArr.Value }
+                        }
+                        return (Invoke-PhpStaticMethod $pair[0] $pair[1] $values $callPolicy $fwdCalledCls)
+                    }
                 }
                 throw 'ALL PHP: Array is not a valid callable'
             }
             if ($callee -is [string]) {
                 $split = $callee.IndexOf('::')
                 if ($split -gt 0) {
-                    return (Invoke-PhpStaticMethod $callee.Substring(0, $split) $callee.Substring($split + 2) $values $callPolicy $fwdCalledCls)
+                    $sClsPart = $callee.Substring(0, $split)
+                    $sMethPart = $callee.Substring($split + 2)
+                    if ($null -ne $boundThisCb) {
+                        $bResStr = & $invokeBoundInstanceCallable $sClsPart $sMethPart
+                        if ($bResStr.Handled) { return $bResStr.Value }
+                    }
+                    return (Invoke-PhpStaticMethod $sClsPart $sMethPart $values $callPolicy $fwdCalledCls)
                 }
                 if (-not ($values.Count -gt 0 -and ($callee.TrimStart('\').ToLowerInvariant() -in @('func_get_args', 'func_num_args')))) {
                     Assert-PhpNotDynamicScopeFunc $callee
@@ -3630,7 +3670,7 @@
             return ($value -is [double] -and [double]::IsNaN($value))
         }
         # Explicit casts: (int) (float) (string) (bool).
-        function Convert-PhpCast($value, [string]$type) {
+        function Convert-PhpCast($value, [string]$type, [bool]$includeArrayObjectCast = $true) {
             if (Is-PhpRefCell $value) { $value = $value.Value }
             switch ($type) {
                 { $_ -in @('int', 'integer') } {
@@ -3713,6 +3753,12 @@
                         $value = Resolve-PhpRealObject $value
                         $arr = New-PhpArray
                         if ($value.Class -ceq 'SensitiveParameterValue') { return $arr }
+                        if ($includeArrayObjectCast -and $state.PreludeLoaded -and (Test-PhpInstanceOf $value.Class 'ArrayObject') -and $value.PSObject.Properties['ArrayData'] -and $null -ne $value.ArrayData) {
+                            $aoFlagsCast = if ($value.PSObject.Properties['AoFlags']) { [long]$value.AoFlags } else { [long]0 }
+                            if (($aoFlagsCast -band [long]1) -eq 0) {
+                                return (Copy-PhpValue $value.ArrayData)
+                            }
+                        }
                         $castRefCtx = $null
                         $resolveCastPropVal = {
                             param($rawPVal)
@@ -4037,7 +4083,9 @@
             if (Is-PhpStringValue $value) { return [AllPhp.ByteValues.PhpKey]::FromString((To-PhpBytes $value)) }
             if ($null -ne $value -and $value -is [pscustomobject] -and (($value.PSObject.Properties['IsPhpResource'] -and [bool]$value.IsPhpResource) -or ($value.PSObject.Properties['PhpType'] -and $value.PhpType -ceq 'resource'))) {
                 $rid = if ($value.PSObject.Properties['ResourceId']) { [long]$value.ResourceId } else { [long]$value.Id }
-                Write-PhpDiagnostic 2 ('Resource ID#' + $rid + ' used as offset, casting to integer (' + $rid + ')')
+                if ($state.QuietDepth -eq 0) {
+                    Write-PhpDiagnostic 2 ('Resource ID#' + $rid + ' used as offset, casting to integer (' + $rid + ')')
+                }
                 return (New-PhpIntegerKey $rid)
             }
             if ($ForUnset) {

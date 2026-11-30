@@ -4335,6 +4335,39 @@
                             $objIter = Invoke-PhpMethod $objIter 'getIterator' @()
                         }
                         $out = New-PhpArray
+                        if ($objIter.PSObject.Properties['GeneratorState'] -and $null -ne $objIter.GeneratorState) {
+                            $savedI2aBuiltin = $state.ActiveBuiltinFrame
+                            $state.ActiveBuiltinFrame = $null
+                            $i2aFrame = [pscustomobject]@{ Name='iterator_to_array'; Line=$state.Line; SourcePath=$state.ScriptName; Args=@($callArgs) }
+                            [void]$state.CallStack.Add($i2aFrame)
+                            try {
+                                $gsI2a = $objIter.GeneratorState
+                                if ([bool]$gsI2a.Running) { Throw-PhpError 'Error' 'Cannot resume an already running generator' }
+                                if (-not $gsI2a.Started) {
+                                    Invoke-PhpGeneratorAction $objIter 'prime'
+                                } elseif ([bool]$gsI2a.HasAdvanced -or $gsI2a.TargetStep -gt 0 -or [bool]$gsI2a.Finished) {
+                                    Throw-PhpError 'Exception' 'Cannot rewind a generator that was already run'
+                                }
+                                while ($true) {
+                                    $effI2a = Get-PhpGeneratorEffectiveState $objIter
+                                    if (-not [bool]$effI2a.Valid) { break }
+                                    $curVal = Copy-PhpValue $effI2a.Value
+                                    if ($preserve) {
+                                        $curKey = $effI2a.Key
+                                        Set-PhpArrayItem $out $curKey $curVal $false
+                                    } else {
+                                        Set-PhpArrayItem $out $null $curVal $true
+                                    }
+                                    Invoke-PhpGeneratorAction $objIter 'next'
+                                }
+                            } finally {
+                                if ($state.CallStack.Count -gt 0 -and [object]::ReferenceEquals($state.CallStack[$state.CallStack.Count - 1], $i2aFrame)) {
+                                    $state.CallStack.RemoveAt($state.CallStack.Count - 1)
+                                }
+                                $state.ActiveBuiltinFrame = $savedI2aBuiltin
+                            }
+                            return $out
+                        }
                         [void](Invoke-PhpMethod $objIter 'rewind' @())
                         while (Is-Truthy (Invoke-PhpMethod $objIter 'valid' @())) {
                             $curVal = Invoke-PhpMethod $objIter 'current' @()
@@ -5093,7 +5126,7 @@
                     if (-not (Is-PhpObject $obj)) {
                         Throw-PhpError 'TypeError' ('get_mangled_object_vars(): Argument #1 ($object) must be of type object, ' + (Get-PhpStrictUnionActualType $obj) + ' given')
                     }
-                    return (Convert-PhpCast $obj 'array')
+                    return (Convert-PhpCast $obj 'array' $false)
                 }
                 'spl_object_id' {
                     Assert-PhpStringBuiltinArity 'spl_object_id' $callArgs 1 1
@@ -5483,6 +5516,26 @@
                         return [AllPhp.ByteValues.PhpBytes]::FromBytes($buf)
                     }
                     $script:unserPos = 0
+                    $invokeUnserCallback = {
+                        param([string]$missingClassName)
+                        if ($state.Classes.ContainsKey($missingClassName)) { return }
+                        $ucbRaw = if ($state.Ini.ContainsKey('unserialize_callback_func')) { ([string]$state.Ini['unserialize_callback_func']).Trim() } else { '' }
+                        if ([string]::IsNullOrEmpty($ucbRaw)) { return }
+                        $validatedUcb = $null
+                        try {
+                            $validatedUcb = Assert-PhpValueCallable $ucbRaw ''
+                        } catch {
+                            if (($isCli -and (Test-PhpCliExit $_)) -or ((Test-PhpGeneratorYield $_) -or (Test-PhpGeneratorYieldFrom $_))) { throw }
+                            $ucbThrown = Get-PhpThrown $_
+                            if ($null -ne $ucbThrown -and $ucbThrown.Class -ceq 'Error') {
+                                Remove-PhpCaughtThrown $_
+                                Write-PhpDiagnostic 2 ("unserialize(): defined ($ucbRaw) was not found")
+                                return
+                            }
+                            throw
+                        }
+                        [void](Invoke-PhpValueCallable $validatedUcb @((To-PhpBytes $missingClassName)) '' (New-PhpInternalCallPolicy) $true)
+                    }
                     $unserRefs = [System.Collections.Generic.List[object]]::new()
                     [void]$unserRefs.Add($null)
                     $unserRefCells = [System.Collections.Generic.Dictionary[int,object]]::new()
@@ -5664,7 +5717,10 @@
                             if ($cName -in @('WeakReference','WeakMap','WeakMapIterator','Closure','Generator')) {
                                 Throw-PhpError 'Exception' ("Unserialization of '" + $cName + "' is not allowed")
                             }
-                            if (-not $state.Classes.ContainsKey($cName)) { [void](Invoke-PhpAutoload $cName) }
+                            if (-not $state.Classes.ContainsKey($cName)) {
+                                [void](Invoke-PhpAutoload $cName)
+                                & $invokeUnserCallback $cName
+                            }
                             if ($state.Classes.ContainsKey($cName)) {
                                 Ensure-PhpPrelude
                                 $chain = Get-PhpClassChain $cName
@@ -5749,6 +5805,7 @@
                             }
                             if ($cName -ine 'stdClass' -and $cName -notin @('Uri\Rfc3986\Uri','Uri\WhatWg\Url') -and -not $state.Classes.ContainsKey($cName)) {
                                 [void](Invoke-PhpAutoload $cName)
+                                & $invokeUnserCallback $cName
                             }
                             $preObj = $null
                             $preSlotIdx = -1
@@ -7209,6 +7266,14 @@
                         $state.GcRunning = $false
                     }
                 }
+                'header' {
+                    Assert-PhpStringBuiltinArity 'header' $callArgs 1 3
+                    [void](ConvertTo-PhpBuiltinBytes $callArgs[0] 'header' 1 'header')
+                    if ($state.ContainsKey('OutputStarted') -and [bool]$state['OutputStarted']) {
+                        Write-PhpDiagnostic 2 ('Cannot modify header information - headers already sent by (output started at ' + [string]$state['OutputStartFile'] + ':' + [long]$state['OutputStartLine'] + ')')
+                    }
+                    return $null
+                }
                 'headers_sent' {
                     if ($callArgs.Count -gt 2) {
                         Throw-PhpError 'ArgumentCountError' ('headers_sent() expects at most 2 arguments, ' + $callArgs.Count + ' given')
@@ -7226,9 +7291,12 @@
                         }
                     }
                     $strictCall = ([bool](Get-PhpDirectCallPolicy).ArgumentStrict)
-                    if (Is-PhpRefCell $lnCell) { Set-PhpRefCellValue $lnCell ([long]0) $strictCall }
-                    if (Is-PhpRefCell $fnCell) { Set-PhpRefCellValue $fnCell (To-PhpBytes '') $strictCall }
-                    return $false
+                    $outStarted = ($state.ContainsKey('OutputStarted') -and [bool]$state['OutputStarted'])
+                    $sentLine = if ($outStarted) { [long]$state['OutputStartLine'] } else { [long]0 }
+                    $sentFile = if ($outStarted) { [string]$state['OutputStartFile'] } else { '' }
+                    if (Is-PhpRefCell $lnCell) { Set-PhpRefCellValue $lnCell $sentLine $strictCall }
+                    if (Is-PhpRefCell $fnCell) { Set-PhpRefCellValue $fnCell (To-PhpBytes $sentFile) $strictCall }
+                    return $outStarted
                 }
                 'gc_enable' {
                     if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('gc_enable() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
@@ -7872,6 +7940,13 @@
                     if ($null -eq $stream -or -not ($stream -is [pscustomobject] -and (($stream.PSObject.Properties['IsPhpResource'] -and [bool]$stream.IsPhpResource) -or ($stream.PSObject.Properties['PhpType'] -and $stream.PhpType -ceq 'resource')))) {
                         Throw-PhpError 'TypeError' ('feof(): Argument #1 ($stream) must be of type resource, ' + (Get-PhpBuiltinTypeName $stream) + ' given')
                     }
+                    if ($stream.PSObject.Properties['StreamKind'] -and $stream.StreamKind -ceq 'user' -and $stream.PSObject.Properties['WrapperObject'] -and $null -ne $stream.WrapperObject) {
+                        $wObjEof = $stream.WrapperObject
+                        if ($null -ne (Find-OptionalPhpMethod $wObjEof.Class 'stream_eof') -or $null -ne (Find-OptionalPhpMethod $wObjEof.Class '__call')) {
+                            return (Is-Truthy (Invoke-PhpMethod $wObjEof 'stream_eof' @()))
+                        }
+                        return $true
+                    }
                     $curPos = if ($stream.PSObject.Properties['StreamPos']) { [long]$stream.StreamPos } else { [long]0 }
                     $resId = if ($stream.PSObject.Properties['ResourceId']) { [long]$stream.ResourceId } else { [long]0 }
                     if ($resId -eq 1) {
@@ -8026,6 +8101,37 @@
                         Write-PhpDiagnostic 2 ('file_put_contents(' + $fileText + '): Failed to open stream: ' + $_.Exception.Message)
                         return $false
                     }
+                }
+                'getimagesize' {
+                    Assert-PhpStringBuiltinArity 'getimagesize' $callArgs 1 2
+                    $fileText = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'getimagesize' 1 'filename')
+                    if ($callArgs.Count -ge 2) {
+                        $imgInfoCell = if (Is-PhpRefCell $callArgs[1]) {
+                            $callArgs[1]
+                        } elseif ($null -ne $callArgs[1] -and $callArgs[1].PSObject.Properties['PhpType'] -and $callArgs[1].PhpType -ceq 'refargument') {
+                            $callArgs[1].Cell
+                        } else { $null }
+                        if ($null -ne $imgInfoCell) {
+                            $oldImgInfo = $imgInfoCell.Value
+                            $imgInfoCell.Value = $null
+                            Try-PhpDestructUnsetValue $oldImgInfo
+                            $imgInfoCell.Value = New-PhpArray
+                        }
+                    }
+                    if ([string]::IsNullOrEmpty($fileText) -or $fileText.IndexOf([char]0) -ge 0) {
+                        Write-PhpDiagnostic 2 ('getimagesize(' + $fileText + '): Failed to open stream: No such file or directory')
+                        return $false
+                    }
+                    if (-not (Test-PhpOpenBasedir $fileText 'getimagesize' $true)) {
+                        Write-PhpDiagnostic 2 ('getimagesize(' + $fileText + '): Failed to open stream: Operation not permitted')
+                        return $false
+                    }
+                    $resolved = Resolve-PhpFilesystemPath $fileText $false
+                    if (-not [IO.File]::Exists($resolved)) {
+                        Write-PhpDiagnostic 2 ('getimagesize(' + $fileText + '): Failed to open stream: No such file or directory')
+                        return $false
+                    }
+                    return $false
                 }
                 'readfile' {
                     Assert-PhpStringBuiltinArity 'readfile' $callArgs 1 3
@@ -9602,6 +9708,7 @@
             $state['DiscardPendingCall'] = $false
             if($null-eq$callPolicy){$callPolicy=Get-PhpDirectCallPolicy}
             $className=Resolve-PhpClass $className
+            if ($state.Classes.ContainsKey($className)) { $className = [string]$state.Classes[$className].Name }
             $effectiveStaticCalled = if ($calledClassOverride.Length -gt 0) { $calledClassOverride } else { $className }
             $method=Find-OptionalPhpMethod $className $methodName
             $useMagicStatic = $false

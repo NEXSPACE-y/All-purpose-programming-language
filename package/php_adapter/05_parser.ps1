@@ -2021,7 +2021,7 @@
                                     if ($peekMod -in @('public','protected','private')) {
                                         $vTok = Next-Token
                                         if ($null -ne $visibility) {
-                                            Throw-PhpStrictCompileError 'Multiple access type modifiers are not allowed' $aliasModLine
+                                            Throw-PhpStrictCompileError 'Multiple access type modifiers are not allowed' $aliasModLine '' $false $true
                                         }
                                         $visibility = $vTok
                                         continue
@@ -2029,7 +2029,7 @@
                                     if ($peekMod -eq 'final') {
                                         [void](Next-Token)
                                         if ($aliasFinal) {
-                                            Throw-PhpStrictCompileError 'Multiple final modifiers are not allowed' $aliasModLine
+                                            Throw-PhpStrictCompileError 'Multiple final modifiers are not allowed' $aliasModLine '' $false $true
                                         }
                                         $aliasFinal = $true
                                         continue
@@ -2095,14 +2095,14 @@
                     $addedMod = $modifiers.Add($modKey)
                     if ($modKey -in @('public','protected','private') -and (-not $addedMod -or $hasVar -or $hasExplicitGetVisibility)) {
                         $legacyVis = if (-not $addedMod) { 'ALL PHP: Duplicate class member modifier' } else { 'ALL PHP: Conflicting visibility modifiers' }
-                        Throw-PhpStrictCompileError 'Multiple access type modifiers are not allowed' $modLine $legacyVis
+                        Throw-PhpStrictCompileError 'Multiple access type modifiers are not allowed' $modLine $legacyVis $false $true
                     }
                     if (-not $addedMod) {
-                        Throw-PhpStrictCompileError ('Multiple ' + $modKey + ' modifiers are not allowed') $modLine 'ALL PHP: Duplicate class member modifier'
+                        Throw-PhpStrictCompileError ('Multiple ' + $modKey + ' modifiers are not allowed') $modLine 'ALL PHP: Duplicate class member modifier' $false $true
                     }
                     if ($isSetModifier) {
                         if ($hasVar -or -not [string]::IsNullOrEmpty($setVisibility)) {
-                            Throw-PhpStrictCompileError 'Multiple access type modifiers are not allowed' $modLine 'ALL PHP: Conflicting set visibility modifiers'
+                            Throw-PhpStrictCompileError 'Multiple access type modifiers are not allowed' $modLine 'ALL PHP: Conflicting set visibility modifiers' $false $true
                         }
                         $setVisibility=$modifier
                         $setVisibilityLine=$modLine
@@ -3541,7 +3541,7 @@
                 param($chkNode)
                 if ($null -ne $chkNode -and $chkNode.Kind -ceq 'call') {
                     $chkCallName = if ($chkNode.PSObject.Properties['Fallback'] -and -not [string]::IsNullOrEmpty([string]$chkNode.Fallback)) { [string]$chkNode.Fallback } else { [string]$chkNode.Name }
-                    if ($chkCallName -cnotmatch '\\' -and (ConvertTo-PhpAsciiLower $chkCallName) -cin @('strlen','is_null','is_bool','is_int','is_integer','is_long','is_float','is_double','is_string','is_array','is_object','is_resource','is_scalar','boolval','intval','floatval','doubleval','strval','defined','chr','ord','count','sizeof','in_array','array_key_exists','get_class','get_called_class','gettype','func_num_args','func_get_args','call_user_func','call_user_func_array','sprintf')) {
+                    if ($chkCallName -cnotmatch '\\' -and (ConvertTo-PhpAsciiLower $chkCallName) -cin @('strlen','is_null','is_bool','is_int','is_integer','is_long','is_float','is_double','is_string','is_array','is_object','is_resource','is_scalar','boolval','intval','floatval','doubleval','strval','defined','ord','count','sizeof','in_array','array_key_exists','get_class','get_called_class','gettype','func_num_args','func_get_args','call_user_func','call_user_func_array','sprintf')) {
                         return $true
                     }
                 }
@@ -5779,6 +5779,13 @@
                 }
             }
             if($null-ne$info-and$info.Type-ceq'CompileError') {
+                if ($info.PSObject.Properties['CatchableCompileError'] -and [bool]$info.CatchableCompileError) {
+                    Ensure-PhpPrelude
+                    $ceObject=Invoke-PhpExpr ([pscustomobject]@{Kind='new';Name='CompileError';Args=@([pscustomobject]@{Kind='literal';Value=(To-PhpBytes ([string]$info.Message))})})
+                    $ceObject.Props['file']=To-PhpBytes $info.SourcePath
+                    $ceObject.Props['line']=[long]$info.Line
+                    Throw-PhpObject $ceObject
+                }
                 # Official controls: these E_COMPILE_ERROR diagnostics are not
                 # catchable merely because a CompileError class exists.
                 if($isCli) {
@@ -6008,6 +6015,12 @@
                             if ($state.CallStack.Count -gt 0) { $state.CallStack.RemoveAt($state.CallStack.Count - 1) }
                         }
                         return $false
+                    }
+                    if ($null -ne (Find-OptionalPhpMethod $wObj.Class 'stream_set_option') -or $null -ne (Find-OptionalPhpMethod $wObj.Class '__call')) {
+                        [void](Invoke-PhpMethod $wObj 'stream_set_option' @([long]3, [long]0, [long]0))
+                    }
+                    if ($null -ne (Find-OptionalPhpMethod $wObj.Class 'stream_stat') -or $null -ne (Find-OptionalPhpMethod $wObj.Class '__call')) {
+                        [void](Invoke-PhpMethod $wObj 'stream_stat' @())
                     }
                     $readRes = Invoke-PhpMethod $wObj 'stream_read' @([long]1048576)
                     $readText = To-PhpText $readRes
