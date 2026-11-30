@@ -2242,6 +2242,7 @@
                 'html_entity_decode','header_register_callback','stream_context_create','stream_filter_append','sleep','usleep','proc_open','proc_get_status','proc_terminate','proc_close','dl','fsockopen',
                 'base_convert','putenv','strip_tags','similar_text','feof','fgets','get_resource_type','get_resource_id','get_resources','stream_get_meta_data',
                 'get_extension_funcs','sscanf','stream_filter_register','stream_bucket_make_writeable','stream_bucket_append','stream_bucket_new','readfile','getimagesize',
+                'ctype_alnum','ctype_alpha','ctype_cntrl','ctype_digit','ctype_graph','ctype_lower','ctype_print','ctype_punct','ctype_space','ctype_upper','ctype_xdigit',
                 'all_eval','all_call','__all_inline_exec'
             )) { [void]$builtNames.Add($builtinName) }
             if ($isCli) {

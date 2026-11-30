@@ -1845,14 +1845,14 @@
                 'extension_loaded' {
                     if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('extension_loaded() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
                     $extName = (Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'extension_loaded' 1 'extension')).ToLowerInvariant()
-                    return ($extName -in @('core','date','hash','json','pcre','random','reflection','spl','standard','uri'))
+                    return ($extName -in @('core','ctype','date','hash','json','pcre','random','reflection','spl','standard','uri'))
                 }
                 'get_loaded_extensions' {
                     if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('get_loaded_extensions() expects at most 1 argument, ' + $callArgs.Count + ' given') }
                     $zendExt = if ($callArgs.Count -eq 1) { ConvertTo-PhpBuiltinBoolean $callArgs[0] 'get_loaded_extensions' 1 'zend_extensions' } else { $false }
                     $arr = New-PhpArray
                     if (-not $zendExt) {
-                        foreach ($en in @('Core','date','hash','json','pcre','random','Reflection','SPL','standard','uri')) {
+                        foreach ($en in @('Core','ctype','date','hash','json','pcre','random','Reflection','SPL','standard','uri')) {
                             Set-PhpArrayItem $arr $null (To-PhpBytes $en) $true
                         }
                     }
@@ -2299,6 +2299,7 @@
                         'standard' { @('fopen','fclose','fread','fwrite','fgets','feof','file_get_contents','file_put_contents','strlen','strpos','substr','str_replace','sprintf','sscanf','gettype','var_dump','print_r','count','is_array','array_merge','constant','define','defined','extension_loaded','get_extension_funcs','get_loaded_extensions','get_resource_type','get_resources','stream_filter_register','stream_filter_append') }
                         'zend' { @('zend_version','func_num_args','func_get_arg','func_get_args','get_defined_functions','get_defined_constants','get_defined_vars','get_declared_classes','get_declared_interfaces','get_declared_traits','get_class','get_called_class','debug_backtrace','debug_print_backtrace','error_reporting') }
                         'core' { @('zend_version','strlen','strcmp','strcasecmp','func_num_args','func_get_arg','func_get_args','get_defined_functions','get_defined_constants','get_defined_vars','get_declared_classes','get_declared_interfaces','get_declared_traits','get_class','get_called_class','error_reporting','define','defined','extension_loaded','get_extension_funcs','get_loaded_extensions','get_resource_type','get_resources') }
+                        'ctype' { @('ctype_alnum','ctype_alpha','ctype_cntrl','ctype_digit','ctype_graph','ctype_lower','ctype_print','ctype_punct','ctype_space','ctype_upper','ctype_xdigit') }
                         'date' { @('date','time','mktime','strtotime','gmdate') }
                         'hash' { @('hash','hash_hmac','hash_algos') }
                         'json' { @('json_encode','json_decode') }
@@ -2723,6 +2724,51 @@
                         $rbRng.Dispose()
                     }
                     return [AllPhp.ByteValues.PhpBytes]::FromBytes($rbBuf)
+                }
+                { $_ -in @('ctype_alnum','ctype_alpha','ctype_cntrl','ctype_digit','ctype_graph','ctype_lower','ctype_print','ctype_punct','ctype_space','ctype_upper','ctype_xdigit') } {
+                    $cFn = ConvertTo-PhpAsciiLower $name
+                    if ($callArgs.Count -ne 1) {
+                        Throw-PhpError 'ArgumentCountError' ($cFn + '() expects exactly 1 argument, ' + $callArgs.Count + ' given')
+                    }
+                    $cVal = $callArgs[0]
+                    if (Is-PhpRefCell $cVal) { $cVal = $cVal.Value }
+                    [byte[]]$cBytes = $null
+                    if (Is-PhpStringValue $cVal) {
+                        $cBytes = (To-PhpBytes $cVal).ToArray()
+                        if ($cBytes.Length -eq 0) { return $false }
+                    } elseif ($cVal -is [long]) {
+                        Write-PhpDiagnostic 8192 ($cFn + '(): Argument of type int will be interpreted as string in the future')
+                        if ($cVal -ge -128 -and $cVal -le 255) {
+                            [byte]$singleByte = if ($cVal -lt 0) { [byte]($cVal + 256) } else { [byte]$cVal }
+                            $cBytes = [byte[]]@($singleByte)
+                        } else {
+                            $cBytes = [System.Text.Encoding]::ASCII.GetBytes($cVal.ToString([Globalization.CultureInfo]::InvariantCulture))
+                        }
+                    } else {
+                        $cTypeName = Get-PhpBuiltinTypeName $cVal
+                        Write-PhpDiagnostic 8192 ($cFn + '(): Argument of type ' + $cTypeName + ' will be interpreted as string in the future')
+                        return $false
+                    }
+                    $curLoc = if ($state.ContainsKey('Locale') -and -not [string]::IsNullOrEmpty([string]$state.Locale)) { [string]$state.Locale } else { 'C' }
+                    $isLatin1Loc = ($curLoc -notmatch '^(C|POSIX)(\.|$)' -and $curLoc -notmatch '(?i)utf-?8$')
+                    for ($ci = 0; $ci -lt $cBytes.Length; $ci++) {
+                        [int]$b = $cBytes[$ci]
+                        $ok = switch ($cFn) {
+                            'ctype_lower' { ($b -ge 0x61 -and $b -le 0x7A) -or ($isLatin1Loc -and (($b -ge 0xDF -and $b -le 0xF6) -or ($b -ge 0xF8 -and $b -le 0xFF))) }
+                            'ctype_upper' { ($b -ge 0x41 -and $b -le 0x5A) -or ($isLatin1Loc -and (($b -ge 0xC0 -and $b -le 0xD6) -or ($b -ge 0xD8 -and $b -le 0xDE))) }
+                            'ctype_alpha' { ($b -ge 0x41 -and $b -le 0x5A) -or ($b -ge 0x61 -and $b -le 0x7A) -or ($isLatin1Loc -and (($b -ge 0xC0 -and $b -le 0xD6) -or ($b -ge 0xD8 -and $b -le 0xF6) -or ($b -ge 0xF8 -and $b -le 0xFF))) }
+                            'ctype_digit' { ($b -ge 0x30 -and $b -le 0x39) }
+                            'ctype_alnum' { ($b -ge 0x30 -and $b -le 0x39) -or ($b -ge 0x41 -and $b -le 0x5A) -or ($b -ge 0x61 -and $b -le 0x7A) -or ($isLatin1Loc -and (($b -ge 0xC0 -and $b -le 0xD6) -or ($b -ge 0xD8 -and $b -le 0xF6) -or ($b -ge 0xF8 -and $b -le 0xFF))) }
+                            'ctype_cntrl' { ($b -le 0x1F) -or ($b -eq 0x7F) -or ($isLatin1Loc -and ($b -ge 0x80 -and $b -le 0x9F)) }
+                            'ctype_punct' { ($b -ge 0x21 -and $b -le 0x2F) -or ($b -ge 0x3A -and $b -le 0x40) -or ($b -ge 0x5B -and $b -le 0x60) -or ($b -ge 0x7B -and $b -le 0x7E) -or ($isLatin1Loc -and (($b -ge 0xA1 -and $b -le 0xBF) -or ($b -eq 0xD7) -or ($b -eq 0xF7))) }
+                            'ctype_graph' { ($b -ge 0x21 -and $b -le 0x7E) -or ($isLatin1Loc -and ($b -ge 0xA1 -and $b -le 0xFF)) }
+                            'ctype_print' { ($b -ge 0x20 -and $b -le 0x7E) -or ($isLatin1Loc -and ($b -ge 0xA0 -and $b -le 0xFF)) }
+                            'ctype_space' { ($b -ge 0x09 -and $b -le 0x0D) -or ($b -eq 0x20) }
+                            'ctype_xdigit' { ($b -ge 0x30 -and $b -le 0x39) -or ($b -ge 0x41 -and $b -le 0x46) -or ($b -ge 0x61 -and $b -le 0x66) }
+                        }
+                        if (-not $ok) { return $false }
+                    }
+                    return $true
                 }
                 'md5' {
                     Assert-PhpStringBuiltinArity 'md5' $callArgs 1 2
@@ -4623,10 +4669,19 @@
                         $state['PregRegexCache'] = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
                     }
                     $rxCache = $state['PregRegexCache']
-                    $rxCacheKey = ([int]$opts).ToString() + '|' + $innerPat
+                    $rxInner = $innerPat
+                    $rxCacheSuffix = ''
+                    if (-not $mods.Contains('u') -and $innerPat -ceq '\w') {
+                        $pregCurLoc = if ($state.ContainsKey('Locale') -and -not [string]::IsNullOrEmpty([string]$state.Locale)) { [string]$state.Locale } else { 'C' }
+                        if ($pregCurLoc -match '^(C|POSIX)(\.|$)') {
+                            $rxInner = '[A-Za-z0-9_]'
+                            $rxCacheSuffix = '|C_W'
+                        }
+                    }
+                    $rxCacheKey = ([int]$opts).ToString() + '|' + $innerPat + $rxCacheSuffix
                     $rxObj = $null
                     if (-not $rxCache.TryGetValue($rxCacheKey, [ref]$rxObj)) {
-                        $rxObj = [regex]::new($innerPat, $opts)
+                        $rxObj = [regex]::new($rxInner, $opts)
                         if ($rxCache.Count -ge 256) { $rxCache.Clear() }
                         $rxCache[$rxCacheKey] = $rxObj
                     }
