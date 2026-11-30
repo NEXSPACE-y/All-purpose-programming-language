@@ -1709,7 +1709,15 @@
                         if ($expr.PSObject.Properties['Name'] -and [string]$expr.Name -ieq 'class') {
                             Throw-PhpStrictCompileError '(expression)::class cannot be used in constant expressions' $errLine
                         }
-                        Throw-PhpStrictCompileError 'Dynamic class names are not allowed in compile-time class constant references' $errLine
+                        if ($expr.PSObject.Properties['NameExpr'] -and $null -ne $expr.NameExpr) {
+                            Assert-PhpConstantExpression $expr.Base $errLine $allowNew
+                            if ($expr.Base.Kind -ceq 'array' -or ($expr.Base.Kind -ceq 'literal' -and -not (Is-PhpStringValue $expr.Base.Value))) {
+                                Throw-PhpStrictCompileError 'Class name must be a valid object or a string' $errLine
+                            }
+                            Assert-PhpConstantExpression $expr.NameExpr $errLine $allowNew
+                        } else {
+                            Throw-PhpStrictCompileError 'Dynamic class names are not allowed in compile-time class constant references' $errLine
+                        }
                     }
                     if ($null -ne $expr.Base -and $expr.Base.Kind -ceq 'class_name' -and [string]$expr.Base.Name -ieq 'static') {
                         if ($expr.PSObject.Properties['Name'] -and [string]$expr.Name -ieq 'class') {
@@ -1962,6 +1970,9 @@
                                 [void](Next-Token)
                                 $member=Next-Token
                             }
+                            if ($member -ceq '<?=') {
+                                Throw-PhpLiteralParseError 'Cannot use "<?=" as an identifier' ([long]$state.TokenLines[$state.Pos - 1])
+                            }
                             if ($member -cnotmatch '^[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff\\]*$') {
                                 throw 'ALL PHP: Expected trait method name'
                             }
@@ -2027,6 +2038,9 @@
                                 }
                                 if ((Peek-Token) -cne ';') {
                                     $alias=Next-Token
+                                    if ($alias -ceq '<?=') {
+                                        Throw-PhpLiteralParseError 'Cannot use "<?=" as an identifier' ([long]$state.TokenLines[$state.Pos - 1])
+                                    }
                                     if ($alias -cnotmatch '^[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff\\]*$') {
                                         throw 'ALL PHP: Invalid trait alias name'
                                     }
@@ -2067,16 +2081,14 @@
                 $isReadonlyProperty=$false
                 $modifiers=[System.Collections.Generic.HashSet[string]]::new(
                     [System.StringComparer]::Ordinal)
-                while ((Peek-Token) -in @('public','private','protected','var','static','abstract','final','readonly')) {
+                while ((Peek-Token) -imatch '^(?:public|protected|private)(?:\(set\))?$|^var$|^static$|^abstract$|^final$|^readonly$') {
                     $modLine=[long]$state.TokenLines[$state.Pos]
-                    $modifier=Next-Token
+                    $rawMod=Next-Token
                     $isSetModifier=$false
-                    if ($modifier -in @('public','private','protected') -and
-                        (Peek-Token) -ceq '(' -and
-                        $state.Pos + 2 -lt $state.Tokens.Count -and
-                        $state.Tokens[$state.Pos + 1] -eq 'set' -and
-                        $state.Tokens[$state.Pos + 2] -ceq ')') {
-                        [void](Next-Token); [void](Next-Token); [void](Next-Token)
+                    $modifier = $rawMod.ToLowerInvariant()
+                    $parenSetPos = $modifier.IndexOf('(set)')
+                    if ($parenSetPos -gt 0) {
+                        $modifier = $modifier.Substring(0, $parenSetPos)
                         $isSetModifier=$true
                     }
                     $modKey=if($isSetModifier){$modifier+'(set)'}else{$modifier}
@@ -4923,7 +4935,7 @@
                     Kind='try'; Body=$body; Catches=$catches.ToArray(); Finally=$finallyBody
                 }
             }
-            if ((Test-PhpNameEqual $token 'echo')) {
+            if ((Test-PhpNameEqual $token 'echo') -or ($token -ceq '<?=')) {
                 [void](Next-Token)
                 $callArgs = [System.Collections.Generic.List[object]]::new()
                 [void]$callArgs.Add((Read-Expr 1))
@@ -4996,9 +5008,8 @@
         function Test-PhpStartsTypeAnnotation {
             $pk = Peek-Token
             if ($pk -ceq '?' -or $pk -cmatch '^[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff\\]*$') { return $true }
-            if ($pk -ceq '(' -and $state.Pos + 2 -lt $state.Tokens.Count -and
-                $state.Tokens[$state.Pos + 1] -cmatch '^[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff\\]*$' -and
-                $state.Tokens[$state.Pos + 2] -ceq '&') {
+            if ($pk -ceq '(' -and $state.Pos + 1 -lt $state.Tokens.Count -and
+                $state.Tokens[$state.Pos + 1] -cmatch '^[A-Za-z_\x80-\uffff][A-Za-z_0-9\x80-\uffff\\]*$') {
                 return $true
             }
             return $false
@@ -5199,7 +5210,9 @@
                     $gCount++
                 }
                 if ($gCount -lt 2) {
-                    Throw-PhpLiteralParseError ('syntax error, unexpected token "' + (Peek-Token) + '"') $typeLine
+                    $tokCloseErr = Peek-Token
+                    $closeExpSuffix = if ($tokCloseErr -ceq ')') { ', expecting token "&"' } else { '' }
+                    Throw-PhpLiteralParseError ('syntax error, unexpected token "' + $tokCloseErr + '"' + $closeExpSuffix) $typeLine
                 }
                 Expect-Token ')'
                 return ('(' + $gText + ')')
@@ -5309,9 +5322,10 @@
                     $setVisibility = ''
                     $promotedReadonly = $false
                     $promotedFinal = $false
-                    while ((Peek-Token) -in @('public','protected','private','readonly','final','static','abstract')) {
+                    while ((Peek-Token) -imatch '^(?:public|protected|private)(?:\(set\))?$|^readonly$|^final$|^static$|^abstract$') {
                         $modLine = [long]$state.TokenLines[$state.Pos]
-                        $modifier=Next-Token
+                        $rawMod = Next-Token
+                        $modifier = $rawMod.ToLowerInvariant()
                         if ($modifier -eq 'static') {
                             Throw-PhpStrictCompileError 'Cannot use the static modifier on a parameter' $modLine
                         } elseif ($modifier -eq 'abstract') {
@@ -5322,15 +5336,12 @@
                         } elseif ($modifier -eq 'final') {
                             if ($promotedFinal) { throw 'ALL PHP: Duplicate final parameter modifier' }
                             $promotedFinal=$true
-                        } elseif ((Peek-Token) -ceq '(' -and
-                            $state.Pos + 2 -lt $state.Tokens.Count -and
-                            $state.Tokens[$state.Pos + 1] -eq 'set' -and
-                            $state.Tokens[$state.Pos + 2] -ceq ')') {
-                            [void](Next-Token); [void](Next-Token); [void](Next-Token)
+                        } elseif ($modifier.EndsWith('(set)')) {
+                            $baseSetVis = $modifier.Substring(0, $modifier.IndexOf('('))
                             if (-not [string]::IsNullOrEmpty($setVisibility)) {
                                 throw 'ALL PHP: Conflicting promoted parameter set visibility'
                             }
-                            $setVisibility=$modifier
+                            $setVisibility = $baseSetVis
                         } elseif (-not [string]::IsNullOrEmpty($visibility)) {
                             throw 'ALL PHP: Duplicate promoted parameter visibility'
                         } else { $visibility=$modifier }

@@ -437,16 +437,24 @@
             $outInt.Value = [long]$res
             return $true
         }
-        function Invoke-PhpParseIniContent([string]$iniSrc, [bool]$procSec, [long]$scanMode) {
+        function Invoke-PhpParseIniContent([string]$iniSrc, [bool]$procSec, [long]$scanMode, [string]$iniFileName = 'Unknown') {
             $iniRes = New-PhpArray
             $curTarget = $iniRes
             $iniLines = $iniSrc -split "`r?`n"
+            $inRawQuote = $false
             for ($li = 0; $li -lt $iniLines.Count; $li++) {
                 $lineNo = $li + 1
                 $ln = $iniLines[$li]
                 if ($ln -cmatch '\$\{[^}\r\n]*$') {
-                    Write-PhpDiagnostic 2 ("syntax error, unexpected end of file, expecting '}' in Unknown on line " + $lineNo + "`n")
+                    Write-PhpDiagnostic 2 ("syntax error, unexpected end of file, expecting TC_FALLBACK or '}' in " + $iniFileName + " on line " + $lineNo + "`n")
                     return $false
+                }
+                if ($scanMode -eq 1 -and $inRawQuote) {
+                    if ($ln.IndexOf('"') -ge 0) {
+                        Write-PhpDiagnostic 2 ("syntax error, unexpected '""' in " + $iniFileName + " on line " + $lineNo + "`n")
+                        return $false
+                    }
+                    continue
                 }
                 $tln = $ln.Trim()
                 if ($tln.Length -eq 0 -or $tln.StartsWith(';')) { continue }
@@ -464,12 +472,16 @@
                 }
                 $eqPos = $tln.IndexOf('=')
                 if ($eqPos -lt 0) {
-                    Write-PhpDiagnostic 2 ("syntax error, unexpected end of file in Unknown on line " + $lineNo + "`n")
+                    Write-PhpDiagnostic 2 ("syntax error, unexpected end of file in " + $iniFileName + " on line " + $lineNo + "`n")
                     return $false
                 }
                 $kPart = $tln.Substring(0, $eqPos).Trim()
                 $vPart = $tln.Substring($eqPos + 1).Trim()
                 $isQuotedIni = $false
+                if ($scanMode -eq 1 -and $vPart.StartsWith('"') -and $vPart.IndexOf('"', 1) -lt 0) {
+                    $inRawQuote = $true
+                    continue
+                }
                 if ($vPart.Length -ge 2 -and ($vPart.StartsWith('"') -or $vPart.StartsWith("'"))) {
                     $qCh = $vPart[0]
                     $closeIdx = $vPart.IndexOf($qCh, 1)
@@ -1710,7 +1722,7 @@
                         return $false
                     }
                     $iniSrc = [IO.File]::ReadAllText($canonIni)
-                    return (Invoke-PhpParseIniContent $iniSrc $procSec $scanMode)
+                    return (Invoke-PhpParseIniContent $iniSrc $procSec $scanMode $canonIni)
                 }
                 'parse_ini_string' {
                     if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 3) {

@@ -3787,7 +3787,7 @@
             $callableRet = $null
             $state.Vars = [System.Collections.Generic.Dictionary[string,object]]::new(
                 [System.StringComparer]::Ordinal)
-            $state.Flow = @{ Returned=$false; ReturnedWithExpr=$false; Value=$null; RefCell=$null; LoopControl=$null; LoopDepth=0 }
+            $state.Flow = @{ Returned=$false; ReturnedWithExpr=$false; Value=$null; RefCell=$null; LoopControl=$null; LoopDepth=0; CallableDefinition=$definition; CallableUnit=$definitionUnit }
             $state.GlobalBindings = [System.Collections.Generic.HashSet[string]]::new(
                 [System.StringComparer]::Ordinal)
             $state.StaticBindings = [System.Collections.Generic.HashSet[string]]::new(
@@ -4340,7 +4340,8 @@
                         return $callableRet
                     }
                     $retRawVal = if ($functionReturnsByRef -and (Is-PhpRefCell $state.Flow.RefCell)) { $state.Flow.RefCell.Value } else { $state.Flow.Value }
-                    $callableRet = if (-not [string]::IsNullOrEmpty($returnType)) {
+                    $retAlreadyVerified = ($state.Flow.ContainsKey('ReturnTypeVerified') -and [bool]$state.Flow['ReturnTypeVerified'])
+                    $callableRet = if (-not [string]::IsNullOrEmpty($returnType) -and -not $retAlreadyVerified) {
                         Convert-PhpTypedValue $retRawVal $returnType 'return value' ([bool]$definitionUnit.StrictTypes) (New-PhpTypedContext $definition 'return')
                     } else {
                         $retRawVal

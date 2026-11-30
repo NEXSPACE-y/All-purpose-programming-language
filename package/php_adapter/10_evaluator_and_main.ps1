@@ -394,6 +394,19 @@
                     if (Test-PhpNameEqual $ifNode.Name 'UnitEnum') {
                         Throw-PhpStrictCompileError ('Non-enum class ' + (Format-PhpClassDisplayName $node.Name) + ' cannot implement interface UnitEnum') $clsErrLine
                     }
+                    if (Test-PhpNameEqual $ifNode.Name 'Throwable' -and -not $state.ParsingInternalPrelude) {
+                        $extendsThrowableRoot = $false
+                        $chkPar = $node.Parent
+                        while (-not [string]::IsNullOrEmpty($chkPar) -and $state.Classes.ContainsKey($chkPar)) {
+                            if ((Test-PhpNameEqual $chkPar 'Exception') -or (Test-PhpNameEqual $chkPar 'Error')) {
+                                $extendsThrowableRoot = $true; break
+                            }
+                            $chkPar = $state.Classes[$chkPar].Parent
+                        }
+                        if (-not $extendsThrowableRoot -and -not (Test-PhpNameEqual $node.Name 'Exception') -and -not (Test-PhpNameEqual $node.Name 'Error')) {
+                            Throw-PhpStrictCompileError ('Class ' + (Format-PhpClassDisplayName $node.Name) + ' cannot implement interface Throwable, extend Exception or Error instead') $clsErrLine
+                        }
+                    }
                 }
             }
             $implIter = $false; $implIterAgg = $false
@@ -2309,6 +2322,9 @@
                         if ($null -ne $node.Base -and $node.Base.Kind -cne 'class_name') {
                             $ccBaseVal = Invoke-PhpChainBaseExpr $node.Base
                             if ([object]::ReferenceEquals($ccBaseVal, $script:ALLPhpNullsafeSentinel)) { return (Return-PhpNullsafeShortCircuit) }
+                            if ($node.PSObject.Properties['NameExpr'] -and $null -ne $node.NameExpr -and -not (Is-PhpObject $ccBaseVal) -and -not (Is-PhpStringValue $ccBaseVal)) {
+                                Throw-PhpError 'Error' 'Class name must be a valid object or a string' "ALL PHP: Invalid class reference"
+                            }
                         }
                         $prevCcNsD = [int]$state['NullsafeChainDepth']
                         $state['NullsafeChainDepth'] = 0
@@ -2598,7 +2614,50 @@
                         $updTarget = [pscustomobject]@{ Kind='property'; Base=[pscustomobject]@{ Kind='literal'; Value=$pBase }; Name=$pName; NullSafe=[bool]$updTarget.NullSafe; DynamicDeprecationEmitted=$updDynEmitted }
                     } elseif ($updTarget.Kind -ceq 'index') {
                         if ($null -ne $updTarget.Key -and (Test-PhpHasTemporaryValueRoot $updTarget.Base)) {
-                            $tmpUpd = Resolve-PhpTempIndexChainForRW $updTarget.Base
+                            $refRootCellUpd = $null
+                            $rewrittenTempBase = $updTarget.Base
+                            if ($updTarget.Base.Kind -ceq 'call') {
+                                $cNameU = Resolve-PhpFunctionNodeName $updTarget.Base
+                                $cDefU = if ($state.Functions.ContainsKey($cNameU)) { $state.Functions[$cNameU] } else { $null }
+                                if ($null -ne $cDefU -and $cDefU.PSObject.Properties['ReturnByRef'] -and [bool]$cDefU.ReturnByRef) {
+                                    $refRootCellUpd = Invoke-PhpReferenceCall $updTarget.Base $null 'Indirect modification has no effect'
+                                }
+                            } elseif ($updTarget.Base.Kind -ceq 'method') {
+                                $mRecvU = Invoke-PhpExpr $updTarget.Base.Base
+                                $mNameU = Resolve-PhpMemberNodeName $updTarget.Base
+                                $mDefU = if (Is-PhpObject $mRecvU) { Find-OptionalPhpMethod $mRecvU.Class $mNameU } else { $null }
+                                $mCallNodeU = [pscustomobject]@{ Kind='method'; Base=[pscustomobject]@{ Kind='literal'; Value=$mRecvU }; Name=$mNameU; Args=$updTarget.Base.Args; NullSafe=[bool]$updTarget.Base.NullSafe; Line=$updTarget.Base.Line }
+                                if ($null -ne $mDefU -and $mDefU.PSObject.Properties['ReturnByRef'] -and [bool]$mDefU.ReturnByRef) {
+                                    $refRootCellUpd = Invoke-PhpReferenceCall $mCallNodeU $null 'Indirect modification has no effect'
+                                } else {
+                                    $rewrittenTempBase = $mCallNodeU
+                                }
+                            } elseif ($updTarget.Base.Kind -ceq 'static_method') {
+                                $smClsU = Resolve-PhpClassNode $updTarget.Base.Base
+                                $smNameU = Resolve-PhpMemberNodeName $updTarget.Base
+                                $smDefU = Find-OptionalPhpMethod $smClsU $smNameU
+                                if ($null -ne $smDefU -and $smDefU.PSObject.Properties['ReturnByRef'] -and [bool]$smDefU.ReturnByRef) {
+                                    $refRootCellUpd = Invoke-PhpReferenceCall $updTarget.Base $null 'Indirect modification has no effect'
+                                }
+                            }
+                            if ($null -ne $refRootCellUpd) {
+                                $uKeyRef = Invoke-PhpExpr $updTarget.Key
+                                $updTarget = [pscustomobject]@{
+                                    Kind='index'
+                                    Base=[pscustomobject]@{ Kind='refcell_target'; Cell=$refRootCellUpd }
+                                    Key=[pscustomobject]@{ Kind='literal'; Value=$uKeyRef }
+                                }
+                                if ($null -eq $refRootCellUpd.Value -or ($refRootCellUpd.Value -is [bool] -and -not $refRootCellUpd.Value)) {
+                                    if ($refRootCellUpd.Value -is [bool]) { Write-PhpDiagnostic 8192 'Automatic conversion of false to array is deprecated' }
+                                    Set-PhpRefCellValue $refRootCellUpd (New-PhpArray) ([bool](Get-PhpDirectCallPolicy).ArgumentStrict) 'property_ref_auto_array'
+                                }
+                                $before = Get-LValue $updTarget
+                                $after = Step-PhpIncrementDecrement $before $node.Op
+                                Set-LValue $updTarget $after '='
+                                if ($node.Prefix) { return $after }
+                                return $before
+                            }
+                            $tmpUpd = Resolve-PhpTempIndexChainForRW $rewrittenTempBase
                             if ($tmpUpd.Handled) {
                                 $uKey = Invoke-PhpExpr $updTarget.Key
                                 $updTarget = [pscustomobject]@{
@@ -4732,6 +4791,31 @@
                     }
                     $methods=[System.Collections.Generic.Dictionary[string,object]]::new(
                         [AllPhp.ValidTextSymbols.Comparers]::Ascii)
+                    $inheritedIfMethods=[System.Collections.Generic.Dictionary[string,object]]::new(
+                        [AllPhp.ValidTextSymbols.Comparers]::Ascii)
+                    foreach ($parent in $node.Parents) {
+                        foreach ($pIface in (Get-PhpInterfaceChain $parent)) {
+                            foreach ($pmEntry in $pIface.Methods.GetEnumerator()) {
+                                $pm = $pmEntry.Value
+                                if ($inheritedIfMethods.ContainsKey($pm.Name)) {
+                                    $firstM = $inheritedIfMethods[$pm.Name]
+                                    if (-not (Test-PhpNameEqual ([string]$firstM.Owner) ([string]$pm.Owner))) {
+                                        if ([bool]$firstM.Static -ne [bool]$pm.Static) {
+                                            if ([bool]$firstM.Static) {
+                                                $staticErrLine = if ($firstM.PSObject.Properties['DefinitionLine'] -and $null -ne $firstM.DefinitionLine) { [long]$firstM.DefinitionLine } else { $ifErrLine }
+                                                Throw-PhpStrictCompileError ('Cannot make non static method ' + (Format-PhpClassDisplayName ([string]$pm.Owner)) + '::' + $firstM.Name + '() static in class ' + (Format-PhpClassDisplayName ([string]$firstM.Owner))) $staticErrLine "ALL PHP: Static/non-static method mismatch between interfaces"
+                                            } else {
+                                                $staticErrLine = if ($pm.PSObject.Properties['DefinitionLine'] -and $null -ne $pm.DefinitionLine) { [long]$pm.DefinitionLine } else { $ifErrLine }
+                                                Throw-PhpStrictCompileError ('Cannot make non static method ' + (Format-PhpClassDisplayName ([string]$firstM.Owner)) + '::' + $pm.Name + '() static in class ' + (Format-PhpClassDisplayName ([string]$pm.Owner))) $staticErrLine "ALL PHP: Static/non-static method mismatch between interfaces"
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    $inheritedIfMethods[$pm.Name] = $pm
+                                }
+                            }
+                        }
+                    }
                     foreach ($method in $node.Methods) {
                         $mLine = if ($method.PSObject.Properties['DefinitionLine'] -and $null -ne $method.DefinitionLine) { [long]$method.DefinitionLine } else { $ifErrLine }
                         if ($methods.ContainsKey($method.Name)) {
@@ -4988,6 +5072,7 @@
                     if ($state.CallDepth -eq 0 -and -not $state.LoadedUnitBody -and -not $isCli) { throw 'ALL PHP: Return outside function' }
                     $value = $null
                     $cell = $null
+                    $retVerified = $false
                     if ($null -ne $node.Expr) {
                         if ($state.ReturnByRef) {
                             if ($node.Expr.Kind -in @('variable','dynamic_variable','index','property','static_property')) {
@@ -5005,11 +5090,23 @@
                             $value=$cell.Value
                         } else {
                             $value=Invoke-PhpExpr $node.Expr
+                            if ($state.CallDepth -gt 0 -and $state.Flow.ContainsKey('CallableDefinition') -and $null -ne $state.Flow['CallableDefinition']) {
+                                $curRetDef = $state.Flow['CallableDefinition']
+                                $curRetType = if ($curRetDef.PSObject.Properties['ReturnType']) { [string]$curRetDef.ReturnType } else { '' }
+                                $isCurGen = ($curRetDef.PSObject.Properties['IsGenerator'] -and [bool]$curRetDef.IsGenerator)
+                                if (-not [string]::IsNullOrEmpty($curRetType) -and -not $isCurGen -and $curRetType -cne 'void' -and $curRetType -cne 'never') {
+                                    $curRetUnit = if ($state.Flow.ContainsKey('CallableUnit')) { $state.Flow['CallableUnit'] } else { $null }
+                                    $curRetStrict = ($null -ne $curRetUnit -and [bool]$curRetUnit.StrictTypes)
+                                    $value = Convert-PhpTypedValue $value $curRetType 'return value' $curRetStrict (New-PhpTypedContext $curRetDef 'return')
+                                    $retVerified = $true
+                                }
+                            }
                         }
                     }
                     $state.Flow.RefCell=$cell
                     $state.Flow.Value = $value
                     $state.Flow.ReturnedWithExpr=($null -ne $node.Expr)
+                    $state.Flow['ReturnTypeVerified'] = $retVerified
                     $state.Flow.Returned = $true
                     return
                 }
