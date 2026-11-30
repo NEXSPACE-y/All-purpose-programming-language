@@ -2318,20 +2318,15 @@
                 if (Test-PhpIsTemporaryWriteChain $node) {
                     Throw-PhpError 'Error' 'Cannot use temporary expression in write context'
                 }
-                $object=Invoke-PhpExpr $node.Base
+                $object = Resolve-PhpPropertyWriteBase $node.Base $true
                 $propName = Resolve-PhpMemberNodeName $node
                 if (-not (Is-PhpObject $object)) {
                     if ($isCli -or $PhpDiagnostics) {
-                        if ($node.Base.Kind -ceq 'index') {
-                            $strCheck = $node.Base
-                            while ($null -ne $strCheck -and $strCheck.Kind -ceq 'index') { $strCheck = $strCheck.Base }
-                            $rootBase = if ($null -ne $strCheck) {
-                                $state.QuietDepth++
-                                try { Invoke-PhpExpr $strCheck } catch { $null } finally { $state.QuietDepth-- }
-                            } else { $null }
-                            if (Is-PhpStringValue $rootBase) {
-                                Throw-PhpError 'Error' 'Cannot use string offset as an object'
-                            }
+                        if (Test-PhpIsStringOffsetBaseNode $node.Base) {
+                            Throw-PhpError 'Error' 'Cannot use string offset as an object'
+                        }
+                        if ($null -ne $object -and $object -is [pscustomobject] -and $object.PSObject.Properties['PhpType'] -and $object.PhpType -in @('closure','first_class_callable')) {
+                            Throw-PhpError 'Error' ('Cannot create dynamic property Closure::$' + $propName) 'ALL PHP: Cannot create dynamic property on Closure'
                         }
                         $nonObjType = if ($object -is [bool]) { if ($object) { 'true' } else { 'false' } } else { Get-PhpBuiltinTypeName $object }
                         Throw-PhpError 'Error' ('Attempt to modify property "' + $propName + '" on ' + $nonObjType) 'ALL PHP: Reference property requires object'

@@ -2581,9 +2581,15 @@
                         }
                         $updTarget = [pscustomobject]@{ Kind='static_property'; Base=[pscustomobject]@{ Kind='literal'; Value=(To-PhpBytes $sKlass) }; Name=$sPropName }
                     } elseif ($updTarget.Kind -ceq 'property') {
-                        $pBase = Invoke-PhpExpr $updTarget.Base
+                        $pBase = Resolve-PhpPropertyWriteBase $updTarget.Base $false
                         Assert-PhpNotIncompleteObject $pBase 'modify a property on'
                         $pName = Resolve-PhpMemberNodeName $updTarget
+                        if (-not (Is-PhpObject $pBase)) {
+                            if ($null -ne $pBase -and $pBase -is [pscustomobject] -and $pBase.PSObject.Properties['PhpType'] -and $pBase.PhpType -in @('closure','first_class_callable')) {
+                                Throw-PhpError 'Error' ('Cannot create dynamic property Closure::$' + $pName) 'ALL PHP: Cannot create dynamic property on Closure'
+                            }
+                            Throw-PhpError 'Error' ('Attempt to increment/decrement property "' + $pName + '" on ' + (Get-PhpStrictUnionActualType $pBase)) 'ALL PHP: Property increment/decrement requires object'
+                        }
                         $updDynEmitted = $false
                         if ((Is-PhpObject $pBase) -and $pBase.Class -ne 'stdClass' -and $null -eq (Find-PhpPropertyForScope $pBase.Class $pName $false) -and $null -eq (Find-OptionalPhpMethod $pBase.Class '__get') -and $null -eq (Find-OptionalPhpMethod $pBase.Class '__set')) {
                             Invoke-PhpDynamicPropCreateDeprecationIfNeeded $pBase $pName
@@ -2591,6 +2597,22 @@
                         }
                         $updTarget = [pscustomobject]@{ Kind='property'; Base=[pscustomobject]@{ Kind='literal'; Value=$pBase }; Name=$pName; NullSafe=[bool]$updTarget.NullSafe; DynamicDeprecationEmitted=$updDynEmitted }
                     } elseif ($updTarget.Kind -ceq 'index') {
+                        if ($null -ne $updTarget.Key -and (Test-PhpHasTemporaryValueRoot $updTarget.Base)) {
+                            $tmpUpd = Resolve-PhpTempIndexChainForRW $updTarget.Base
+                            if ($tmpUpd.Handled) {
+                                $uKey = Invoke-PhpExpr $updTarget.Key
+                                $updTarget = [pscustomobject]@{
+                                    Kind='index'
+                                    Base=[pscustomobject]@{ Kind='literal'; Value=$tmpUpd.BaseValue; IsTemporary=$true }
+                                    Key=[pscustomobject]@{ Kind='literal'; Value=$uKey }
+                                }
+                                $uBase = $tmpUpd.BaseValue
+                                $before = Get-LValue $updTarget
+                                $after = Step-PhpIncrementDecrement $before $node.Op
+                                if ($node.Prefix) { return $after }
+                                return $before
+                            }
+                        }
                         $uBase = Invoke-PhpExpr $updTarget.Base
                         if ($null -eq $updTarget.Key) {
                             if (Is-PhpStringValue $uBase) { Throw-PhpError 'Error' '[] operator not supported for strings' }
@@ -3168,6 +3190,9 @@
                                 }
                                 if ($unsetStepDone) { continue }
                             } elseif ($arg.Kind -eq 'property') {
+                                if (Test-PhpIsStringOffsetBaseNode $arg.Base) {
+                                    Throw-PhpError 'Error' 'Cannot use string offset as an object'
+                                }
                                 $object = $null
                                 if ($isCli -or $PhpDiagnostics) {
                                     $state.QuietDepth++
