@@ -3937,17 +3937,23 @@
                             Add-PhpMemoryAllocation $fillBytes
                         }
                         $ownedVal = Copy-PhpValue $val
-                        $storage = $out.TraversalStorage
-                        $isArrayVal = (Is-PhpArray $ownedVal)
-                        for ($i = [long]0; $i -lt $count; $i++) {
-                            $kInt = if ($i -eq 0) { $start } else { $nx = [long]$out.NextIndex; if ($nx -eq [long]::MinValue) { [long]0 } else { $nx } }
-                            $kObj = [AllPhp.ByteValues.PhpKey]::FromInteger($kInt)
-                            $out.Items[$kObj] = if ($isArrayVal) { Copy-PhpValue $ownedVal } else { $ownedVal }
-                            $entry = [pscustomobject]@{Identity=[object]::new();Key=$kObj;Live=$true}
-                            [void]$storage.Entries.Add($entry)
-                            $storage.Live[$kObj] = $entry
-                            if ($kInt -ge $out.NextIndex) {
-                                $out.NextIndex = if ($kInt -eq [long]::MaxValue) { [long]::MaxValue } else { [long]($kInt + 1) }
+                        if ($count -ge 1024) {
+                            if (Is-PhpArray $ownedVal) { $ownedVal.ReferenceBackingShared = $true }
+                            $out.TraversalStorage = $null
+                            $out.NextIndex = [AllPhp.ByteValues.PhpKey]::FillArrayIntRange($out.Items, $start, $count, $ownedVal)
+                        } else {
+                            $storage = $out.TraversalStorage
+                            $isArrayVal = (Is-PhpArray $ownedVal)
+                            for ($i = [long]0; $i -lt $count; $i++) {
+                                $kInt = if ($i -eq 0) { $start } else { $nx = [long]$out.NextIndex; if ($nx -eq [long]::MinValue) { [long]0 } else { $nx } }
+                                $kObj = [AllPhp.ByteValues.PhpKey]::FromInteger($kInt)
+                                $out.Items[$kObj] = if ($isArrayVal) { Copy-PhpValue $ownedVal } else { $ownedVal }
+                                $entry = [pscustomobject]@{Identity=[object]::new();Key=$kObj;Live=$true}
+                                [void]$storage.Entries.Add($entry)
+                                $storage.Live[$kObj] = $entry
+                                if ($kInt -ge $out.NextIndex) {
+                                    $out.NextIndex = if ($kInt -eq [long]::MaxValue) { [long]::MaxValue } else { [long]($kInt + 1) }
+                                }
                             }
                         }
                     }

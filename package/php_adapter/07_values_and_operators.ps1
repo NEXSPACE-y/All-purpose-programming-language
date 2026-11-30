@@ -604,10 +604,25 @@
             } else {
                 @([pscustomobject]@{ Kind='literal'; Value=$message })
             }
-            $object = Invoke-PhpExpr ([pscustomobject]@{
-                Kind='new'; Name=$className
-                Args=$errArgs
-            })
+            $pushedJsonBuiltin = $false
+            $savedJsonBuiltin = $null
+            if ($className -ceq 'JsonException' -and $null -ne $state.ActiveBuiltinFrame) {
+                $savedJsonBuiltin = $state.ActiveBuiltinFrame
+                [void]$state.CallStack.Add($savedJsonBuiltin)
+                $state.ActiveBuiltinFrame = $null
+                $pushedJsonBuiltin = $true
+            }
+            try {
+                $object = Invoke-PhpExpr ([pscustomobject]@{
+                    Kind='new'; Name=$className
+                    Args=$errArgs
+                })
+            } finally {
+                if ($pushedJsonBuiltin) {
+                    if ($state.CallStack.Count -gt 0) { $state.CallStack.RemoveAt($state.CallStack.Count - 1) }
+                    $state.ActiveBuiltinFrame = $savedJsonBuiltin
+                }
+            }
             Throw-PhpObject $object $legacyText
         }
         function Format-PhpMatchValue($value) {

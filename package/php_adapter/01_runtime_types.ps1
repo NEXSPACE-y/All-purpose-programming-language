@@ -742,6 +742,17 @@ namespace AllPhp.ByteValues
             }
             return count;
         }
+        public static long FillArrayIntRange(System.Collections.Specialized.OrderedDictionary items, long start, long count, object val)
+        {
+            long cur = start;
+            for (long i = 0; i < count; i++)
+            {
+                items[FromInteger(cur)] = val;
+                if (i == 0 && start < 0) cur = 0;
+                else if (cur < long.MaxValue) cur++;
+            }
+            return (count > 0 && cur > start) ? cur : (start < long.MaxValue ? start + 1 : long.MaxValue);
+        }
         public static PhpKey FromString(PhpBytes value) { long number; return value.TryArrayInteger(out number) ? new PhpKey(number) : new PhpKey(value); }
         public string Protocol { get { return integer ? "i:" + number.ToString(CultureInfo.InvariantCulture) : "s:" + bytes.ToBase64(); } }
         public override string ToString() { throw new InvalidOperationException("Use typed PHP key properties or explicit diagnostic Protocol"); }
@@ -1464,15 +1475,18 @@ namespace AllPhp.JsonRuntime
             return 0;
         }
 
-        private static int ValidUtf8CharLen(byte[] src, int i, int len, out int badSubpartLen)
+        private static int ValidUtf8CharLen(byte[] src, int i, int len, bool mergeBadCont, out int badSubpartLen)
         {
             int vLen = ValidUtf8CharLenRaw(src, i, len, out badSubpartLen);
             if (vLen > 0) return vLen;
-            while (i + badSubpartLen < len && IsUtf8Cont(src[i + badSubpartLen])) badSubpartLen++;
+            if (mergeBadCont)
+            {
+                while (i + badSubpartLen < len && IsUtf8Cont(src[i + badSubpartLen])) badSubpartLen++;
+            }
             return 0;
         }
 
-        private static byte[] SanitizeUtf8(byte[] src, long flags, out int errCode, out string errMsg)
+        private static byte[] SanitizeUtf8(byte[] src, long flags, bool mergeBadCont, out int errCode, out string errMsg)
         {
             if (src == null || src.Length == 0)
             {
@@ -1486,7 +1500,7 @@ namespace AllPhp.JsonRuntime
             while (i < len)
             {
                 int badLen;
-                int vLen = ValidUtf8CharLen(src, i, len, out badLen);
+                int vLen = ValidUtf8CharLen(src, i, len, mergeBadCont, out badLen);
                 if (vLen > 0)
                 {
                     i += vLen;
@@ -1516,7 +1530,7 @@ namespace AllPhp.JsonRuntime
             while (i < len)
             {
                 int badLen;
-                int vLen = ValidUtf8CharLen(src, i, len, out badLen);
+                int vLen = ValidUtf8CharLen(src, i, len, mergeBadCont, out badLen);
                 if (vLen > 0)
                 {
                     ms.Write(src, i, vLen);
@@ -1581,7 +1595,7 @@ namespace AllPhp.JsonRuntime
         {
             int errCode;
             string errMsg;
-            byte[] src = SanitizeUtf8(rawBytes, flags, out errCode, out errMsg);
+            byte[] src = SanitizeUtf8(rawBytes, flags, true, out errCode, out errMsg);
             if (errCode != 0)
             {
                 return new JsonStringEncodeResult { ErrorCode = errCode, ErrorMessage = errMsg, Bytes = null };
@@ -2049,7 +2063,7 @@ namespace AllPhp.JsonRuntime
         {
             int errCode;
             string errMsg;
-            byte[] buf = SanitizeUtf8(rawBytes, flags, out errCode, out errMsg);
+            byte[] buf = SanitizeUtf8(rawBytes, flags, false, out errCode, out errMsg);
             if (errCode != 0)
             {
                 return new JsonParseResult { ErrorCode = errCode, ErrorMessage = errMsg, Root = null };
