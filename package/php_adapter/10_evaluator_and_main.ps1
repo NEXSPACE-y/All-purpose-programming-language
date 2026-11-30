@@ -2926,13 +2926,13 @@
                                         }
                                         if ($ni -lt [long]::MaxValue) { $array.NextIndex = $ni + 1 } else { $array.NextIndex = [long]::MaxValue }
                                         $arrItems[$nk] = $rawEl
-                                        if (-not $arrStorage.Live.ContainsKey($nk)) {
+                                        if ($null -ne $arrStorage -and -not $arrStorage.Live.ContainsKey($nk)) {
                                             $te = [pscustomobject]@{ Identity=[object]::new(); Key=$nk; Live=$true }
                                             [void]$arrStorage.Entries.Add($te); $arrStorage.Live[$nk] = $te
                                         }
                                     } else {
                                         $arrItems[$sk] = $rawEl
-                                        if (-not $arrStorage.Live.ContainsKey($sk)) {
+                                        if ($null -ne $arrStorage -and -not $arrStorage.Live.ContainsKey($sk)) {
                                             $te = [pscustomobject]@{ Identity=[object]::new(); Key=$sk; Live=$true }
                                             [void]$arrStorage.Entries.Add($te); $arrStorage.Live[$sk] = $te
                                         }
@@ -5910,6 +5910,33 @@
                                                     $state.Steps += ($fcIters * 4)
                                                     return
                                                 }
+                                            }
+                                        }
+                                    }
+                                    # Pattern E: $arr[] = new stdClass();
+                                    if ($fcStmts.Count -eq 1) {
+                                        $peAsg = & $unwrapAssign $fcStmts[0]
+                                        if ($null -ne $peAsg -and $peAsg.Op -ceq '=' -and $peAsg.Target.Kind -ceq 'index' -and $null -eq $peAsg.Target.Key -and
+                                            $peAsg.Target.Base.Kind -ceq 'variable' -and $null -ne $peAsg.Value -and $peAsg.Value.Kind -ceq 'new' -and
+                                            ($peAsg.Value.Name -is [string]) -and $peAsg.Value.Name -ieq 'stdClass' -and
+                                            -not ($peAsg.Value.PSObject.Properties['NameExpr'] -and $null -ne $peAsg.Value.NameExpr) -and
+                                            ($null -eq $peAsg.Value.Args -or @($peAsg.Value.Args).Count -eq 0)) {
+                                            $peArrName = [string]$peAsg.Target.Base.Name
+                                            $peArrObj = & $getUnsharedArrayVar $peArrName
+                                            if ($null -ne $peArrObj) {
+                                                if ($peArrObj.PSObject.Properties['ReferenceBackingShared'] -and [bool]$peArrObj.ReferenceBackingShared) {
+                                                    Separate-PhpReferenceBacking $peArrObj
+                                                }
+                                                $peItems = $peArrObj.Items
+                                                for ($peI = $fcStart; $peI -lt $fcEndExcl; $peI++) {
+                                                    $peObj = New-PhpStdObject
+                                                    $peKey = [AllPhp.ByteValues.PhpKey]::FromInteger([long]$peArrObj.NextIndex)
+                                                    $peItems[$peKey] = $peObj
+                                                    $peArrObj.NextIndex = [long]$peArrObj.NextIndex + 1
+                                                }
+                                                $state.Vars[$fcIName] = [long]$fcEndExcl
+                                                $state.Steps += ($fcIters * 4)
+                                                return
                                             }
                                         }
                                     }

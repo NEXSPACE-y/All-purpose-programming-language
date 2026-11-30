@@ -3423,7 +3423,7 @@
                         Set-PhpArrayItem $storedArr $key $value $append
                         if ($null -ne $AssignmentResult -and -not $append) {
                             $prevAssignResQ = $state.QuietDepth; $state.QuietDepth++
-                            try { $tkRes = To-PhpKey $key $true } finally { $state.QuietDepth = $prevAssignResQ }
+                            try { $tkRes = To-PhpKey $key $true 'array' $true } finally { $state.QuietDepth = $prevAssignResQ }
                             if ($storedArr.Items.Contains($tkRes) -and (Is-PhpRefCell $storedArr.Items[$tkRes])) {
                                 $AssignmentResult | Add-Member -NotePropertyName HasValue -NotePropertyValue $true -Force
                                 $AssignmentResult | Add-Member -NotePropertyName Value -NotePropertyValue $storedArr.Items[$tkRes].Value -Force
@@ -3488,7 +3488,7 @@
                 Set-PhpArrayItem $base $key $value $append
                 if ($null -ne $AssignmentResult -and -not $append -and (Is-PhpArray $base)) {
                     $prevAssignResQ2 = $state.QuietDepth; $state.QuietDepth++
-                    try { $tkRes = To-PhpKey $key $true } finally { $state.QuietDepth = $prevAssignResQ2 }
+                    try { $tkRes = To-PhpKey $key $true 'array' $true } finally { $state.QuietDepth = $prevAssignResQ2 }
                     if ($base.Items.Contains($tkRes) -and (Is-PhpRefCell $base.Items[$tkRes])) {
                         $AssignmentResult | Add-Member -NotePropertyName HasValue -NotePropertyValue $true -Force
                         $AssignmentResult | Add-Member -NotePropertyName Value -NotePropertyValue $base.Items[$tkRes].Value -Force

@@ -4124,7 +4124,7 @@
             if (Is-PhpArray $value) { return ($value.Items.Count -gt 0) }
             return $true
         }
-        function To-PhpKey($value, [bool]$ForUnset=$false, [string]$ContainerType='array') {
+        function To-PhpKey($value, [bool]$ForUnset=$false, [string]$ContainerType='array', [bool]$SuppressDiag=$false) {
             if ($value -is [AllPhp.ByteValues.PhpKey]) { return $value }
             if (Is-PhpRefCell $value) { $value=$value.Value }
             if ($value -is [bool]) {
@@ -4141,10 +4141,10 @@
             if ($value -is [double]) {
                 if ([double]::IsNaN($value) -or [double]::IsInfinity($value) -or
                     $value -ge 9223372036854775808.0 -or $value -lt -9223372036854775808.0) {
-                    if (($isCli -or $PhpDiagnostics) -and -not $state.ParsingInternalPrelude) {
+                    if (($isCli -or $PhpDiagnostics) -and -not $state.ParsingInternalPrelude -and -not $SuppressDiag) {
                         Write-PhpDiagnostic 2 ('The float ' + (Format-PhpFloat $value 0) + ' is not representable as an int, cast occurred')
                     }
-                } elseif (($isCli -or $PhpDiagnostics) -and -not $state.ParsingInternalPrelude -and
+                } elseif (($isCli -or $PhpDiagnostics) -and -not $state.ParsingInternalPrelude -and -not $SuppressDiag -and
                     [Math]::Truncate($value) -ne $value) {
                     Write-PhpDiagnostic 8192 ('Implicit conversion from float ' + (Format-PhpFloat $value 0) + ' to int loses precision')
                 }

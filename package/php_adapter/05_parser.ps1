@@ -1484,6 +1484,7 @@
             while ($lead -gt 0) { $bitLength++; $lead = $lead -shr 1 }
             $shift = $bitLength - 53
             if ($shift -le 0) { return [double][long]$big }
+            if ($shift -gt 1023) { return [double]::PositiveInfinity }
             $scale = [bigint]::Pow(2, $shift)
             $quotient = [bigint]::Divide($big, $scale)
             $remainder = $big - ($quotient * $scale)
@@ -1561,13 +1562,6 @@
                     $big = $big * $radix + $digit
                 }
                 if ($big -le [bigint][long]::MaxValue) { return [long]$big }
-                if ($radix -eq 2) {
-                    $trimmedBin = $body.TrimStart('0')
-                    if ($trimmedBin.Length -gt 53) {
-                        $sig53 = [Convert]::ToInt64($trimmedBin.Substring(0, 53), 2)
-                        return ([double]$sig53 * [Math]::Pow(2.0, $trimmedBin.Length - 53))
-                    }
-                }
                 return (ConvertTo-PhpDoubleFromBigInt $big)
             }
             if ($text -match '^[0-9]+$') {
