@@ -1660,7 +1660,18 @@
         function Add-PhpTraversalMember($storage,$array) {
             [void]$storage.Members.Add([WeakReference]::new($array))
         }
+        function Ensure-PhpTraversalStorageReady($array) {
+            $storage = $array.TraversalStorage
+            if ($array.Items.Count -gt 0 -and $storage.Entries.Count -eq 0) {
+                foreach ($k in $array.Items.Keys) {
+                    $entry = [pscustomobject]@{Identity=[object]::new();Key=$k;Live=$true}
+                    [void]$storage.Entries.Add($entry)
+                    $storage.Live[$k] = $entry
+                }
+            }
+        }
         function Add-PhpTraversalEntry($array,$key) {
+            Ensure-PhpTraversalStorageReady $array
             $storage=$array.TraversalStorage
             if($storage.Live.ContainsKey($key)){return}
             if(-not$array.Items.Contains($key)){throw 'ALL PHP: traversal entry without a canonical array slot'}
@@ -1668,6 +1679,7 @@
             [void]$storage.Entries.Add($entry);$storage.Live[$key]=$entry
         }
         function Remove-PhpTraversalEntry($array,$key) {
+            Ensure-PhpTraversalStorageReady $array
             $storage=$array.TraversalStorage
             if($storage.Live.ContainsKey($key)){
                 $storage.Live[$key].Live=$false;[void]$storage.Live.Remove($key)
@@ -1680,6 +1692,7 @@
         function Separate-PhpTraversalStorage($array) {
             $old=$array.TraversalStorage
             if(-not$old.Shared){return}
+            Ensure-PhpTraversalStorageReady $array
             $replacement=New-PhpTraversalStorage
             foreach($entry in $old.Entries){
                 $clone=[pscustomobject]@{Identity=$entry.Identity;Key=$entry.Key;Live=$entry.Live}
@@ -1724,6 +1737,7 @@
             return [long]0
         }
         function New-PhpLiveIterator($array) {
+            Ensure-PhpTraversalStorageReady $array
             $cursor=[pscustomobject]@{
                 Primary=[pscustomobject]@{Storage=$array.TraversalStorage;Position=0}
                 Copies=[Collections.Generic.List[object]]::new()
@@ -1951,15 +1965,21 @@
             $copy = New-PhpArray
             # Clone directly to preserve insertion order and NextIndex. Do not
             # call Set-PhpArrayItem, which also copies incoming array values.
-            foreach ($key in $value.Items.Keys) {
-                $el = $value.Items[$key]
-                if ($el -is [pscustomobject] -and $el.PSObject.Properties['PhpType'] -and $el.PhpType -ceq 'array') {
-                    $copy.Items[$key] = Copy-PhpValue $el ($depth + 1)
-                } elseif ($el -is [string]) {
-                    $copy.Items[$key] = [AllPhp.ByteValues.PhpBytes]::FromUtf8($el)
-                } else {
-                    $copy.Items[$key] = $el
+            if (-not [AllPhp.ByteValues.PhpKey]::TryCopyFlatDictionary($value.Items, $copy.Items)) {
+                foreach ($key in $value.Items.Keys) {
+                    $el = $value.Items[$key]
+                    if ($el -is [pscustomobject] -and $el.PSObject.Properties['PhpType'] -and $el.PhpType -ceq 'array') {
+                        $copy.Items[$key] = Copy-PhpValue $el ($depth + 1)
+                    } elseif ($el -is [string]) {
+                        $copy.Items[$key] = [AllPhp.ByteValues.PhpBytes]::FromUtf8($el)
+                    } else {
+                        $copy.Items[$key] = $el
+                    }
                 }
+            }
+            if ($value.PSObject.Properties['AllocatedMemoryBytes'] -and [long]$value.AllocatedMemoryBytes -gt 0) {
+                $copy | Add-Member -NotePropertyName AllocatedMemoryBytes -NotePropertyValue ([long]$value.AllocatedMemoryBytes) -Force
+                $value.AllocatedMemoryBytes = [long]0
             }
             Copy-PhpTraversalStorage $value $copy
             $copy.ReferenceBacking=$value.ReferenceBacking
@@ -4231,7 +4251,7 @@
                 }
             }
             if ($depth -ge 64) {
-                if ($isCli -or $PhpDiagnostics) { Throw-PhpError 'Error' 'Nesting level too deep - recursive dependency?' 'ALL PHP: Array comparison recursion depth exceeded' }
+                if ($isCli -or $PhpDiagnostics) { Throw-PhpError 'Error' 'Maximum call stack size reached during comparison' 'ALL PHP: Array comparison recursion depth exceeded' }
                 throw 'ALL PHP: Array comparison recursion depth exceeded'
             }
             if ($a.Items.Count -ne $b.Items.Count) { return $false }
@@ -4324,7 +4344,7 @@
             }
             return 0
         }
-        function Compare-Values($a, $b, [int]$depth = 0) {
+        function Compare-Values($a, $b, [int]$depth = 0, $activeA = $null, $activeB = $null) {
             if ($depth -ge 64) {
                 if ($isCli -or $PhpDiagnostics) { Throw-PhpError 'Error' 'Nesting level too deep - recursive dependency?' }
                 throw 'ALL PHP: Array comparison recursion depth exceeded'
@@ -4460,12 +4480,38 @@
                 if ($aArr -and $bArr) {
                     if ([object]::ReferenceEquals($a.ReferenceBacking, $b.ReferenceBacking)) { return 0 }
                     if ($a.Items.Count -ne $b.Items.Count) { return $a.Items.Count.CompareTo($b.Items.Count) }
-                    foreach ($ak in $a.Items.Keys) {
-                        if (-not $b.Items.Contains($ak)) { return [int]::MaxValue }
-                        $ac = Compare-Values $a.Items[$ak] $b.Items[$ak] ($depth + 1)
-                        if ($ac -ne 0) { return $ac }
+                    if ($null -ne $state -and $state.ContainsKey('ActiveSortBackings') -and $null -ne $state['ActiveSortBackings'] -and $state['ActiveSortBackings'].Count -gt 0) {
+                        foreach ($sb in $state['ActiveSortBackings']) {
+                            if ([object]::ReferenceEquals($sb, $b.ReferenceBacking)) { return 1 }
+                        }
                     }
-                    return 0
+                    if ($null -eq $activeA) { $activeA = [System.Collections.Generic.List[object]]::new() }
+                    if ($null -eq $activeB) { $activeB = [System.Collections.Generic.List[object]]::new() }
+                    foreach ($aaItem in $activeA) {
+                        if ([object]::ReferenceEquals($aaItem, $a.ReferenceBacking)) {
+                            if ($isCli -or $PhpDiagnostics) { Throw-PhpError 'Error' 'Nesting level too deep - recursive dependency?' 'ALL PHP: Array comparison recursion depth exceeded' }
+                            throw 'ALL PHP: Array comparison recursion depth exceeded'
+                        }
+                    }
+                    foreach ($abItem in $activeB) {
+                        if ([object]::ReferenceEquals($abItem, $b.ReferenceBacking)) {
+                            if ($isCli -or $PhpDiagnostics) { Throw-PhpError 'Error' 'Nesting level too deep - recursive dependency?' 'ALL PHP: Array comparison recursion depth exceeded' }
+                            throw 'ALL PHP: Array comparison recursion depth exceeded'
+                        }
+                    }
+                    [void]$activeA.Add($a.ReferenceBacking)
+                    [void]$activeB.Add($b.ReferenceBacking)
+                    try {
+                        foreach ($ak in $a.Items.Keys) {
+                            if (-not $b.Items.Contains($ak)) { return [int]::MaxValue }
+                            $ac = Compare-Values $a.Items[$ak] $b.Items[$ak] ($depth + 1) $activeA $activeB
+                            if ($ac -ne 0) { return $ac }
+                        }
+                        return 0
+                    } finally {
+                        $activeA.RemoveAt($activeA.Count - 1)
+                        $activeB.RemoveAt($activeB.Count - 1)
+                    }
                 }
                 if ($aArr) { return 1 }
                 if ($bArr) { return -1 }

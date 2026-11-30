@@ -594,6 +594,9 @@
             return $h
         }
         function Invoke-PhpFunction([string]$name, $callArgs, $callPolicy=$null) {
+            if ($null -ne $state -and $state.ContainsKey('PendingOomBytes') -and [long]$state['PendingOomBytes'] -gt 0) {
+                Test-PhpPendingOom
+            }
             $argCnt = if ($null -eq $callArgs) { 0 } else { $callArgs.Count }
             $hasDisabled = ($state.ContainsKey('DisabledFunctions') -and $null -ne $state['DisabledFunctions'] -and $state['DisabledFunctions'].Count -gt 0)
             if (-not $hasDisabled -and -not $state.Functions.ContainsKey($name)) {
@@ -4109,12 +4112,19 @@
                     $nEnd = To-Number $end
                     $isFloat = ($nStart -is [double] -or $nEnd -is [double] -or $step -is [double])
                     $absStep = [Math]::Abs([double]$step)
-                    if ($absStep -gt 0 -and $state.MemoryLimitBytes -ge 0) {
+                    $estRangeD = 0.0
+                    $estRngBytes = [long]0
+                    if ($absStep -gt 0) {
                         $estRangeD = [Math]::Floor([Math]::Abs([double]$nEnd - [double]$nStart) / $absStep) + 1.0
                         if ($estRangeD -gt 1024.0) {
                             $estRngBytes = if ($estRangeD -ge ([double][long]::MaxValue / 32.0)) { [long]::MaxValue } else { [long]($estRangeD * 32.0) }
                             Add-PhpMemoryAllocation $estRngBytes
+                            $out | Add-Member -NotePropertyName AllocatedMemoryBytes -NotePropertyValue $estRngBytes -Force
                         }
+                    }
+                    if (-not $isFloat -and $estRangeD -gt 4096.0 -and [long]$absStep -gt 0) {
+                        $out.NextIndex = [AllPhp.ByteValues.PhpKey]::FillIntRange($out.Items, [long]$nStart, [long]$nEnd, [long]$absStep)
+                        return $out
                     }
                     if ($nStart -le $nEnd) {
                         for ($cur = [double]$nStart; $cur -le [double]$nEnd + 1e-12; $cur += $absStep) {
@@ -4135,47 +4145,83 @@
                     else { Assert-PhpStringBuiltinArity $sortFn $callArgs 1 2 }
                     $arr = Assert-PhpBuiltinArrayArg $callArgs[0] $sortFn 1 'array'
                     Separate-PhpReferenceBacking $arr
+                    $preSortCount = $arr.Items.Count
+                    $preSortKeys = @($arr.Items.Keys)
+                    $preSortVals = @($arr.Items.Values)
                     $entries = [System.Collections.Generic.List[object]]::new()
-                    foreach ($k in @($arr.Items.Keys)) {
+                    foreach ($k in $preSortKeys) {
                         $rawItem = $arr.Items[$k]
                         $v = if (Is-PhpRefCell $rawItem) { $rawItem.Value } else { $rawItem }
                         [void]$entries.Add([pscustomobject]@{ Key = $k; KeyVal = (Get-PhpKeyValue $k); Val = $v; Raw = $rawItem })
                     }
                     $cb = if ($sortFn.StartsWith('u')) { $callArgs[1] } else { $null }
                     if ($sortFn.StartsWith('u')) { [void](Assert-PhpValueCallable $cb $sortFn) }
-                    $n = $entries.Count
-                    for ($i = 1; $i -lt $n; $i++) {
-                        $curr = $entries[$i]
-                        $j = $i - 1
-                        while ($j -ge 0) {
-                            $prev = $entries[$j]
-                            $cmp = 0
-                            if ($sortFn -in @('usort','uasort')) {
-                                $cmp = To-PhpInt (Invoke-PhpValueCallable $cb @($prev.Val, $curr.Val) $sortFn $callPolicy)
-                            } elseif ($sortFn -ceq 'uksort') {
-                                $cmp = To-PhpInt (Invoke-PhpValueCallable $cb @($prev.KeyVal, $curr.KeyVal) $sortFn $callPolicy)
-                            } elseif ($sortFn -in @('ksort','krsort')) {
-                                $cmp = Compare-Values $prev.KeyVal $curr.KeyVal
-                                if ($sortFn -ceq 'krsort') { $cmp = -$cmp }
-                            } else {
-                                $cmp = Compare-Values $prev.Val $curr.Val
-                                if ($sortFn -in @('rsort','arsort')) { $cmp = -$cmp }
+                    if (-not $state.ContainsKey('ActiveSortBackings') -or $null -eq $state['ActiveSortBackings']) {
+                        $state['ActiveSortBackings'] = [System.Collections.Generic.List[object]]::new()
+                    }
+                    $sortBackingList = $state['ActiveSortBackings']
+                    [void]$sortBackingList.Add($arr.ReferenceBacking)
+                    try {
+                        $n = $entries.Count
+                        for ($i = 1; $i -lt $n; $i++) {
+                            $curr = $entries[$i]
+                            $j = $i - 1
+                            while ($j -ge 0) {
+                                $prev = $entries[$j]
+                                $cmp = 0
+                                if ($sortFn -in @('usort','uasort')) {
+                                    $cmp = To-PhpInt (Invoke-PhpValueCallable $cb @($prev.Val, $curr.Val) $sortFn $callPolicy)
+                                } elseif ($sortFn -ceq 'uksort') {
+                                    $cmp = To-PhpInt (Invoke-PhpValueCallable $cb @($prev.KeyVal, $curr.KeyVal) $sortFn $callPolicy)
+                                } elseif ($sortFn -in @('ksort','krsort')) {
+                                    $cmp = Compare-Values $prev.KeyVal $curr.KeyVal
+                                    if ($sortFn -ceq 'krsort') { $cmp = -$cmp }
+                                } else {
+                                    $cmp = Compare-Values $prev.Val $curr.Val
+                                    if ($sortFn -in @('rsort','arsort')) { $cmp = -$cmp }
+                                }
+                                if ($cmp -gt 0) {
+                                    $entries[$j + 1] = $entries[$j]
+                                    $j--
+                                } else {
+                                    break
+                                }
                             }
-                            if ($cmp -gt 0) {
-                                $entries[$j + 1] = $entries[$j]
-                                $j--
-                            } else {
-                                break
+                            $entries[$j + 1] = $curr
+                        }
+                    } finally {
+                        if ($sortBackingList.Count -gt 0) { $sortBackingList.RemoveAt($sortBackingList.Count - 1) }
+                    }
+                    $arrMutated = ($arr.Items.Count -ne $preSortCount)
+                    if (-not $arrMutated -and $preSortCount -gt 0) {
+                        $curKeysCheck = @($arr.Items.Keys)
+                        for ($ki = 0; $ki -lt $preSortCount; $ki++) {
+                            if (-not $curKeysCheck[$ki].Equals($preSortKeys[$ki])) { $arrMutated = $true; break }
+                            $oldV = $preSortVals[$ki]
+                            $newV = $arr.Items[$curKeysCheck[$ki]]
+                            if (-not [object]::ReferenceEquals($oldV, $newV)) {
+                                if ($null -eq $oldV -or $null -eq $newV) {
+                                    if (-not ($null -eq $oldV -and $null -eq $newV)) { $arrMutated = $true; break }
+                                } elseif (($oldV -is [ValueType]) -and ($newV -is [ValueType]) -and $oldV.GetType() -eq $newV.GetType()) {
+                                    if (-not $oldV.Equals($newV)) { $arrMutated = $true; break }
+                                } else {
+                                    $arrMutated = $true; break
+                                }
                             }
                         }
-                        $entries[$j + 1] = $curr
                     }
+                    if ($arrMutated) { return $true }
                     $preserveKeys = ($sortFn -in @('asort','arsort','ksort','krsort','uasort','uksort'))
                     $replacement = New-PhpArray
+                    $repNextIdx = [long]0
                     foreach ($e in $entries) {
-                        if ($preserveKeys) { Set-PhpArrayItem $replacement $e.KeyVal $e.Raw $false }
-                        else { Set-PhpArrayItem $replacement $null $e.Raw $true }
+                        $rk = if ($preserveKeys) { $e.Key } else { $kTmp = [AllPhp.ByteValues.PhpKey]::FromInteger($repNextIdx); $repNextIdx++; $kTmp }
+                        if ($preserveKeys -and $rk.IsInteger) { Update-PhpNextIndex $replacement ([long]$rk.IntegerValue) }
+                        $replacement.Items[$rk] = $e.Raw
+                        if (Is-PhpRefCell $e.Raw) { $replacement.ReferenceCellsKnownAbsent = $false }
+                        Add-PhpTraversalEntry $replacement $rk
                     }
+                    if (-not $preserveKeys) { $replacement.NextIndex = $repNextIdx }
                     $arr.Items = $replacement.Items
                     $arr.NextIndex = $replacement.NextIndex
                     $arr.TraversalStorage.Entries = $replacement.TraversalStorage.Entries
@@ -5683,6 +5729,7 @@
                             $script:unserPos = $semi + 1
                             $rTarget = if ($refIdx -gt 0 -and $refIdx -lt $unserRefs.Count) { $unserRefs[$refIdx] } else { $null }
                             if (Is-PhpRefCell $rTarget) { $rTarget = $rTarget.Value }
+                            if (Is-PhpArray $rTarget) { return (Copy-PhpValue $rTarget) }
                             return $rTarget
                         }
                         if ($tag -ceq 'R') {
@@ -5764,16 +5811,14 @@
                             for ($i = 0; $i -lt $cnt; $i++) {
                                 $k = & $unser $false
                                 $v = & $unser $true
+                                $kObj = To-PhpKey $k
+                                if ($kObj.IsInteger) { Update-PhpNextIndex $arr ([long]$kObj.IntegerValue) }
+                                $arr.Items[$kObj] = $v
                                 if (Is-PhpRefCell $v) {
-                                    $kObj = To-PhpKey $k
-                                    if ($kObj.IsInteger) { Update-PhpNextIndex $arr ([long]$kObj.IntegerValue) }
-                                    $arr.Items[$kObj] = $v
                                     $arr.ReferenceCellsKnownAbsent = $false
-                                    Add-PhpTraversalEntry $arr $kObj
                                     Register-PhpTrackedArray $arr
-                                } else {
-                                    Set-PhpArrayItem $arr $k $v $false
                                 }
+                                Add-PhpTraversalEntry $arr $kObj
                             }
                             if ($script:unserPos -ge $rawLen -or $rawBytes[$script:unserPos] -ne 125) {
                                 & $unserFail $(if ($script:unserPos -ge $rawLen) { $rawLen } else { $script:unserPos })
@@ -5791,6 +5836,9 @@
                             $cName = & $uUtf8Str ($colon1 + 2) $cLen
                             if ($state.MemoryLimitBytes -ge 0 -and $cName.Length -gt 65536) {
                                 Add-PhpMemoryAllocation ([long]$cName.Length)
+                                if ($cName -cne $cName.ToLowerInvariant()) {
+                                    Add-PhpMemoryAllocation ([long]$cName.Length)
+                                }
                             }
                             $colon2Start = $colon1 + 2 + $cLen + 2
                             $colon2 = & $uFindByte 58 $colon2Start
@@ -5879,6 +5927,9 @@
                             $cName = & $uUtf8Str ($colon1 + 2) $cLen
                             if ($state.MemoryLimitBytes -ge 0 -and $cName.Length -gt 65536) {
                                 Add-PhpMemoryAllocation ([long]$cName.Length)
+                                if ($cName -cne $cName.ToLowerInvariant()) {
+                                    Add-PhpMemoryAllocation ([long]$cName.Length)
+                                }
                             }
                             $colon2Start = $colon1 + 2 + $cLen + 2
                             $colon2 = & $uFindByte 58 $colon2Start
@@ -7328,6 +7379,11 @@
                         return ([long]([Math]::Max(1, [long][Math]::Ceiling([double]$state.PeakMemoryBytes / $chunk))) * $chunk)
                     }
                     return [long]$state.PeakMemoryBytes
+                }
+                'memory_reset_peak_usage' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('memory_reset_peak_usage() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    $state.PeakMemoryBytes = [long]$state.MemoryBytes
+                    return $null
                 }
                 'gc_collect_cycles' {
                     if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('gc_collect_cycles() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }

@@ -2050,16 +2050,34 @@
             if ($prod -gt [decimal][long]::MaxValue) { return [long]::MaxValue }
             return [long]$prod
         }
-        function Add-PhpMemoryAllocation([long]$bytes) {
+        function Add-PhpMemoryAllocation([long]$bytes, [bool]$allowDefer = $false) {
             if ($bytes -le 0 -or $null -eq $state -or -not $state.ContainsKey('MemoryBytes')) { return }
             $aligned = ($bytes + 15) -band (-bnot [long]15)
             $next = $state.MemoryBytes + $aligned
             $lim = [long]$state.MemoryLimitBytes
             if ($lim -ge 0 -and $next -gt $lim) {
+                if ($allowDefer -and $next -le ($lim * 2)) {
+                    $state.MemoryBytes = $next
+                    if ($next -gt $state.PeakMemoryBytes) { $state.PeakMemoryBytes = $next }
+                    $state['PendingOomBytes'] = [Math]::Max($aligned, $bytes)
+                    $state['PendingOomLine'] = [long]$state.Line
+                    return
+                }
                 Throw-PhpRuntimeFatalError ('Allowed memory size of ' + $lim + ' bytes exhausted (tried to allocate ' + ([Math]::Max($aligned, $bytes)) + ' bytes)')
             }
             $state.MemoryBytes = $next
             if ($next -gt $state.PeakMemoryBytes) { $state.PeakMemoryBytes = $next }
+        }
+        function Test-PhpPendingOom {
+            if ($null -ne $state -and $state.ContainsKey('PendingOomBytes') -and [long]$state['PendingOomBytes'] -gt 0) {
+                $pb = [long]$state['PendingOomBytes']
+                $pl = [long]$state['PendingOomLine']
+                $state['PendingOomBytes'] = [long]0
+                $state['PendingOomLine'] = [long]0
+                if ($pl -gt 0) { $state.Line = $pl }
+                $lim = [long]$state.MemoryLimitBytes
+                Throw-PhpRuntimeFatalError ('Allowed memory size of ' + $lim + ' bytes exhausted (tried to allocate ' + $pb + ' bytes)')
+            }
         }
         function Free-PhpMemoryAllocation([long]$bytes) {
             if ($bytes -le 0 -or $null -eq $state -or -not $state.ContainsKey('MemoryBytes')) { return }
@@ -2122,6 +2140,11 @@
                 }
             }
             if ($null -ne $state) {
+                $state['PendingOomBytes'] = [long]0
+                $state['PendingOomLine'] = [long]0
+                if ($message -like 'Allowed memory size*exhausted*' -and $state.ContainsKey('MemoryLimitBytes') -and [long]$state['MemoryLimitBytes'] -ge 0) {
+                    $state['MemoryLimitBytes'] = [long]-1
+                }
                 $state['LastError'] = @{
                     type = [long]1
                     message = (To-PhpBytes $message)

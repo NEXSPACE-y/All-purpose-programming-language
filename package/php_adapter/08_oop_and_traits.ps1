@@ -1777,6 +1777,33 @@
                 return (Get-PhpStaticProperty $node)
             }
             if ($node.Kind -eq 'property') {
+                if (-not $node.NullSafe -and $null -ne $node.Base -and $node.Base.Kind -ceq 'property' -and -not $node.Base.NullSafe -and $null -ne $node.NameExpr -and $node.NameExpr.Kind -notin @('literal','variable')) {
+                    $propChain = [System.Collections.Generic.List[object]]::new()
+                    $pw = $node
+                    while ($null -ne $pw -and $pw.Kind -ceq 'property' -and -not $pw.NullSafe) {
+                        [void]$propChain.Add($pw)
+                        $pw = $pw.Base
+                    }
+                    $propChain.Reverse()
+                    $curBase = Invoke-PhpChainBaseExpr $propChain[0].Base
+                    if ([object]::ReferenceEquals($curBase, $script:ALLPhpNullsafeSentinel)) { return (Return-PhpNullsafeShortCircuit) }
+                    $preNames = [System.Collections.Generic.List[object]]::new()
+                    foreach ($pStep in $propChain) {
+                        if ($pStep.PSObject.Properties['NameExpr'] -and $null -ne $pStep.NameExpr) {
+                            $evalN = Invoke-PhpExpr $pStep.NameExpr
+                            [void]$preNames.Add([pscustomobject]@{ HasExpr=$true; Name=[string]$pStep.Name; Expr=[pscustomobject]@{ Kind='literal'; Value=$evalN } })
+                        } else {
+                            [void]$preNames.Add([pscustomobject]@{ HasExpr=$false; Name=[string]$pStep.Name; Expr=$null })
+                        }
+                    }
+                    for ($pi = 0; $pi -lt $propChain.Count; $pi++) {
+                        $pnInfo = $preNames[$pi]
+                        $stepNode = [pscustomobject]@{ Kind='property'; Base=[pscustomobject]@{ Kind='literal'; Value=$curBase }; Name=$pnInfo.Name; NameExpr=$pnInfo.Expr; NullSafe=$false }
+                        $curBase = Get-LValue $stepNode
+                        if ([object]::ReferenceEquals($curBase, $script:ALLPhpNullsafeSentinel)) { return (Return-PhpNullsafeShortCircuit) }
+                    }
+                    return $curBase
+                }
                 $base = Invoke-PhpChainBaseExpr $node.Base
                 if ([object]::ReferenceEquals($base, $script:ALLPhpNullsafeSentinel)) { return (Return-PhpNullsafeShortCircuit) }
                 if ($node.NullSafe -and $null -eq $base) { return (Return-PhpNullsafeShortCircuit) }
@@ -3950,6 +3977,9 @@
             }
         }
         function Invoke-PhpCallable($definition, $callArgs, $object, [string]$owner = '', $closure = $null, [bool]$referenceContext = $false, $callPolicy=$null, [string]$nonRefNotice = 'Only variables should be assigned by reference', [bool]$deferNonRefNotice = $false, [string]$calledOwnerOverride = '', [string]$noDiscardLabelOverride = '') {
+            if ($null -ne $state -and $state.ContainsKey('PendingOomBytes') -and [long]$state['PendingOomBytes'] -gt 0) {
+                Test-PhpPendingOom
+            }
             $discardThisCall = [bool]$state['DiscardPendingCall']
             $state['DiscardPendingCall'] = $false
             if ($definition.Abstract) { throw 'ALL PHP: Cannot invoke an abstract method' }
@@ -4467,9 +4497,7 @@
                         $callableRet = $genResObj
                     }
                     $callableSucceeded = $true
-                    return $callableRet
-                }
-                if ($null -ne $definition.Expr) {
+                } elseif ($null -ne $definition.Expr) {
                     if ($state.ReturnByRef) {
                         $expr=$definition.Expr
                         if ($expr.Kind -in @('variable','dynamic_variable','index','property','static_property')) {
@@ -4488,8 +4516,7 @@
                         $cell.Value=Convert-PhpTypedValue $cell.Value $returnType 'return value' ([bool]$definitionUnit.StrictTypes) (New-PhpTypedContext $definition 'return')
                         $callableRet = if ($referenceContext) { $cell } else { $cell.Value }
                         $callableSucceeded = $true
-                        return $callableRet
-                    }
+                    } else {
                     $result=Invoke-PhpExpr $definition.Expr
                     if ($returnType -eq 'void') {
                         throw 'ALL PHP: void function cannot return a value'
@@ -4509,13 +4536,72 @@
                             PendingNonRefNotice=$(if ($deferNonRefNotice) { $nonRefNotice } else { '' })
                         }
                         $callableSucceeded = $true
-                        return $callableRet
-                    }
+                    } else {
                     $callableRet = $typedExprVal
                     $callableSucceeded = $true
-                    return $callableRet
+                    }
+                    }
+                } else {
+                $didTailTrampoline = $false
+                if ($canFastBind -and $null -eq $closure -and [string]::IsNullOrEmpty($owner) -and -not $referenceContext -and
+                    [string]::IsNullOrEmpty($returnType) -and -not $state.ReturnByRef -and
+                    $null -ne $definition.Body -and $definition.Body.Kind -ceq 'block' -and $null -ne $definition.Body.Body -and $definition.Body.Body.Count -eq 1 -and
+                    $definition.Body.Body[0].Kind -ceq 'if' -and ($null -eq $definition.Body.Body[0].No)) {
+                    $trampIf = $definition.Body.Body[0]
+                    if ($null -ne $trampIf.Yes -and $trampIf.Yes.Kind -ceq 'block' -and $null -ne $trampIf.Yes.Body -and $trampIf.Yes.Body.Count -ge 1) {
+                        $trampThenStmts = $trampIf.Yes.Body
+                        $trampLastStmt = $trampThenStmts[$trampThenStmts.Count - 1]
+                        if ($trampLastStmt.Kind -ceq 'exprstmt' -and $null -ne $trampLastStmt.Expr -and $trampLastStmt.Expr.Kind -ceq 'call' -and
+                            -not [string]::IsNullOrEmpty([string]$trampLastStmt.Expr.Name) -and
+                            (Test-PhpNameEqual ([string]$trampLastStmt.Expr.Name) ([string]$definition.Name)) -and
+                            $trampLastStmt.Expr.Args.Count -eq $defParams.Count) {
+                            $trampArgsOk = $true
+                            foreach ($taNode in $trampLastStmt.Expr.Args) {
+                                if ($null -ne $taNode -and $taNode.Kind -in @('named_argument','spread_argument')) {
+                                    $trampArgsOk = $false; break
+                                }
+                            }
+                            if ($trampArgsOk) {
+                                $didTailTrampoline = $true
+                                $tailDepth = [long]0
+                                $maxVirtualDepth = if ($state.Ini.ContainsKey('zend.max_allowed_stack_size')) { [long]2048 } else { [long]8192 }
+                                while ($true) {
+                                    if (-not (Is-Truthy (Invoke-PhpExpr $trampIf.Test))) { break }
+                                    for ($ti = 0; $ti -lt ($trampThenStmts.Count - 1); $ti++) {
+                                        Invoke-PhpStatement $trampThenStmts[$ti]
+                                        if ($state.Flow.Returned -or $null -ne $state.Flow['GotoLabel'] -or $null -ne $state.Flow.LoopControl) { break }
+                                    }
+                                    if ($state.Flow.Returned -or $null -ne $state.Flow['GotoLabel'] -or $null -ne $state.Flow.LoopControl) { break }
+                                    $nextArgVals = [object[]]::new($argCount)
+                                    for ($fi = 0; $fi -lt $argCount; $fi++) {
+                                        $nextArgVals[$fi] = Invoke-PhpExpr $trampLastStmt.Expr.Args[$fi]
+                                    }
+                                    $tailDepth++
+                                    if (($state.CallDepth + $tailDepth) -ge $maxVirtualDepth) {
+                                        if ($isCli -or $PhpDiagnostics) {
+                                            Throw-PhpError 'Error' 'Maximum call stack size of 8388608 bytes (zend.max_allowed_stack_size - zend.reserved_stack_size) reached. Infinite recursion?'
+                                        }
+                                        throw 'ALL PHP: Call depth limit reached (2048)'
+                                    }
+                                    if (($tailDepth -band 255) -eq 0) {
+                                        Check-PhpExecutionTimeout
+                                        if ($null -ne $state -and $state.ContainsKey('PendingOomBytes') -and [long]$state['PendingOomBytes'] -gt 0) {
+                                            Test-PhpPendingOom
+                                        }
+                                    }
+                                    $state.Vars.Clear()
+                                    for ($fi = 0; $fi -lt $argCount; $fi++) {
+                                        $nv = $nextArgVals[$fi]
+                                        $state.Vars[$defParams[$fi].Name] = if ($nv -is [pscustomobject]) { Copy-PhpValue $nv } else { $nv }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
-                Invoke-PhpStatement $definition.Body
+                if (-not $didTailTrampoline) {
+                    Invoke-PhpStatement $definition.Body
+                }
                 if ($returnType -eq 'never') {
                     $neverKind = if ($owner.Length -gt 0) { 'method' } else { 'function' }
                     Throw-PhpError 'TypeError' ((Get-PhpTypedDisplayName $definition)+'(): never-returning '+$neverKind+' must not implicitly return') 'ALL PHP: never function returned'
@@ -4544,32 +4630,30 @@
                                 PendingNonRefNotice=$(if ($deferNonRefNotice) { $nonRefNotice } else { '' })
                             }
                             $callableSucceeded = $true
-                            return $callableRet
-                        }
-                        if (-not (Is-PhpRefCell $state.Flow.RefCell)) {
+                        } elseif (-not (Is-PhpRefCell $state.Flow.RefCell)) {
                             if ($isCli -or $PhpDiagnostics) {
                                 Write-PhpDiagnostic 8 'Only variable references should be returned by reference'
                                 $callableRet = [pscustomobject]@{ PhpType='refcell'; Value=$null }
                                 $callableSucceeded = $true
-                                return $callableRet
+                            } else {
+                                throw 'ALL PHP: Function did not return a reference'
                             }
-                            throw 'ALL PHP: Function did not return a reference'
-                        }
-                        if (-not [string]::IsNullOrEmpty($returnType)) {
-                            $state.Flow.RefCell.Value=Convert-PhpTypedValue $state.Flow.RefCell.Value $returnType 'return value' ([bool]$definitionUnit.StrictTypes) (New-PhpTypedContext $definition 'return')
-                        }
-                        if ($state.Flow.RefCell.PSObject.Properties['PendingNonRefNotice'] -and -not [string]::IsNullOrEmpty([string]$state.Flow.RefCell.PendingNonRefNotice)) {
-                            $prevNrLine = $state.Line
-                            if ($state.Flow.RefCell.PSObject.Properties['PendingNonRefNoticeLine'] -and $null -ne $state.Flow.RefCell.PendingNonRefNoticeLine) {
-                                $state.Line = [long]$state.Flow.RefCell.PendingNonRefNoticeLine
+                        } else {
+                            if (-not [string]::IsNullOrEmpty($returnType)) {
+                                $state.Flow.RefCell.Value=Convert-PhpTypedValue $state.Flow.RefCell.Value $returnType 'return value' ([bool]$definitionUnit.StrictTypes) (New-PhpTypedContext $definition 'return')
                             }
-                            try { Write-PhpDiagnostic 8 ([string]$state.Flow.RefCell.PendingNonRefNotice) } finally { $state.Line = $prevNrLine }
-                            $state.Flow.RefCell.PendingNonRefNotice = ''
+                            if ($state.Flow.RefCell.PSObject.Properties['PendingNonRefNotice'] -and -not [string]::IsNullOrEmpty([string]$state.Flow.RefCell.PendingNonRefNotice)) {
+                                $prevNrLine = $state.Line
+                                if ($state.Flow.RefCell.PSObject.Properties['PendingNonRefNoticeLine'] -and $null -ne $state.Flow.RefCell.PendingNonRefNoticeLine) {
+                                    $state.Line = [long]$state.Flow.RefCell.PendingNonRefNoticeLine
+                                }
+                                try { Write-PhpDiagnostic 8 ([string]$state.Flow.RefCell.PendingNonRefNotice) } finally { $state.Line = $prevNrLine }
+                                $state.Flow.RefCell.PendingNonRefNotice = ''
+                            }
+                            $callableRet = $state.Flow.RefCell
+                            $callableSucceeded = $true
                         }
-                        $callableRet = $state.Flow.RefCell
-                        $callableSucceeded = $true
-                        return $callableRet
-                    }
+                    } else {
                     $retRawVal = if ($functionReturnsByRef -and (Is-PhpRefCell $state.Flow.RefCell)) { $state.Flow.RefCell.Value } else { $state.Flow.Value }
                     $retAlreadyVerified = ($state.Flow.ContainsKey('ReturnTypeVerified') -and [bool]$state.Flow['ReturnTypeVerified'])
                     $callableRet = if (-not [string]::IsNullOrEmpty($returnType) -and -not $retAlreadyVerified) {
@@ -4594,7 +4678,7 @@
                         }
                     }
                     $callableSucceeded = $true
-                    return $callableRet
+                    }
                 } catch {
                     if (-not ($isCli -and (Test-PhpCliExit $_)) -and -not (Test-PhpGeneratorYield $_) -and -not (Test-PhpGeneratorYieldFrom $_) -and -not (Test-PhpFiberForceClose $_) -and -not (Test-PhpGeneratorForceClose $_)) {
                         $rtEx = Get-PhpThrown $_
@@ -4603,6 +4687,7 @@
                         }
                     }
                     throw
+                }
                 }
             } catch {
                 $caughtErrInCall = $_
@@ -4726,6 +4811,10 @@
                     }
                 }
             }
+            if ($callableSucceeded -and $null -ne $state -and $state.ContainsKey('PendingOomBytes') -and [long]$state['PendingOomBytes'] -gt 0) {
+                Test-PhpPendingOom
+            }
+            return $callableRet
         }
         function KeyString-ToValue($encoded) {
             return (Get-PhpKeyValue $encoded)

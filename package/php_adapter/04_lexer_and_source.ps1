@@ -1705,6 +1705,8 @@
                 MaxSteps = if ($isCli -and ($CliContext.Keys -contains 'MaxSteps') -and [long]$CliContext['MaxSteps'] -gt 0) { [long]$CliContext['MaxSteps'] } else { [long]::MaxValue }
                 MemoryBytes = [long]393216
                 PeakMemoryBytes = [long]393216
+                PendingOomBytes = [long]0
+                PendingOomLine = [long]0
                 MemoryLimitBytes = [long]134217728
                 ExecStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
                 MaxExecSeconds = [long]0
@@ -2223,7 +2225,7 @@
                 'ob_start','ob_get_contents','ob_end_clean','ob_get_clean','ob_clean','ob_flush','ob_end_flush','ob_get_flush','ob_get_length','ob_get_level','ob_get_status','ob_list_handlers','flush','ob_implicit_flush','output_add_rewrite_var','phpcredits','stream_isatty','sapi_windows_vt100_support',
                 'get_declared_classes','get_declared_interfaces','get_declared_traits','get_defined_functions','get_defined_constants','get_defined_vars',
                 'zend_version','php_sapi_name','debug_backtrace','debug_print_backtrace','set_time_limit','register_shutdown_function','register_tick_function','unregister_tick_function',
-                'memory_get_usage','memory_get_peak_usage','gc_collect_cycles','gc_enable','gc_disable','gc_enabled','gc_status',
+                'memory_get_usage','memory_get_peak_usage','memory_reset_peak_usage','gc_collect_cycles','gc_enable','gc_disable','gc_enabled','gc_status',
                 'date_default_timezone_set','date_default_timezone_get','time','mktime','gmmktime','date','gmdate','microtime','hrtime','strtotime','date_diff','checkdate','setlocale','localeconv',
                 'fopen','fclose','fseek','fread','dirname','file_get_contents','file_put_contents','file','php_strip_whitespace','unlink','getenv','stream_wrapper_register','stream_wrapper_unregister','stream_get_contents',
                 'getcwd','chdir','mkdir','rmdir','opendir','readdir','closedir','rewinddir','scandir','dir',

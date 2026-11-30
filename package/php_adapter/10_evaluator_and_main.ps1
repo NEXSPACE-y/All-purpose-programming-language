@@ -3081,6 +3081,9 @@
                                 Try-PhpDestructUnsetValue $removedVal
                                 if ((Is-PhpStringValue $removedVal) -and $removedVal.Length -ge 65536) {
                                     Free-PhpMemoryAllocation $removedVal.Length
+                                } elseif ((Is-PhpArray $removedVal) -and $removedVal.PSObject.Properties['AllocatedMemoryBytes'] -and [long]$removedVal.AllocatedMemoryBytes -gt 0) {
+                                    Free-PhpMemoryAllocation ([long]$removedVal.AllocatedMemoryBytes)
+                                    $removedVal.AllocatedMemoryBytes = [long]0
                                 }
                                 if ($removedVal -is [pscustomobject]) {
                                     Add-PhpGcPossibleRoot $removedVal
@@ -3999,7 +4002,7 @@
                                 $ba = To-PhpBytes $a
                                 $bb = To-PhpBytes $b
                                 if ($state.MemoryLimitBytes -ge 0 -and ($ba.Length + $bb.Length) -gt 65536) {
-                                    Add-PhpMemoryAllocation ($ba.Length + $bb.Length)
+                                    Add-PhpMemoryAllocation ($ba.Length + $bb.Length) $true
                                     $keepKinds = @('variable','dynamic_variable','property','static_property','index','const','class_const')
                                     if ($ba.Length -gt 65536 -and ($null -eq $concatLeftNode -or $concatLeftNode.Kind -notin $keepKinds)) {
                                         Free-PhpMemoryAllocation $ba.Length
@@ -5404,6 +5407,7 @@
                         while (-not $state.Flow.Returned -and $null -eq $state.Flow['GotoLabel'] -and
                             (Is-Truthy (Invoke-PhpExpr $node.Test))) {
                             Invoke-PhpStatement $node.Body
+                            if ($null -ne $state -and $state.ContainsKey('PendingOomBytes') -and [long]$state['PendingOomBytes'] -gt 0) { Test-PhpPendingOom }
                             if ($null -ne $state.Flow['GotoLabel']) { break }
                             if ($null -ne $state.Flow.LoopControl) {
                                 $remLv = if ($state.Flow.ContainsKey('LoopLevels')) { [long]$state.Flow['LoopLevels'] } else { [long]1 }
@@ -5688,6 +5692,78 @@
                              }
                          }
                      }
+                    if ([long]$state['TickInterval'] -eq 0 -and
+                        (-not $node.PSObject.Properties['TestPre'] -or $null -eq $node.TestPre -or @($node.TestPre).Count -eq 0) -and
+                        $null -ne $node.Test -and $node.Test.Kind -ceq 'binary' -and ($node.Test.Op -ceq '<' -or $node.Test.Op -ceq '<=') -and
+                        $node.Test.Left.Kind -ceq 'variable' -and $node.Test.Right.Kind -ceq 'literal' -and ($node.Test.Right.Value -is [long])) {
+                        $updArr = if ($null -ne $node.Update) { @($node.Update) } else { @() }
+                        $iName = [string]$node.Test.Left.Name
+                        if ($updArr.Count -eq 1 -and $updArr[0].Kind -ceq 'exprstmt' -and $updArr[0].Expr.Kind -ceq 'update' -and
+                            $updArr[0].Expr.Op -ceq '++' -and $updArr[0].Expr.Target.Kind -ceq 'variable' -and $updArr[0].Expr.Target.Name -ceq $iName) {
+                            $wrapStmts = if ($null -ne $node.Body -and $node.Body.Kind -ceq 'block' -and $null -ne $node.Body.Body) { @($node.Body.Body) } elseif ($null -ne $node.Body) { @($node.Body) } else { @() }
+                            if ($wrapStmts.Count -ge 1) {
+                                $wrapVars = [System.Collections.Generic.List[string]]::new()
+                                $wrapOk = $true
+                                foreach ($ws in $wrapStmts) {
+                                    $wa = if ($ws.Kind -ceq 'assign') { $ws } elseif ($ws.Kind -ceq 'exprstmt' -and $null -ne $ws.Expr -and $ws.Expr.Kind -ceq 'assign_expr') { $ws.Expr } else { $null }
+                                    if ($null -eq $wa -or $wa.Op -cne '=' -or $wa.Target.Kind -cne 'variable' -or $wa.Target.Name -ceq $iName -or
+                                        $null -eq $wa.Value -or $wa.Value.Kind -cne 'array' -or $null -eq $wa.Value.Entries -or @($wa.Value.Entries).Count -ne 1) {
+                                        $wrapOk = $false; break
+                                    }
+                                    $we0 = @($wa.Value.Entries)[0]
+                                    if ($null -ne $we0.Key -or [bool]$we0.Spread -or [bool]$we0.ByReference -or
+                                        ($we0.PSObject.Properties['Skipped'] -and [bool]$we0.Skipped) -or
+                                        $null -eq $we0.Value -or $we0.Value.Kind -cne 'variable' -or $we0.Value.Name -cne $wa.Target.Name) {
+                                        $wrapOk = $false; break
+                                    }
+                                    [void]$wrapVars.Add([string]$wa.Target.Name)
+                                }
+                                if ($wrapOk) {
+                                    $iSlot = Get-PhpVariableSlot $iName
+                                    $wrapSlots = [System.Collections.Generic.List[object]]::new()
+                                    if ($iSlot.Store.ContainsKey($iSlot.Key) -and -not (Is-PhpRefCell $iSlot.Store[$iSlot.Key]) -and ($iSlot.Store[$iSlot.Key] -is [long])) {
+                                        foreach ($wvn in $wrapVars) {
+                                            $wsSlot = Get-PhpVariableSlot $wvn
+                                            if (-not $wsSlot.Store.ContainsKey($wsSlot.Key)) { $wrapOk = $false; break }
+                                            $wvCur = $wsSlot.Store[$wsSlot.Key]
+                                            if ((Is-PhpRefCell $wvCur) -or -not (Is-PhpArray $wvCur) -or -not [bool]$wvCur.ReferenceCellsKnownAbsent) {
+                                                $wrapOk = $false; break
+                                            }
+                                            [void]$wrapSlots.Add($wsSlot)
+                                        }
+                                    } else {
+                                        $wrapOk = $false
+                                    }
+                                    if ($wrapOk) {
+                                        $startVal = [long]$iSlot.Store[$iSlot.Key]
+                                        $endExcl = if ($node.Test.Op -ceq '<=') { [long]$node.Test.Right.Value + 1 } else { [long]$node.Test.Right.Value }
+                                        $iters = $endExcl - $startVal
+                                        if ($iters -gt 0 -and ($state.MaxSteps -eq [long]::MaxValue -or ($state.Steps + ($iters * ($wrapSlots.Count + 2))) -le $state.MaxSteps)) {
+                                            foreach ($wSlot in $wrapSlots) {
+                                                if ([bool]$wSlot.Store[$wSlot.Key].ReferenceBackingShared) {
+                                                    Separate-PhpReferenceBacking $wSlot.Store[$wSlot.Key]
+                                                }
+                                            }
+                                            $zeroKey = [AllPhp.ByteValues.PhpKey]::FromInteger([long]0)
+                                            for ($fi = $startVal; $fi -lt $endExcl; $fi++) {
+                                                foreach ($wSlot in $wrapSlots) {
+                                                    $innerArr = $wSlot.Store[$wSlot.Key]
+                                                    $wrappedArr = New-PhpArray
+                                                    $wrappedArr.Items[$zeroKey] = $innerArr
+                                                    $wrappedArr.NextIndex = [long]1
+                                                    $wSlot.Store[$wSlot.Key] = $wrappedArr
+                                                }
+                                                if ((($fi - $startVal) -band 2047) -eq 2047) { Check-PhpExecutionTimeout }
+                                            }
+                                            $state.Steps += ($iters * ($wrapSlots.Count + 2))
+                                            $iSlot.Store[$iSlot.Key] = [long]$endExcl
+                                            return
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     if ([long]$state['TickInterval'] -eq 0 -and
                         (-not $node.PSObject.Properties['TestPre'] -or $null -eq $node.TestPre -or @($node.TestPre).Count -eq 0) -and
                         -not $state.Functions.ContainsKey('assert') -and
@@ -5996,6 +6072,7 @@
                                     $iLong = [long]$curIV
                                     if ($forLe) { if ($iLong -gt $forLim) { break } } else { if ($iLong -ge $forLim) { break } }
                                     Invoke-PhpStatement $forBody
+                                    if ($null -ne $state -and $state.ContainsKey('PendingOomBytes') -and [long]$state['PendingOomBytes'] -gt 0) { Test-PhpPendingOom }
                                     if ($state.Flow.Returned -or $null -ne $state.Flow['GotoLabel']) { break }
                                     if ($null -ne $state.Flow.LoopControl) {
                                         $remLv = if ($state.Flow.ContainsKey('LoopLevels')) { [long]$state.Flow['LoopLevels'] } else { [long]1 }
@@ -6041,6 +6118,7 @@
                             if ($null -ne $node.Test -and
                                 -not (Is-Truthy (Invoke-PhpExpr $node.Test))) { break }
                             Invoke-PhpStatement $node.Body
+                            if ($null -ne $state -and $state.ContainsKey('PendingOomBytes') -and [long]$state['PendingOomBytes'] -gt 0) { Test-PhpPendingOom }
                             if ($state.Flow.Returned -or $null -ne $state.Flow['GotoLabel']) { break }
                             if ($null -ne $state.Flow.LoopControl) {
                                 $remLv = if ($state.Flow.ContainsKey('LoopLevels')) { [long]$state.Flow['LoopLevels'] } else { [long]1 }
@@ -6585,6 +6663,7 @@
                             if($null-ne$node.KeyName){Set-PhpVariableValue $node.KeyName (Get-PhpKeyValue $key)}
                             elseif($node.PSObject.Properties['KeyTarget']-and$null-ne$node.KeyTarget){Set-LValue $node.KeyTarget (Get-PhpKeyValue $key) '='}
                             Invoke-PhpStatement $node.Body
+                            if ($null -ne $state -and $state.ContainsKey('PendingOomBytes') -and [long]$state['PendingOomBytes'] -gt 0) { Test-PhpPendingOom }
                             if ($null -ne $state.Flow['GotoLabel']) { break }
                             if ($null -ne $state.Flow.LoopControl) {
                                 $remLv = if ($state.Flow.ContainsKey('LoopLevels')) { [long]$state.Flow['LoopLevels'] } else { [long]1 }
@@ -6907,6 +6986,9 @@
                 return
             }
             Invoke-PhpStatementList $statements
+            if ($null -ne $state -and $state.ContainsKey('PendingOomBytes') -and [long]$state['PendingOomBytes'] -gt 0) {
+                Test-PhpPendingOom
+            }
             Invoke-PhpHeaderCallbackIfNeeded
             Invoke-PhpShutdownFunctions
             Invoke-PhpObjectDestructors

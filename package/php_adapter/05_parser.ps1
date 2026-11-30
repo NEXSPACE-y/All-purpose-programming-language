@@ -3253,6 +3253,28 @@
                         Kind='method'; Base=$expr; Name=$mName; NameExpr=$mExpr; Args=@($callArgs); NullSafe=$nullSafe; Line=$memberLine
                     }
                 }
+                if ($isCli -and -not $state.ParsingInternalPrelude -and $null -ne $mExpr -and $mExpr.Kind -ceq 'array') {
+                    function Test-PhpConstArrayAst($aNode) {
+                        if ($null -eq $aNode) { return $true }
+                        if ($aNode.Kind -ceq 'literal') { return $true }
+                        if ($aNode.Kind -ceq 'array') {
+                            foreach ($ent in $aNode.Entries) {
+                                if ($ent.Spread) { return $false }
+                                if ($null -ne $ent.Key -and -not (Test-PhpConstArrayAst $ent.Key)) { return $false }
+                                if ($null -ne $ent.Value -and -not (Test-PhpConstArrayAst $ent.Value)) { return $false }
+                            }
+                            return $true
+                        }
+                        return $false
+                    }
+                    if (Test-PhpConstArrayAst $mExpr) {
+                        $savedParserLine = $state.Line
+                        $state.Line = $memberLine
+                        try { Write-PhpDiagnostic 2 'Array to string conversion' } finally { $state.Line = $savedParserLine }
+                        $mName = 'Array'
+                        $mExpr = $null
+                    }
+                }
                 return [pscustomobject]@{ Kind='property'; Base=$expr; Name=$mName; NameExpr=$mExpr; NullSafe=$nullSafe }
             }
             return $null

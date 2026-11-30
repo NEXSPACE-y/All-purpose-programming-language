@@ -565,6 +565,39 @@ namespace AllPhp.ByteValues
         public long IntegerValue { get { if (!integer) throw new InvalidOperationException("Key is a PHP byte string"); return number; } }
         public PhpBytes BytesValue { get { if (integer) throw new InvalidOperationException("Key is a PHP integer"); return bytes; } }
         public static PhpKey FromInteger(long value) { return new PhpKey(value); }
+        public static long FillIntRange(System.Collections.Specialized.OrderedDictionary items, long start, long end, long step)
+        {
+            long idx = 0;
+            if (start <= end) {
+                for (long v = start; v <= end; v += step) {
+                    items[new PhpKey(idx)] = v;
+                    idx++;
+                    if (v > end - step) break;
+                }
+            } else {
+                for (long v = start; v >= end; v -= step) {
+                    items[new PhpKey(idx)] = v;
+                    idx++;
+                    if (v < end + step) break;
+                }
+            }
+            return idx;
+        }
+        public static bool TryCopyFlatDictionary(System.Collections.Specialized.OrderedDictionary src, System.Collections.Specialized.OrderedDictionary dst)
+        {
+            foreach (System.Collections.DictionaryEntry de in src) {
+                object v = de.Value;
+                if (v != null && !(v is long) && !(v is double) && !(v is bool) && !(v is PhpBytes)) {
+                    if (v is string) v = PhpBytes.FromUtf8((string)v);
+                    else {
+                        dst.Clear();
+                        return false;
+                    }
+                }
+                dst[de.Key] = v;
+            }
+            return true;
+        }
         public static PhpKey FromString(PhpBytes value) { long number; return value.TryArrayInteger(out number) ? new PhpKey(number) : new PhpKey(value); }
         public string Protocol { get { return integer ? "i:" + number.ToString(CultureInfo.InvariantCulture) : "s:" + bytes.ToBase64(); } }
         public override string ToString() { throw new InvalidOperationException("Use typed PHP key properties or explicit diagnostic Protocol"); }
