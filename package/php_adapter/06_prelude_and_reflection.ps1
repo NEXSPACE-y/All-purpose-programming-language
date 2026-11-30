@@ -1143,6 +1143,18 @@ class PhpToken implements Stringable {
         return $this->text;
     }
 }
+final class HashContext {
+    private function __construct() {}
+    public function __serialize(): array {
+        return __all_internal_dispatch('HashContext::__serialize', $this);
+    }
+    public function __unserialize(array $data): void {
+        __all_internal_dispatch('HashContext::__unserialize', $this, $data);
+    }
+    public function __debugInfo(): array {
+        return __all_internal_dispatch('HashContext::__debugInfo', $this);
+    }
+}
 '@
         if ($null -eq $script:ALLPhpPreludeTriggersV18) {
             $triggers = [System.Collections.Generic.HashSet[string]]::new(
@@ -1152,7 +1164,7 @@ class PhpToken implements Stringable {
                 'DomainException','InvalidArgumentException','LengthException','OutOfRangeException',
                 'OutOfBoundsException','OverflowException','RangeException','UnderflowException',
                 'UnexpectedValueException','JsonException','TypeError','ArgumentCountError','ValueError',
-                'ArithmeticError','DivisionByZeroError','AssertionError','UnhandledMatchError','Traversable','Iterator','EmptyIterator','OuterIterator','RecursiveIterator','IteratorAggregate','Countable','JsonSerializable','ArrayAccess','Serializable','__PHP_Incomplete_Class','Attribute','AllowDynamicProperties','Deprecated','NoDiscard','Override','DelayedTargetValidation','ReturnTypeWillChange','SensitiveParameter','SensitiveParameterValue','WeakReference','WeakMap','WeakMapIterator','MultipleIterator','Random\Engine','Random\Engine\Secure','Random\Engine\Xoshiro256StarStar','Random\IntervalBoundary','Generator','ClosedGeneratorException','Fiber','FiberError','ReflectionException','ReflectionType','ReflectionNamedType','ReflectionUnionType','ReflectionIntersectionType','ReflectionAttribute','ReflectionParameter','ReflectionProperty','ReflectionFunction','ReflectionMethod','ReflectionClass','ReflectionObject','ReflectionConstant','ReflectionClassConstant','UnitEnum','BackedEnum','PropertyHookType','RoundingMode','ReflectionEnum','ReflectionEnumUnitCase','ReflectionEnumBackedCase','SplObjectStorage','ArrayIterator','ArrayObject','IteratorIterator','InfiniteIterator','LimitIterator','SplFileInfo','RecursiveDirectoryIterator','FilterIterator','CallbackFilterIterator','RegexIterator','RecursiveArrayIterator','RecursiveIteratorIterator','SplDoublyLinkedList','SplStack','SplFixedArray','SplObserver','SplSubject','ReflectionReference','php_user_filter','Closure','DateTimeInterface','DateInterval','DateTimeZone','DateTime','DateTimeImmutable','Uri\UriComparisonMode','Uri\UriError','Uri\UriException','Uri\InvalidUriException','Uri\Rfc3986\Uri','Uri\WhatWg\UrlValidationErrorType','Uri\WhatWg\UrlValidationError','Uri\WhatWg\InvalidUrlException','Uri\WhatWg\Url','Directory','PhpToken','dir','yield')) {
+                'ArithmeticError','DivisionByZeroError','AssertionError','UnhandledMatchError','Traversable','Iterator','EmptyIterator','OuterIterator','RecursiveIterator','IteratorAggregate','Countable','JsonSerializable','ArrayAccess','Serializable','__PHP_Incomplete_Class','Attribute','AllowDynamicProperties','Deprecated','NoDiscard','Override','DelayedTargetValidation','ReturnTypeWillChange','SensitiveParameter','SensitiveParameterValue','WeakReference','WeakMap','WeakMapIterator','MultipleIterator','Random\Engine','Random\Engine\Secure','Random\Engine\Xoshiro256StarStar','Random\IntervalBoundary','Generator','ClosedGeneratorException','Fiber','FiberError','ReflectionException','ReflectionType','ReflectionNamedType','ReflectionUnionType','ReflectionIntersectionType','ReflectionAttribute','ReflectionParameter','ReflectionProperty','ReflectionFunction','ReflectionMethod','ReflectionClass','ReflectionObject','ReflectionConstant','ReflectionClassConstant','UnitEnum','BackedEnum','PropertyHookType','RoundingMode','ReflectionEnum','ReflectionEnumUnitCase','ReflectionEnumBackedCase','SplObjectStorage','ArrayIterator','ArrayObject','IteratorIterator','InfiniteIterator','LimitIterator','SplFileInfo','RecursiveDirectoryIterator','FilterIterator','CallbackFilterIterator','RegexIterator','RecursiveArrayIterator','RecursiveIteratorIterator','SplDoublyLinkedList','SplStack','SplFixedArray','SplObserver','SplSubject','ReflectionReference','php_user_filter','Closure','DateTimeInterface','DateInterval','DateTimeZone','DateTime','DateTimeImmutable','Uri\UriComparisonMode','Uri\UriError','Uri\UriException','Uri\InvalidUriException','Uri\Rfc3986\Uri','Uri\WhatWg\UrlValidationErrorType','Uri\WhatWg\UrlValidationError','Uri\WhatWg\InvalidUrlException','Uri\WhatWg\Url','Directory','PhpToken','HashContext','dir','yield')) {
                 [void]$triggers.Add($word)
             }
             $script:ALLPhpPreludeTriggersV18 = $triggers
@@ -8216,6 +8228,111 @@ class PhpToken implements Stringable {
                 'Directory::close' {
                     $h = if ($self.Props.ContainsKey('handle')) { $self.Props['handle'] } else { $null }
                     if ($null -ne $h -and $h.PSObject.Properties['DirEntries']) { $h.DirEntries = $null; $h.DirClosed = $true }
+                    return $null
+                }
+                'HashContext::__debugInfo' {
+                    $hc = if ($self.PSObject.Properties['HashContextState']) { $self.HashContextState } else { $null }
+                    $res = New-PhpArray
+                    if ($null -ne $hc) {
+                        Set-PhpArrayItem $res 'algo' (To-PhpBytes $hc.Algo) $false
+                    }
+                    return $res
+                }
+                'HashContext::__serialize' {
+                    $hc = if ($self.PSObject.Properties['HashContextState']) { $self.HashContextState } else { $null }
+                    if ($null -eq $hc -or $hc.IsFinalized) {
+                        $algoNameDisp = if ($null -ne $hc) { $hc.Algo } else { '' }
+                        Throw-PhpError 'Exception' ('HashContext for algorithm "' + $algoNameDisp + '" cannot be serialized')
+                    }
+                    if (($hc.Flags -band 1) -ne 0) {
+                        Throw-PhpError 'Exception' 'HashContext with HASH_HMAC option cannot be serialized'
+                    }
+                    $stateItems = $hc.Inner.SerializeState()
+                    if ($null -eq $stateItems) {
+                        Throw-PhpError 'Exception' ('HashContext for algorithm "' + $hc.Algo + '" cannot be serialized')
+                    }
+                    $stateArr = New-PhpArray
+                    foreach ($item in $stateItems) {
+                        if ($item -is [byte[]]) {
+                            Set-PhpArrayItem $stateArr $null ([AllPhp.ByteValues.PhpBytes]::FromBytes($item)) $true
+                        } elseif ($item -is [string]) {
+                            Set-PhpArrayItem $stateArr $null (To-PhpBytes $item) $true
+                        } elseif ($item -is [uint32]) {
+                            $sv = [int32][uint32]$item
+                            Set-PhpArrayItem $stateArr $null ([long]$sv) $true
+                        } elseif ($item -is [int] -or $item -is [long]) {
+                            Set-PhpArrayItem $stateArr $null ([long]$item) $true
+                        } else {
+                            Set-PhpArrayItem $stateArr $null $item $true
+                        }
+                    }
+                    $out = New-PhpArray
+                    Set-PhpArrayItem $out $null (To-PhpBytes $hc.Inner.SerializeAlgoName) $true
+                    Set-PhpArrayItem $out $null ([long]$hc.Flags) $true
+                    Set-PhpArrayItem $out $null $stateArr $true
+                    Set-PhpArrayItem $out $null ([long]$hc.Inner.SerializeMagic()) $true
+                    Set-PhpArrayItem $out $null (New-PhpArray) $true
+                    return $out
+                }
+                'HashContext::__unserialize' {
+                    if ($self.PSObject.Properties['HashContextState'] -and $null -ne $self.HashContextState) {
+                        Throw-PhpError 'Exception' 'HashContext::__unserialize called on initialized object'
+                    }
+                    $dataArr = if ($evalArgs.Count -ge 3) { $evalArgs[2] } else { $null }
+                    if ($null -eq $dataArr -or -not (Is-PhpArray $dataArr) -or $dataArr.Items.Count -ne 5) {
+                        Throw-PhpError 'Exception' 'Incomplete or ill-formed serialization data'
+                    }
+                    $k0 = New-PhpIntegerKey 0; $k1 = New-PhpIntegerKey 1; $k2 = New-PhpIntegerKey 2; $k3 = New-PhpIntegerKey 3; $k4 = New-PhpIntegerKey 4
+                    if (-not ($dataArr.Items.Contains($k0) -and $dataArr.Items.Contains($k1) -and $dataArr.Items.Contains($k2) -and $dataArr.Items.Contains($k3) -and $dataArr.Items.Contains($k4))) {
+                        Throw-PhpError 'Exception' 'Incomplete or ill-formed serialization data'
+                    }
+                    $vAlgo = $dataArr.Items[$k0]; $vFlags = $dataArr.Items[$k1]; $vState = $dataArr.Items[$k2]; $vMagic = $dataArr.Items[$k3]; $vOpts = $dataArr.Items[$k4]
+                    if (-not (Is-PhpStringValue $vAlgo) -or -not ($vFlags -is [long] -or $vFlags -is [int])) {
+                        Throw-PhpError 'Exception' 'Incomplete or ill-formed serialization data'
+                    }
+                    $flagsVal = [long]$vFlags
+                    if (($flagsVal -band 1) -ne 0) {
+                        Throw-PhpError 'Exception' 'HashContext with HASH_HMAC option cannot be serialized'
+                    }
+                    if ($flagsVal -ne 0 -and $flagsVal -ne 2) {
+                        Throw-PhpError 'Exception' 'Incomplete or ill-formed serialization data'
+                    }
+                    $algoStr = [AllPhp.HashRuntime.HashEngine]::NormalizeAlgo((Get-PhpHostText (To-PhpBytes $vAlgo)))
+                    if (-not [AllPhp.HashRuntime.HashEngine]::IsValidAlgo($algoStr)) {
+                        Throw-PhpError 'Exception' 'Unknown hash algorithm'
+                    }
+                    if (-not (Is-PhpArray $vState) -or -not ($vMagic -is [long] -or $vMagic -is [int]) -or -not (Is-PhpArray $vOpts)) {
+                        Throw-PhpError 'Exception' ('Incomplete or ill-formed serialization data ("' + $algoStr + '" code -1)')
+                    }
+                    $ctxState = [AllPhp.HashRuntime.HashEngine]::CreateContext($algoStr, 0, $null, $false, [uint64]0, $null)
+                    if ($null -eq $ctxState.Inner.SerializeState()) {
+                        Throw-PhpError 'Exception' ('HashContext for algorithm "' + $algoStr + '" cannot be serialized')
+                    }
+                    $expectedMagic = $ctxState.Inner.SerializeMagic()
+                    if ([int]$vMagic -ne $expectedMagic) {
+                        Throw-PhpError 'Exception' ('Incomplete or ill-formed serialization data ("' + $algoStr + '" code -1)')
+                    }
+                    $sCnt = $vState.Items.Count
+                    $csArr = [object[]]::new($sCnt)
+                    for ($si = 0; $si -lt $sCnt; $si++) {
+                        $sKey = New-PhpIntegerKey ([long]$si)
+                        if (-not $vState.Items.Contains($sKey)) {
+                            Throw-PhpError 'Exception' ('Incomplete or ill-formed serialization data ("' + $algoStr + '" code -1)')
+                        }
+                        $sv = $vState.Items[$sKey]
+                        if ($sv -is [long] -or $sv -is [int]) {
+                            $csArr[$si] = [long]$sv
+                        } elseif (Is-PhpStringValue $sv) {
+                            $csArr[$si] = (To-PhpBytes $sv).ToArray()
+                        } else {
+                            $csArr[$si] = $sv
+                        }
+                    }
+                    $uRc = $ctxState.Inner.UnserializeState($csArr)
+                    if ($uRc -ne 0) {
+                        Throw-PhpError 'Exception' ('Incomplete or ill-formed serialization data ("' + $algoStr + '" code ' + $uRc + ')')
+                    }
+                    $self | Add-Member -NotePropertyName HashContextState -NotePropertyValue $ctxState -Force
                     return $null
                 }
             }

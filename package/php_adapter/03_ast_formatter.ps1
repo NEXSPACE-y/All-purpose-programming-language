@@ -1281,15 +1281,16 @@
             }
             return $obj
         }
-        function New-PhpBuiltinSigParam([string]$pName, [bool]$optional = $false, [bool]$byRef = $false, [bool]$variadic = $false, [bool]$hasKnownDefault = $true, $defaultValue = $null, [string]$typeName = '') {
+        function New-PhpBuiltinSigParam([string]$pName, [bool]$optional = $false, [bool]$byRef = $false, [bool]$variadic = $false, [bool]$hasKnownDefault = $true, $defaultValue = $null, [string]$typeName = '', [object[]]$attributes = @()) {
             return [pscustomobject]@{
                 Name=$pName; Default=$null; Optional=$optional; ByRef=$byRef; Variadic=$variadic
-                TypeName=$typeName; HasKnownDefault=$hasKnownDefault; DefaultValue=$defaultValue
+                TypeName=$typeName; HasKnownDefault=$hasKnownDefault; DefaultValue=$defaultValue; Attributes=$attributes
             }
         }
         function Get-PhpBuiltinSignatureDef([string]$fnName) {
             $low = ConvertTo-PhpAsciiLower $fnName
             $acceptsNamedVariadic = $true
+            $sensAttr = @([pscustomobject]@{ Name = 'SensitiveParameter'; Args = @() })
             $ps = switch ($low) {
                 'strrev' { @((New-PhpBuiltinSigParam 'string')) }
                 'strlen' { @((New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string')) }
@@ -1346,6 +1347,21 @@
                 'ob_start' { @((New-PhpBuiltinSigParam 'callback' $true $false $false $true $null), (New-PhpBuiltinSigParam 'chunk_size' $true $false $false $true ([long]0)), (New-PhpBuiltinSigParam 'flags' $true $false $false $true ([long]112))) }
                 'exec' { @((New-PhpBuiltinSigParam 'command'), (New-PhpBuiltinSigParam 'output' $true $true $false $true $null), (New-PhpBuiltinSigParam 'result_code' $true $true $false $true $null)) }
                 'getimagesize' { @((New-PhpBuiltinSigParam 'filename'), (New-PhpBuiltinSigParam 'image_info' $true $true $false $true $null)) }
+                'hash' { @((New-PhpBuiltinSigParam 'algo' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'binary' $true $false $false $true $false 'bool'), (New-PhpBuiltinSigParam 'options' $true $false $false $true (New-PhpArray) 'array')) }
+                'hash_file' { @((New-PhpBuiltinSigParam 'algo' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'filename' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'binary' $true $false $false $true $false 'bool'), (New-PhpBuiltinSigParam 'options' $true $false $false $true (New-PhpArray) 'array')) }
+                'hash_hmac' { @((New-PhpBuiltinSigParam 'algo' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'key' $false $false $false $true $null 'string' $sensAttr), (New-PhpBuiltinSigParam 'binary' $true $false $false $true $false 'bool')) }
+                'hash_hmac_file' { @((New-PhpBuiltinSigParam 'algo' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'filename' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'key' $false $false $false $true $null 'string' $sensAttr), (New-PhpBuiltinSigParam 'binary' $true $false $false $true $false 'bool')) }
+                'hash_init' { @((New-PhpBuiltinSigParam 'algo' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'flags' $true $false $false $true ([long]0) 'int'), (New-PhpBuiltinSigParam 'key' $true $false $false $true ([AllPhp.ByteValues.PhpBytes]::Empty) 'string' $sensAttr), (New-PhpBuiltinSigParam 'options' $true $false $false $true (New-PhpArray) 'array')) }
+                'hash_update' { @((New-PhpBuiltinSigParam 'context' $false $false $false $true $null 'HashContext'), (New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string')) }
+                'hash_update_stream' { @((New-PhpBuiltinSigParam 'context' $false $false $false $true $null 'HashContext'), (New-PhpBuiltinSigParam 'stream'), (New-PhpBuiltinSigParam 'length' $true $false $false $true ([long]-1) 'int')) }
+                'hash_update_file' { @((New-PhpBuiltinSigParam 'context' $false $false $false $true $null 'HashContext'), (New-PhpBuiltinSigParam 'filename' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'stream_context' $true $false $false $true $null)) }
+                'hash_final' { @((New-PhpBuiltinSigParam 'context' $false $false $false $true $null 'HashContext'), (New-PhpBuiltinSigParam 'binary' $true $false $false $true $false 'bool')) }
+                'hash_copy' { @((New-PhpBuiltinSigParam 'context' $false $false $false $true $null 'HashContext')) }
+                'hash_algos' { @() }
+                'hash_hmac_algos' { @() }
+                'hash_pbkdf2' { @((New-PhpBuiltinSigParam 'algo' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'password' $false $false $false $true $null 'string' $sensAttr), (New-PhpBuiltinSigParam 'salt' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'iterations' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'length' $true $false $false $true ([long]0) 'int'), (New-PhpBuiltinSigParam 'binary' $true $false $false $true $false 'bool'), (New-PhpBuiltinSigParam 'options' $true $false $false $true (New-PhpArray) 'array')) }
+                'hash_equals' { @((New-PhpBuiltinSigParam 'known_string' $false $false $false $true $null 'string' $sensAttr), (New-PhpBuiltinSigParam 'user_string' $false $false $false $true $null 'string' $sensAttr)) }
+                'hash_hkdf' { @((New-PhpBuiltinSigParam 'algo' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'key' $false $false $false $true $null 'string' $sensAttr), (New-PhpBuiltinSigParam 'length' $true $false $false $true ([long]0) 'int'), (New-PhpBuiltinSigParam 'info' $true $false $false $true ([AllPhp.ByteValues.PhpBytes]::Empty) 'string'), (New-PhpBuiltinSigParam 'salt' $true $false $false $true ([AllPhp.ByteValues.PhpBytes]::Empty) 'string')) }
                 default { $null }
             }
             if ($null -eq $ps) { return $null }

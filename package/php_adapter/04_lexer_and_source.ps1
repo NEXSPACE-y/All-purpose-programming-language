@@ -2344,6 +2344,7 @@
             $cachedConstants['T_AMPERSAND_FOLLOWED_BY_VAR_OR_VARARG'] = [long]409
             $cachedConstants['T_AMPERSAND_NOT_FOLLOWED_BY_VAR_OR_VARARG'] = [long]410
             $cachedConstants['T_BAD_CHARACTER'] = [long]411
+            $cachedConstants['HASH_HMAC'] = [long]1
             $script:ALLPhpConstantsCacheV7 = $cachedConstants
         }
         $phpConstants = $script:ALLPhpConstantsCacheV7
@@ -2372,7 +2373,7 @@
                 'sizeof','is_scalar','is_object','is_callable','is_iterable','is_countable','get_debug_type','settype',
                 'min','max','round','exp','log','log10','sin','cos','tan','pi','deg2rad','rad2deg','hypot',
                 'rand','mt_rand','random_int','random_bytes','srand','mt_srand',
-                'md5','sha1','crc32','hash','levenshtein','soundex','str_rot13','str_shuffle',
+                'md5','sha1','crc32','hash','hash_file','hash_hmac','hash_hmac_file','hash_init','hash_update','hash_update_stream','hash_update_file','hash_final','hash_copy','hash_algos','hash_hmac_algos','hash_pbkdf2','hash_equals','hash_hkdf','levenshtein','soundex','str_rot13','str_shuffle',
                 'sprintf','printf','vsprintf','vprintf','fprintf','number_format','ord','chr','hex2bin','dechex','nl2br',
                 'urlencode','urldecode','rawurlencode','rawurldecode','parse_str','htmlspecialchars','htmlentities','htmlspecialchars_decode',
                 'ucfirst','lcfirst','ucwords','strrev','str_pad','str_split','stripos','strrpos','strripos','str_ireplace','strtok','strrchr','uniqid','usleep',

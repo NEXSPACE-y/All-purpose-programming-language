@@ -2373,7 +2373,7 @@
                         'core' { @('zend_version','strlen','strcmp','strcasecmp','func_num_args','func_get_arg','func_get_args','get_defined_functions','get_defined_constants','get_defined_vars','get_declared_classes','get_declared_interfaces','get_declared_traits','get_class','get_called_class','error_reporting','define','defined','extension_loaded','get_extension_funcs','get_loaded_extensions','get_resource_type','get_resources') }
                         'ctype' { @('ctype_alnum','ctype_alpha','ctype_cntrl','ctype_digit','ctype_graph','ctype_lower','ctype_print','ctype_punct','ctype_space','ctype_upper','ctype_xdigit') }
                         'date' { @('date','time','mktime','strtotime','gmdate') }
-                        'hash' { @('hash','hash_hmac','hash_algos') }
+                        'hash' { @('hash','hash_file','hash_hmac','hash_hmac_file','hash_init','hash_update','hash_update_stream','hash_update_file','hash_final','hash_copy','hash_algos','hash_hmac_algos','hash_pbkdf2','hash_equals','hash_hkdf') }
                         'json' { @('json_encode','json_decode','json_validate','json_last_error','json_last_error_msg') }
                         'pcre' { @('preg_match','preg_match_all','preg_replace','preg_split') }
                         'random' { @('random_int','random_bytes') }
@@ -2972,28 +2972,375 @@
                     $bytes = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'crc32' 1 'string').ToArray()
                     return [long][AllPhp.NativeEngine.RustBridge]::Crc32($bytes, $phpAdapterDir)
                 }
-                'hash' {
-                    Assert-PhpStringBuiltinArity 'hash' $callArgs 2 3
-                    $algo = (To-PhpText $callArgs[0]).ToLowerInvariant()
-                    $bytes = (ConvertTo-PhpBuiltinBytes $callArgs[1] 'hash' 2 'data').ToArray()
-                    $raw = if ($callArgs.Count -eq 3) { Is-Truthy $callArgs[2] } else { $false }
-                    switch ($algo) {
-                        'md5' { return [AllPhp.ByteValues.PhpBytes]::FromBytes([AllPhp.NativeEngine.RustBridge]::Md5($bytes, $raw, $phpAdapterDir)) }
-                        'sha1' { return [AllPhp.ByteValues.PhpBytes]::FromBytes([AllPhp.NativeEngine.RustBridge]::Sha1($bytes, $raw, $phpAdapterDir)) }
-                        'sha256' { return [AllPhp.ByteValues.PhpBytes]::FromBytes([AllPhp.NativeEngine.RustBridge]::Sha256($bytes, $raw, $phpAdapterDir)) }
-                        'sha384' {
-                            $sha = [System.Security.Cryptography.SHA384]::Create()
-                            $h = $sha.ComputeHash($bytes)
-                            if ($raw) { return [AllPhp.ByteValues.PhpBytes]::FromBytes($h) }
-                            return (To-PhpBytes ([BitConverter]::ToString($h).Replace('-','').ToLowerInvariant()))
+                {$_ -cin @('hash','hash_file','hash_hmac','hash_hmac_file','hash_init','hash_update','hash_update_stream','hash_update_file','hash_final','hash_copy','hash_algos','hash_hmac_algos','hash_pbkdf2','hash_equals','hash_hkdf')} {
+                    $fnLow = ConvertTo-PhpAsciiLower $name
+                    $hashSig = Get-PhpBuiltinSignatureDef $fnLow
+                    $savedHashFrame = $state.ActiveBuiltinFrame
+                    $hashStackIdx = $state.CallStack.Count
+                    if ($null -ne $savedHashFrame) {
+                        if ($null -ne $hashSig) {
+                            $savedHashFrame | Add-Member -NotePropertyName ParamDefs -NotePropertyValue @($hashSig.Params) -Force
                         }
-                        'sha512' {
-                            $sha = [System.Security.Cryptography.SHA512]::Create()
-                            $h = $sha.ComputeHash($bytes)
-                            if ($raw) { return [AllPhp.ByteValues.PhpBytes]::FromBytes($h) }
-                            return (To-PhpBytes ([BitConverter]::ToString($h).Replace('-','').ToLowerInvariant()))
+                        $savedHashFrame.Args = @($callArgs)
+                        [void]$state.CallStack.Add($savedHashFrame)
+                        $state.ActiveBuiltinFrame = $null
+                    }
+                    try {
+                        $resolveHashOpts = {
+                            param([string]$hFn, [string]$hAlgoNorm, $optsRaw, [int]$argNum)
+                            $optsArr = Assert-PhpBuiltinArrayArg $optsRaw $hFn $argNum 'options'
+                            $hasSeed = $false; $seedU64 = [uint64]0; $secBytes = $null
+                            if ($hAlgoNorm -cnotin @('murmur3a','murmur3c','murmur3f','xxh32','xxh64','xxh3','xxh128')) {
+                                return [pscustomobject]@{ HasSeed=$false; Seed=[uint64]0; Secret=$null }
+                            }
+                            $seedKey = To-PhpKey (To-PhpBytes 'seed') $false 'seed'
+                            if ($optsArr.Items.Contains($seedKey)) {
+                                $sv = $optsArr.Items[$seedKey]; if (Is-PhpRefCell $sv) { $sv = $sv.Value }
+                                if ($sv -is [long]) {
+                                    $hasSeed = $true
+                                    $seedU64 = [System.BitConverter]::ToUInt64([System.BitConverter]::GetBytes([long]$sv), 0)
+                                } elseif ($hAlgoNorm -cin @('xxh3','xxh128')) {
+                                    Write-PhpDiagnostic 8192 ($hFn + '(): Passing a seed of a type other than int is deprecated because it is ignored')
+                                } else {
+                                    Write-PhpDiagnostic 8192 ($hFn + '(): Passing a seed of a type other than int is deprecated because it is the same as setting the seed to 0')
+                                }
+                            }
+                            if ($hAlgoNorm -cin @('xxh3','xxh128')) {
+                                $secKey = To-PhpKey (To-PhpBytes 'secret') $false 'secret'
+                                if ($optsArr.Items.Contains($secKey)) {
+                                    if ($hasSeed) {
+                                        Throw-PhpError 'ValueError' ($hAlgoNorm + ': Only one of seed or secret is to be passed for initialization')
+                                    }
+                                    $secVal = $optsArr.Items[$secKey]; if (Is-PhpRefCell $secVal) { $secVal = $secVal.Value }
+                                    if (-not (Is-PhpStringValue $secVal)) {
+                                        Write-PhpDiagnostic 8192 ($hFn + '(): Passing a secret of a type other than string is deprecated because it implicitly converts to a string, potentially hiding bugs')
+                                    }
+                                    $secBytes = (To-PhpBytes $secVal).ToArray()
+                                    if ($secBytes.Length -lt 136) {
+                                        Throw-PhpError 'ValueError' ($hAlgoNorm + ': Secret length must be >= 136 bytes, ' + $secBytes.Length + ' bytes passed')
+                                    }
+                                }
+                            }
+                            return [pscustomobject]@{ HasSeed=$hasSeed; Seed=$seedU64; Secret=$secBytes }
                         }
-                        default { Throw-PhpError 'ValueError' "hash(): Argument #1 (`$algo) must be a valid hashing algorithm" }
+                        $readHashFile = {
+                            param([string]$hFn, [string]$fileText)
+                            if ($fileText.IndexOf([char]0) -ge 0) {
+                                Throw-PhpError 'ValueError' ($hFn + '(): Argument #2 ($filename) must not contain any null bytes')
+                            }
+                            if ([string]::IsNullOrEmpty($fileText)) {
+                                Write-PhpDiagnostic 2 ($hFn + '(): Path must not be empty')
+                                return $null
+                            }
+                            if ($fileText -cmatch '^data:([^,]*),(.*)$') {
+                                $dMeta = $Matches[1]; $dBody = $Matches[2]
+                                try {
+                                    if ($dMeta -match ';base64') { return [Convert]::FromBase64String($dBody) }
+                                    return [Text.Encoding]::UTF8.GetBytes([Uri]::UnescapeDataString($dBody))
+                                } catch {
+                                    Write-PhpDiagnostic 2 ($hFn + '(' + $fileText + '): Failed to open stream: invalid data URI')
+                                    return $null
+                                }
+                            }
+                            if (-not (Test-PhpOpenBasedir $fileText $hFn $true)) {
+                                Write-PhpDiagnostic 2 ($hFn + '(' + $fileText + '): Failed to open stream: Operation not permitted')
+                                return $null
+                            }
+                            $resolved = Resolve-PhpFilesystemPath $fileText $false
+                            if (-not (Test-Path -LiteralPath $resolved -PathType Leaf)) {
+                                Write-PhpDiagnostic 2 ($hFn + '(' + $fileText + '): Failed to open stream: No such file or directory')
+                                return $null
+                            }
+                            return [IO.File]::ReadAllBytes($resolved)
+                        }
+                        $getHashCtxState = {
+                            param([string]$hFn, $ctxArg)
+                            $cv = if (Is-PhpRefCell $ctxArg) { $ctxArg.Value } else { $ctxArg }
+                            if (-not (Is-PhpObject $cv) -or -not (Test-PhpNameEqual $cv.Class 'HashContext')) {
+                                Throw-PhpError 'TypeError' ($hFn + '(): Argument #1 ($context) must be of type HashContext, ' + (Get-PhpBuiltinTypeName $cv) + ' given')
+                            }
+                            if (-not $cv.PSObject.Properties['HashContextState'] -or $null -eq $cv.HashContextState -or $cv.HashContextState.IsFinalized) {
+                                Throw-PhpError 'ValueError' ($hFn + '(): Argument #1 ($context) must be a valid, non-finalized HashContext')
+                            }
+                            return $cv.HashContextState
+                        }
+                        $newHashCtxObj = {
+                            param([AllPhp.HashRuntime.PhpHashContextState]$hcState)
+                            Ensure-PhpPrelude
+                            $ctxObj = [pscustomobject]@{
+                                PhpType='object'; Id=(New-PhpObjectId); Class='HashContext'
+                                Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                                PrivateProps=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                                UnsetProps=[System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+                            }
+                            $ctxObj.PSObject.Properties.Add([System.Management.Automation.PSNoteProperty]::new('HashContextState', $hcState))
+                            if (-not $state.ParsingInternalPrelude) { [void]$state.TrackedObjects.Add($ctxObj) }
+                            return $ctxObj
+                        }
+
+                        switch ($fnLow) {
+                            'hash_algos' {
+                                Assert-PhpStringBuiltinArity 'hash_algos' $callArgs 0 0
+                                $out = New-PhpArray
+                                foreach ($aName in [AllPhp.HashRuntime.HashEngine]::AllAlgos) {
+                                    Set-PhpArrayItem $out $null (To-PhpBytes $aName) $true
+                                }
+                                return $out
+                            }
+                            'hash_hmac_algos' {
+                                Assert-PhpStringBuiltinArity 'hash_hmac_algos' $callArgs 0 0
+                                $out = New-PhpArray
+                                foreach ($aName in [AllPhp.HashRuntime.HashEngine]::HmacAlgos) {
+                                    Set-PhpArrayItem $out $null (To-PhpBytes $aName) $true
+                                }
+                                return $out
+                            }
+                            'hash_equals' {
+                                Assert-PhpStringBuiltinArity 'hash_equals' $callArgs 2 2
+                                $kRaw = $callArgs[0]; if (Is-PhpRefCell $kRaw) { $kRaw = $kRaw.Value }
+                                if (-not (Is-PhpStringValue $kRaw)) {
+                                    Throw-PhpError 'TypeError' ('hash_equals(): Argument #1 ($known_string) must be of type string, ' + (Get-PhpBuiltinTypeName $kRaw) + ' given')
+                                }
+                                $uRaw = $callArgs[1]; if (Is-PhpRefCell $uRaw) { $uRaw = $uRaw.Value }
+                                if (-not (Is-PhpStringValue $uRaw)) {
+                                    Throw-PhpError 'TypeError' ('hash_equals(): Argument #2 ($user_string) must be of type string, ' + (Get-PhpBuiltinTypeName $uRaw) + ' given')
+                                }
+                                $known = (To-PhpBytes $kRaw).ToArray()
+                                $user = (To-PhpBytes $uRaw).ToArray()
+                                return [AllPhp.HashRuntime.HashEngine]::ConstantTimeEquals($known, $user)
+                            }
+                            'hash' {
+                                Assert-PhpStringBuiltinArity 'hash' $callArgs 2 4
+                                $algoNorm = [AllPhp.HashRuntime.HashEngine]::NormalizeAlgo((Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'hash' 1 'algo')))
+                                if (-not [AllPhp.HashRuntime.HashEngine]::IsValidAlgo($algoNorm)) {
+                                    Throw-PhpError 'ValueError' 'hash(): Argument #1 ($algo) must be a valid hashing algorithm'
+                                }
+                                $dataBytes = (ConvertTo-PhpBuiltinBytes $callArgs[1] 'hash' 2 'data').ToArray()
+                                $binary = if ($callArgs.Count -ge 3) { ConvertTo-PhpBuiltinBoolean $callArgs[2] 'hash' 3 'binary' } else { $false }
+                                $opts = if ($callArgs.Count -ge 4) { & $resolveHashOpts 'hash' $algoNorm $callArgs[3] 4 } else { [pscustomobject]@{ HasSeed=$false; Seed=[uint64]0; Secret=$null } }
+                                $resBytes = [AllPhp.HashRuntime.HashEngine]::ComputeOnce($algoNorm, $dataBytes, $binary, [bool]$opts.HasSeed, [uint64]$opts.Seed, $opts.Secret)
+                                return [AllPhp.ByteValues.PhpBytes]::FromBytes($resBytes)
+                            }
+                            'hash_file' {
+                                Assert-PhpStringBuiltinArity 'hash_file' $callArgs 2 4
+                                $algoNorm = [AllPhp.HashRuntime.HashEngine]::NormalizeAlgo((Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'hash_file' 1 'algo')))
+                                if (-not [AllPhp.HashRuntime.HashEngine]::IsValidAlgo($algoNorm)) {
+                                    Throw-PhpError 'ValueError' 'hash_file(): Argument #1 ($algo) must be a valid hashing algorithm'
+                                }
+                                $fileText = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'hash_file' 2 'filename')
+                                $binary = if ($callArgs.Count -ge 3) { ConvertTo-PhpBuiltinBoolean $callArgs[2] 'hash_file' 3 'binary' } else { $false }
+                                $opts = if ($callArgs.Count -ge 4) { & $resolveHashOpts 'hash_file' $algoNorm $callArgs[3] 4 } else { [pscustomobject]@{ HasSeed=$false; Seed=[uint64]0; Secret=$null } }
+                                $fileBytes = & $readHashFile 'hash_file' $fileText
+                                if ($null -eq $fileBytes) { return $false }
+                                $resBytes = [AllPhp.HashRuntime.HashEngine]::ComputeOnce($algoNorm, $fileBytes, $binary, [bool]$opts.HasSeed, [uint64]$opts.Seed, $opts.Secret)
+                                return [AllPhp.ByteValues.PhpBytes]::FromBytes($resBytes)
+                            }
+                            'hash_hmac' {
+                                Assert-PhpStringBuiltinArity 'hash_hmac' $callArgs 3 4
+                                $algoNorm = [AllPhp.HashRuntime.HashEngine]::NormalizeAlgo((Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'hash_hmac' 1 'algo')))
+                                if (-not [AllPhp.HashRuntime.HashEngine]::IsCryptoAlgo($algoNorm)) {
+                                    Throw-PhpError 'ValueError' 'hash_hmac(): Argument #1 ($algo) must be a valid cryptographic hashing algorithm'
+                                }
+                                $dataBytes = (ConvertTo-PhpBuiltinBytes $callArgs[1] 'hash_hmac' 2 'data').ToArray()
+                                $keyBytes = (ConvertTo-PhpBuiltinBytes $callArgs[2] 'hash_hmac' 3 'key').ToArray()
+                                $binary = if ($callArgs.Count -ge 4) { ConvertTo-PhpBuiltinBoolean $callArgs[3] 'hash_hmac' 4 'binary' } else { $false }
+                                $resBytes = [AllPhp.HashRuntime.HashEngine]::ComputeHmac($algoNorm, $dataBytes, $keyBytes, $binary)
+                                return [AllPhp.ByteValues.PhpBytes]::FromBytes($resBytes)
+                            }
+                            'hash_hmac_file' {
+                                Assert-PhpStringBuiltinArity 'hash_hmac_file' $callArgs 3 4
+                                $algoNorm = [AllPhp.HashRuntime.HashEngine]::NormalizeAlgo((Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'hash_hmac_file' 1 'algo')))
+                                if (-not [AllPhp.HashRuntime.HashEngine]::IsCryptoAlgo($algoNorm)) {
+                                    Throw-PhpError 'ValueError' 'hash_hmac_file(): Argument #1 ($algo) must be a valid cryptographic hashing algorithm'
+                                }
+                                $fileText = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'hash_hmac_file' 2 'filename')
+                                $keyBytes = (ConvertTo-PhpBuiltinBytes $callArgs[2] 'hash_hmac_file' 3 'key').ToArray()
+                                $binary = if ($callArgs.Count -ge 4) { ConvertTo-PhpBuiltinBoolean $callArgs[3] 'hash_hmac_file' 4 'binary' } else { $false }
+                                $fileBytes = & $readHashFile 'hash_hmac_file' $fileText
+                                if ($null -eq $fileBytes) { return $false }
+                                $resBytes = [AllPhp.HashRuntime.HashEngine]::ComputeHmac($algoNorm, $fileBytes, $keyBytes, $binary)
+                                return [AllPhp.ByteValues.PhpBytes]::FromBytes($resBytes)
+                            }
+                            'hash_init' {
+                                Assert-PhpStringBuiltinArity 'hash_init' $callArgs 1 4
+                                $algoNorm = [AllPhp.HashRuntime.HashEngine]::NormalizeAlgo((Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'hash_init' 1 'algo')))
+                                if (-not [AllPhp.HashRuntime.HashEngine]::IsValidAlgo($algoNorm)) {
+                                    Throw-PhpError 'ValueError' 'hash_init(): Argument #1 ($algo) must be a valid hashing algorithm'
+                                }
+                                $flags = if ($callArgs.Count -ge 2) { [int](ConvertTo-PhpBuiltinInteger $callArgs[1] 'hash_init' 2 'flags') } else { 0 }
+                                if (($flags -band 1) -ne 0 -and -not [AllPhp.HashRuntime.HashEngine]::IsCryptoAlgo($algoNorm)) {
+                                    Throw-PhpError 'ValueError' 'hash_init(): Argument #1 ($algo) must be a cryptographic hashing algorithm if HMAC is requested'
+                                }
+                                $keyBytes = if ($callArgs.Count -ge 3) { (ConvertTo-PhpBuiltinBytes $callArgs[2] 'hash_init' 3 'key').ToArray() } else { [byte[]]@() }
+                                if (($flags -band 1) -ne 0 -and $keyBytes.Length -eq 0) {
+                                    Throw-PhpError 'ValueError' 'hash_init(): Argument #3 ($key) must not be empty when HMAC is requested'
+                                }
+                                $opts = if ($callArgs.Count -ge 4) { & $resolveHashOpts 'hash_init' $algoNorm $callArgs[3] 4 } else { [pscustomobject]@{ HasSeed=$false; Seed=[uint64]0; Secret=$null } }
+                                $hcState = [AllPhp.HashRuntime.HashEngine]::CreateContext($algoNorm, $flags, $keyBytes, [bool]$opts.HasSeed, [uint64]$opts.Seed, $opts.Secret)
+                                return (& $newHashCtxObj $hcState)
+                            }
+                            'hash_update' {
+                                Assert-PhpStringBuiltinArity 'hash_update' $callArgs 2 2
+                                $hc = & $getHashCtxState 'hash_update' $callArgs[0]
+                                $dataBytes = (ConvertTo-PhpBuiltinBytes $callArgs[1] 'hash_update' 2 'data').ToArray()
+                                if ($dataBytes.Length -gt 0) { $hc.Update($dataBytes, 0, $dataBytes.Length) }
+                                return $true
+                            }
+                            'hash_update_stream' {
+                                Assert-PhpStringBuiltinArity 'hash_update_stream' $callArgs 2 3
+                                $hc = & $getHashCtxState 'hash_update_stream' $callArgs[0]
+                                $stream = $callArgs[1]; if (Is-PhpRefCell $stream) { $stream = $stream.Value }
+                                if ($null -eq $stream -or -not ($stream -is [pscustomobject] -and (($stream.PSObject.Properties['IsPhpResource'] -and [bool]$stream.IsPhpResource) -or ($stream.PSObject.Properties['PhpType'] -and $stream.PhpType -ceq 'resource')))) {
+                                    Throw-PhpError 'TypeError' ('hash_update_stream(): Argument #2 ($stream) must be of type resource, ' + (Get-PhpBuiltinTypeName $stream) + ' given')
+                                }
+                                if ($stream.PSObject.Properties['StreamClosed'] -and [bool]$stream.StreamClosed) {
+                                    Throw-PhpError 'TypeError' 'hash_update_stream(): supplied resource is not a valid stream resource'
+                                }
+                                $reqLen = if ($callArgs.Count -ge 3) { [long](ConvertTo-PhpBuiltinInteger $callArgs[2] 'hash_update_stream' 3 'length') } else { [long]-1 }
+                                if ($reqLen -eq 0) { return [long]0 }
+                                $readMax = if ($reqLen -lt 0) { [long]::MaxValue } else { $reqLen }
+                                $sPath = if ($stream.PSObject.Properties['StreamPath']) { [string]$stream.StreamPath } else { '' }
+                                $curPos = if ($stream.PSObject.Properties['StreamPos']) { [long]$stream.StreamPos } else { [long]0 }
+                                $slice = [byte[]]@()
+                                if ($stream.PSObject.Properties['StreamDataBytes'] -and $null -ne $stream.StreamDataBytes) {
+                                    $rawSB = [byte[]]$stream.StreamDataBytes
+                                    $avail = [Math]::Max([long]0, [long]$rawSB.Length - $curPos)
+                                    $take = [int][Math]::Min($readMax, $avail)
+                                    if ($take -gt 0) {
+                                        $slice = [byte[]]::new($take)
+                                        [Array]::Copy($rawSB, [int]$curPos, $slice, 0, $take)
+                                    }
+                                } elseif ($sPath -cmatch '^data:([^,]*),(.*)$') {
+                                    $dMeta = $Matches[1]; $dBody = $Matches[2]
+                                    $rawSB = if ($dMeta -match ';base64') { [Convert]::FromBase64String($dBody) } else { [Text.Encoding]::UTF8.GetBytes([Uri]::UnescapeDataString($dBody)) }
+                                    $avail = [Math]::Max([long]0, [long]$rawSB.Length - $curPos)
+                                    $take = [int][Math]::Min($readMax, $avail)
+                                    if ($take -gt 0) {
+                                        $slice = [byte[]]::new($take)
+                                        [Array]::Copy($rawSB, [int]$curPos, $slice, 0, $take)
+                                    }
+                                } elseif (-not [string]::IsNullOrEmpty($sPath) -and [IO.File]::Exists($sPath)) {
+                                    $fsR = [IO.File]::Open($sPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+                                    try {
+                                        $avail = [Math]::Max([long]0, $fsR.Length - $curPos)
+                                        $take = [int][Math]::Min($readMax, $avail)
+                                        if ($take -gt 0) {
+                                            [void]$fsR.Seek($curPos, [IO.SeekOrigin]::Begin)
+                                            $slice = [byte[]]::new($take)
+                                            $gotTotal = 0
+                                            while ($gotTotal -lt $take) {
+                                                $got = $fsR.Read($slice, $gotTotal, $take - $gotTotal)
+                                                if ($got -le 0) { break }
+                                                $gotTotal += $got
+                                            }
+                                            if ($gotTotal -lt $take) { [Array]::Resize([ref]$slice, $gotTotal) }
+                                        }
+                                    } finally {
+                                        $fsR.Dispose()
+                                    }
+                                }
+                                if ($slice.Length -eq 0) { return [long]0 }
+                                if ($stream.PSObject.Properties['StreamPos']) { $stream.StreamPos = $curPos + $slice.Length }
+                                else { $stream | Add-Member -NotePropertyName StreamPos -NotePropertyValue ($curPos + $slice.Length) -Force }
+                                if ($stream.PSObject.Properties['Filters'] -and $null -ne $stream.Filters -and $stream.Filters.Count -gt 0) {
+                                    foreach ($fltName in $stream.Filters) {
+                                        if ($fltName -ieq 'string.rot13') {
+                                            for ($fi = 0; $fi -lt $slice.Length; $fi++) {
+                                                $fb = $slice[$fi]
+                                                if ($fb -ge 65 -and $fb -le 90) { $slice[$fi] = [byte]((($fb - 65 + 13) % 26) + 65) }
+                                                elseif ($fb -ge 97 -and $fb -le 122) { $slice[$fi] = [byte]((($fb - 97 + 13) % 26) + 97) }
+                                            }
+                                        }
+                                    }
+                                }
+                                $hc.Update($slice, 0, $slice.Length)
+                                return [long]$slice.Length
+                            }
+                            'hash_update_file' {
+                                Assert-PhpStringBuiltinArity 'hash_update_file' $callArgs 2 3
+                                $hc = & $getHashCtxState 'hash_update_file' $callArgs[0]
+                                $fileText = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'hash_update_file' 2 'filename')
+                                if ($callArgs.Count -ge 3 -and $null -ne $callArgs[2]) {
+                                    $sc = $callArgs[2]; if (Is-PhpRefCell $sc) { $sc = $sc.Value }
+                                    if ($null -ne $sc -and -not ($sc -is [pscustomobject] -and $sc.PSObject.Properties['IsPhpResource'] -and [bool]$sc.IsPhpResource)) {
+                                        Throw-PhpError 'TypeError' ('hash_update_file(): Argument #3 ($stream_context) must be of type ?resource, ' + (Get-PhpBuiltinTypeName $sc) + ' given')
+                                    }
+                                }
+                                $fileBytes = & $readHashFile 'hash_update_file' $fileText
+                                if ($null -eq $fileBytes) { return $false }
+                                if ($fileBytes.Length -gt 0) { $hc.Update($fileBytes, 0, $fileBytes.Length) }
+                                return $true
+                            }
+                            'hash_final' {
+                                Assert-PhpStringBuiltinArity 'hash_final' $callArgs 1 2
+                                $hc = & $getHashCtxState 'hash_final' $callArgs[0]
+                                $binary = if ($callArgs.Count -ge 2) { ConvertTo-PhpBuiltinBoolean $callArgs[1] 'hash_final' 2 'binary' } else { $false }
+                                $resBytes = $hc.Final($binary)
+                                return [AllPhp.ByteValues.PhpBytes]::FromBytes($resBytes)
+                            }
+                            'hash_copy' {
+                                Assert-PhpStringBuiltinArity 'hash_copy' $callArgs 1 1
+                                $hc = & $getHashCtxState 'hash_copy' $callArgs[0]
+                                return (& $newHashCtxObj ($hc.Clone()))
+                            }
+                            'hash_pbkdf2' {
+                                Assert-PhpStringBuiltinArity 'hash_pbkdf2' $callArgs 4 7
+                                $algoNorm = [AllPhp.HashRuntime.HashEngine]::NormalizeAlgo((Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'hash_pbkdf2' 1 'algo')))
+                                if (-not [AllPhp.HashRuntime.HashEngine]::IsCryptoAlgo($algoNorm)) {
+                                    Throw-PhpError 'ValueError' 'hash_pbkdf2(): Argument #1 ($algo) must be a valid cryptographic hashing algorithm'
+                                }
+                                $pwBytes = (ConvertTo-PhpBuiltinBytes $callArgs[1] 'hash_pbkdf2' 2 'password').ToArray()
+                                $saltBytes = (ConvertTo-PhpBuiltinBytes $callArgs[2] 'hash_pbkdf2' 3 'salt').ToArray()
+                                $iters = ConvertTo-PhpBuiltinInteger $callArgs[3] 'hash_pbkdf2' 4 'iterations'
+                                if ($iters -le 0) {
+                                    Throw-PhpError 'ValueError' 'hash_pbkdf2(): Argument #4 ($iterations) must be greater than 0'
+                                }
+                                $reqLen = if ($callArgs.Count -ge 5) { ConvertTo-PhpBuiltinInteger $callArgs[4] 'hash_pbkdf2' 5 'length' } else { [long]0 }
+                                if ($reqLen -lt 0) {
+                                    Throw-PhpError 'ValueError' 'hash_pbkdf2(): Argument #5 ($length) must be greater than or equal to 0'
+                                }
+                                $binary = if ($callArgs.Count -ge 6) { ConvertTo-PhpBuiltinBoolean $callArgs[5] 'hash_pbkdf2' 6 'binary' } else { $false }
+                                if ($callArgs.Count -ge 7) {
+                                    [void](Assert-PhpBuiltinArrayArg $callArgs[6] 'hash_pbkdf2' 7 'options')
+                                }
+                                $digestLen = [AllPhp.HashRuntime.HashEngine]::GetDigestSize($algoNorm)
+                                $effLen = if ($reqLen -eq 0) { if ($binary) { [long]$digestLen } else { [long]($digestLen * 2) } } else { $reqLen }
+                                if ($effLen -gt [long][int]::MaxValue) {
+                                    Throw-PhpError 'ValueError' 'hash_pbkdf2(): Argument #5 ($length) is too large'
+                                }
+                                Add-PhpMemoryAllocation $effLen
+                                $resBytes = [AllPhp.HashRuntime.HashEngine]::ComputePbkdf2($algoNorm, $pwBytes, $saltBytes, [int]$iters, [int]$reqLen, $binary)
+                                return [AllPhp.ByteValues.PhpBytes]::FromBytes($resBytes)
+                            }
+                            'hash_hkdf' {
+                                Assert-PhpStringBuiltinArity 'hash_hkdf' $callArgs 2 5
+                                $algoNorm = [AllPhp.HashRuntime.HashEngine]::NormalizeAlgo((Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'hash_hkdf' 1 'algo')))
+                                if (-not [AllPhp.HashRuntime.HashEngine]::IsCryptoAlgo($algoNorm)) {
+                                    Throw-PhpError 'ValueError' 'hash_hkdf(): Argument #1 ($algo) must be a valid cryptographic hashing algorithm'
+                                }
+                                $ikmBytes = (ConvertTo-PhpBuiltinBytes $callArgs[1] 'hash_hkdf' 2 'key').ToArray()
+                                if ($ikmBytes.Length -eq 0) {
+                                    Throw-PhpError 'ValueError' 'hash_hkdf(): Argument #2 ($key) must not be empty'
+                                }
+                                $reqLen = if ($callArgs.Count -ge 3) { ConvertTo-PhpBuiltinInteger $callArgs[2] 'hash_hkdf' 3 'length' } else { [long]0 }
+                                if ($reqLen -lt 0) {
+                                    Throw-PhpError 'ValueError' 'hash_hkdf(): Argument #3 ($length) must be greater than or equal to 0'
+                                }
+                                $maxHkdf = [long]([AllPhp.HashRuntime.HashEngine]::GetDigestSize($algoNorm) * 255)
+                                if ($reqLen -gt $maxHkdf) {
+                                    Throw-PhpError 'ValueError' ('hash_hkdf(): Argument #3 ($length) must be less than or equal to ' + $maxHkdf)
+                                }
+                                $infoBytes = if ($callArgs.Count -ge 4) { (ConvertTo-PhpBuiltinBytes $callArgs[3] 'hash_hkdf' 4 'info').ToArray() } else { [byte[]]@() }
+                                $saltBytes = if ($callArgs.Count -ge 5) { (ConvertTo-PhpBuiltinBytes $callArgs[4] 'hash_hkdf' 5 'salt').ToArray() } else { [byte[]]@() }
+                                $resBytes = [AllPhp.HashRuntime.HashEngine]::ComputeHkdf($algoNorm, $ikmBytes, [int]$reqLen, $infoBytes, $saltBytes)
+                                return [AllPhp.ByteValues.PhpBytes]::FromBytes($resBytes)
+                            }
+                        }
+                    } finally {
+                        if ($null -ne $savedHashFrame) {
+                            if ($state.CallStack.Count -gt $hashStackIdx) { $state.CallStack.RemoveAt($hashStackIdx) }
+                            $state.ActiveBuiltinFrame = $savedHashFrame
+                        }
                     }
                 }
                 'levenshtein' {
@@ -5603,14 +5950,16 @@
                         RefMap = [System.Collections.Generic.Dictionary[int,long]]::new()
                         ArrActive = [System.Collections.Generic.Dictionary[int,long]]::new()
                     }
+                    $outBuf = [AllPhp.ByteValues.PhpByteBuilder]::new()
                     $ser = {
-                        param($v)
+                        param($v, [AllPhp.ByteValues.PhpByteBuilder]$buf)
                         $idxAssigned = $false
                         $myIdx = [long]0
                         if (Is-PhpRefCell $v) {
                             $rHid = [System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($v)
                             if ($serState.RefMap.ContainsKey($rHid)) {
-                                return ('R:' + $serState.RefMap[$rHid] + ';')
+                                $buf.AppendUtf8('R:' + $serState.RefMap[$rHid] + ';')
+                                return
                             }
                             $serState.Seq++
                             $myIdx = $serState.Seq
@@ -5620,30 +5969,38 @@
                         }
                         if ($null -eq $v) {
                             if (-not $idxAssigned) { $serState.Seq++ }
-                            return 'N;'
+                            $buf.AppendUtf8('N;')
+                            return
                         }
                         if ($v -is [bool]) {
                             if (-not $idxAssigned) { $serState.Seq++ }
-                            return ('b:' + $(if ($v) { '1' } else { '0' }) + ';')
+                            $buf.AppendUtf8('b:' + $(if ($v) { '1' } else { '0' }) + ';')
+                            return
                         }
                         if ($v -is [long]) {
                             if (-not $idxAssigned) { $serState.Seq++ }
-                            return ('i:' + $v.ToString([Globalization.CultureInfo]::InvariantCulture) + ';')
+                            $buf.AppendUtf8('i:' + $v.ToString([Globalization.CultureInfo]::InvariantCulture) + ';')
+                            return
                         }
                         if ($v -is [double]) {
                             if (-not $idxAssigned) { $serState.Seq++ }
                             $forceSciSer = ($state.Ini.ContainsKey('serialize_precision') -and ([string]$state.Ini['serialize_precision']).Trim() -ceq '0')
-                            return ('d:' + (Format-PhpFloat $v (Get-PhpSerializePrecision) $forceSciSer) + ';')
+                            $buf.AppendUtf8('d:' + (Format-PhpFloat $v (Get-PhpSerializePrecision) $forceSciSer) + ';')
+                            return
                         }
                         if (Is-PhpStringValue $v) {
                             if (-not $idxAssigned) { $serState.Seq++ }
                             $b = To-PhpBytes $v
-                            return ('s:' + $b.Length + ':"' + (To-PhpText $b) + '";')
+                            $buf.AppendUtf8('s:' + $b.Length + ':"')
+                            $buf.Append($b)
+                            $buf.AppendUtf8('";')
+                            return
                         }
                         if (Is-PhpArray $v) {
                             $aHid = [System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($v.ReferenceBacking)
                             if ($serState.ArrActive.ContainsKey($aHid)) {
-                                return ('R:' + $serState.ArrActive[$aHid] + ';')
+                                $buf.AppendUtf8('R:' + $serState.ArrActive[$aHid] + ';')
+                                return
                             }
                             if (-not $idxAssigned) {
                                 $serState.Seq++
@@ -5651,15 +6008,19 @@
                             }
                             $serState.ArrActive[$aHid] = $myIdx
                             try {
-                                $sb = [Text.StringBuilder]::new()
-                                [void]$sb.Append('a:' + $v.Items.Count + ':{')
+                                $buf.AppendUtf8('a:' + $v.Items.Count + ':{')
                                 foreach ($k in $v.Items.Keys) {
-                                    if ($k.IsInteger) { [void]$sb.Append('i:' + $k.IntegerValue + ';') }
-                                    else { [void]$sb.Append('s:' + $k.BytesValue.Length + ':"' + (Get-PhpKeyHostText $k) + '";') }
-                                    [void]$sb.Append((& $ser $v.Items[$k]))
+                                    if ($k.IsInteger) {
+                                        $buf.AppendUtf8('i:' + $k.IntegerValue + ';')
+                                    } else {
+                                        $buf.AppendUtf8('s:' + $k.BytesValue.Length + ':"')
+                                        $buf.Append($k.BytesValue)
+                                        $buf.AppendUtf8('";')
+                                    }
+                                    & $ser $v.Items[$k] $buf
                                 }
-                                [void]$sb.Append('}')
-                                return $sb.ToString()
+                                $buf.AppendUtf8('}')
+                                return
                             } finally {
                                 [void]$serState.ArrActive.Remove($aHid)
                             }
@@ -5679,7 +6040,8 @@
                             }
                             $oHid = [System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($v)
                             if ($serState.ObjMap.ContainsKey($oHid)) {
-                                return ('r:' + $serState.ObjMap[$oHid] + ';')
+                                $buf.AppendUtf8('r:' + $serState.ObjMap[$oHid] + ';')
+                                return
                             }
                             if (-not $idxAssigned) {
                                 $serState.Seq++
@@ -5689,27 +6051,32 @@
                             if ($v.PSObject.Properties['EnumCase'] -and -not [string]::IsNullOrEmpty([string]$v.EnumCase)) {
                                 $eTag = $v.Class + ':' + $v.EnumCase
                                 $eBytes = [Text.Encoding]::UTF8.GetBytes($eTag)
-                                return ('E:' + $eBytes.Length + ':"' + $eTag + '";')
+                                $buf.AppendUtf8('E:' + $eBytes.Length + ':"' + $eTag + '";')
+                                return
                             }
                             if ($v.Class -ieq '__PHP_Incomplete_Class') {
                                 $origCls = if ($v.Props.ContainsKey('__PHP_Incomplete_Class_Name')) { To-PhpText $v.Props['__PHP_Incomplete_Class_Name'] } else { '__PHP_Incomplete_Class' }
                                 $cBytes = [Text.Encoding]::UTF8.GetBytes($origCls)
-                                $innerSb = [Text.StringBuilder]::new()
+                                $innerBuf = [AllPhp.ByteValues.PhpByteBuilder]::new()
                                 $cnt = 0
                                 foreach ($pk in $v.Props.Keys) {
                                     if ($pk -ceq '__PHP_Incomplete_Class_Name') { continue }
                                     $kBytes = [Text.Encoding]::UTF8.GetBytes([string]$pk)
-                                    [void]$innerSb.Append('s:' + $kBytes.Length + ':"' + $pk + '";')
-                                    [void]$innerSb.Append((& $ser $v.Props[$pk]))
+                                    $innerBuf.AppendUtf8('s:' + $kBytes.Length + ':"' + $pk + '";')
+                                    & $ser $v.Props[$pk] $innerBuf
                                     $cnt++
                                 }
-                                return ('O:' + $cBytes.Length + ':"' + $origCls + '":' + $cnt + ':{' + $innerSb.ToString() + '}')
+                                $buf.AppendUtf8('O:' + $cBytes.Length + ':"' + $origCls + '":' + $cnt + ':{')
+                                $buf.Append($innerBuf.ToPhpBytes())
+                                $buf.AppendUtf8('}')
+                                return
                             }
                             if ($v.Class -in @('Uri\Rfc3986\Uri','Uri\WhatWg\Url')) {
                                 $uStr = if ($v.Class -ceq 'Uri\WhatWg\Url') { [string]$v.UriData.ascii_str } else { [string]$v.UriData.raw_str }
                                 $uBytes = [Text.Encoding]::UTF8.GetBytes($uStr)
                                 $cBytes = [Text.Encoding]::UTF8.GetBytes($v.Class)
-                                return ('O:' + $cBytes.Length + ':"' + $v.Class + '":2:{i:0;a:1:{s:3:"uri";s:' + $uBytes.Length + ':"' + $uStr + '";}i:1;a:0:{}}')
+                                $buf.AppendUtf8('O:' + $cBytes.Length + ':"' + $v.Class + '":2:{i:0;a:1:{s:3:"uri";s:' + $uBytes.Length + ':"' + $uStr + '";}i:1;a:0:{}}')
+                                return
                             }
                             $serHook = Find-OptionalPhpMethod $v.Class '__serialize'
                             if ($null -ne $serHook) {
@@ -5718,23 +6085,32 @@
                                     Throw-PhpError 'TypeError' ($v.Class + '::__serialize() must return an array')
                                 }
                                 $cBytes = [Text.Encoding]::UTF8.GetBytes($v.Class)
-                                $innerSb = [Text.StringBuilder]::new()
+                                $buf.AppendUtf8('O:' + $cBytes.Length + ':"' + $v.Class + '":' + $sArr.Items.Count + ':{')
                                 foreach ($sk in $sArr.Items.Keys) {
-                                    if ($sk.IsInteger) { [void]$innerSb.Append('i:' + $sk.IntegerValue + ';') }
-                                    else { [void]$innerSb.Append('s:' + $sk.BytesValue.Length + ':"' + (Get-PhpKeyHostText $sk) + '";') }
-                                    [void]$innerSb.Append((& $ser $sArr.Items[$sk]))
+                                    if ($sk.IsInteger) {
+                                        $buf.AppendUtf8('i:' + $sk.IntegerValue + ';')
+                                    } else {
+                                        $buf.AppendUtf8('s:' + $sk.BytesValue.Length + ':"')
+                                        $buf.Append($sk.BytesValue)
+                                        $buf.AppendUtf8('";')
+                                    }
+                                    & $ser $sArr.Items[$sk] $buf
                                 }
-                                return ('O:' + $cBytes.Length + ':"' + $v.Class + '":' + $sArr.Items.Count + ':{' + $innerSb.ToString() + '}')
+                                $buf.AppendUtf8('}')
+                                return
                             }
                             if ($v.Class -ne 'stdClass' -and $state.PreludeLoaded -and (Test-PhpInstanceOf $v.Class 'Serializable')) {
                                 $sRes = Invoke-PhpMethod $v 'serialize' @()
-                                if ($null -eq $sRes) { return 'N;' }
+                                if ($null -eq $sRes) { $buf.AppendUtf8('N;'); return }
                                 if (-not (Is-PhpStringValue $sRes)) {
                                     Throw-PhpError 'Exception' ($v.Class + '::serialize() must return a string or NULL')
                                 }
                                 $sBytes = To-PhpBytes $sRes
                                 $cBytes = [Text.Encoding]::UTF8.GetBytes($v.Class)
-                                return ('C:' + $cBytes.Length + ':"' + $v.Class + '":' + $sBytes.Length + ':{' + (To-PhpText $sBytes) + '}')
+                                $buf.AppendUtf8('C:' + $cBytes.Length + ':"' + $v.Class + '":' + $sBytes.Length + ':{')
+                                $buf.Append($sBytes)
+                                $buf.AppendUtf8('}')
+                                return
                             }
                             $sleepHook = Find-OptionalPhpMethod $v.Class '__sleep'
                             if ($null -ne $sleepHook) {
@@ -5743,7 +6119,8 @@
                                 $sleepArr = Invoke-PhpMethod $v '__sleep' @()
                                 if (-not (Is-PhpArray $sleepArr)) {
                                     Write-PhpDiagnostic 2 'serialize(): __sleep should return an array only containing the names of instance-variables to serialize'
-                                    return 'N;'
+                                    $buf.AppendUtf8('N;')
+                                    return
                                 }
                                 $serRealObj = Resolve-PhpRealObject $v
                                 if ((Test-PhpIsUninitializedLazy $serRealObj) -and -not $skipSerFlagSleep) {
@@ -5760,7 +6137,7 @@
                                 }
                                 $dumpEntries = Get-PhpObjectDumpEntries $serRealObj
                                 $cBytes = [Text.Encoding]::UTF8.GetBytes($v.Class)
-                                $innerSb = [Text.StringBuilder]::new()
+                                $innerBuf = [AllPhp.ByteValues.PhpByteBuilder]::new()
                                 $writtenCnt = 0
                                 foreach ($sk in $sleepArr.Items.Keys) {
                                     $rawSv = $sleepArr.Items[$sk]; if (Is-PhpRefCell $rawSv) { $rawSv = $rawSv.Value }
@@ -5818,11 +6195,14 @@
                                         $matchedEntry.Name
                                     }
                                     $mKeyBytes = [Text.Encoding]::UTF8.GetBytes($mKey)
-                                    [void]$innerSb.Append('s:' + $mKeyBytes.Length + ':"' + $mKey + '";')
-                                    [void]$innerSb.Append((& $ser $matchedEntry.Value))
+                                    $innerBuf.AppendUtf8('s:' + $mKeyBytes.Length + ':"' + $mKey + '";')
+                                    & $ser $matchedEntry.Value $innerBuf
                                     $writtenCnt++
                                 }
-                                return ('O:' + $cBytes.Length + ':"' + $v.Class + '":' + $writtenCnt + ':{' + $innerSb.ToString() + '}')
+                                $buf.AppendUtf8('O:' + $cBytes.Length + ':"' + $v.Class + '":' + $writtenCnt + ':{')
+                                $buf.Append($innerBuf.ToPhpBytes())
+                                $buf.AppendUtf8('}')
+                                return
                             }
                             $leafSer = Resolve-PhpRealObject $v
                             if ((Test-PhpIsUninitializedLazy $leafSer) -and (($leafSer.LazyState.Options -band 8) -eq 0)) {
@@ -5831,7 +6211,7 @@
                             }
                             $dumpEntries = Get-PhpObjectDumpEntries $leafSer
                             $cBytes = [Text.Encoding]::UTF8.GetBytes($v.Class)
-                            $innerSb = [Text.StringBuilder]::new()
+                            $innerBuf = [AllPhp.ByteValues.PhpByteBuilder]::new()
                             $writtenCnt = 0
                             foreach ($de in $dumpEntries) {
                                 if (-not $de.Present) { continue }
@@ -5843,16 +6223,20 @@
                                     $de.Name
                                 }
                                 $mKeyBytes = [Text.Encoding]::UTF8.GetBytes($mKey)
-                                [void]$innerSb.Append('s:' + $mKeyBytes.Length + ':"' + $mKey + '";')
-                                [void]$innerSb.Append((& $ser $de.Value))
+                                $innerBuf.AppendUtf8('s:' + $mKeyBytes.Length + ':"' + $mKey + '";')
+                                & $ser $de.Value $innerBuf
                                 $writtenCnt++
                             }
-                            return ('O:' + $cBytes.Length + ':"' + $v.Class + '":' + $writtenCnt + ':{' + $innerSb.ToString() + '}')
+                            $buf.AppendUtf8('O:' + $cBytes.Length + ':"' + $v.Class + '":' + $writtenCnt + ':{')
+                            $buf.Append($innerBuf.ToPhpBytes())
+                            $buf.AppendUtf8('}')
+                            return
                         }
                         if (-not $idxAssigned) { $serState.Seq++ }
-                        return 'N;'
+                        $buf.AppendUtf8('N;')
                     }
-                    return (To-PhpBytes (& $ser $callArgs[0]))
+                    & $ser $callArgs[0] $outBuf
+                    return $outBuf.ToPhpBytes()
                     } finally {
                         if ($null -ne $savedSerBuiltin) {
                             if ($state.CallStack.Count -gt 0) { $state.CallStack.RemoveAt($state.CallStack.Count - 1) }
@@ -9924,6 +10308,13 @@
             }
             if ($original.PSObject.Properties['InnerIterator']) {
                 $copy.PSObject.Properties.Add([System.Management.Automation.PSNoteProperty]::new('InnerIterator', $original.InnerIterator))
+            }
+            if ($original.PSObject.Properties['HashContextState']) {
+                $hcState = $original.HashContextState
+                if ($null -eq $hcState -or $hcState.IsFinalized) {
+                    Throw-PhpError 'Error' 'Cannot clone a finalized HashContext'
+                }
+                $copy.PSObject.Properties.Add([System.Management.Automation.PSNoteProperty]::new('HashContextState', $hcState.Clone()))
             }
             if (-not $state.ParsingInternalPrelude) { [void]$state.TrackedObjects.Add($copy) }
             $cloneRoot = $state.ReferenceTemporaryRoots.Count
