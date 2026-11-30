@@ -6427,7 +6427,7 @@
                     $state.ActiveBuiltinFrame=$null
                     $pushedBuiltin=$true
                 }
-                $isInternalErrFrame = $pushedBuiltin -or ($state.ContainsKey('InExceptionHandler') -and [bool]$state['InExceptionHandler'])
+                $isInternalErrFrame = $pushedBuiltin -or ($state.ContainsKey('ForceInternalErrFrame') -and [bool]$state['ForceInternalErrFrame']) -or ($state.ContainsKey('InExceptionHandler') -and [bool]$state['InExceptionHandler'])
                 $savedNextInternalFrame = $state.NextCallbackInternalFrame
                 $state.NextCallbackInternalFrame = $isInternalErrFrame
                 $errHandlerPolicy = New-PhpInternalCallPolicy $false

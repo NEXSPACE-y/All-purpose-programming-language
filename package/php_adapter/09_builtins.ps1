@@ -1917,14 +1917,14 @@
                 'extension_loaded' {
                     if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('extension_loaded() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
                     $extName = (Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'extension_loaded' 1 'extension')).ToLowerInvariant()
-                    return ($extName -in @('core','ctype','date','hash','json','pcre','random','reflection','spl','standard','uri'))
+                    return ($extName -in @('core','ctype','date','hash','json','pcre','random','reflection','spl','standard','tokenizer','uri'))
                 }
                 'get_loaded_extensions' {
                     if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('get_loaded_extensions() expects at most 1 argument, ' + $callArgs.Count + ' given') }
                     $zendExt = if ($callArgs.Count -eq 1) { ConvertTo-PhpBuiltinBoolean $callArgs[0] 'get_loaded_extensions' 1 'zend_extensions' } else { $false }
                     $arr = New-PhpArray
                     if (-not $zendExt) {
-                        foreach ($en in @('Core','ctype','date','hash','json','pcre','random','Reflection','SPL','standard','uri')) {
+                        foreach ($en in @('Core','ctype','date','hash','json','pcre','random','Reflection','SPL','standard','tokenizer','uri')) {
                             Set-PhpArrayItem $arr $null (To-PhpBytes $en) $true
                         }
                     }
@@ -2379,6 +2379,7 @@
                         'random' { @('random_int','random_bytes') }
                         'reflection' { @() }
                         'spl' { @('spl_autoload_register','spl_autoload_unregister','spl_object_id','spl_object_hash') }
+                        'tokenizer' { @('token_get_all','token_name') }
                         'uri' { @() }
                         default { $null }
                     }
@@ -2841,6 +2842,116 @@
                         if (-not $ok) { return $false }
                     }
                     return $true
+                }
+                'token_name' {
+                    if ($callArgs.Count -ne 1) {
+                        Throw-PhpError 'ArgumentCountError' ('token_name() expects exactly 1 argument, ' + $callArgs.Count + ' given')
+                    }
+                    $tokId = ConvertTo-PhpBuiltinInteger $callArgs[0] 'token_name' 1 'id'
+                    $tokName = if ($tokId -ge [int]::MinValue -and $tokId -le [int]::MaxValue) {
+                        [AllPhp.TokenizerRuntime.PhpTokenizer]::TokenName([int]$tokId)
+                    } else {
+                        'UNKNOWN'
+                    }
+                    return (To-PhpBytes $tokName)
+                }
+                { $_ -in @('token_get_all','__all_php_tokenize') } {
+                    $tFn = ConvertTo-PhpAsciiLower $name
+                    $includePos = ($tFn -ceq '__all_php_tokenize')
+                    $publicFn = if ($includePos) { 'PhpToken::tokenize' } else { 'token_get_all' }
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 2) {
+                        Throw-PhpError 'ArgumentCountError' ($publicFn + '() expects between 1 and 2 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    $codeBytesObj = ConvertTo-PhpBuiltinBytes $callArgs[0] $publicFn 1 'code'
+                    $tokFlags = if ($callArgs.Count -ge 2) { ConvertTo-PhpBuiltinInteger $callArgs[1] $publicFn 2 'flags' } else { [long]0 }
+                    $shortOpenTag = ($state.Ini.ContainsKey('short_open_tag') -and (([string]$state.Ini['short_open_tag']).Trim().ToLowerInvariant() -in @('1','on','true','yes')))
+                    $tokenParse = (($tokFlags -band 1) -ne 0)
+                    $rawCodeBytes = $codeBytesObj.ToArray()
+                    $tokRes = [AllPhp.TokenizerRuntime.PhpTokenizer]::Tokenize($rawCodeBytes, $shortOpenTag, $tokenParse)
+                    Add-PhpMemoryAllocation ([long](1024 + $rawCodeBytes.Length * 8 + $tokRes.Tokens.Count * 128))
+                    if ($tokenParse) {
+                        if ($tokRes.Warnings.Count -gt 0) {
+                            $savedTokSn = $state.ScriptName
+                            $savedTokLn = $state.Line
+                            $savedTokBuiltinF = $state.ActiveBuiltinFrame
+                            $hadForceInternal = $state.ContainsKey('ForceInternalErrFrame')
+                            $savedForceInternal = if ($hadForceInternal) { $state['ForceInternalErrFrame'] } else { $null }
+                            try {
+                                $state.ScriptName = ''
+                                if ($includePos) {
+                                    $state.ActiveBuiltinFrame = $null
+                                    $state['ForceInternalErrFrame'] = $true
+                                }
+                                foreach ($tw in $tokRes.Warnings) {
+                                    $state.Line = [long]$tw.ErrorLine
+                                    Write-PhpDiagnostic 8192 $tw.ErrorMessage
+                                }
+                            } finally {
+                                if ($hadForceInternal) { $state['ForceInternalErrFrame'] = $savedForceInternal } else { $state.Remove('ForceInternalErrFrame') }
+                                $state.ActiveBuiltinFrame = $savedTokBuiltinF
+                                $state.ScriptName = $savedTokSn
+                                $state.Line = $savedTokLn
+                            }
+                        }
+                        if (-not [string]::IsNullOrEmpty($tokRes.ParseErrorMessage)) {
+                            $savedErrSn = $state.ScriptName
+                            $savedErrLn = $state.Line
+                            try {
+                                $state.ScriptName = ''
+                                $state.Line = [long]$tokRes.ParseErrorLine
+                                Ensure-PhpPrelude
+                                $peObj = Invoke-PhpExpr ([pscustomobject]@{ Kind='new'; Name='ParseError'; Args=@([pscustomobject]@{ Kind='literal'; Value=(To-PhpBytes $tokRes.ParseErrorMessage) }) })
+                                $peObj.Props['file'] = [AllPhp.ByteValues.PhpBytes]::Empty
+                                $peObj.Props['line'] = [long]$tokRes.ParseErrorLine
+                                Throw-PhpObject $peObj
+                            } finally {
+                                $state.ScriptName = $savedErrSn
+                                $state.Line = $savedErrLn
+                            }
+                        }
+                        $lenientUtf8 = [System.Text.UTF8Encoding]::new($false, $false)
+                        $codeTextForParse = $lenientUtf8.GetString($rawCodeBytes)
+                        $comp = Compile-PhpNestedSourceUnit $codeTextForParse 'token_get_all' $false
+                        if (-not $comp.Succeeded) {
+                            if ($null -ne $comp.CompileError -and $comp.CompileError.Type -ceq 'CompileError') {
+                                $ceLn = if ($comp.CompileError.PSObject.Properties['Line']) { [long]$comp.CompileError.Line } else { [long]1 }
+                                Ensure-PhpPrelude
+                                $peObj2 = Invoke-PhpExpr ([pscustomobject]@{ Kind='new'; Name='ParseError'; Args=@([pscustomobject]@{ Kind='literal'; Value=(To-PhpBytes ([string]$comp.CompileError.Message)) }) })
+                                $peObj2.Props['file'] = [AllPhp.ByteValues.PhpBytes]::Empty
+                                $peObj2.Props['line'] = $ceLn
+                                Throw-PhpObject $peObj2
+                            }
+                            Raise-PhpLoadedCompileFailure $comp
+                        }
+                    }
+                    $outArr = New-PhpArray
+                    $tokCount = $tokRes.Tokens.Count
+                    $k0 = [AllPhp.ByteValues.PhpKey]::FromInteger([long]0)
+                    $k1 = [AllPhp.ByteValues.PhpKey]::FromInteger([long]1)
+                    $k2 = [AllPhp.ByteValues.PhpKey]::FromInteger([long]2)
+                    $k3 = [AllPhp.ByteValues.PhpKey]::FromInteger([long]3)
+                    for ($ti = 0; $ti -lt $tokCount; $ti++) {
+                        $te = $tokRes.Tokens[$ti]
+                        $tBytes = [AllPhp.ByteValues.PhpBytes]::FromBytes($te.Text)
+                        $okKey = [AllPhp.ByteValues.PhpKey]::FromInteger([long]$ti)
+                        if (-not $includePos -and $te.Id -lt 256) {
+                            $outArr.Items[$okKey] = $tBytes
+                        } else {
+                            $entryArr = New-PhpArray
+                            $entryArr.Items[$k0] = [long]$te.Id
+                            $entryArr.Items[$k1] = $tBytes
+                            $entryArr.Items[$k2] = [long]$te.Line
+                            if ($includePos) {
+                                $entryArr.Items[$k3] = [long]$te.Pos
+                                $entryArr.NextIndex = [long]4
+                            } else {
+                                $entryArr.NextIndex = [long]3
+                            }
+                            $outArr.Items[$okKey] = $entryArr
+                        }
+                    }
+                    $outArr.NextIndex = if ($tokCount -gt 0) { [long]$tokCount } else { [long]::MinValue }
+                    return $outArr
                 }
                 'md5' {
                     Assert-PhpStringBuiltinArity 'md5' $callArgs 1 2
