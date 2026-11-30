@@ -652,6 +652,7 @@
         }
         function Throw-PhpInvalidValueCallable([string]$message, [string]$callbackReason,
             [string]$callbackFunction, [string]$legacyText='ALL PHP: Value is not callable') {
+            $script:LastInvalidCallableThrow = $true
             if ($callbackFunction -ceq 'Closure::fromCallable') {
                 Throw-PhpError 'TypeError' ('Failed to create closure from callable: ' + $callbackReason) $legacyText
             }
@@ -745,7 +746,7 @@
             $hasMagic = ($null -ne (Find-OptionalPhpMethod $lookupClass $magicName))
             $method=Find-OptionalPhpMethod $lookupClass $lookupMethod
             if ($null -eq $method -and $staticOnly -and -not $hasMagic -and $null -ne (Find-OptionalPhpMethod $lookupClass '__call')) {
-                $curThisMagic = if ($state.Vars.ContainsKey('this')) { Get-PhpVariableValue 'this' } else { $null }
+                $curThisMagic = if ($state.Vars.ContainsKey('this')) { Get-PhpVariableValue 'this' } elseif ($state.CallStack.Count -gt 0 -and $state.CallStack[$state.CallStack.Count - 1].PSObject.Properties['Object']) { $state.CallStack[$state.CallStack.Count - 1].Object } else { $null }
                 $hasCompatMagicThis = ((Is-PhpObject $curThisMagic) -and (Test-PhpInstanceOf $curThisMagic.Class $lookupClass))
                 if ($hasCompatMagicThis -and ($callbackFunction.Length -gt 0 -or ($state.ContainsKey('InIsCallableCheck') -and [bool]$state['InIsCallableCheck']))) {
                     $hasMagic = $true
@@ -771,7 +772,7 @@
                 }
             }
             if ($staticOnly -and -not $method.Static) {
-                $curThisVal = if ($state.Vars.ContainsKey('this')) { Get-PhpVariableValue 'this' } else { $null }
+                $curThisVal = if ($state.Vars.ContainsKey('this')) { Get-PhpVariableValue 'this' } elseif ($state.CallStack.Count -gt 0 -and $state.CallStack[$state.CallStack.Count - 1].PSObject.Properties['Object']) { $state.CallStack[$state.CallStack.Count - 1].Object } else { $null }
                 $hasCompatThis = ((Is-PhpObject $curThisVal) -and (Test-PhpInstanceOf $curThisVal.Class $method.Owner) -and (Test-PhpInstanceOf $curThisVal.Class $lookupClass))
                 if (-not $hasCompatThis) {
                     Throw-PhpInvalidValueCallable ('Non-static method '+$method.Owner+'::'+$method.Name+'() cannot be called statically') ('non-static method '+$method.Owner+'::'+$method.Name+'() cannot be called statically') $callbackFunction
@@ -4550,47 +4551,23 @@
                     return $false
                 }
                 'callable' {
-                    if (Is-PhpStringValue $value) {
-                        $symbol = (Get-PhpHostText $value).TrimStart('\')
-                        $cSplit = $symbol.IndexOf('::')
-                        if ($cSplit -gt 0) {
-                            $cCls = $symbol.Substring(0, $cSplit).TrimStart('\')
-                            $cMem = $symbol.Substring($cSplit + 2)
-                            $cDef = Find-OptionalPhpMethod $cCls $cMem
-                            return ($null -ne $cDef -and [bool]$cDef.Static -and -not [bool]$cDef.Abstract)
+                    if ($null -eq $value -or $value -is [bool] -or $value -is [long] -or $value -is [double]) { return $false }
+                    if ($value.PSObject.Properties['PhpType'] -and $value.PhpType -in @('closure','first_class_callable')) { return $true }
+                    $prevInvCb = [bool]$script:LastInvalidCallableThrow
+                    $script:LastInvalidCallableThrow = $false
+                    try {
+                        [void](Assert-PhpValueCallable $value '')
+                        return $true
+                    } catch {
+                        if (($isCli -and (Test-PhpCliExit $_)) -or ((Test-PhpGeneratorYield $_) -or (Test-PhpGeneratorYieldFrom $_))) { throw }
+                        if ([bool]$script:LastInvalidCallableThrow) {
+                            Remove-PhpCaughtThrown $_
+                            return $false
                         }
-                        return ($state.Functions.ContainsKey($symbol) -or $phpBuiltinNames.Contains($symbol) -or (Test-PhpNativeFunction $symbol) -or (Test-PhpPolyglotAllFunction $symbol))
+                        throw
+                    } finally {
+                        $script:LastInvalidCallableThrow = $prevInvCb
                     }
-                    if ($null -eq $value) { return $false }
-                    if ($value.PSObject.Properties['PhpType']) {
-                        if ($value.PhpType -in @('closure','first_class_callable')) { return $true }
-                    }
-                    if (Is-PhpArray $value) {
-                        if ($value.Items.Count -ne 2) { return $false }
-                        $k0 = New-PhpIntegerKey 0
-                        $k1 = New-PhpIntegerKey 1
-                        if (-not $value.Items.Contains($k0) -or -not $value.Items.Contains($k1)) { return $false }
-                        $cTgt = Get-PhpArrayItem $value ([long]0)
-                        $cMem = Get-PhpArrayItem $value ([long]1)
-                        if (-not (Is-PhpStringValue $cMem)) { return $false }
-                        $mStr = Get-PhpHostText $cMem
-                        if (Is-PhpObject $cTgt) {
-                            $cObjDef = Find-OptionalPhpMethod $cTgt.Class $mStr
-                            if ($null -ne $cObjDef -and -not [bool]$cObjDef.Abstract) { return $true }
-                            return ($null -ne (Find-OptionalPhpMethod $cTgt.Class '__call'))
-                        }
-                        if (Is-PhpStringValue $cTgt) {
-                            $cClsStr = (Get-PhpHostText $cTgt).TrimStart('\')
-                            $cDef = Find-OptionalPhpMethod $cClsStr $mStr
-                            if ($null -ne $cDef) { return ([bool]$cDef.Static -and -not [bool]$cDef.Abstract) }
-                            return ($null -ne (Find-OptionalPhpMethod $cClsStr '__callStatic'))
-                        }
-                        return $false
-                    }
-                    if (Is-PhpObject $value) {
-                        return ($null -ne (Find-OptionalPhpMethod $value.Class '__invoke'))
-                    }
-                    return $false
                 }
                 'void' { return ($null -eq $value) }
                 'never' { return $false }

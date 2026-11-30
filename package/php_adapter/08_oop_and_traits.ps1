@@ -2198,6 +2198,9 @@
             switch ($node.Kind) {
                 'variable' { return $node }
                 'dynamic_variable' {
+                    if ($null -ne $node.NameExpr -and $node.NameExpr.Kind -ceq 'variable') {
+                        return $node
+                    }
                     $nameExprVal = Invoke-PhpExpr $node.NameExpr
                     return [pscustomobject]@{ Kind='dynamic_variable'; NameExpr=[pscustomobject]@{ Kind='literal'; Value=$nameExprVal } }
                 }
@@ -3282,6 +3285,15 @@
                 return
             }
             if ($node.Kind -eq 'index') {
+                if ((-not $hasResolvedIndexBase -or $null -eq $resolvedIndexBase) -and
+                    $node.Base.Kind -ceq 'dynamic_variable' -and
+                    $null -ne $node.Base.NameExpr -and
+                    $node.Base.NameExpr.Kind -ceq 'variable' -and
+                    $null -ne $node.Key -and
+                    -not $hasPreEvaluatedIndexKey) {
+                    $preEvaluatedIndexKey = Invoke-PhpExpr $node.Key
+                    $hasPreEvaluatedIndexKey = $true
+                }
                 if ($node.Base.Kind -eq 'variable' -and $node.Base.Name -ceq 'GLOBALS') {
                     if ($null -eq $node.Key) { throw 'ALL PHP: Cannot append to $GLOBALS' }
                     $gKey = if ($hasPreEvaluatedIndexKey) { [string]$preEvaluatedIndexKey } else { Get-PhpHostText (To-PhpBytes (Invoke-PhpExpr $node.Key)) }
@@ -3599,6 +3611,10 @@
                         }
                     }
                 }
+                $prevPropVal = $null
+                if ($rawCellPresent -and -not (Is-PhpRefCell $storageInfo.Store[$storageInfo.Key])) {
+                    $prevPropVal = $storageInfo.Store[$storageInfo.Key]
+                }
                 if ($rawCellPresent -and (Is-PhpRefCell $storageInfo.Store[$storageInfo.Key])) {
                     Set-PhpRefCellValue $storageInfo.Store[$storageInfo.Key] $value ([bool](Get-PhpDirectCallPolicy).ArgumentStrict)
                 } else { $storageInfo.Store[$storageInfo.Key] = Copy-PhpValue $value }
@@ -3612,6 +3628,9 @@
                 if ($null -ne $declared -and $storageBase.PSObject.Properties['LazyState'] -and $null -ne $storageBase.LazyState -and [bool]$storageBase.LazyState.Initializing -and $null -ne $storageBase.LazyState.LazyProps) {
                     $lKey = Get-PhpLazySlotKeyForDeclared $storageBase.Class $declared
                     [void]$storageBase.LazyState.LazyProps.Remove($lKey)
+                }
+                if ($null -ne $prevPropVal -and $prevPropVal -is [pscustomobject] -and -not [object]::ReferenceEquals($prevPropVal, $value)) {
+                    Try-PhpDestructUnsetValue $prevPropVal
                 }
                 return
             }

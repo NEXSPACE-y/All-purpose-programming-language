@@ -562,7 +562,7 @@
                     }
                 }
                 $h = [pscustomobject]@{
-                    PhpType='object'; Id=(New-PhpObjectId); ResourceId=(New-PhpResourceId); Class='stream'
+                    PhpType='object'; Id=[long]0; ResourceId=(New-PhpResourceId); Class='stream'
                     Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
                     StreamPath=$rawPath; StreamKind='user'; WrapperObject=$wObj; IsPhpResource=$true
                     DirEntries=[System.Collections.Generic.List[string]]::new(); DirPos=[long]0; DirClosed=$false
@@ -586,7 +586,7 @@
                 [void]$entries.Add([IO.Path]::GetFileName($p))
             }
             $h = [pscustomobject]@{
-                PhpType='object'; Id=(New-PhpObjectId); ResourceId=(New-PhpResourceId); Class='stream'
+                PhpType='object'; Id=[long]0; ResourceId=(New-PhpResourceId); Class='stream'
                 Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
                 IsPhpResource=$true; DirEntries=$entries; DirPos=[long]0; DirClosed=$false
             }
@@ -5789,6 +5789,9 @@
                             if (-not [int]::TryParse((& $uAsciiStr ($script:unserPos + 2) ($colon1 - ($script:unserPos + 2))), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$cLen) -or $cLen -lt 0) { & $unserFail $script:unserPos }
                             if ($colon1 + 2 + $cLen + 2 -gt $rawLen) { & $unserFail $rawLen }
                             $cName = & $uUtf8Str ($colon1 + 2) $cLen
+                            if ($state.MemoryLimitBytes -ge 0 -and $cName.Length -gt 65536) {
+                                Add-PhpMemoryAllocation ([long]$cName.Length)
+                            }
                             $colon2Start = $colon1 + 2 + $cLen + 2
                             $colon2 = & $uFindByte 58 $colon2Start
                             if ($colon2 -lt 0) { & $unserFail $rawLen }
@@ -5874,6 +5877,9 @@
                             if (-not [int]::TryParse((& $uAsciiStr ($script:unserPos + 2) ($colon1 - ($script:unserPos + 2))), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$cLen) -or $cLen -lt 0) { & $unserFail $script:unserPos }
                             if ($colon1 + 2 + $cLen + 2 -ge $rawLen) { & $unserFail $rawLen }
                             $cName = & $uUtf8Str ($colon1 + 2) $cLen
+                            if ($state.MemoryLimitBytes -ge 0 -and $cName.Length -gt 65536) {
+                                Add-PhpMemoryAllocation ([long]$cName.Length)
+                            }
                             $colon2Start = $colon1 + 2 + $cLen + 2
                             $colon2 = & $uFindByte 58 $colon2Start
                             if ($colon2 -lt 0) { & $unserFail $rawLen }
@@ -6840,7 +6846,7 @@
                     $opts = if ($callArgs.Count -ge 1 -and $null -ne $callArgs[0]) { $callArgs[0] } else { New-PhpArray }
                     $prms = if ($callArgs.Count -ge 2 -and $null -ne $callArgs[1]) { $callArgs[1] } else { New-PhpArray }
                     return [pscustomobject]@{
-                        PhpType='object'; Id=(New-PhpObjectId); ResourceId=(New-PhpResourceId); Class='stream-context'
+                        PhpType='object'; Id=[long]0; ResourceId=(New-PhpResourceId); Class='stream-context'
                         Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
                         IsPhpResource=$true; StreamContextOptions=$opts; StreamContextParams=$prms
                     }
@@ -6869,7 +6875,7 @@
                         }
                     }
                     $fltRes = [pscustomobject]@{
-                        PhpType='object'; Id=(New-PhpObjectId); ResourceId=(New-PhpResourceId); Class='stream-filter'
+                        PhpType='object'; Id=[long]0; ResourceId=(New-PhpResourceId); Class='stream-filter'
                         Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
                         IsPhpResource=$true; FilterName=$fName; FilterObj=$fltObj; FilterDir=$fDir
                     }
@@ -6993,7 +6999,7 @@
                     if (-not $state.ContainsKey('SpawnedProcesses')) { $state['SpawnedProcesses'] = [System.Collections.Generic.List[object]]::new() }
                     [void]$state['SpawnedProcesses'].Add($proc)
                     return [pscustomobject]@{
-                        PhpType='object'; Id=(New-PhpObjectId); ResourceId=(New-PhpResourceId); Class='process'
+                        PhpType='object'; Id=[long]0; ResourceId=(New-PhpResourceId); Class='process'
                         Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
                         IsPhpResource=$true; ProcessHandle=$proc
                     }
@@ -7048,7 +7054,7 @@
                         }
                         $tc.EndConnect($ar)
                         return [pscustomobject]@{
-                            PhpType='object'; Id=(New-PhpObjectId); ResourceId=(New-PhpResourceId); Class='stream'
+                            PhpType='object'; Id=[long]0; ResourceId=(New-PhpResourceId); Class='stream'
                             Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
                             StreamPath="tcp://${sockHost}:${sockPort}"; StreamKind='socket'; TcpClient=$tc; IsPhpResource=$true; StreamPos=[long]0
                         }
@@ -7687,14 +7693,14 @@
                     $modeText = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'fopen' 2 'mode')
                     if ($fileText -cmatch '^data:([^,]*),(.*)$') {
                         return [pscustomobject]@{
-                            PhpType='object'; Id=(New-PhpObjectId); ResourceId=(New-PhpResourceId); Class='stream'
+                            PhpType='object'; Id=[long]0; ResourceId=(New-PhpResourceId); Class='stream'
                             Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
                             StreamPath=$fileText; IsPhpResource=$true; StreamPos=[long]0
                         }
                     }
                     if ($fileText -ieq 'php://stdin' -or $fileText -ieq 'php://fd/0') {
                         return [pscustomobject]@{
-                            PhpType='object'; Id=(New-PhpObjectId); ResourceId=[long]1; Class='stream'
+                            PhpType='object'; Id=[long]0; ResourceId=[long]1; Class='stream'
                             Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
                             StreamPath=$fileText; StreamKind='stdio'; IsPhpResource=$true; StreamPos=[long]0
                         }
@@ -7702,14 +7708,14 @@
                     if ($fileText -ieq 'php://stdout' -or $fileText -ieq 'php://output' -or $fileText -ieq 'php://fd/1') {
                         $sKind = if ($fileText -ieq 'php://output') { 'output' } else { 'stdio' }
                         return [pscustomobject]@{
-                            PhpType='object'; Id=(New-PhpObjectId); ResourceId=[long]2; Class='stream'
+                            PhpType='object'; Id=[long]0; ResourceId=[long]2; Class='stream'
                             Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
                             StreamPath=$fileText; StreamKind=$sKind; IsPhpResource=$true; StreamPos=[long]0
                         }
                     }
                     if ($fileText -ieq 'php://stderr' -or $fileText -ieq 'php://fd/2') {
                         return [pscustomobject]@{
-                            PhpType='object'; Id=(New-PhpObjectId); ResourceId=[long]3; Class='stream'
+                            PhpType='object'; Id=[long]0; ResourceId=[long]3; Class='stream'
                             Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
                             StreamPath=$fileText; StreamKind='stdio'; IsPhpResource=$true; StreamPos=[long]0
                         }
@@ -7719,7 +7725,7 @@
                             [byte[]]$CliContext['PhpInputBytes']
                         } else { [byte[]]@() }
                         return [pscustomobject]@{
-                            PhpType='object'; Id=(New-PhpObjectId); ResourceId=(New-PhpResourceId); Class='stream'
+                            PhpType='object'; Id=[long]0; ResourceId=(New-PhpResourceId); Class='stream'
                             Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
                             StreamPath=$fileText; StreamKind='memory'; StreamDataBytes=$memBytes; IsPhpResource=$true; StreamPos=[long]0
                         }
@@ -7736,7 +7742,7 @@
                             }
                         }
                         $uStreamObj = [pscustomobject]@{
-                            PhpType='object'; Id=(New-PhpObjectId); ResourceId=(New-PhpResourceId); Class='stream'
+                            PhpType='object'; Id=[long]0; ResourceId=(New-PhpResourceId); Class='stream'
                             Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
                             StreamPath=$fileText; StreamKind='user'; WrapperObject=$wObj; IsPhpResource=$true; StreamPos=[long]0
                         }
@@ -7793,7 +7799,7 @@
                     }
                     $initPos = if ($modeText -cmatch '^a' -and [IO.File]::Exists($resolved)) { [long][IO.FileInfo]::new($resolved).Length } else { [long]0 }
                     return (Register-PhpOpenResource ([pscustomobject]@{
-                        PhpType='object'; Id=(New-PhpObjectId); ResourceId=(New-PhpResourceId); Class='stream'
+                        PhpType='object'; Id=[long]0; ResourceId=(New-PhpResourceId); Class='stream'
                         Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
                         StreamPath=$resolved; IsPhpResource=$true; StreamPos=$initPos
                     }))
@@ -9494,9 +9500,14 @@
                 return $wmCopy
             }
             if ($original.Class -ne 'stdClass') {
-                if ($original.Class -ieq 'SplFixedArray' -and $state.MemoryLimitBytes -ge 0 -and $original.Props.ContainsKey('size')) {
-                    $sfCloneSize = [long]$original.Props['size']
-                    if ($sfCloneSize -gt 0) { Add-PhpMemoryAllocation ($sfCloneSize * 32) }
+                if ($original.Class -ieq 'SplFixedArray' -and $state.MemoryLimitBytes -ge 0) {
+                    $sfCloneSize = [long]0
+                    if ($original.PSObject.Properties['PrivateProps'] -and $null -ne $original.PrivateProps -and $original.PrivateProps.ContainsKey('SplFixedArray::size')) {
+                        $sfCloneSize = [long]$original.PrivateProps['SplFixedArray::size']
+                    } elseif ($original.Props.ContainsKey('size')) {
+                        $sfCloneSize = [long]$original.Props['size']
+                    }
+                    if ($sfCloneSize -gt 0) { Add-PhpMemoryAllocation ($sfCloneSize * 48) }
                 }
                 $preHook = Find-OptionalPhpMethod $original.Class '__clone'
                 if ($null -ne $preHook) {

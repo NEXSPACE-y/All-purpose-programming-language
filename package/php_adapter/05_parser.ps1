@@ -1561,6 +1561,13 @@
                     $big = $big * $radix + $digit
                 }
                 if ($big -le [bigint][long]::MaxValue) { return [long]$big }
+                if ($radix -eq 2) {
+                    $trimmedBin = $body.TrimStart('0')
+                    if ($trimmedBin.Length -gt 53) {
+                        $sig53 = [Convert]::ToInt64($trimmedBin.Substring(0, 53), 2)
+                        return ([double]$sig53 * [Math]::Pow(2.0, $trimmedBin.Length - 53))
+                    }
+                }
                 return (ConvertTo-PhpDoubleFromBigInt $big)
             }
             if ($text -match '^[0-9]+$') {
@@ -1579,6 +1586,9 @@
             $entries = [System.Collections.Generic.List[object]]::new()
             $prevArrayLitDepth = if ($state.ContainsKey('InArrayLiteralDepth')) { [int]$state['InArrayLiteralDepth'] } else { 0 }
             $state['InArrayLiteralDepth'] = $prevArrayLitDepth + 1
+            if ($state['InArrayLiteralDepth'] -gt 80) {
+                Throw-PhpLiteralParseError 'memory exhausted' $startLine
+            }
             try {
             if ((Peek-Token) -cne $close) {
                 while ($true) {
@@ -2972,6 +2982,9 @@
                         }
                     }
                     return [pscustomobject]@{ Kind='call'; Name=$token; Args=@($callArgs); Fallback=$fallbackName; ResolvedName=$null; LeadingSlash=$leadingSlash; Line=$phpStrictDefinitionLine; SourceName=$identSourceName }
+                }
+                if ((Test-PhpNameEqual $token 'empty') -and -not $leadingSlash -and ($token.IndexOf('\') -lt 0) -and ((Peek-Token) -ceq '(EOF)')) {
+                    Throw-PhpLiteralParseError 'syntax error, unexpected end of file, expecting "("' $callKeywordLine
                 }
                 return [pscustomobject]@{ Kind='class_name'; Name=$token; Fallback=$fallbackName; ResolvedName=$null; LeadingSlash=$leadingSlash; SourceName=$identSourceName; Line=$callKeywordLine }
             }
@@ -6002,7 +6015,7 @@
                         $pathSetting = Get-PhpSourceIncludePath
                         $incFrame = [pscustomobject]@{Name=$node.Construct;Line=$state.Line;SourcePath=$state.ScriptName;Args=@()}
                         $fltStream = [pscustomobject]@{
-                            PhpType='object'; Id=(New-PhpObjectId); ResourceId=(New-PhpResourceId); Class='stream'
+                            PhpType='object'; Id=[long]0; ResourceId=(New-PhpResourceId); Class='stream'
                             Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
                             IsPhpResource=$true; StreamPath=$targetPhysical; StreamPos=[long]$curBytes.Length; StreamDataBytes=$curBytes
                         }
@@ -6514,6 +6527,16 @@
                 $state.ScriptName = 'Unknown'; $state.Line = [long]0
                 try {
                     Write-PhpDiagnostic 8192 "PHP Startup: Directive 'report_memleaks' is deprecated"
+                } finally {
+                    $state.ScriptName = $svSn; $state.Line = $svLn
+                }
+            }
+            if ($CliContext['InitialIni'].ContainsKey('allow_url_include') -and
+                ([string]$CliContext['InitialIni']['allow_url_include']).Trim().ToLowerInvariant() -in @('1','on','true','yes')) {
+                $svSn = $state.ScriptName; $svLn = $state.Line
+                $state.ScriptName = 'Unknown'; $state.Line = [long]0
+                try {
+                    Write-PhpDiagnostic 8192 "Directive 'allow_url_include' is deprecated"
                 } finally {
                     $state.ScriptName = $svSn; $state.Line = $svLn
                 }

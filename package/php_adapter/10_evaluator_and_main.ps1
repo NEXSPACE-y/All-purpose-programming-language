@@ -3072,11 +3072,8 @@
                                     if ($state.Globals.ContainsKey($varName)) { $removedVal = $state.Globals[$varName] }
                                     [void]$state.Globals.Remove($varName)
                                 } elseif ($state.StaticBindings.Contains($varName)) {
-                                    $callableScope = Get-PhpStaticScopeKey
-                                    $sKey = $callableScope + '|' + $varName
-                                    if ($state.FunctionStatics.ContainsKey($sKey)) { $removedVal = $state.FunctionStatics[$sKey] }
-                                    [void]$state.FunctionStatics.Remove($sKey)
                                     [void]$state.StaticBindings.Remove($varName)
+                                    [void]$state.Vars.Remove($varName)
                                 } else {
                                     if ($state.Vars.ContainsKey($varName)) { $removedVal = $state.Vars[$varName] }
                                     [void]$state.Vars.Remove($varName)
@@ -3958,6 +3955,8 @@
                     }
                     $binChain = $null
                     $accVal = $null
+                    $firstChainLeft = $null
+                    $isFirstChainStep = $false
                     if ($node.Left -is [pscustomobject] -and $node.Left.Kind -ceq 'binary' -and
                         $node.Left.Op -notin @('??','&&','and','||','or','|>','instanceof','<','<=','>','>=','==','!=','<>','===','!==')) {
                         $binChain = [System.Collections.Generic.Stack[object]]::new()
@@ -3967,6 +3966,8 @@
                             $binChain.Push($curBin)
                             $curBin = $curBin.Left
                         }
+                        $firstChainLeft = $curBin
+                        $isFirstChainStep = $true
                         $accVal = Invoke-PhpExpr $curBin
                     }
                     while ($true) {
@@ -3975,8 +3976,13 @@
                             $a = $accVal
                             $b = Invoke-PhpExpr $curNode.Right
                             $curOp = $curNode.Op
+                            $concatLeftNode = if ($isFirstChainStep) { $firstChainLeft } else { $null }
+                            $concatRightNode = $curNode.Right
+                            $isFirstChainStep = $false
                         } else {
                             $curOp = $node.Op
+                            $concatLeftNode = $node.Left
+                            $concatRightNode = $node.Right
                             if ($node.Left.Kind -ceq 'variable' -and $node.Left.Name -cne 'this' -and $node.Left.Name -cne 'GLOBALS' -and
                                 $node.Right.Kind -notin @('literal','variable','class_name','class_const')) {
                                 $b = Invoke-PhpExpr $node.Right
@@ -3994,6 +4000,13 @@
                                 $bb = To-PhpBytes $b
                                 if ($state.MemoryLimitBytes -ge 0 -and ($ba.Length + $bb.Length) -gt 65536) {
                                     Add-PhpMemoryAllocation ($ba.Length + $bb.Length)
+                                    $keepKinds = @('variable','dynamic_variable','property','static_property','index','const','class_const')
+                                    if ($ba.Length -gt 65536 -and ($null -eq $concatLeftNode -or $concatLeftNode.Kind -notin $keepKinds)) {
+                                        Free-PhpMemoryAllocation $ba.Length
+                                    }
+                                    if ($bb.Length -gt 65536 -and ($null -eq $concatRightNode -or $concatRightNode.Kind -notin $keepKinds)) {
+                                        Free-PhpMemoryAllocation $bb.Length
+                                    }
                                 }
                                 $ba.Concat($bb)
                             }

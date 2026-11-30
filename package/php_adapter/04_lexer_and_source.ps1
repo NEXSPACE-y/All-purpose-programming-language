@@ -1766,7 +1766,7 @@
                 OpenBasedirEntries = $null
                 OpenBasedirDisplay = ''
                 OpenBasedirDynamicDot = $false
-                ResourceSeq = [long]3
+                ResourceSeq = [long]4
                 Ini = @{ 'zend.assertions' = '1'; 'assert.exception' = '1'; 'assert.warning' = '1'; 'assert.bail' = '0'; 'assert.active' = '1'; 'memory_limit' = '128M'; 'max_execution_time' = '0'; 'zend.enable_gc' = '1'; 'zend.exception_string_param_max_len' = '15'; 'include_path' = '.;C:\php\pear'; 'error_log' = '' }
                 Timezone = 'UTC'
                 Locale = 'C'

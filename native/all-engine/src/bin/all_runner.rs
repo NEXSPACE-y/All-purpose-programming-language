@@ -486,6 +486,19 @@ fn match_expectf_tokens(norm_pat: &str, norm_act: &str) -> bool {
 
     // Guard against extreme memory allocation on multi-megabyte outputs
     if (tlen + 1).saturating_mul(stride) > 20_000_000 {
+        if !norm_pat.contains("%a") && !norm_pat.contains("%A") && !norm_pat.contains("%r") {
+            let pat_lines: Vec<&str> = norm_pat.split('\n').collect();
+            let act_lines: Vec<&str> = norm_act.split('\n').collect();
+            if pat_lines.len() != act_lines.len() {
+                return false;
+            }
+            for (pl, al) in pat_lines.iter().zip(act_lines.iter()) {
+                if !match_expectf_tokens(pl, al) {
+                    return false;
+                }
+            }
+            return true;
+        }
         return norm_pat == norm_act;
     }
 
@@ -2778,6 +2791,7 @@ fn resolve_runtime_adapter_path() -> PathBuf {
 
 fn cmd_php_cli(args: &[String]) {
     let mut show_version = false;
+    let mut interactive = false;
     let mut ini_pairs: Vec<(String, String)> = Vec::new();
     let mut ext_dir = String::new();
     let mut extensions: Vec<String> = Vec::new();
@@ -2790,6 +2804,11 @@ fn cmd_php_cli(args: &[String]) {
     while i < args.len() {
         let a = &args[i];
         if a == "-n" || a == "--no-php-ini" {
+            i += 1;
+        } else if a == "-a" {
+            interactive = true;
+            i += 1;
+        } else if a == "-e" {
             i += 1;
         } else if a == "-v" || a == "--version" {
             show_version = true;
@@ -2851,6 +2870,12 @@ fn cmd_php_cli(args: &[String]) {
 
     if show_version {
         println!("PHP 8.5.12 (cli) (built: Nov 28 2026 00:00:00) (ALL-Engine)");
+        let _ = std::io::stdout().flush();
+        return;
+    }
+
+    if interactive {
+        println!("Interactive shell (-a) requires the readline extension.");
         let _ = std::io::stdout().flush();
         return;
     }
