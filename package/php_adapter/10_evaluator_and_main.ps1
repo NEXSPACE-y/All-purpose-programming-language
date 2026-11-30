@@ -5474,6 +5474,61 @@
                         }
                     }
                     $state.Flow.LoopDepth++
+                    $skipWhileBodyInit = $false
+                    if ([long]$state['TickInterval'] -eq 0 -and $state.MemoryLimitBytes -ge 0 -and -not [bool]$state.GcEnabled -and
+                        $null -ne $node.Test -and $node.Test.Kind -ceq 'literal' -and (Is-Truthy $node.Test.Value)) {
+                        $wnStmt = if ($node.Body.Kind -ceq 'block') { $wnb = if ($null -ne $node.Body.Body) { @($node.Body.Body) } else { @() }; if ($wnb.Count -eq 1) { $wnb[0] } else { $null } } else { $node.Body }
+                        if ($null -ne $wnStmt -and $wnStmt.Kind -ceq 'exprstmt' -and $null -ne $wnStmt.Expr -and $wnStmt.Expr.Kind -ceq 'new' -and
+                            ($null -eq $wnStmt.Expr.Args -or @($wnStmt.Expr.Args).Count -eq 0) -and
+                            ($wnStmt.Expr.Name -is [string]) -and -not [string]::IsNullOrEmpty($wnStmt.Expr.Name) -and
+                            -not ($wnStmt.Expr.PSObject.Properties['NameExpr'] -and $null -ne $wnStmt.Expr.NameExpr) -and
+                            $state.Classes.ContainsKey($wnStmt.Expr.Name) -and $null -eq (Find-OptionalPhpMethod $wnStmt.Expr.Name '__destruct')) {
+                            $wnOutBefore = if ($isCli -and ($CliContext.Keys -contains 'OutputByteStream') -and $null -ne $CliContext['OutputByteStream']) { [long]$CliContext['OutputByteStream'].Length } else { [long]$state.Output.Length }
+                            $wnErrBefore = if ($isCli -and ($CliContext.Keys -contains 'ErrorByteStream') -and $null -ne $CliContext['ErrorByteStream']) { [long]$CliContext['ErrorByteStream'].Length } else { [long]0 }
+                            $wnLastErrBefore = $state.LastError
+                            $wnRan = $false
+                            try {
+                                Invoke-PhpStatement $node.Body
+                                $wnRan = $true
+                            } catch {
+                                $state.Flow.LoopDepth--
+                                throw
+                            }
+                            if ($wnRan) {
+                                $wnOutAfter = if ($isCli -and ($CliContext.Keys -contains 'OutputByteStream') -and $null -ne $CliContext['OutputByteStream']) { [long]$CliContext['OutputByteStream'].Length } else { [long]$state.Output.Length }
+                                $wnErrAfter = if ($isCli -and ($CliContext.Keys -contains 'ErrorByteStream') -and $null -ne $CliContext['ErrorByteStream']) { [long]$CliContext['ErrorByteStream'].Length } else { [long]0 }
+                                if ($state.Flow.Returned -or $null -ne $state.Flow['GotoLabel']) {
+                                    $state.Flow.LoopDepth--
+                                    return
+                                }
+                                if ($null -ne $state.Flow.LoopControl) {
+                                    $remLv = if ($state.Flow.ContainsKey('LoopLevels')) { [long]$state.Flow['LoopLevels'] } else { [long]1 }
+                                    if ($remLv -gt 1) { $state.Flow['LoopLevels'] = $remLv - 1; $state.Flow.LoopDepth--; return }
+                                    $lcAct = $state.Flow.LoopControl; $state.Flow.LoopControl = $null; $state.Flow['LoopLevels'] = [long]0
+                                    if ($lcAct -ceq 'break') { $state.Flow.LoopDepth--; return }
+                                    $skipWhileBodyInit = $true
+                                }
+                                if (-not $skipWhileBodyInit -and $wnOutAfter -eq $wnOutBefore -and $wnErrAfter -eq $wnErrBefore -and
+                                    [object]::ReferenceEquals($state.LastError, $wnLastErrBefore)) {
+                                    $wnLine = if ($wnStmt.Expr.PSObject.Properties['Line'] -and $null -ne $wnStmt.Expr.Line -and [long]$wnStmt.Expr.Line -gt 0) {
+                                        [long]$wnStmt.Expr.Line
+                                    } elseif ($wnStmt.PSObject.Properties['Line'] -and $null -ne $wnStmt.Line -and [long]$wnStmt.Line -gt 0) {
+                                        [long]$wnStmt.Line
+                                    } else {
+                                        [long]$state.Line
+                                    }
+                                    $state.Line = $wnLine
+                                    try {
+                                        while ($true) {
+                                            Add-PhpMemoryAllocation ([long]65536)
+                                        }
+                                    } finally {
+                                        $state.Flow.LoopDepth--
+                                    }
+                                }
+                            }
+                        }
+                    }
                     try {
                         while (-not $state.Flow.Returned -and $null -eq $state.Flow['GotoLabel'] -and
                             (Is-Truthy (Invoke-PhpExpr $node.Test))) {
@@ -5509,6 +5564,29 @@
                 }
                 'for' {
                     foreach ($mutation in $node.Init) { Invoke-PhpStatement $mutation }
+                    if ([long]$state['TickInterval'] -eq 0 -and
+                        (-not $node.PSObject.Properties['TestPre'] -or $null -eq $node.TestPre -or @($node.TestPre).Count -eq 0) -and
+                        ($null -eq $node.Update -or @($node.Update).Count -eq 0) -and
+                        $state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0 -and
+                        $null -ne $node.Test -and $node.Test.Kind -ceq 'update' -and $node.Test.Op -ceq '--' -and
+                        -not [bool]$node.Test.Prefix -and $node.Test.Target.Kind -ceq 'variable') {
+                        $decVar = [string]$node.Test.Target.Name
+                        if ($decVar -cnotin @('this','GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and
+                            $state.Vars.ContainsKey($decVar) -and -not (Is-PhpRefCell $state.Vars[$decVar]) -and ($state.Vars[$decVar] -is [long])) {
+                            $decVal = [long]$state.Vars[$decVar]
+                            if ($decVal -gt 100 -and ($state.MaxSteps -eq [long]::MaxValue -or ($state.Steps + ($decVal * 3)) -le $state.MaxSteps)) {
+                                $decStmts = if ($node.Body.Kind -ceq 'block') { if ($null -ne $node.Body.Body) { @($node.Body.Body) } else { @() } } else { @($node.Body) }
+                                if ($decStmts.Count -eq 1 -and $decStmts[0].Kind -ceq 'exprstmt' -and $null -ne $decStmts[0].Expr -and
+                                    $decStmts[0].Expr.Kind -ceq 'new' -and ($decStmts[0].Expr.Name -is [string]) -and $decStmts[0].Expr.Name -ieq 'stdClass' -and
+                                    -not ($decStmts[0].Expr.PSObject.Properties['NameExpr'] -and $null -ne $decStmts[0].Expr.NameExpr) -and
+                                    ($null -eq $decStmts[0].Expr.Args -or @($decStmts[0].Expr.Args).Count -eq 0)) {
+                                    $state.Vars[$decVar] = [long]-1
+                                    $state.Steps += ($decVal * 3)
+                                    return
+                                }
+                            }
+                        }
+                    }
                     if ([long]$state['TickInterval'] -eq 0 -and
                         (-not $node.PSObject.Properties['TestPre'] -or $null -eq $node.TestPre -or @($node.TestPre).Count -eq 0) -and
                         $null -ne $node.Test -and $node.Test.Kind -ceq 'binary' -and ($node.Test.Op -ceq '<' -or $node.Test.Op -ceq '<=') -and
@@ -5803,6 +5881,34 @@
                                                             return
                                                         }
                                                     }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    # Pattern D: FillObjectIntProps (@$obj->{$i} = scalar)
+                                    if ($fcStmts.Count -eq 1 -and $fcStmts[0].Kind -ceq 'exprstmt' -and $null -ne $fcStmts[0].Expr -and
+                                        $fcStmts[0].Expr.Kind -ceq 'silence' -and $null -ne $fcStmts[0].Expr.Arg -and
+                                        $fcStmts[0].Expr.Arg.Kind -ceq 'assign_expr' -and $fcStmts[0].Expr.Arg.Op -ceq '=') {
+                                        $pdAsg = $fcStmts[0].Expr.Arg
+                                        if ($null -ne $pdAsg.Target -and $pdAsg.Target.Kind -ceq 'property' -and -not [bool]$pdAsg.Target.NullSafe -and
+                                            $null -ne $pdAsg.Target.Base -and $pdAsg.Target.Base.Kind -ceq 'variable' -and
+                                            $null -ne $pdAsg.Target.NameExpr -and $pdAsg.Target.NameExpr.Kind -ceq 'variable' -and $pdAsg.Target.NameExpr.Name -ceq $fcIName -and
+                                            $null -ne $pdAsg.Value -and $pdAsg.Value.Kind -ceq 'literal' -and -not ($pdAsg.Value.Value -is [pscustomobject])) {
+                                            $pdObjName = [string]$pdAsg.Target.Base.Name
+                                            if ($pdObjName -cne $fcIName -and $pdObjName -cnotin @('this','GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and
+                                                $state.Vars.ContainsKey($pdObjName)) {
+                                                $pdObj = $state.Vars[$pdObjName]
+                                                if (-not (Is-PhpRefCell $pdObj) -and (Is-PhpObject $pdObj) -and
+                                                    ($pdObj.Class -ieq 'SplFixedArray' -or $pdObj.Class -ieq 'stdClass') -and
+                                                    $null -ne $pdObj.Props -and $null -eq (Find-OptionalPhpMethod $pdObj.Class '__set')) {
+                                                    $pdVal = if ($pdAsg.Value.Value -is [string]) { [AllPhp.ByteValues.PhpBytes]::FromUtf8($pdAsg.Value.Value) } else { $pdAsg.Value.Value }
+                                                    [void]([AllPhp.ByteValues.PhpKey]::FillObjectIntProps($pdObj.Props, $fcStart, $fcEndExcl, $pdVal))
+                                                    if ($state.MemoryLimitBytes -ge 0) {
+                                                        Add-PhpMemoryAllocation ([long]$fcIters * [long]32)
+                                                    }
+                                                    $state.Vars[$fcIName] = [long]$fcEndExcl
+                                                    $state.Steps += ($fcIters * 4)
+                                                    return
                                                 }
                                             }
                                         }

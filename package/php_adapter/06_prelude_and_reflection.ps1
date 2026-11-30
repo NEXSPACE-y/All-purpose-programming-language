@@ -6095,12 +6095,14 @@ class Directory {
                 }
                 'SplFixedArray::__wakeup' {
                     Write-PhpDiagnostic 8192 'Method SplFixedArray::__wakeup() is deprecated since 8.4, this method is obsolete, as serialization hooks are provided by __unserialize() and __serialize()'
+                    $dataCnt = if ($self.Props.ContainsKey('data') -and (Is-PhpArray $self.Props['data'])) { [long]$self.Props['data'].Items.Count } else { [long]0 }
+                    $propCnt = if ($null -ne $self.Props) { [long]$self.Props.Count } else { [long]0 }
+                    $sfCnt = [Math]::Max($dataCnt, $propCnt)
+                    if ($sfCnt -gt 0 -and $state.MemoryLimitBytes -ge 0) {
+                        Add-PhpMemoryAllocation ($sfCnt * [long]32)
+                    }
                     if ($self.Props.ContainsKey('data') -and (Is-PhpArray $self.Props['data'])) {
-                        $sfCnt = [long]$self.Props['data'].Items.Count
-                        if ($sfCnt -gt 0 -and $state.MemoryLimitBytes -ge 0) {
-                            Add-PhpMemoryAllocation ($sfCnt * 32)
-                        }
-                        $self.Props['size'] = $sfCnt
+                        $self.Props['size'] = $dataCnt
                     }
                     return $null
                 }

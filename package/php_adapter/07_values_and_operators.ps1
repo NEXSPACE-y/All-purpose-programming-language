@@ -2765,6 +2765,45 @@
                 }
                 return ,($items.ToArray())
             }
+            if ((Is-PhpObject $spreadVal) -and $spreadVal.Class -ceq 'LimitIterator' -and
+                $spreadVal.PSObject.Properties['InnerIterator'] -and $null -ne $spreadVal.InnerIterator -and
+                (Is-PhpObject $spreadVal.InnerIterator) -and $spreadVal.InnerIterator.Class -ceq 'InfiniteIterator' -and
+                $spreadVal.InnerIterator.PSObject.Properties['InnerIterator'] -and $null -ne $spreadVal.InnerIterator.InnerIterator -and
+                (Is-PhpObject $spreadVal.InnerIterator.InnerIterator) -and $spreadVal.InnerIterator.InnerIterator.Class -ceq 'ArrayIterator' -and
+                $spreadVal.InnerIterator.InnerIterator.PSObject.Properties['ArrayData'] -and (Is-PhpArray $spreadVal.InnerIterator.InnerIterator.ArrayData) -and
+                (($spreadVal.PSObject.Properties['PrivateProps'] -and $spreadVal.PrivateProps.ContainsKey('LimitIterator::limit') -and $spreadVal.PrivateProps.ContainsKey('LimitIterator::offset')) -or
+                 ($spreadVal.PSObject.Properties['Props'] -and $spreadVal.Props.ContainsKey('limit') -and $spreadVal.Props.ContainsKey('offset')))) {
+                $usePrivLim = ($spreadVal.PSObject.Properties['PrivateProps'] -and $spreadVal.PrivateProps.ContainsKey('LimitIterator::limit') -and $spreadVal.PrivateProps.ContainsKey('LimitIterator::offset'))
+                $limVal = if ($usePrivLim) { [long]$spreadVal.PrivateProps['LimitIterator::limit'] } else { [long]$spreadVal.Props['limit'] }
+                $offVal = if ($usePrivLim) { [long]$spreadVal.PrivateProps['LimitIterator::offset'] } else { [long]$spreadVal.Props['offset'] }
+                $arrData = $spreadVal.InnerIterator.InnerIterator.ArrayData
+                if ($limVal -ge 0 -and $offVal -ge 0 -and $arrData.Items.Count -gt 0) {
+                    $srcKeys = @($arrData.Items.Keys)
+                    $srcCount = $srcKeys.Count
+                    $srcVals = [object[]]::new($srcCount)
+                    $srcKeyNames = [object[]]::new($srcCount)
+                    for ($si = 0; $si -lt $srcCount; $si++) {
+                        $sk = $srcKeys[$si]
+                        $rv = $arrData.Items[$sk]
+                        $srcVals[$si] = if (Is-PhpRefCell $rv) { $rv.Value } else { $rv }
+                        $srcKeyNames[$si] = if ($sk.IsInteger) { $null } else { Get-PhpHostText $sk.BytesValue }
+                    }
+                    for ($j = 0; $j -lt $limVal; $j++) {
+                        $srcIdx = [int](($offVal + $j) % $srcCount)
+                        $sk = $srcKeys[$srcIdx]
+                        [void]$items.Add([pscustomobject]@{
+                            IsInteger=[bool]$sk.IsInteger; Key=$srcKeyNames[$srcIdx]; RawKey=$sk; StringKeyBytes=$null
+                            Value=$srcVals[$srcIdx]; RawRefCell=$null
+                        })
+                    }
+                    if ($usePrivLim) {
+                        $spreadVal.PrivateProps['LimitIterator::position'] = [long]($offVal + $limVal)
+                    } else {
+                        $spreadVal.Props['position'] = [long]($offVal + $limVal)
+                    }
+                    return ,($items.ToArray())
+                }
+            }
             if (Is-PhpObject $spreadVal) {
                 Ensure-PhpPrelude
                 $iterObj = Resolve-PhpAggregateIterator $spreadVal
@@ -2944,10 +2983,15 @@
                                     }
                                 } else {
                                     $sawNamed = $true
-                                    $cpVal = Copy-PhpValue $itemVal
-                                    $namedObj = [pscustomobject]@{ PhpType='named_argument'; Name=(Get-PhpHostText $k.BytesValue); Value=$cpVal }
-                                    [void]$args.Add($namedObj)
-                                    Add-PhpReferenceArgumentRoot $namedObj
+                                    if ($null -eq $itemVal -or $itemVal -is [long] -or $itemVal -is [double] -or $itemVal -is [bool] -or $itemVal -is [AllPhp.ByteValues.PhpBytes]) {
+                                        $namedObj = [pscustomobject]@{ PhpType='named_argument'; Name=(Get-PhpHostText $k.BytesValue); Value=$itemVal }
+                                        [void]$args.Add($namedObj)
+                                    } else {
+                                        $cpVal = Copy-PhpValue $itemVal
+                                        $namedObj = [pscustomobject]@{ PhpType='named_argument'; Name=(Get-PhpHostText $k.BytesValue); Value=$cpVal }
+                                        [void]$args.Add($namedObj)
+                                        Add-PhpReferenceArgumentRoot $namedObj
+                                    }
                                 }
                             }
                             continue
@@ -3035,10 +3079,15 @@
                                     $value=Copy-PhpValue $item.Value
                                 }
                             } else {
-                                $value=Copy-PhpValue $item.Value
+                                $iv = $item.Value
+                                if ($null -eq $iv -or $iv -is [long] -or $iv -is [double] -or $iv -is [bool] -or $iv -is [AllPhp.ByteValues.PhpBytes]) {
+                                    $value = $iv
+                                } else {
+                                    $value = Copy-PhpValue $iv
+                                    Add-PhpReferenceArgumentRoot $value
+                                }
                             }
                             [void]$args.Add($value)
-                            Add-PhpReferenceArgumentRoot $value
                         } else {
                             $sawNamed=$true
                             $param=$null

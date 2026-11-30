@@ -733,6 +733,15 @@ namespace AllPhp.ByteValues
             }
             return totalBytes;
         }
+        public static long FillObjectIntProps(System.Collections.Generic.Dictionary<string, object> props, long start, long endExcl, object value)
+        {
+            long count = 0;
+            for (long i = start; i < endExcl; i++) {
+                props[i.ToString(System.Globalization.CultureInfo.InvariantCulture)] = value;
+                count++;
+            }
+            return count;
+        }
         public static PhpKey FromString(PhpBytes value) { long number; return value.TryArrayInteger(out number) ? new PhpKey(number) : new PhpKey(value); }
         public string Protocol { get { return integer ? "i:" + number.ToString(CultureInfo.InvariantCulture) : "s:" + bytes.ToBase64(); } }
         public override string ToString() { throw new InvalidOperationException("Use typed PHP key properties or explicit diagnostic Protocol"); }

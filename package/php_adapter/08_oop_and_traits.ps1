@@ -4129,10 +4129,15 @@
                 $pushedClosureStack = $true
             }
             $frameMemBytes = [long]0
+            $frameArgMemCharge = [long]0
             try {
                 if ($state.MemoryLimitBytes -ge 0) {
                     $frameMemBytes = if ($state.CallDepth -ge 32) { [long]262144 } else { [long]8192 }
                     Add-PhpMemoryAllocation $frameMemBytes
+                    if ($null -ne $callArgs -and $callArgs.Count -ge 64) {
+                        $frameArgMemCharge = [long]$callArgs.Count * [long]128
+                        Add-PhpMemoryAllocation $frameArgMemCharge
+                    }
                 }
                 if (-not [object]::ReferenceEquals($state.ActiveSourceUnit, $definitionUnit) -or ($null -ne $definitionUnit -and -not [object]::ReferenceEquals($definitionUnit, $state.InternalSourceUnit) -and $state.ScriptName -cne [string]$definitionUnit.SourcePath)) {
                     $oldFileContext=Enter-PhpSourceUnitContext $definitionUnit
@@ -4335,9 +4340,18 @@
                                     $kInt = if ($varargs.NextIndex -eq [long]::MinValue) { [long]0 } else { [long]$varargs.NextIndex }
                                     $kObj = [AllPhp.ByteValues.PhpKey]::FromInteger($kInt)
                                     $varargs.Items[$kObj] = if ($element -is [string]) { [AllPhp.ByteValues.PhpBytes]::FromUtf8($element) } else { $element }
-                                    $tEntry = [pscustomobject]@{Identity=[object]::new();Key=$kObj;Live=$true}
-                                    [void]$varStorage.Entries.Add($tEntry); $varStorage.Live[$kObj] = $tEntry
+                                    if ($null -ne $varStorage) {
+                                        $tEntry = [pscustomobject]@{Identity=[object]::new();Key=$kObj;Live=$true}
+                                        [void]$varStorage.Entries.Add($tEntry); $varStorage.Live[$kObj] = $tEntry
+                                    }
                                     $varargs.NextIndex = if ($kInt -eq [long]::MaxValue) { [long]::MaxValue } else { [long]($kInt + 1) }
+                                } elseif ($null -ne $key -and -not ($element -is [pscustomobject])) {
+                                    $kObj = [AllPhp.ByteValues.PhpKey]::FromString([AllPhp.ByteValues.PhpBytes]::FromUtf8([string]$key))
+                                    $varargs.Items[$kObj] = if ($element -is [string]) { [AllPhp.ByteValues.PhpBytes]::FromUtf8($element) } else { $element }
+                                    if ($null -ne $varStorage) {
+                                        $tEntry = [pscustomobject]@{Identity=[object]::new();Key=$kObj;Live=$true}
+                                        [void]$varStorage.Entries.Add($tEntry); $varStorage.Live[$kObj] = $tEntry
+                                    }
                                 } else {
                                     Set-PhpArrayItem $varargs $key $element ($null -eq $key)
                                 }
@@ -4726,6 +4740,7 @@
                 $state.BuiltinCallPolicy=$oldBuiltinPolicy
                 $state.ActiveBuiltinFrame=$oldBuiltinFrameInCall
                 if ($frameMemBytes -gt 0) { Free-PhpMemoryAllocation $frameMemBytes }
+                if ($frameArgMemCharge -gt 0) { Free-PhpMemoryAllocation $frameArgMemCharge }
                 $hasGcSensitive = ([bool]$state['HasDestructibleTracked'] -or $state.ActiveWeakMaps.Count -gt 0 -or $state.WeakRefSingletons.Count -gt 0)
                 if ($null -ne $frameLocalVars) {
                     $objVarKeys = [System.Collections.Generic.List[string]]::new()
