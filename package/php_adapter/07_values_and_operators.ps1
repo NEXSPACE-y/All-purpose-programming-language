@@ -581,7 +581,7 @@
                 $className -cin @(
                     'Error','TypeError','ValueError','ArgumentCountError','ArithmeticError','DivisionByZeroError','UnhandledMatchError',
                     'Exception','RuntimeException','LogicException','InvalidArgumentException','OutOfRangeException','BadMethodCallException',
-                    'DomainException','LengthException','OutOfBoundsException','OverflowException','RangeException','UnderflowException','UnexpectedValueException','JsonException'
+                    'DomainException','LengthException','OutOfBoundsException','OverflowException','RangeException','UnderflowException','UnexpectedValueException'
                 )
             ))
             if ($isFastBuiltinErr) {
@@ -1963,37 +1963,46 @@
             if ($null -ne $state -and $state.ContainsKey('KeyEvalTargetArray') -and $null -ne $state['KeyEvalTargetArray'] -and [object]::ReferenceEquals($value, $state['KeyEvalTargetArray'])) {
                 $state['KeyEvalTargetCaptured'] = $true
             }
-            if ($depth -ge 64) {
-                throw 'ALL PHP: Array nesting exceeds supported copy depth (64)'
-            }
-            if (-not $value.ReferenceCellsKnownAbsent) { Separate-PhpReferenceBacking $value $true }
-            $copy = New-PhpArray
-            # Clone directly to preserve insertion order and NextIndex. Do not
-            # call Set-PhpArrayItem, which also copies incoming array values.
-            if (-not [AllPhp.ByteValues.PhpKey]::TryCopyFlatDictionary($value.Items, $copy.Items)) {
-                foreach ($key in $value.Items.Keys) {
-                    $el = $value.Items[$key]
-                    if ($el -is [pscustomobject] -and $el.PSObject.Properties['PhpType'] -and $el.PhpType -ceq 'array') {
-                        $copy.Items[$key] = Copy-PhpValue $el ($depth + 1)
-                    } elseif ($el -is [string]) {
-                        $copy.Items[$key] = [AllPhp.ByteValues.PhpBytes]::FromUtf8($el)
-                    } else {
-                        $copy.Items[$key] = $el
+            $rootCopy = New-PhpArray
+            $copyStack = [System.Collections.Generic.Stack[object]]::new()
+            $copyStack.Push([pscustomobject]@{ Src = $value; Dst = $rootCopy })
+            while ($copyStack.Count -gt 0) {
+                $cf = $copyStack.Pop()
+                $srcArr = $cf.Src
+                $dstArr = $cf.Dst
+                if (-not $srcArr.ReferenceCellsKnownAbsent) { Separate-PhpReferenceBacking $srcArr $true }
+                # Clone directly to preserve insertion order and NextIndex. Do not
+                # call Set-PhpArrayItem, which also copies incoming array values.
+                if (-not [AllPhp.ByteValues.PhpKey]::TryCopyFlatDictionary($srcArr.Items, $dstArr.Items)) {
+                    foreach ($key in $srcArr.Items.Keys) {
+                        $el = $srcArr.Items[$key]
+                        if ($el -is [pscustomobject] -and $el.PSObject.Properties['PhpType'] -and $el.PhpType -ceq 'array') {
+                            if ($null -ne $state -and $state.ContainsKey('KeyEvalTargetArray') -and $null -ne $state['KeyEvalTargetArray'] -and [object]::ReferenceEquals($el, $state['KeyEvalTargetArray'])) {
+                                $state['KeyEvalTargetCaptured'] = $true
+                            }
+                            $subCopy = New-PhpArray
+                            $dstArr.Items[$key] = $subCopy
+                            $copyStack.Push([pscustomobject]@{ Src = $el; Dst = $subCopy })
+                        } elseif ($el -is [string]) {
+                            $dstArr.Items[$key] = [AllPhp.ByteValues.PhpBytes]::FromUtf8($el)
+                        } else {
+                            $dstArr.Items[$key] = $el
+                        }
                     }
                 }
+                if ($srcArr.PSObject.Properties['AllocatedMemoryBytes'] -and [long]$srcArr.AllocatedMemoryBytes -gt 0) {
+                    $dstArr | Add-Member -NotePropertyName AllocatedMemoryBytes -NotePropertyValue ([long]$srcArr.AllocatedMemoryBytes) -Force
+                    $srcArr.AllocatedMemoryBytes = [long]0
+                }
+                Copy-PhpTraversalStorage $srcArr $dstArr
+                $dstArr.ReferenceBacking = $srcArr.ReferenceBacking
+                $dstArr.ReferenceCellsKnownAbsent = $srcArr.ReferenceCellsKnownAbsent
+                $srcArr.ReferenceBackingShared = $true
+                $dstArr.ReferenceBackingShared = $true
+                $dstArr.NextIndex = $srcArr.NextIndex
+                $dstArr.InternalPointer = if ($srcArr.PSObject.Properties['InternalPointer']) { [int]$srcArr.InternalPointer } else { 0 }
             }
-            if ($value.PSObject.Properties['AllocatedMemoryBytes'] -and [long]$value.AllocatedMemoryBytes -gt 0) {
-                $copy | Add-Member -NotePropertyName AllocatedMemoryBytes -NotePropertyValue ([long]$value.AllocatedMemoryBytes) -Force
-                $value.AllocatedMemoryBytes = [long]0
-            }
-            Copy-PhpTraversalStorage $value $copy
-            $copy.ReferenceBacking=$value.ReferenceBacking
-            $copy.ReferenceCellsKnownAbsent=$value.ReferenceCellsKnownAbsent
-            $value.ReferenceBackingShared=$true
-            $copy.ReferenceBackingShared=$true
-            $copy.NextIndex = $value.NextIndex
-            $copy.InternalPointer = if ($value.PSObject.Properties['InternalPointer']) { [int]$value.InternalPointer } else { 0 }
-            return $copy
+            return $rootCopy
         }
         function Get-PhpStaticScopeKey {
             if ($state.ContainsKey('CurrentStaticScope') -and -not [string]::IsNullOrEmpty([string]$state['CurrentStaticScope'])) {
@@ -3241,7 +3250,7 @@
                 Remove-PhpReferenceTemporaryRoots $referenceArgumentsRoot
             }
         }
-        function Encode-JsonQuoted($value, [long]$flags=0, $errBox=$null) {
+        function Encode-JsonQuoted($value, [long]$flags=0, $errBox=$null, [bool]$isKey=$false) {
             $raw=(To-PhpBytes $value).ToArray()
             if ($state.MemoryLimitBytes -ge 0 -and $raw.Length -gt 65536) {
                 Add-PhpMemoryAllocation ([long]$raw.Length * 6)
@@ -3251,7 +3260,8 @@
                 if ((($flags -band 512) -ne 0) -and $null -ne $errBox) {
                     $errBox.Code = [long]$encRes.ErrorCode
                     $errBox.Message = $encRes.ErrorMessage
-                    return '""'
+                    if ($isKey) { return '""' }
+                    return 'null'
                 }
                 Throw-PhpJsonFailure ([long]$encRes.ErrorCode) $encRes.ErrorMessage
             }
@@ -3264,6 +3274,216 @@
             $jsonFailure=[InvalidOperationException]::new($message)
             $jsonFailure.Data['AllPhpJsonError']=$code
             throw $jsonFailure
+        }
+        function Encode-PhpJsonDeep($initValue, [int]$initDepth, [long]$flags, [int]$maxDepth, $errBox) {
+            $partial = ((($flags -band 512) -ne 0) -and ($null -ne $errBox))
+            $pretty = (($flags -band 128) -ne 0)
+            $forceObj = (($flags -band 16) -ne 0)
+            $sep = if ($pretty) { ': ' } else { ':' }
+            $activeList = $state['JsonEncodeActive']
+            $savedActiveCount = $activeList.Count
+            $deepStack = [System.Collections.Generic.List[object]]::new()
+
+            $encodeSimpleScalar = {
+                param($sv)
+                if ($null -eq $sv) { return 'null' }
+                if ($sv -is [bool]) { if ($sv) { return 'true' }; return 'false' }
+                if ($sv -is [long]) { return $sv.ToString([Globalization.CultureInfo]::InvariantCulture) }
+                if ($sv -is [double]) {
+                    if ([double]::IsNaN($sv) -or [double]::IsInfinity($sv)) {
+                        if ($partial) {
+                            $errBox.Code = [long]7
+                            $errBox.Message = 'Inf and NaN cannot be JSON encoded'
+                            return '0'
+                        }
+                        Throw-PhpJsonFailure 7 'Inf and NaN cannot be JSON encoded'
+                    }
+                    $jf = (Format-PhpFloat $sv (Get-PhpSerializePrecision)).Replace('E','e')
+                    if ((($flags -band 1024) -ne 0) -and $jf -cnotmatch '[\.e]') { $jf += '.0' }
+                    return $jf
+                }
+                if (Is-PhpStringValue $sv) {
+                    if (($flags -band 32) -ne 0) {
+                        $sNumTxt = To-PhpText $sv
+                        $mNum = $phpNumericStringRx.Match($sNumTxt)
+                        if ($mNum.Success) {
+                            $numToken = $mNum.Groups[1].Value
+                            if ($numToken -cnotmatch '[\.eE]') {
+                                [long]$pLong = 0
+                                if ([long]::TryParse($numToken, [Globalization.NumberStyles]::AllowLeadingSign, [Globalization.CultureInfo]::InvariantCulture, [ref]$pLong)) {
+                                    return $pLong.ToString([Globalization.CultureInfo]::InvariantCulture)
+                                }
+                            }
+                            [double]$pDbl = 0.0
+                            if ([double]::TryParse($numToken, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$pDbl) -and -not [double]::IsNaN($pDbl) -and -not [double]::IsInfinity($pDbl)) {
+                                $jf2 = (Format-PhpFloat $pDbl (Get-PhpSerializePrecision)).Replace('E','e')
+                                if ((($flags -band 1024) -ne 0) -and $jf2 -cnotmatch '[\.e]') { $jf2 += '.0' }
+                                return $jf2
+                            }
+                        }
+                    }
+                    return (Encode-JsonQuoted $sv $flags $errBox $false)
+                }
+                return $null
+            }
+
+            $tryPushContainer = {
+                param($cv, [int]$cDepth)
+                if ($maxDepth -le 0 -or $cDepth -ge $maxDepth) {
+                    if ($partial) {
+                        $errBox.Code = [long]1
+                        $errBox.Message = 'Maximum stack depth exceeded'
+                        return 'null'
+                    }
+                    Throw-PhpJsonFailure 1 'Maximum stack depth exceeded'
+                }
+                $cArr = Is-PhpArray $cv
+                $cObj = if (-not $cArr) { Is-PhpObject $cv } else { $false }
+                if (-not $cArr -and -not $cObj) {
+                    if ($partial) {
+                        $errBox.Code = [long]8
+                        $errBox.Message = 'Type is not supported'
+                        return 'null'
+                    }
+                    Throw-PhpJsonFailure 8 'Type is not supported'
+                }
+                $recTok = if ($cArr) { $cv.ReferenceBacking } else { $cv }
+                for ($ai = $activeList.Count - 1; $ai -ge 0; $ai--) {
+                    if ([object]::ReferenceEquals($activeList[$ai], $recTok)) {
+                        if ($partial) {
+                            $errBox.Code = [long]6
+                            $errBox.Message = 'Recursion detected'
+                            return 'null'
+                        }
+                        Throw-PhpJsonFailure 6 'Recursion detected'
+                    }
+                }
+                if ($cObj -and $cv.Class -ne 'stdClass') {
+                    $isCustomSpecial = ($state.PreludeLoaded -and (Test-PhpInstanceOf $cv.Class 'JsonSerializable')) -or
+                        ($state.Classes.ContainsKey($cv.Class) -and $state.Classes[$cv.Class].PSObject.Properties['Enum'] -and $state.Classes[$cv.Class].Enum)
+                    if ($isCustomSpecial) {
+                        return (Encode-PhpJson $cv $cDepth $null $flags $maxDepth $errBox $false)
+                    }
+                }
+                $cKeys = [System.Collections.Generic.List[object]]::new()
+                $cVals = [System.Collections.Generic.List[object]]::new()
+                $isList = $cArr -and (-not $forceObj)
+                if ($cArr) {
+                    $idx = [long]0
+                    foreach ($ak in $cv.Items.Keys) {
+                        if ($isList -and (-not $ak.IsInteger -or $ak.IntegerValue -ne $idx)) { $isList = $false }
+                        $idx++
+                        [void]$cKeys.Add((Get-PhpKeyValue $ak))
+                        [void]$cVals.Add($cv.Items[$ak])
+                    }
+                } else {
+                    [void](Initialize-PhpLazyObject $cv)
+                    $realObj = Resolve-PhpRealObject $cv
+                    if ($realObj.Class -cne 'SensitiveParameterValue') {
+                        $seenP = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+                        $jChain = $null
+                        if ($cv.Class -ne 'stdClass' -and $state.Classes.ContainsKey($cv.Class)) {
+                            $jChain = Get-PhpClassChain $cv.Class
+                            for ($ji = $jChain.Count - 1; $ji -ge 0; $ji--) {
+                                foreach ($jp in $jChain[$ji].Properties) {
+                                    if ($jp.Static -or $jp.Visibility -ceq 'private' -or -not $seenP.Add([string]$jp.Name)) { continue }
+                                    $effJp = Find-PhpProperty $cv.Class $jp.Name $false
+                                    if ($null -eq $effJp -or $effJp.Visibility -cne 'public') { continue }
+                                    if ($effJp.PSObject.Properties['GetHook'] -and $null -ne $effJp.GetHook) {
+                                        $hv = Invoke-PhpPropertyHook $cv $effJp 'get'
+                                        [void]$cKeys.Add([string]$effJp.Name)
+                                        [void]$cVals.Add($hv)
+                                    } elseif (-not (Test-PhpPropertyIsVirtual $effJp)) {
+                                        $jst = Get-PhpObjectPropertyStorage $realObj $effJp ([string]$effJp.Name)
+                                        $jPres = if ($jst.Store -is [System.Collections.Specialized.OrderedDictionary]) { $jst.Store.Contains($jst.Key) } else { $jst.Store.ContainsKey($jst.Key) }
+                                        if ($jPres -and -not (Test-PhpTypedCellUninitialized $jst.Store[$jst.Key] $jst.Store $jst.Key)) {
+                                            [void]$cKeys.Add([string]$effJp.Name)
+                                            [void]$cVals.Add($jst.Store[$jst.Key])
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        foreach ($dk in @($realObj.Props.Keys)) {
+                            if (-not $seenP.Add([string]$dk)) { continue }
+                            if ($null -ne $jChain -and $jChain.Count -gt 0) {
+                                $ownD = $null
+                                foreach ($op in $jChain[0].Properties) {
+                                    if (-not $op.Static -and (Test-PhpRawNameEqual $op.Name ([string]$dk))) { $ownD = $op; break }
+                                }
+                                if ($null -ne $ownD -and $ownD.Visibility -cne 'public') { continue }
+                            }
+                            [void]$cKeys.Add([string]$dk)
+                            [void]$cVals.Add($realObj.Props[$dk])
+                        }
+                    }
+                }
+                [void]$activeList.Add($recTok)
+                [void]$deepStack.Add([pscustomobject]@{
+                    Depth = $cDepth
+                    IsList = $isList
+                    Keys = $cKeys
+                    Vals = $cVals
+                    NextIdx = 0
+                    Parts = [System.Collections.Generic.List[string]]::new($cVals.Count)
+                    PendingKey = $null
+                })
+                return $null
+            }
+
+            try {
+                $initImm = & $tryPushContainer $initValue $initDepth
+                if ($null -ne $initImm) { return $initImm }
+                while ($deepStack.Count -gt 0) {
+                    $f = $deepStack[$deepStack.Count - 1]
+                    if ($f.NextIdx -lt $f.Vals.Count) {
+                        $ci = $f.NextIdx
+                        $f.NextIdx = $ci + 1
+                        $childV = $f.Vals[$ci]
+                        if (Is-PhpRefCell $childV) { $childV = $childV.Value }
+                        $imm = & $encodeSimpleScalar $childV
+                        if ($null -eq $imm) {
+                            $f.PendingKey = if ($f.IsList) { $null } else { $f.Keys[$ci] }
+                            $imm = & $tryPushContainer $childV ($f.Depth + 1)
+                        }
+                        if ($null -ne $imm) {
+                            if ($f.IsList) {
+                                [void]$f.Parts.Add($imm)
+                            } else {
+                                [void]$f.Parts.Add((Encode-JsonQuoted $f.Keys[$ci] $flags $errBox $true) + $sep + $imm)
+                            }
+                        }
+                    } else {
+                        $deepStack.RemoveAt($deepStack.Count - 1)
+                        $activeList.RemoveAt($activeList.Count - 1)
+                        $doneStr = if ($f.Parts.Count -eq 0) {
+                            if ($f.IsList) { '[]' } else { '{}' }
+                        } elseif ($pretty) {
+                            $childInd = '    ' * ($f.Depth + 1)
+                            $closeInd = '    ' * $f.Depth
+                            $jStr = "`n" + $childInd + [string]::Join(",`n" + $childInd, $f.Parts.ToArray()) + "`n" + $closeInd
+                            if ($f.IsList) { '[' + $jStr + ']' } else { '{' + $jStr + '}' }
+                        } else {
+                            $fStr = [string]::Join(',', $f.Parts.ToArray())
+                            if ($f.IsList) { '[' + $fStr + ']' } else { '{' + $fStr + '}' }
+                        }
+                        if ($deepStack.Count -eq 0) {
+                            return $doneStr
+                        }
+                        $pf = $deepStack[$deepStack.Count - 1]
+                        if ($pf.IsList) {
+                            [void]$pf.Parts.Add($doneStr)
+                        } else {
+                            [void]$pf.Parts.Add((Encode-JsonQuoted $pf.PendingKey $flags $errBox $true) + $sep + $doneStr)
+                        }
+                    }
+                }
+                return 'null'
+            } finally {
+                while ($activeList.Count -gt $savedActiveCount) {
+                    $activeList.RemoveAt($activeList.Count - 1)
+                }
+            }
         }
         function Encode-PhpJson($value, [int]$depth=0, $path=$null, [long]$flags=0, [int]$maxDepth=512, $errBox=$null, [bool]$skipJsonSer=$false) {
             if(Is-PhpRefCell $value){$value=$value.Value}
@@ -3305,23 +3525,14 @@
                             }
                         }
                         [double]$parsedDbl = 0.0
-                        if (-not [double]::TryParse($numToken, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$parsedDbl)) {
-                            $parsedDbl = if ($numToken.StartsWith('-')) { [double]::NegativeInfinity } else { [double]::PositiveInfinity }
+                        if ([double]::TryParse($numToken, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$parsedDbl) -and -not [double]::IsNaN($parsedDbl) -and -not [double]::IsInfinity($parsedDbl)) {
+                            $jF = (Format-PhpFloat $parsedDbl (Get-PhpSerializePrecision)).Replace('E','e')
+                            if ((($flags -band 1024) -ne 0) -and $jF -cnotmatch '[\.e]') { $jF += '.0' }
+                            return $jF
                         }
-                        if ([double]::IsNaN($parsedDbl) -or [double]::IsInfinity($parsedDbl)) {
-                            if ($partial) {
-                                $errBox.Code = [long]7
-                                $errBox.Message = 'Inf and NaN cannot be JSON encoded'
-                                return '0'
-                            }
-                            Throw-PhpJsonFailure 7 'Inf and NaN cannot be JSON encoded'
-                        }
-                        $jF = (Format-PhpFloat $parsedDbl (Get-PhpSerializePrecision)).Replace('E','e')
-                        if ((($flags -band 1024) -ne 0) -and $jF -cnotmatch '[\.e]') { $jF += '.0' }
-                        return $jF
                     }
                 }
-                return (Encode-JsonQuoted $value $flags $errBox)
+                return (Encode-JsonQuoted $value $flags $errBox $false)
             }
             $array=Is-PhpArray $value
             $object=Is-PhpObject $value
@@ -3333,16 +3544,25 @@
                 }
                 Throw-PhpJsonFailure 8 'Type is not supported'
             }
-            if($null -eq $path){$path=[Collections.Generic.List[object]]::new()}
-            foreach($ancestor in $path){if([object]::ReferenceEquals($ancestor,$value)){
-                if ($partial) {
-                    $errBox.Code = [long]6
-                    $errBox.Message = 'Recursion detected'
-                    return 'null'
+            if (-not $state.ContainsKey('JsonEncodeActive') -or $null -eq $state['JsonEncodeActive']) {
+                $state['JsonEncodeActive'] = [System.Collections.Generic.List[object]]::new()
+            }
+            $activeList = $state['JsonEncodeActive']
+            if ($depth -ge 32) {
+                return (Encode-PhpJsonDeep $value $depth $flags $maxDepth $errBox)
+            }
+            $recToken = if ($array) { $value.ReferenceBacking } else { $value }
+            for ($ai = $activeList.Count - 1; $ai -ge 0; $ai--) {
+                if ([object]::ReferenceEquals($activeList[$ai], $recToken)) {
+                    if ($partial) {
+                        $errBox.Code = [long]6
+                        $errBox.Message = 'Recursion detected'
+                        return 'null'
+                    }
+                    Throw-PhpJsonFailure 6 'Recursion detected'
                 }
-                Throw-PhpJsonFailure 6 'Recursion detected'
-            }}
-            [void]$path.Add($value)
+            }
+            [void]$activeList.Add($recToken)
             try {
                 if($object -and -not $skipJsonSer -and $value.Class -ne 'stdClass' -and $state.PreludeLoaded -and (Test-PhpInstanceOf $value.Class 'JsonSerializable')) {
                     $jsVal = Invoke-PhpMethod $value 'jsonSerialize' @()
@@ -3366,17 +3586,39 @@
                 $pretty = (($flags -band 128) -ne 0)
                 $forceObj = (($flags -band 16) -ne 0)
                 $list=$array -and (-not $forceObj)
+                [long]$chunkMemAcc = 0
                 if($array){
+                    $snapKeys = [System.Collections.Generic.List[object]]::new($value.Items.Count)
+                    $snapVals = [System.Collections.Generic.List[object]]::new($value.Items.Count)
                     $index=[long]0
-                    if ($list) {
-                        foreach($key in $value.Items.Keys){if(-not$key.IsInteger-or$key.IntegerValue-ne$index){$list=$false;break};$index++}
+                    foreach ($sk in $value.Items.Keys) {
+                        if ($list -and (-not $sk.IsInteger -or $sk.IntegerValue -ne $index)) { $list = $false }
+                        $index++
+                        [void]$snapKeys.Add($sk)
+                        [void]$snapVals.Add($value.Items[$sk])
                     }
-                    foreach($key in $value.Items.Keys){
-                        $encoded=Encode-PhpJson $value.Items[$key] ($depth+1) $path $flags $maxDepth $errBox $false
-                        if($list){[void]$parts.Add($encoded)}
-                        else{
+                    for ($si = 0; $si -lt $snapKeys.Count; $si++) {
+                        $encoded = Encode-PhpJson $snapVals[$si] ($depth+1) $path $flags $maxDepth $errBox $false
+                        if($list){
+                            [void]$parts.Add($encoded)
+                            if ($state.MemoryLimitBytes -ge 0 -and $snapKeys.Count -gt 256) {
+                                $chunkMemAcc += ([long]$encoded.Length + 24)
+                                if (($si -band 255) -eq 255 -and $chunkMemAcc -ge 65536) {
+                                    Add-PhpMemoryAllocation $chunkMemAcc
+                                    $chunkMemAcc = 0
+                                }
+                            }
+                        } else {
                             $sep = if ($pretty) { ': ' } else { ':' }
-                            [void]$parts.Add((Encode-JsonQuoted (Get-PhpKeyValue $key) $flags $errBox)+$sep+$encoded)
+                            $entryStr = (Encode-JsonQuoted (Get-PhpKeyValue $snapKeys[$si]) $flags $errBox $true)+$sep+$encoded
+                            [void]$parts.Add($entryStr)
+                            if ($state.MemoryLimitBytes -ge 0 -and $snapKeys.Count -gt 256) {
+                                $chunkMemAcc += ([long]$entryStr.Length + 24)
+                                if (($si -band 255) -eq 255 -and $chunkMemAcc -ge 65536) {
+                                    Add-PhpMemoryAllocation $chunkMemAcc
+                                    $chunkMemAcc = 0
+                                }
+                            }
                         }
                     }
                 } else {
@@ -3398,14 +3640,14 @@
                                     $hv = Invoke-PhpPropertyHook $value $effJp 'get'
                                     $encoded = Encode-PhpJson $hv ($depth+1) $path $flags $maxDepth $errBox $false
                                     $sep = if ($pretty) { ': ' } else { ':' }
-                                    [void]$parts.Add((Encode-JsonQuoted $effJp.Name $flags $errBox)+$sep+$encoded)
+                                    [void]$parts.Add((Encode-JsonQuoted $effJp.Name $flags $errBox $true)+$sep+$encoded)
                                 } elseif (-not (Test-PhpPropertyIsVirtual $effJp)) {
                                     $jst = Get-PhpObjectPropertyStorage $realJsonObj $effJp ([string]$effJp.Name)
                                     $jPres = if ($jst.Store -is [System.Collections.Specialized.OrderedDictionary]) { $jst.Store.Contains($jst.Key) } else { $jst.Store.ContainsKey($jst.Key) }
                                     if ($jPres -and -not (Test-PhpTypedCellUninitialized $jst.Store[$jst.Key] $jst.Store $jst.Key)) {
                                         $encoded = Encode-PhpJson $jst.Store[$jst.Key] ($depth+1) $path $flags $maxDepth $errBox $false
                                         $sep = if ($pretty) { ': ' } else { ':' }
-                                        [void]$parts.Add((Encode-JsonQuoted $effJp.Name $flags $errBox)+$sep+$encoded)
+                                        [void]$parts.Add((Encode-JsonQuoted $effJp.Name $flags $errBox $true)+$sep+$encoded)
                                     }
                                 }
                             }
@@ -3422,7 +3664,7 @@
                         }
                         $encoded = Encode-PhpJson $realJsonObj.Props[$dk] ($depth+1) $path $flags $maxDepth $errBox $false
                         $sep = if ($pretty) { ': ' } else { ':' }
-                        [void]$parts.Add((Encode-JsonQuoted ([string]$dk) $flags $errBox)+$sep+$encoded)
+                        [void]$parts.Add((Encode-JsonQuoted ([string]$dk) $flags $errBox $true)+$sep+$encoded)
                     }
                     }
                 }
@@ -3434,15 +3676,15 @@
                     $childIndent = '    ' * ($depth + 1)
                     $closeIndent = '    ' * $depth
                     $joined = "`n" + $childIndent + [string]::Join(",`n" + $childIndent, $parts.ToArray()) + "`n" + $closeIndent
-                    if ($state.MemoryLimitBytes -ge 0 -and $joined.Length -gt 65536) { Add-PhpMemoryAllocation ([long]$joined.Length) }
+                    if ($state.MemoryLimitBytes -ge 0 -and $chunkMemAcc -eq 0 -and $joined.Length -gt 65536) { Add-PhpMemoryAllocation ([long]$joined.Length) }
                     if($list){return ('['+$joined+']')}
                     return ('{'+$joined+'}')
                 }
                 $flatJoined = [string]::Join(',',$parts.ToArray())
-                if ($state.MemoryLimitBytes -ge 0 -and $flatJoined.Length -gt 65536) { Add-PhpMemoryAllocation ([long]$flatJoined.Length) }
+                if ($state.MemoryLimitBytes -ge 0 -and $chunkMemAcc -eq 0 -and $flatJoined.Length -gt 65536) { Add-PhpMemoryAllocation ([long]$flatJoined.Length) }
                 if($list){return ('['+$flatJoined+']')}
                 return ('{'+$flatJoined+'}')
-            } finally {$path.RemoveAt($path.Count-1)}
+            } finally {$activeList.RemoveAt($activeList.Count-1)}
         }
         function New-PhpStdObject {
             $stdObj = [pscustomobject]@{
@@ -3538,7 +3780,11 @@
                             5 { $na = New-PhpArray; $workStack.Push([pscustomobject]@{ Container = $na; Node = $cn }); $na }
                             6 { $no = if ($assoc) { New-PhpArray } else { New-PhpStdObject }; $workStack.Push([pscustomobject]@{ Container = $no; Node = $cn }); $no }
                         }
-                        Set-PhpArrayItem $cont $null $cVal $true
+                        $ni = [long]$cont.NextIndex
+                        if ($ni -eq [long]::MinValue) { $ni = [long]0 }
+                        $nk = [AllPhp.ByteValues.PhpKey]::FromInteger($ni)
+                        $cont.Items[$nk] = $cVal
+                        if ($ni -lt [long]::MaxValue) { $cont.NextIndex = $ni + 1 } else { $cont.NextIndex = [long]::MaxValue }
                     }
                 } else {
                     foreach ($kv in $jn.ObjectItems) {
@@ -3553,7 +3799,11 @@
                             6 { $no = if ($assoc) { New-PhpArray } else { New-PhpStdObject }; $workStack.Push([pscustomobject]@{ Container = $no; Node = $cn }); $no }
                         }
                         if ($assoc) {
-                            Set-PhpArrayItem $cont ([AllPhp.ByteValues.PhpBytes]::FromBytes($kv.Key)) $cVal $false
+                            $pk = To-PhpKey ([AllPhp.ByteValues.PhpBytes]::FromBytes($kv.Key)) $true 'array'
+                            $cont.Items[$pk] = $cVal
+                            if ($pk.IsInteger -and $pk.IntegerValue -ge [long]$cont.NextIndex) {
+                                $cont.NextIndex = if ($pk.IntegerValue -lt [long]::MaxValue) { $pk.IntegerValue + 1 } else { [long]::MaxValue }
+                            }
                         } else {
                             $kStr = [System.Text.Encoding]::UTF8.GetString($kv.Key)
                             $cont.Props[$kStr] = $cVal

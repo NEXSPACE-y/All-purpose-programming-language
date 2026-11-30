@@ -1393,7 +1393,7 @@ namespace AllPhp.JsonRuntime
             return b >= 0x80 && b <= 0xBF;
         }
 
-        private static int ValidUtf8CharLen(byte[] src, int i, int len, out int badSubpartLen)
+        private static int ValidUtf8CharLenRaw(byte[] src, int i, int len, out int badSubpartLen)
         {
             byte b0 = src[i];
             if (b0 < 0x80)
@@ -1461,6 +1461,14 @@ namespace AllPhp.JsonRuntime
                 return 0;
             }
             badSubpartLen = 1;
+            return 0;
+        }
+
+        private static int ValidUtf8CharLen(byte[] src, int i, int len, out int badSubpartLen)
+        {
+            int vLen = ValidUtf8CharLenRaw(src, i, len, out badSubpartLen);
+            if (vLen > 0) return vLen;
+            while (i + badSubpartLen < len && IsUtf8Cont(src[i + badSubpartLen])) badSubpartLen++;
             return 0;
         }
 
@@ -2113,6 +2121,10 @@ namespace AllPhp.JsonRuntime
                         }
                         else
                         {
+                            if (cur < 0x20)
+                            {
+                                return new JsonParseResult { ErrorCode = 3, ErrorMessage = "Control character error, possibly incorrectly encoded", Root = null };
+                            }
                             return new JsonParseResult { ErrorCode = 4, ErrorMessage = "Syntax error", Root = null };
                         }
                     }
@@ -2152,6 +2164,10 @@ namespace AllPhp.JsonRuntime
                     {
                         if (buf[pos] != (byte)'"')
                         {
+                            if (buf[pos] < 0x20)
+                            {
+                                return new JsonParseResult { ErrorCode = 3, ErrorMessage = "Control character error, possibly incorrectly encoded", Root = null };
+                            }
                             return new JsonParseResult { ErrorCode = 4, ErrorMessage = "Syntax error", Root = null };
                         }
                         byte[] keyBytes;
@@ -2247,6 +2263,10 @@ namespace AllPhp.JsonRuntime
                 }
                 else
                 {
+                    if (vc < 0x20)
+                    {
+                        return new JsonParseResult { ErrorCode = 3, ErrorMessage = "Control character error, possibly incorrectly encoded", Root = null };
+                    }
                     return new JsonParseResult { ErrorCode = 4, ErrorMessage = "Syntax error", Root = null };
                 }
 
@@ -2256,6 +2276,10 @@ namespace AllPhp.JsonRuntime
             while (pos < len && IsJsonWs(buf[pos])) pos++;
             if (pos < len)
             {
+                if (buf[pos] < 0x20)
+                {
+                    return new JsonParseResult { ErrorCode = 3, ErrorMessage = "Control character error, possibly incorrectly encoded", Root = null };
+                }
                 return new JsonParseResult { ErrorCode = 4, ErrorMessage = "Syntax error", Root = null };
             }
             return new JsonParseResult { ErrorCode = 0, ErrorMessage = "No error", Root = root };

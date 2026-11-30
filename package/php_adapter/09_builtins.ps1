@@ -832,12 +832,22 @@
                     }
                     $jFlags = if ($callArgs.Count -ge 2) { ConvertTo-PhpBuiltinInteger $callArgs[1] 'json_encode' 2 'flags' } else { [long]0 }
                     $jDepthRaw = if ($callArgs.Count -ge 3) { ConvertTo-PhpBuiltinInteger $callArgs[2] 'json_encode' 3 'depth' } else { [long]512 }
-                    $throwOnErr = (($jFlags -band 4194304) -ne 0)
                     $partialOnErr = (($jFlags -band 512) -ne 0)
+                    $throwOnErr = (($jFlags -band 4194304) -ne 0) -and (-not $partialOnErr)
                     if ($jDepthRaw -le 0) {
                         if ($throwOnErr) { Throw-PhpError 'JsonException' 'Maximum stack depth exceeded' '' 1 }
                         $state.JsonError=1;$state.JsonErrorMessage='Maximum stack depth exceeded'
                         return $false
+                    }
+                    if ($state.Ini.ContainsKey('zend.max_allowed_stack_size')) {
+                        $rawMaxStk = [string]$state.Ini['zend.max_allowed_stack_size']
+                        $stkBytes = Parse-PhpQuantity $rawMaxStk
+                        if ($stkBytes -gt 0 -and $stkBytes -le 524288) {
+                            if ($jDepthRaw -gt 1024) { $jDepthRaw = [long]1024 }
+                        } elseif ($stkBytes -gt 524288) {
+                            $stkCap = [long]([Math]::Max(1024, [long](($stkBytes - ($stkBytes % 512)) / 512)))
+                            if ($jDepthRaw -gt $stkCap) { $jDepthRaw = $stkCap }
+                        }
                     }
                     [int]$jDepth = if ($jDepthRaw -gt [int]::MaxValue) { [int]::MaxValue } else { [int]$jDepthRaw }
                     $errBox = if ($partialOnErr) { [pscustomobject]@{ Code=[long]0; Message='No error' } } else { $null }
@@ -3528,6 +3538,7 @@
                 }
                 { $_ -in @('sprintf','printf','vsprintf','vprintf','fprintf') } {
                     $fnName = ConvertTo-PhpAsciiLower $name
+                    $spLatin1 = [System.Text.Encoding]::GetEncoding(28591)
                     if ($fnName -ceq 'fprintf') {
                         if ($callArgs.Count -lt 2) {
                             Throw-PhpError 'ArgumentCountError' ('fprintf() expects at least 2 arguments, ' + $callArgs.Count + ' given')
@@ -3536,11 +3547,11 @@
                         if ($null -eq $fpStream -or -not ($fpStream -is [pscustomobject] -and (($fpStream.PSObject.Properties['IsPhpResource'] -and [bool]$fpStream.IsPhpResource) -or ($fpStream.PSObject.Properties['PhpType'] -and $fpStream.PhpType -ceq 'resource')))) {
                             Throw-PhpError 'TypeError' ('fprintf(): Argument #1 ($stream) must be of type resource, ' + (Get-PhpBuiltinTypeName $fpStream) + ' given')
                         }
-                        $fmt = To-PhpText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'fprintf' 2 'format')
+                        $fmt = $spLatin1.GetString((ConvertTo-PhpBuiltinBytes $callArgs[1] 'fprintf' 2 'format').ToArray())
                         $fmtArgs = if ($callArgs.Count -gt 2) { @($callArgs[2..($callArgs.Count - 1)]) } else { @() }
                     } else {
                         Assert-PhpStringBuiltinArity $fnName $callArgs 1 ([int]::MaxValue)
-                        $fmt = To-PhpText (ConvertTo-PhpBuiltinBytes $callArgs[0] $fnName 1 'format')
+                        $fmt = $spLatin1.GetString((ConvertTo-PhpBuiltinBytes $callArgs[0] $fnName 1 'format').ToArray())
                         $fmtArgs = @()
                         if ($fnName -ceq 'vsprintf' -or $fnName -ceq 'vprintf') {
                             if ($callArgs.Count -lt 2) {
@@ -3584,7 +3595,7 @@
                         $res = ''
                         switch -CaseSensitive ($spec) {
                             's' {
-                                $res = To-PhpText $val
+                                $res = $spLatin1.GetString((To-PhpBytes $val).ToArray())
                                 if ($prec -ge 0 -and $res.Length -gt $prec) { $res = $res.Substring(0, $prec) }
                             }
                             { $_ -in @('d','u') } {
@@ -3633,7 +3644,7 @@
                                     $res = $fv.ToString(($spec + $p), [Globalization.CultureInfo]::InvariantCulture)
                                 }
                             }
-                            default { $res = To-PhpText $val }
+                            default { $res = $spLatin1.GetString((To-PhpBytes $val).ToArray()) }
                         }
                         if ($width -gt $res.Length) {
                             $padChar = if ($flags.Contains('0')) { '0' } else { ' ' }
@@ -3648,7 +3659,7 @@
                         $givenTotal = $fmtArgs.Count + $baseArgs
                         Throw-PhpError 'ArgumentCountError' ($reqTotal.ToString() + ' arguments are required, ' + $givenTotal.ToString() + ' given')
                     }
-                    $bytesOut = To-PhpBytes $formatted
+                    $bytesOut = [AllPhp.ByteValues.PhpBytes]::FromBytes($spLatin1.GetBytes($formatted))
                     if ($fnName -ceq 'printf' -or $fnName -ceq 'vprintf') {
                         Write-PhpBytes $bytesOut
                         return [long]$bytesOut.Length
