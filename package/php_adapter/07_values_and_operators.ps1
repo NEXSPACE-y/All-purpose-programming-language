@@ -2503,6 +2503,9 @@
                     }
                     if (-not $allowsDynRef) {
                         Write-PhpDiagnostic 8192 ('Creation of dynamic property ' + (Format-PhpClassDisplayName $storageObj.Class) + '::$' + $propName + ' is deprecated')
+                        if ($null -ne $state.ErrorHandler -and -not (Test-PhpObjectHasExternalRoots $storageObj)) {
+                            Throw-PhpError 'Error' ('Cannot create dynamic property ' + (Format-PhpClassDisplayName $storageObj.Class) + '::$' + $propName) 'ALL PHP: Cannot create dynamic property on released object'
+                        }
                     }
                 }
                 return [pscustomobject]@{ Store=$storageInfo.Store; Key=$storageInfo.Key }

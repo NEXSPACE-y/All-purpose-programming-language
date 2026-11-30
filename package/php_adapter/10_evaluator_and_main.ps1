@@ -2570,6 +2570,10 @@
                 }
                 'update' {
                     $updTarget = $node.Target
+                    if ($updTarget.Kind -ceq 'dynamic_variable') {
+                        $dvNameUpd = Resolve-PhpDynamicVariableName $updTarget
+                        $updTarget = [pscustomobject]@{ Kind='dynamic_variable'; NameExpr=[pscustomobject]@{ Kind='literal'; Value=(To-PhpBytes $dvNameUpd) } }
+                    }
                     if ($updTarget.Kind -ceq 'variable' -and $updTarget.Name -cne 'this' -and $updTarget.Name -cnotin @('GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and $state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0 -and $state.Vars.ContainsKey($updTarget.Name)) {
                         $uCur = $state.Vars[$updTarget.Name]
                         if ($uCur -is [long]) {
@@ -2980,6 +2984,57 @@
                         return $true
                     }
                     if ($node.Name -ceq 'unset') {
+                        $resolveUnsetMid = {
+                            param($uNode)
+                            if ($null -eq $uNode) { return $null }
+                            if ($uNode.Kind -ceq 'property' -and -not $uNode.NullSafe) {
+                                $uInner = & $resolveUnsetMid $uNode.Base
+                                if (-not (Is-PhpObject $uInner)) { return $null }
+                                $uPName = Resolve-PhpMemberNodeName $uNode
+                                $uDecl = if ($uInner.Class -cne 'stdClass') { Find-PhpPropertyForScope $uInner.Class $uPName $false } else { $null }
+                                if ($null -eq $uDecl) {
+                                    $uSt = Get-PhpObjectPropertyStorage $uInner $null $uPName
+                                    $uHasProp = if ($uSt.Store -is [System.Collections.Specialized.OrderedDictionary]) { $uSt.Store.Contains($uSt.Key) } else { $uSt.Store.ContainsKey($uSt.Key) }
+                                    if (-not $uHasProp) {
+                                        if ($uInner.Class -cne 'stdClass') {
+                                            if ($null -ne (Find-OptionalPhpMethod $uInner.Class '__get')) {
+                                                $state.QuietDepth++
+                                                try { return (Get-LValue ([pscustomobject]@{ Kind='property'; Base=[pscustomobject]@{ Kind='literal'; Value=$uInner }; Name=$uPName; NullSafe=$false })) }
+                                                catch { if (($isCli -and (Test-PhpCliExit $_)) -or ((Test-PhpGeneratorYield $_) -or (Test-PhpGeneratorYieldFrom $_))) { throw }; return $null }
+                                                finally { $state.QuietDepth-- }
+                                            }
+                                            Invoke-PhpDynamicPropCreateDeprecationIfNeeded $uInner $uPName
+                                        }
+                                        $uSt.Store[$uSt.Key] = $null
+                                        return $null
+                                    }
+                                }
+                                $state.QuietDepth++
+                                try {
+                                    $uVal = Get-LValue ([pscustomobject]@{ Kind='property'; Base=[pscustomobject]@{ Kind='literal'; Value=$uInner }; Name=$uPName; NullSafe=$false })
+                                    if (Is-PhpRefCell $uVal) { $uVal = $uVal.Value }
+                                    return $uVal
+                                } catch {
+                                    if (($isCli -and (Test-PhpCliExit $_)) -or ((Test-PhpGeneratorYield $_) -or (Test-PhpGeneratorYieldFrom $_))) { throw }
+                                    $uMThrown = Get-PhpThrown $_
+                                    $uMMsg = if ($null -ne $uMThrown -and $uMThrown.Props.ContainsKey('message')) { To-PhpText $uMThrown.Props['message'] } else { $_.Exception.Message }
+                                    if ($_.Exception.Message -like 'ALL PHP: Undefined *' -or $_.Exception.Message -like 'ALL PHP: Typed *property * must not be accessed before initialization*' -or $uMMsg -like 'Typed *property * must not be accessed before initialization*') { return $null }
+                                    throw
+                                } finally { $state.QuietDepth-- }
+                            }
+                            $state.QuietDepth++
+                            try {
+                                $uBaseV = Invoke-PhpExpr $uNode
+                                if (Is-PhpRefCell $uBaseV) { $uBaseV = $uBaseV.Value }
+                                return $uBaseV
+                            } catch {
+                                if (($isCli -and (Test-PhpCliExit $_)) -or ((Test-PhpGeneratorYield $_) -or (Test-PhpGeneratorYieldFrom $_))) { throw }
+                                $uBThrown = Get-PhpThrown $_
+                                $uBMsg = if ($null -ne $uBThrown -and $uBThrown.Props.ContainsKey('message')) { To-PhpText $uBThrown.Props['message'] } else { $_.Exception.Message }
+                                if ($_.Exception.Message -like 'ALL PHP: Undefined *' -or $_.Exception.Message -like 'ALL PHP: Typed *property * must not be accessed before initialization*' -or $uBMsg -like 'Typed *property * must not be accessed before initialization*') { return $null }
+                                throw
+                            } finally { $state.QuietDepth-- }
+                        }
                         foreach ($arg in $node.Args) {
                             if ($arg.Kind -in @('variable','dynamic_variable')) {
                                 $varName=if ($arg.Kind -eq 'variable') {
@@ -3042,28 +3097,8 @@
                                     if (Is-PhpRefCell $array) { $array = $array.Value }
                                     $startIdx = 1
                                 } elseif ($null -ne $walkNode -and $walkNode.Kind -eq 'property' -and -not $walkNode.NullSafe) {
-                                    $propTargetObj = $null
-                                    if ($isCli -or $PhpDiagnostics) {
-                                        $state.QuietDepth++
-                                        $unsetPropBaseSkipped = $false
-                                        try {
-                                            $propTargetObj = Invoke-PhpExpr $walkNode.Base
-                                        } catch {
-                                            if (($isCli -and (Test-PhpCliExit $_)) -or ((Test-PhpGeneratorYield $_) -or (Test-PhpGeneratorYieldFrom $_))) { throw }
-                                            $uPBThrown = Get-PhpThrown $_
-                                            $uPBMsg = if ($null -ne $uPBThrown -and $uPBThrown.Props.ContainsKey('message')) { To-PhpText $uPBThrown.Props['message'] } else { $_.Exception.Message }
-                                            if ($_.Exception.Message -like 'ALL PHP: Undefined *' -or
-                                                $_.Exception.Message -like 'ALL PHP: Typed *property * must not be accessed before initialization*' -or
-                                                $uPBMsg -like 'Typed *property * must not be accessed before initialization*') {
-                                                $unsetPropBaseSkipped = $true
-                                            } else { throw }
-                                        } finally {
-                                            $state.QuietDepth--
-                                        }
-                                        if ($unsetPropBaseSkipped -or $null -eq $propTargetObj) { continue }
-                                    } else {
-                                        $propTargetObj = Invoke-PhpExpr $walkNode.Base
-                                    }
+                                    $propTargetObj = & $resolveUnsetMid $walkNode.Base
+                                    if ($null -eq $propTargetObj) { continue }
                                     $canWarnFalseToArr = $true
                                     if ((Is-PhpObject $propTargetObj) -and $propTargetObj.Class -ne 'stdClass') {
                                         $propRootName = Resolve-PhpMemberNodeName $walkNode
@@ -3099,6 +3134,11 @@
                                         $array = $curVal
                                     } else {
                                         $propRootName = Resolve-PhpMemberNodeName $walkNode
+                                        if (Is-PhpObject $propTargetObj) {
+                                            $uStdSt = Get-PhpObjectPropertyStorage $propTargetObj $null $propRootName
+                                            $uStdHas = if ($uStdSt.Store -is [System.Collections.Specialized.OrderedDictionary]) { $uStdSt.Store.Contains($uStdSt.Key) } else { $uStdSt.Store.ContainsKey($uStdSt.Key) }
+                                            if (-not $uStdHas) { $uStdSt.Store[$uStdSt.Key] = $null }
+                                        }
                                         $array = Get-LValue ([pscustomobject]@{ Kind='property'; Base=[pscustomobject]@{ Kind='literal'; Value=$propTargetObj }; Name=$propRootName; NullSafe=$false })
                                     }
                                     if (Is-PhpRefCell $array) { $array = $array.Value }
@@ -3254,21 +3294,7 @@
                                 }
                                 $object = $null
                                 if ($isCli -or $PhpDiagnostics) {
-                                    $state.QuietDepth++
-                                    try {
-                                        $object = Invoke-PhpExpr $arg.Base
-                                    } catch {
-                                        if (($isCli -and (Test-PhpCliExit $_)) -or ((Test-PhpGeneratorYield $_) -or (Test-PhpGeneratorYieldFrom $_))) { throw }
-                                        $uThrown = Get-PhpThrown $_
-                                        $uMsg = if ($null -ne $uThrown -and $uThrown.Props.ContainsKey('message')) { To-PhpText $uThrown.Props['message'] } else { $_.Exception.Message }
-                                        if ($_.Exception.Message -like 'ALL PHP: Undefined *' -or
-                                            $_.Exception.Message -like 'ALL PHP: Typed *property * must not be accessed before initialization*' -or
-                                            $uMsg -like 'Typed *property * must not be accessed before initialization*') {
-                                            $object = $null
-                                        } else { throw }
-                                    } finally {
-                                        $state.QuietDepth--
-                                    }
+                                    $object = & $resolveUnsetMid $arg.Base
                                     if ($null -eq $object) { continue }
                                 } else {
                                     $object = Invoke-PhpExpr $arg.Base

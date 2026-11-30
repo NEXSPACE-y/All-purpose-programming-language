@@ -1083,6 +1083,83 @@
                 }
             }
         }
+        function Test-PhpObjectHasExternalRoots($targetObj) {
+            if ($null -eq $targetObj -or $targetObj -isnot [pscustomobject]) { return $false }
+            if ($null -eq $state) { return $true }
+            $targetHid = [System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($targetObj)
+            $rootStack = [System.Collections.Generic.Stack[object]]::new()
+            $seenObjs = [System.Collections.Generic.HashSet[int]]::new()
+            $seenArrs = [System.Collections.Generic.HashSet[int]]::new()
+            foreach ($v in $state.Vars.Values) { if ($null -ne $v -and $v -is [pscustomobject]) { $rootStack.Push($v) } }
+            if (-not [object]::ReferenceEquals($state.Globals, $state.Vars)) {
+                foreach ($v in $state.Globals.Values) { if ($null -ne $v -and $v -is [pscustomobject]) { $rootStack.Push($v) } }
+            }
+            foreach ($v in $state.FunctionStatics.Values) { if ($null -ne $v -and $v -is [pscustomobject]) { $rootStack.Push($v) } }
+            foreach ($ownerFrame in $state.ReferenceOwnerFrames) {
+                foreach ($v in $ownerFrame.Vars.Values) { if ($null -ne $v -and $v -is [pscustomobject]) { $rootStack.Push($v) } }
+            }
+            if ($null -ne $state.ActiveGenerator -and $state.ActiveGenerator.PSObject.Properties['GenObject'] -and $null -ne $state.ActiveGenerator.GenObject) { $rootStack.Push($state.ActiveGenerator.GenObject) }
+            Push-PhpActiveFiberRootContexts $rootStack $true
+            foreach ($clsDef in $state.Classes.Values) {
+                if ($null -ne $clsDef.StaticValues -and $clsDef.StaticValues.Count -gt 0) {
+                    foreach ($v in $clsDef.StaticValues.Values) { if ($null -ne $v -and $v -is [pscustomobject]) { $rootStack.Push($v) } }
+                }
+            }
+            foreach ($cv in $state.Constants.Values) { if ($null -ne $cv -and $cv -is [pscustomobject]) { $rootStack.Push($cv) } }
+            foreach ($th in $state.ThrownObjects.Values) { $rootStack.Push($th) }
+            if ($null -ne $state.ErrorHandler -and $state.ErrorHandler -is [pscustomobject]) { $rootStack.Push($state.ErrorHandler) }
+            foreach ($eh in $state.ErrorHandlerStack) { if ($null -ne $eh -and $eh -is [pscustomobject]) { $rootStack.Push($eh) } }
+            if ($null -ne $state.ExceptionHandler -and $state.ExceptionHandler -is [pscustomobject]) { $rootStack.Push($state.ExceptionHandler) }
+            foreach ($exh in $state.ExceptionHandlerStack) { if ($null -ne $exh -and $exh -is [pscustomobject]) { $rootStack.Push($exh) } }
+            foreach ($sf in $state.ShutdownFunctions) {
+                if ($null -ne $sf.Callback -and $sf.Callback -is [pscustomobject]) { $rootStack.Push($sf.Callback) }
+                foreach ($sa in @($sf.Args)) { if ($null -ne $sa -and $sa -is [pscustomobject]) { $rootStack.Push($sa) } }
+            }
+            while ($rootStack.Count -gt 0) {
+                $cur = $rootStack.Pop()
+                if ($null -eq $cur -or $cur -isnot [pscustomobject]) { continue }
+                $pt = $cur.PhpType
+                if ($pt -ceq 'refcell') {
+                    $cur = $cur.Value
+                    if ($null -eq $cur -or $cur -isnot [pscustomobject]) { continue }
+                    $pt = $cur.PhpType
+                } elseif ($pt -ceq 'refargument') {
+                    $cur = $cur.Cell.Value
+                    if ($null -eq $cur -or $cur -isnot [pscustomobject]) { continue }
+                    $pt = $cur.PhpType
+                }
+                if ($pt -ceq 'array') {
+                    $ahid = [System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($cur.ReferenceBacking)
+                    if ($seenArrs.Add($ahid)) {
+                        foreach ($elem in $cur.Items.Values) { if ($null -ne $elem -and $elem -is [pscustomobject]) { $rootStack.Push($elem) } }
+                    }
+                } elseif ($pt -ceq 'object' -or $pt -ceq 'closure' -or $pt -ceq 'first_class_callable') {
+                    $chid = [System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($cur)
+                    if ($chid -eq $targetHid) { return $true }
+                    if ($seenObjs.Add($chid)) {
+                        if ($pt -ceq 'object') {
+                            foreach ($pv in $cur.Props.Values) { if ($null -ne $pv -and $pv -is [pscustomobject]) { $rootStack.Push($pv) } }
+                            if ($null -ne $cur.PrivateProps -and $cur.PrivateProps.Count -gt 0) {
+                                foreach ($pv in $cur.PrivateProps.Values) { if ($null -ne $pv -and $pv -is [pscustomobject]) { $rootStack.Push($pv) } }
+                            }
+                            if ($cur.PSObject.Properties['ArrayData'] -and $null -ne $cur.ArrayData) { $rootStack.Push($cur.ArrayData) }
+                            if ($cur.PSObject.Properties['TargetClosure'] -and $null -ne $cur.TargetClosure) { $rootStack.Push($cur.TargetClosure) }
+                            if ($cur.PSObject.Properties['TargetMap'] -and $null -ne $cur.TargetMap) { $rootStack.Push($cur.TargetMap) }
+                            if ($cur.PSObject.Properties['CurrentCell'] -and $null -ne $cur.CurrentCell) { $rootStack.Push($cur.CurrentCell) }
+                            if ($cur.Class -ieq 'WeakMap' -and $cur.PSObject.Properties['WeakEntries']) {
+                                foreach ($we in $cur.WeakEntries) { $rootStack.Push($we.ValueCell) }
+                            }
+                        } else {
+                            if ($null -ne $cur.BoundThis) { $rootStack.Push($cur.BoundThis) }
+                            if ($null -ne $cur.Captures) {
+                                foreach ($cv in $cur.Captures.Values) { if ($null -ne $cv -and $cv -is [pscustomobject]) { $rootStack.Push($cv) } }
+                            }
+                        }
+                    }
+                }
+            }
+            return $false
+        }
         function Reclaim-PhpUnreachableObjects($extraRoot1 = $null, $extraRoot2 = $null, [bool]$collectCycles = $false, [bool]$isAutomatic = $false, [bool]$sweepOnly = $false, [bool]$skipVarsRootScan = $false) {
             $hasTrackedObjs = ($null -ne $state -and $state.ContainsKey('TrackedObjects') -and $state.TrackedObjects.Count -gt 0)
             $hasTrackedArrs = ($null -ne $state -and $state.ContainsKey('TrackedArrays') -and $state.TrackedArrays.Count -gt 0)

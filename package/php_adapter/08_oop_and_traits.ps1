@@ -2221,7 +2221,13 @@
                     } else {
                         [pscustomobject]@{ Kind='literal'; Value=(Invoke-PhpExpr $node.Base) }
                     }
-                    $key = if ($null -eq $node.Key) { $null } else { [pscustomobject]@{ Kind='literal'; Value=(Invoke-PhpExpr $node.Key) } }
+                    $key = if ($null -eq $node.Key) {
+                        $null
+                    } elseif ($node.Base.Kind -ceq 'index' -and $node.Key.Kind -ceq 'variable') {
+                        $node.Key
+                    } else {
+                        [pscustomobject]@{ Kind='literal'; Value=(Invoke-PhpExpr $node.Key) }
+                    }
                     if ($null -ne $base -and $base.PSObject.Properties['OverloadedNoEffect'] -and [bool]$base.OverloadedNoEffect) {
                         return [pscustomobject]@{ Kind='literal'; Value=$null; OverloadedNoEffect=$true }
                     }
@@ -2287,6 +2293,17 @@
                     return (Copy-PhpValue $rhsCell.Value)
                 }
                 return $rhsCell.Value
+            }
+            if ($rhsNode.Kind -in @('variable','dynamic_variable')) {
+                $rhsByRefVal = $null
+                $state.QuietDepth++
+                try { $rhsByRefVal = Invoke-PhpExpr $rhsNode }
+                catch {
+                    if (($isCli -and (Test-PhpCliExit $_)) -or ((Test-PhpGeneratorYield $_) -or (Test-PhpGeneratorYieldFrom $_))) { throw }
+                    if ($_.Exception.Message -notlike 'ALL PHP: Undefined variable*') { throw }
+                } finally { $state.QuietDepth-- }
+                if ($null -eq $rhsByRefVal) { return (New-PhpArray) }
+                return $rhsByRefVal
             }
             return (Invoke-PhpExpr $rhsNode)
         }
@@ -2712,6 +2729,12 @@
                                         if ($null -eq $nextItem.Value) { $nextItem.Value = New-PhpArray }
                                         elseif ($nextItem.Value -is [bool] -and -not $nextItem.Value -and ($isCli -or $PhpDiagnostics)) {
                                             Write-PhpDiagnostic 8192 'Automatic conversion of false to array is deprecated'
+                                            if ($null -ne $state.ErrorHandler) {
+                                                $wSlotChk1 = Get-PhpVariableSlot $wName
+                                                $wRawChk1 = if ($wSlotChk1.Store.ContainsKey($wSlotChk1.Key)) { $wSlotChk1.Store[$wSlotChk1.Key] } else { $null }
+                                                $wValChk1 = if (Is-PhpRefCell $wRawChk1) { $wRawChk1.Value } else { $wRawChk1 }
+                                                if (-not [object]::ReferenceEquals($wValChk1, $wRoot)) { return }
+                                            }
                                             $nextItem.Value = New-PhpArray
                                         }
                                         $curVal = $nextItem.Value
@@ -2721,6 +2744,12 @@
                                         $curVal = $nextArr
                                     } elseif ($nextItem -is [bool] -and -not $nextItem -and ($isCli -or $PhpDiagnostics)) {
                                         Write-PhpDiagnostic 8192 'Automatic conversion of false to array is deprecated'
+                                        if ($null -ne $state.ErrorHandler) {
+                                            $wSlotChk2 = Get-PhpVariableSlot $wName
+                                            $wRawChk2 = if ($wSlotChk2.Store.ContainsKey($wSlotChk2.Key)) { $wSlotChk2.Store[$wSlotChk2.Key] } else { $null }
+                                            $wValChk2 = if (Is-PhpRefCell $wRawChk2) { $wRawChk2.Value } else { $wRawChk2 }
+                                            if (-not [object]::ReferenceEquals($wValChk2, $wRoot)) { return }
+                                        }
                                         $nextArr = New-PhpArray
                                         $curVal.Items[$tKey] = $nextArr
                                         $curVal = $nextArr
@@ -3211,6 +3240,26 @@
                 if (Is-PhpStringValue $base) {
                     if ($append) { Throw-PhpError 'Error' '[] operator not supported for strings' }
                     $offset=ConvertTo-PhpStringOffset $key
+                    if ($null -ne $state.ErrorHandler) {
+                        $strWalkRoot = $node.Base
+                        while ($null -ne $strWalkRoot -and $strWalkRoot.PSObject.Properties['Kind'] -and $strWalkRoot.Kind -ceq 'index') {
+                            $strWalkRoot = $strWalkRoot.Base
+                        }
+                        if ($null -ne $strWalkRoot -and $strWalkRoot.PSObject.Properties['Kind'] -and $strWalkRoot.Kind -in @('variable','dynamic_variable')) {
+                            $strRootName = if ($strWalkRoot.Kind -ceq 'variable') { $strWalkRoot.Name } else { Resolve-PhpDynamicVariableName $strWalkRoot }
+                            $strRootSlot = Get-PhpVariableSlot $strRootName
+                            $strRootNow = if ($strRootSlot.Store.ContainsKey($strRootSlot.Key)) { $r = $strRootSlot.Store[$strRootSlot.Key]; if (Is-PhpRefCell $r) { $r.Value } else { $r } } else { $null }
+                            if ($node.Base.Kind -ceq 'index') {
+                                if (-not (Is-PhpArray $strRootNow) -and -not ((Is-PhpObject $strRootNow) -and $state.PreludeLoaded -and (Test-PhpInstanceOf $strRootNow.Class 'ArrayAccess'))) {
+                                    return
+                                }
+                            } elseif (-not (Is-PhpStringValue $strRootNow)) {
+                                return
+                            } else {
+                                $base = $strRootNow
+                            }
+                        }
+                    }
                     $original=To-PhpBytes $base
                     $replacement=To-PhpBytes $value
                     $written=$original.WithOffset($offset,$replacement)
@@ -3352,7 +3401,11 @@
                         }
                     }
                     Assert-PhpSetVisibility $declared 'modify'
+                    $rawOrigPropVal = $value
                     $value=Convert-PhpTypedValue $value ([string]$declared.TypeName) ('property ' + $propName) ([bool](Get-PhpDirectCallPolicy).ArgumentStrict) (New-PhpPropertyTypedContext $declared)
+                    if ((Is-PhpObject $rawOrigPropVal) -and -not (Test-PhpObjectHasExternalRoots $storageBase)) {
+                        Throw-PhpError 'Error' ('Object was released while assigning to property ' + (Format-PhpClassDisplayName ([string]$declared.Owner)) + '::$' + $propName) 'ALL PHP: Object was released while assigning to property'
+                    }
                     if ($null -ne $consumeCloneUnlockSet) {
                         [void]$consumeCloneUnlockSet.Remove($unsetTrackKey)
                     }
@@ -3384,6 +3437,9 @@
                         }
                         if (-not $allowsDyn) {
                             Write-PhpDiagnostic 8192 ('Creation of dynamic property ' + (Format-PhpClassDisplayName $storageBase.Class) + '::$' + $propName + ' is deprecated')
+                            if ($null -ne $state.ErrorHandler -and -not (Test-PhpObjectHasExternalRoots $storageBase)) {
+                                Throw-PhpError 'Error' ('Cannot create dynamic property ' + (Format-PhpClassDisplayName $storageBase.Class) + '::$' + $propName) 'ALL PHP: Cannot create dynamic property on released object'
+                            }
                         }
                     }
                 }
