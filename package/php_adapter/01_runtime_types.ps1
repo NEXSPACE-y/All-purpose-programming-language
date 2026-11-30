@@ -1332,6 +1332,938 @@ namespace AllPhp.ProcessIo
 }
 '@
         }
+        if (-not ('AllPhp.JsonRuntime.JsonCodec' -as [type])) {
+            Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Text;
+
+namespace AllPhp.JsonRuntime
+{
+    public sealed class JsonNode
+    {
+        public int Kind; // 0=Null, 1=Bool, 2=Int, 3=Float, 4=String, 5=Array, 6=Object
+        public bool BoolVal;
+        public long IntVal;
+        public double FloatVal;
+        public byte[] BytesVal;
+        public List<JsonNode> ArrayItems;
+        public List<KeyValuePair<byte[], JsonNode>> ObjectItems;
+    }
+
+    public sealed class JsonParseResult
+    {
+        public int ErrorCode;
+        public string ErrorMessage;
+        public JsonNode Root;
+    }
+
+    public sealed class JsonStringEncodeResult
+    {
+        public int ErrorCode;
+        public string ErrorMessage;
+        public byte[] Bytes;
+    }
+
+    public static class JsonCodec
+    {
+        private const long FLAG_HEX_TAG = 1L;
+        private const long FLAG_HEX_AMP = 2L;
+        private const long FLAG_HEX_APOS = 4L;
+        private const long FLAG_HEX_QUOT = 8L;
+        private const long FLAG_UNESCAPED_SLASHES = 64L;
+        private const long FLAG_UNESCAPED_UNICODE = 256L;
+        private const long FLAG_UNESCAPED_LINE_TERMINATORS = 2048L;
+        private const long FLAG_BIGINT_AS_STRING = 2L;
+        private const long FLAG_INVALID_UTF8_IGNORE = 1048576L;
+        private const long FLAG_INVALID_UTF8_SUBSTITUTE = 2097152L;
+
+        private sealed class Frame
+        {
+            public bool IsObject;
+            public int State; // 0: expect first elem/key or close, 1: expect comma or close, 2: expect elem/key after comma
+            public JsonNode Node;
+            public byte[] PendingKey;
+        }
+
+        private static bool IsUtf8Cont(byte b)
+        {
+            return b >= 0x80 && b <= 0xBF;
+        }
+
+        private static int ValidUtf8CharLen(byte[] src, int i, int len, out int badSubpartLen)
+        {
+            byte b0 = src[i];
+            if (b0 < 0x80)
+            {
+                badSubpartLen = 0;
+                return 1;
+            }
+            if (b0 >= 0xC2 && b0 <= 0xDF)
+            {
+                if (i + 1 < len && IsUtf8Cont(src[i + 1]))
+                {
+                    badSubpartLen = 0;
+                    return 2;
+                }
+                badSubpartLen = 1;
+                return 0;
+            }
+            if (b0 >= 0xE0 && b0 <= 0xEF)
+            {
+                if (i + 1 < len)
+                {
+                    byte b1 = src[i + 1];
+                    bool b1Ok = (b0 == 0xE0) ? (b1 >= 0xA0 && b1 <= 0xBF)
+                              : (b0 == 0xED) ? (b1 >= 0x80 && b1 <= 0x9F)
+                              : (b1 >= 0x80 && b1 <= 0xBF);
+                    if (b1Ok)
+                    {
+                        if (i + 2 < len && IsUtf8Cont(src[i + 2]))
+                        {
+                            badSubpartLen = 0;
+                            return 3;
+                        }
+                        badSubpartLen = 2;
+                        return 0;
+                    }
+                }
+                badSubpartLen = 1;
+                return 0;
+            }
+            if (b0 >= 0xF0 && b0 <= 0xF4)
+            {
+                if (i + 1 < len)
+                {
+                    byte b1 = src[i + 1];
+                    bool b1Ok = (b0 == 0xF0) ? (b1 >= 0x90 && b1 <= 0xBF)
+                              : (b0 == 0xF4) ? (b1 >= 0x80 && b1 <= 0x8F)
+                              : (b1 >= 0x80 && b1 <= 0xBF);
+                    if (b1Ok)
+                    {
+                        if (i + 2 < len && IsUtf8Cont(src[i + 2]))
+                        {
+                            if (i + 3 < len && IsUtf8Cont(src[i + 3]))
+                            {
+                                badSubpartLen = 0;
+                                return 4;
+                            }
+                            badSubpartLen = 3;
+                            return 0;
+                        }
+                        badSubpartLen = 2;
+                        return 0;
+                    }
+                }
+                badSubpartLen = 1;
+                return 0;
+            }
+            badSubpartLen = 1;
+            return 0;
+        }
+
+        private static byte[] SanitizeUtf8(byte[] src, long flags, out int errCode, out string errMsg)
+        {
+            if (src == null || src.Length == 0)
+            {
+                errCode = 0;
+                errMsg = "No error";
+                return src ?? new byte[0];
+            }
+            int len = src.Length;
+            int i = 0;
+            bool hasBad = false;
+            while (i < len)
+            {
+                int badLen;
+                int vLen = ValidUtf8CharLen(src, i, len, out badLen);
+                if (vLen > 0)
+                {
+                    i += vLen;
+                }
+                else
+                {
+                    hasBad = true;
+                    break;
+                }
+            }
+            if (!hasBad)
+            {
+                errCode = 0;
+                errMsg = "No error";
+                return src;
+            }
+            bool ignore = (flags & FLAG_INVALID_UTF8_IGNORE) != 0;
+            bool substitute = (flags & FLAG_INVALID_UTF8_SUBSTITUTE) != 0;
+            if (!ignore && !substitute)
+            {
+                errCode = 5;
+                errMsg = "Malformed UTF-8 characters, possibly incorrectly encoded";
+                return null;
+            }
+            MemoryStream ms = new MemoryStream(len);
+            if (i > 0) ms.Write(src, 0, i);
+            while (i < len)
+            {
+                int badLen;
+                int vLen = ValidUtf8CharLen(src, i, len, out badLen);
+                if (vLen > 0)
+                {
+                    ms.Write(src, i, vLen);
+                    i += vLen;
+                }
+                else
+                {
+                    if (!ignore && substitute)
+                    {
+                        ms.WriteByte(0xEF);
+                        ms.WriteByte(0xBF);
+                        ms.WriteByte(0xBD);
+                    }
+                    i += badLen;
+                }
+            }
+            errCode = 0;
+            errMsg = "No error";
+            return ms.ToArray();
+        }
+
+        private static void WriteUtf8CodePoint(MemoryStream ms, int cp)
+        {
+            if (cp <= 0x7F)
+            {
+                ms.WriteByte((byte)cp);
+            }
+            else if (cp <= 0x7FF)
+            {
+                ms.WriteByte((byte)(0xC0 | (cp >> 6)));
+                ms.WriteByte((byte)(0x80 | (cp & 0x3F)));
+            }
+            else if (cp <= 0xFFFF)
+            {
+                ms.WriteByte((byte)(0xE0 | (cp >> 12)));
+                ms.WriteByte((byte)(0x80 | ((cp >> 6) & 0x3F)));
+                ms.WriteByte((byte)(0x80 | (cp & 0x3F)));
+            }
+            else
+            {
+                ms.WriteByte((byte)(0xF0 | (cp >> 18)));
+                ms.WriteByte((byte)(0x80 | ((cp >> 12) & 0x3F)));
+                ms.WriteByte((byte)(0x80 | ((cp >> 6) & 0x3F)));
+                ms.WriteByte((byte)(0x80 | (cp & 0x3F)));
+            }
+        }
+
+        private static void WriteHexEscape(MemoryStream ms, int val, bool upper)
+        {
+            const string hexLower = "0123456789abcdef";
+            const string hexUpper = "0123456789ABCDEF";
+            string h = upper ? hexUpper : hexLower;
+            ms.WriteByte((byte)'\\');
+            ms.WriteByte((byte)'u');
+            ms.WriteByte((byte)h[(val >> 12) & 0xF]);
+            ms.WriteByte((byte)h[(val >> 8) & 0xF]);
+            ms.WriteByte((byte)h[(val >> 4) & 0xF]);
+            ms.WriteByte((byte)h[val & 0xF]);
+        }
+
+        public static JsonStringEncodeResult EncodeString(byte[] rawBytes, long flags)
+        {
+            int errCode;
+            string errMsg;
+            byte[] src = SanitizeUtf8(rawBytes, flags, out errCode, out errMsg);
+            if (errCode != 0)
+            {
+                return new JsonStringEncodeResult { ErrorCode = errCode, ErrorMessage = errMsg, Bytes = null };
+            }
+            bool hexTag = (flags & FLAG_HEX_TAG) != 0;
+            bool hexAmp = (flags & FLAG_HEX_AMP) != 0;
+            bool hexApos = (flags & FLAG_HEX_APOS) != 0;
+            bool hexQuot = (flags & FLAG_HEX_QUOT) != 0;
+            bool unescapedSlashes = (flags & FLAG_UNESCAPED_SLASHES) != 0;
+            bool unescapedUnicode = (flags & FLAG_UNESCAPED_UNICODE) != 0;
+            bool unescapedLineTerms = (flags & FLAG_UNESCAPED_LINE_TERMINATORS) != 0;
+
+            MemoryStream ms = new MemoryStream(src.Length + 8);
+            ms.WriteByte((byte)'"');
+            int i = 0;
+            int len = src.Length;
+            while (i < len)
+            {
+                byte b = src[i];
+                if (b < 0x80)
+                {
+                    i++;
+                    switch (b)
+                    {
+                        case (byte)'"':
+                            if (hexQuot) WriteHexEscape(ms, 0x0022, true);
+                            else { ms.WriteByte((byte)'\\'); ms.WriteByte((byte)'"'); }
+                            break;
+                        case (byte)'\\':
+                            ms.WriteByte((byte)'\\'); ms.WriteByte((byte)'\\');
+                            break;
+                        case (byte)'/':
+                            if (unescapedSlashes) ms.WriteByte((byte)'/');
+                            else { ms.WriteByte((byte)'\\'); ms.WriteByte((byte)'/'); }
+                            break;
+                        case 0x08:
+                            ms.WriteByte((byte)'\\'); ms.WriteByte((byte)'b');
+                            break;
+                        case 0x0C:
+                            ms.WriteByte((byte)'\\'); ms.WriteByte((byte)'f');
+                            break;
+                        case 0x0A:
+                            ms.WriteByte((byte)'\\'); ms.WriteByte((byte)'n');
+                            break;
+                        case 0x0D:
+                            ms.WriteByte((byte)'\\'); ms.WriteByte((byte)'r');
+                            break;
+                        case 0x09:
+                            ms.WriteByte((byte)'\\'); ms.WriteByte((byte)'t');
+                            break;
+                        case (byte)'<':
+                            if (hexTag) WriteHexEscape(ms, 0x003C, true);
+                            else ms.WriteByte(b);
+                            break;
+                        case (byte)'>':
+                            if (hexTag) WriteHexEscape(ms, 0x003E, true);
+                            else ms.WriteByte(b);
+                            break;
+                        case (byte)'&':
+                            if (hexAmp) WriteHexEscape(ms, 0x0026, true);
+                            else ms.WriteByte(b);
+                            break;
+                        case (byte)'\'':
+                            if (hexApos) WriteHexEscape(ms, 0x0027, true);
+                            else ms.WriteByte(b);
+                            break;
+                        default:
+                            if (b < 0x20)
+                            {
+                                WriteHexEscape(ms, (int)b, false);
+                            }
+                            else
+                            {
+                                ms.WriteByte(b);
+                            }
+                            break;
+                    }
+                }
+                else
+                {
+                    int cp;
+                    int cLen;
+                    if (b >= 0xC2 && b <= 0xDF)
+                    {
+                        cp = ((b & 0x1F) << 6) | (src[i + 1] & 0x3F);
+                        cLen = 2;
+                    }
+                    else if (b >= 0xE0 && b <= 0xEF)
+                    {
+                        cp = ((b & 0x0F) << 12) | ((src[i + 1] & 0x3F) << 6) | (src[i + 2] & 0x3F);
+                        cLen = 3;
+                    }
+                    else
+                    {
+                        cp = ((b & 0x07) << 18) | ((src[i + 1] & 0x3F) << 12) | ((src[i + 2] & 0x3F) << 6) | (src[i + 3] & 0x3F);
+                        cLen = 4;
+                    }
+                    if (unescapedUnicode)
+                    {
+                        if (!unescapedLineTerms && (cp == 0x2028 || cp == 0x2029))
+                        {
+                            WriteHexEscape(ms, cp, false);
+                        }
+                        else
+                        {
+                            ms.Write(src, i, cLen);
+                        }
+                    }
+                    else
+                    {
+                        if (cp <= 0xFFFF)
+                        {
+                            WriteHexEscape(ms, cp, false);
+                        }
+                        else
+                        {
+                            int u = cp - 0x10000;
+                            int hi = 0xD800 | ((u >> 10) & 0x3FF);
+                            int lo = 0xDC00 | (u & 0x3FF);
+                            WriteHexEscape(ms, hi, false);
+                            WriteHexEscape(ms, lo, false);
+                        }
+                    }
+                    i += cLen;
+                }
+            }
+            ms.WriteByte((byte)'"');
+            return new JsonStringEncodeResult { ErrorCode = 0, ErrorMessage = "No error", Bytes = ms.ToArray() };
+        }
+
+        private static bool IsJsonWs(byte b)
+        {
+            return b == 0x20 || b == 0x09 || b == 0x0A || b == 0x0D;
+        }
+
+        private static int ParseHex4(byte[] buf, int pos, int len)
+        {
+            if (pos + 4 > len) return -1;
+            int val = 0;
+            for (int k = 0; k < 4; k++)
+            {
+                byte c = buf[pos + k];
+                int d;
+                if (c >= (byte)'0' && c <= (byte)'9') d = c - (byte)'0';
+                else if (c >= (byte)'a' && c <= (byte)'f') d = c - (byte)'a' + 10;
+                else if (c >= (byte)'A' && c <= (byte)'F') d = c - (byte)'A' + 10;
+                else return -1;
+                val = (val << 4) | d;
+            }
+            return val;
+        }
+
+        private static bool ParseStringToken(byte[] buf, int len, ref int pos, long flags, bool validateOnly, out byte[] outBytes, out int errCode, out string errMsg)
+        {
+            pos++;
+            int start = pos;
+            bool hasEscape = false;
+            int scan = pos;
+            while (scan < len)
+            {
+                byte b = buf[scan];
+                if (b == (byte)'"')
+                {
+                    break;
+                }
+                if (b < 0x20)
+                {
+                    errCode = 3;
+                    errMsg = "Control character error, possibly incorrectly encoded";
+                    outBytes = null;
+                    return false;
+                }
+                if (b == (byte)'\\')
+                {
+                    hasEscape = true;
+                    break;
+                }
+                scan++;
+            }
+            if (!hasEscape)
+            {
+                if (scan >= len)
+                {
+                    errCode = 4;
+                    errMsg = "Syntax error";
+                    outBytes = null;
+                    return false;
+                }
+                if (validateOnly)
+                {
+                    outBytes = null;
+                }
+                else
+                {
+                    int slen = scan - start;
+                    outBytes = new byte[slen];
+                    if (slen > 0) Buffer.BlockCopy(buf, start, outBytes, 0, slen);
+                }
+                pos = scan + 1;
+                errCode = 0;
+                errMsg = "No error";
+                return true;
+            }
+
+            bool ignoreUtf8 = (flags & FLAG_INVALID_UTF8_IGNORE) != 0;
+            bool subUtf8 = (flags & FLAG_INVALID_UTF8_SUBSTITUTE) != 0;
+            MemoryStream ms = validateOnly ? null : new MemoryStream(16);
+            if (!validateOnly && scan > start) ms.Write(buf, start, scan - start);
+            pos = scan;
+            while (pos < len)
+            {
+                byte b = buf[pos];
+                if (b == (byte)'"')
+                {
+                    pos++;
+                    outBytes = validateOnly ? null : ms.ToArray();
+                    errCode = 0;
+                    errMsg = "No error";
+                    return true;
+                }
+                if (b < 0x20)
+                {
+                    errCode = 3;
+                    errMsg = "Control character error, possibly incorrectly encoded";
+                    outBytes = null;
+                    return false;
+                }
+                if (b != (byte)'\\')
+                {
+                    if (!validateOnly) ms.WriteByte(b);
+                    pos++;
+                    continue;
+                }
+                pos++;
+                if (pos >= len)
+                {
+                    errCode = 4;
+                    errMsg = "Syntax error";
+                    outBytes = null;
+                    return false;
+                }
+                byte esc = buf[pos++];
+                switch (esc)
+                {
+                    case (byte)'"': if (!validateOnly) ms.WriteByte((byte)'"'); break;
+                    case (byte)'\\': if (!validateOnly) ms.WriteByte((byte)'\\'); break;
+                    case (byte)'/': if (!validateOnly) ms.WriteByte((byte)'/'); break;
+                    case (byte)'b': if (!validateOnly) ms.WriteByte(0x08); break;
+                    case (byte)'f': if (!validateOnly) ms.WriteByte(0x0C); break;
+                    case (byte)'n': if (!validateOnly) ms.WriteByte(0x0A); break;
+                    case (byte)'r': if (!validateOnly) ms.WriteByte(0x0D); break;
+                    case (byte)'t': if (!validateOnly) ms.WriteByte(0x09); break;
+                    case (byte)'u':
+                    {
+                        int cp1 = ParseHex4(buf, pos, len);
+                        if (cp1 < 0)
+                        {
+                            errCode = 4;
+                            errMsg = "Syntax error";
+                            outBytes = null;
+                            return false;
+                        }
+                        pos += 4;
+                        if (cp1 >= 0xD800 && cp1 <= 0xDBFF)
+                        {
+                            if (pos + 2 <= len && buf[pos] == (byte)'\\' && buf[pos + 1] == (byte)'u')
+                            {
+                                int cp2 = ParseHex4(buf, pos + 2, len);
+                                if (cp2 < 0)
+                                {
+                                    errCode = 4;
+                                    errMsg = "Syntax error";
+                                    outBytes = null;
+                                    return false;
+                                }
+                                if (cp2 >= 0xDC00 && cp2 <= 0xDFFF)
+                                {
+                                    pos += 6;
+                                    int combined = 0x10000 + (((cp1 - 0xD800) << 10) | (cp2 - 0xDC00));
+                                    if (!validateOnly) WriteUtf8CodePoint(ms, combined);
+                                    break;
+                                }
+                            }
+                            if (ignoreUtf8)
+                            {
+                                break;
+                            }
+                            if (subUtf8)
+                            {
+                                if (!validateOnly) { ms.WriteByte(0xEF); ms.WriteByte(0xBF); ms.WriteByte(0xBD); }
+                                break;
+                            }
+                            errCode = 10;
+                            errMsg = "Single unpaired UTF-16 surrogate in unicode escape";
+                            outBytes = null;
+                            return false;
+                        }
+                        else if (cp1 >= 0xDC00 && cp1 <= 0xDFFF)
+                        {
+                            if (ignoreUtf8)
+                            {
+                                break;
+                            }
+                            if (subUtf8)
+                            {
+                                if (!validateOnly) { ms.WriteByte(0xEF); ms.WriteByte(0xBF); ms.WriteByte(0xBD); }
+                                break;
+                            }
+                            errCode = 10;
+                            errMsg = "Single unpaired UTF-16 surrogate in unicode escape";
+                            outBytes = null;
+                            return false;
+                        }
+                        else
+                        {
+                            if (!validateOnly) WriteUtf8CodePoint(ms, cp1);
+                        }
+                        break;
+                    }
+                    default:
+                        errCode = 4;
+                        errMsg = "Syntax error";
+                        outBytes = null;
+                        return false;
+                }
+            }
+            errCode = 4;
+            errMsg = "Syntax error";
+            outBytes = null;
+            return false;
+        }
+
+        private static bool ParseNumberToken(byte[] buf, int len, ref int pos, long flags, bool validateOnly, out JsonNode node, out int errCode, out string errMsg)
+        {
+            int start = pos;
+            if (buf[pos] == (byte)'-') pos++;
+            if (pos >= len)
+            {
+                node = null; errCode = 4; errMsg = "Syntax error"; return false;
+            }
+            if (buf[pos] == (byte)'0')
+            {
+                pos++;
+                if (pos < len && buf[pos] >= (byte)'0' && buf[pos] <= (byte)'9')
+                {
+                    node = null; errCode = 4; errMsg = "Syntax error"; return false;
+                }
+            }
+            else if (buf[pos] >= (byte)'1' && buf[pos] <= (byte)'9')
+            {
+                pos++;
+                while (pos < len && buf[pos] >= (byte)'0' && buf[pos] <= (byte)'9') pos++;
+            }
+            else
+            {
+                node = null; errCode = 4; errMsg = "Syntax error"; return false;
+            }
+
+            bool isFloat = false;
+            if (pos < len && buf[pos] == (byte)'.')
+            {
+                isFloat = true;
+                pos++;
+                if (pos >= len || buf[pos] < (byte)'0' || buf[pos] > (byte)'9')
+                {
+                    node = null; errCode = 4; errMsg = "Syntax error"; return false;
+                }
+                while (pos < len && buf[pos] >= (byte)'0' && buf[pos] <= (byte)'9') pos++;
+            }
+            bool expNeg = false;
+            if (pos < len && (buf[pos] == (byte)'e' || buf[pos] == (byte)'E'))
+            {
+                isFloat = true;
+                pos++;
+                if (pos < len && (buf[pos] == (byte)'+' || buf[pos] == (byte)'-'))
+                {
+                    expNeg = (buf[pos] == (byte)'-');
+                    pos++;
+                }
+                if (pos >= len || buf[pos] < (byte)'0' || buf[pos] > (byte)'9')
+                {
+                    node = null; errCode = 4; errMsg = "Syntax error"; return false;
+                }
+                while (pos < len && buf[pos] >= (byte)'0' && buf[pos] <= (byte)'9') pos++;
+            }
+
+            errCode = 0;
+            errMsg = "No error";
+            if (validateOnly)
+            {
+                node = null;
+                return true;
+            }
+
+            int slen = pos - start;
+            string rawStr = Encoding.ASCII.GetString(buf, start, slen);
+            if (!isFloat)
+            {
+                if (slen == 2 && buf[start] == (byte)'-' && buf[start + 1] == (byte)'0')
+                {
+                    node = new JsonNode { Kind = 3, FloatVal = -0.0 };
+                    return true;
+                }
+                long iv;
+                if (long.TryParse(rawStr, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out iv))
+                {
+                    node = new JsonNode { Kind = 2, IntVal = iv };
+                    return true;
+                }
+                if ((flags & FLAG_BIGINT_AS_STRING) != 0)
+                {
+                    byte[] rawSlice = new byte[slen];
+                    Buffer.BlockCopy(buf, start, rawSlice, 0, slen);
+                    node = new JsonNode { Kind = 4, BytesVal = rawSlice };
+                    return true;
+                }
+                double dvBig;
+                if (!double.TryParse(rawStr, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out dvBig))
+                {
+                    dvBig = (buf[start] == (byte)'-') ? double.NegativeInfinity : double.PositiveInfinity;
+                }
+                node = new JsonNode { Kind = 3, FloatVal = dvBig };
+                return true;
+            }
+            else
+            {
+                double dv;
+                if (!double.TryParse(rawStr, NumberStyles.Float, CultureInfo.InvariantCulture, out dv))
+                {
+                    if (expNeg) dv = (buf[start] == (byte)'-') ? -0.0 : 0.0;
+                    else dv = (buf[start] == (byte)'-') ? double.NegativeInfinity : double.PositiveInfinity;
+                }
+                node = new JsonNode { Kind = 3, FloatVal = dv };
+                return true;
+            }
+        }
+
+        private static bool AddToParentOrFinish(List<Frame> stack, JsonNode childNode, ref JsonNode root, out bool finished)
+        {
+            if (stack.Count == 0)
+            {
+                root = childNode;
+                finished = true;
+                return true;
+            }
+            Frame parent = stack[stack.Count - 1];
+            if (parent.Node != null)
+            {
+                if (parent.IsObject)
+                {
+                    parent.Node.ObjectItems.Add(new KeyValuePair<byte[], JsonNode>(parent.PendingKey, childNode));
+                }
+                else
+                {
+                    parent.Node.ArrayItems.Add(childNode);
+                }
+            }
+            parent.PendingKey = null;
+            parent.State = 1;
+            finished = false;
+            return true;
+        }
+
+        public static JsonParseResult Parse(byte[] rawBytes, int maxDepth, long flags, bool assoc, bool validateOnly)
+        {
+            int errCode;
+            string errMsg;
+            byte[] buf = SanitizeUtf8(rawBytes, flags, out errCode, out errMsg);
+            if (errCode != 0)
+            {
+                return new JsonParseResult { ErrorCode = errCode, ErrorMessage = errMsg, Root = null };
+            }
+
+            int len = buf.Length;
+            int pos = 0;
+            while (pos < len && IsJsonWs(buf[pos])) pos++;
+            if (pos >= len)
+            {
+                return new JsonParseResult { ErrorCode = 4, ErrorMessage = "Syntax error", Root = null };
+            }
+
+            List<Frame> stack = new List<Frame>();
+            JsonNode root = null;
+            bool finished = false;
+
+            while (!finished)
+            {
+                if (stack.Count > 0)
+                {
+                    Frame top = stack[stack.Count - 1];
+                    while (pos < len && IsJsonWs(buf[pos])) pos++;
+                    if (pos >= len)
+                    {
+                        return new JsonParseResult { ErrorCode = 4, ErrorMessage = "Syntax error", Root = null };
+                    }
+                    byte cur = buf[pos];
+                    if (top.State == 1)
+                    {
+                        if (top.IsObject)
+                        {
+                            if (cur == (byte)'}')
+                            {
+                                pos++;
+                                stack.RemoveAt(stack.Count - 1);
+                                AddToParentOrFinish(stack, top.Node, ref root, out finished);
+                                continue;
+                            }
+                            if (cur == (byte)']')
+                            {
+                                return new JsonParseResult { ErrorCode = 2, ErrorMessage = "State mismatch (invalid or malformed JSON)", Root = null };
+                            }
+                        }
+                        else
+                        {
+                            if (cur == (byte)']')
+                            {
+                                pos++;
+                                stack.RemoveAt(stack.Count - 1);
+                                AddToParentOrFinish(stack, top.Node, ref root, out finished);
+                                continue;
+                            }
+                            if (cur == (byte)'}')
+                            {
+                                return new JsonParseResult { ErrorCode = 2, ErrorMessage = "State mismatch (invalid or malformed JSON)", Root = null };
+                            }
+                        }
+                        if (cur == (byte)',')
+                        {
+                            pos++;
+                            top.State = 2;
+                            while (pos < len && IsJsonWs(buf[pos])) pos++;
+                            if (pos >= len)
+                            {
+                                return new JsonParseResult { ErrorCode = 4, ErrorMessage = "Syntax error", Root = null };
+                            }
+                            cur = buf[pos];
+                        }
+                        else
+                        {
+                            return new JsonParseResult { ErrorCode = 4, ErrorMessage = "Syntax error", Root = null };
+                        }
+                    }
+                    else if (top.State == 0)
+                    {
+                        if (top.IsObject)
+                        {
+                            if (cur == (byte)'}')
+                            {
+                                pos++;
+                                stack.RemoveAt(stack.Count - 1);
+                                AddToParentOrFinish(stack, top.Node, ref root, out finished);
+                                continue;
+                            }
+                            if (cur == (byte)']')
+                            {
+                                return new JsonParseResult { ErrorCode = 2, ErrorMessage = "State mismatch (invalid or malformed JSON)", Root = null };
+                            }
+                        }
+                        else
+                        {
+                            if (cur == (byte)']')
+                            {
+                                pos++;
+                                stack.RemoveAt(stack.Count - 1);
+                                AddToParentOrFinish(stack, top.Node, ref root, out finished);
+                                continue;
+                            }
+                            if (cur == (byte)'}')
+                            {
+                                return new JsonParseResult { ErrorCode = 2, ErrorMessage = "State mismatch (invalid or malformed JSON)", Root = null };
+                            }
+                        }
+                    }
+
+                    if (top.IsObject)
+                    {
+                        if (buf[pos] != (byte)'"')
+                        {
+                            return new JsonParseResult { ErrorCode = 4, ErrorMessage = "Syntax error", Root = null };
+                        }
+                        byte[] keyBytes;
+                        if (!ParseStringToken(buf, len, ref pos, flags, validateOnly, out keyBytes, out errCode, out errMsg))
+                        {
+                            return new JsonParseResult { ErrorCode = errCode, ErrorMessage = errMsg, Root = null };
+                        }
+                        if (!validateOnly && !assoc && keyBytes.Length > 0 && keyBytes[0] == 0)
+                        {
+                            return new JsonParseResult { ErrorCode = 9, ErrorMessage = "The decoded property name is invalid", Root = null };
+                        }
+                        while (pos < len && IsJsonWs(buf[pos])) pos++;
+                        if (pos >= len || buf[pos] != (byte)':')
+                        {
+                            return new JsonParseResult { ErrorCode = 4, ErrorMessage = "Syntax error", Root = null };
+                        }
+                        pos++;
+                        top.PendingKey = keyBytes;
+                        while (pos < len && IsJsonWs(buf[pos])) pos++;
+                        if (pos >= len)
+                        {
+                            return new JsonParseResult { ErrorCode = 4, ErrorMessage = "Syntax error", Root = null };
+                        }
+                    }
+                }
+
+                byte vc = buf[pos];
+                if (vc == (byte)'[' || vc == (byte)'{')
+                {
+                    if ((long)stack.Count + 1L >= (long)maxDepth)
+                    {
+                        return new JsonParseResult { ErrorCode = 1, ErrorMessage = "Maximum stack depth exceeded", Root = null };
+                    }
+                    bool isObj = (vc == (byte)'{');
+                    pos++;
+                    if (stack.Count > 0)
+                    {
+                        stack[stack.Count - 1].State = 1;
+                    }
+                    JsonNode cNode = null;
+                    if (!validateOnly)
+                    {
+                        if (isObj) cNode = new JsonNode { Kind = 6, ObjectItems = new List<KeyValuePair<byte[], JsonNode>>() };
+                        else cNode = new JsonNode { Kind = 5, ArrayItems = new List<JsonNode>() };
+                    }
+                    stack.Add(new Frame { IsObject = isObj, State = 0, Node = cNode, PendingKey = null });
+                    continue;
+                }
+
+                JsonNode primNode = null;
+                if (vc == (byte)'"')
+                {
+                    byte[] strBytes;
+                    if (!ParseStringToken(buf, len, ref pos, flags, validateOnly, out strBytes, out errCode, out errMsg))
+                    {
+                        return new JsonParseResult { ErrorCode = errCode, ErrorMessage = errMsg, Root = null };
+                    }
+                    if (!validateOnly) primNode = new JsonNode { Kind = 4, BytesVal = strBytes };
+                }
+                else if (vc == (byte)'t')
+                {
+                    if (pos + 4 <= len && buf[pos + 1] == (byte)'r' && buf[pos + 2] == (byte)'u' && buf[pos + 3] == (byte)'e')
+                    {
+                        pos += 4;
+                        if (!validateOnly) primNode = new JsonNode { Kind = 1, BoolVal = true };
+                    }
+                    else return new JsonParseResult { ErrorCode = 4, ErrorMessage = "Syntax error", Root = null };
+                }
+                else if (vc == (byte)'f')
+                {
+                    if (pos + 5 <= len && buf[pos + 1] == (byte)'a' && buf[pos + 2] == (byte)'l' && buf[pos + 3] == (byte)'s' && buf[pos + 4] == (byte)'e')
+                    {
+                        pos += 5;
+                        if (!validateOnly) primNode = new JsonNode { Kind = 1, BoolVal = false };
+                    }
+                    else return new JsonParseResult { ErrorCode = 4, ErrorMessage = "Syntax error", Root = null };
+                }
+                else if (vc == (byte)'n')
+                {
+                    if (pos + 4 <= len && buf[pos + 1] == (byte)'u' && buf[pos + 2] == (byte)'l' && buf[pos + 3] == (byte)'l')
+                    {
+                        pos += 4;
+                        if (!validateOnly) primNode = new JsonNode { Kind = 0 };
+                    }
+                    else return new JsonParseResult { ErrorCode = 4, ErrorMessage = "Syntax error", Root = null };
+                }
+                else if (vc == (byte)'-' || (vc >= (byte)'0' && vc <= (byte)'9'))
+                {
+                    if (!ParseNumberToken(buf, len, ref pos, flags, validateOnly, out primNode, out errCode, out errMsg))
+                    {
+                        return new JsonParseResult { ErrorCode = errCode, ErrorMessage = errMsg, Root = null };
+                    }
+                }
+                else
+                {
+                    return new JsonParseResult { ErrorCode = 4, ErrorMessage = "Syntax error", Root = null };
+                }
+
+                AddToParentOrFinish(stack, primNode, ref root, out finished);
+            }
+
+            while (pos < len && IsJsonWs(buf[pos])) pos++;
+            if (pos < len)
+            {
+                return new JsonParseResult { ErrorCode = 4, ErrorMessage = "Syntax error", Root = null };
+            }
+            return new JsonParseResult { ErrorCode = 0, ErrorMessage = "No error", Root = root };
+        }
+    }
+}
+'@
+        }
         if ($null -eq $script:ALLPhpFiberBaseFnNames) {
             $baseFns = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
             foreach ($fnItem in (Get-ChildItem -Path 'function:' -ErrorAction SilentlyContinue)) {

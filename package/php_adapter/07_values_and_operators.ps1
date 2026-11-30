@@ -572,7 +572,7 @@
             }
         }
         # Raise a built-in PHP error from inside the interpreter.
-        function Throw-PhpError([string]$className, $message, [string]$legacyText = '') {
+        function Throw-PhpError([string]$className, $message, [string]$legacyText = '', [long]$errorCode = 0) {
             Ensure-PhpPrelude
             $isFastBuiltinErr = ($className -ceq 'FiberError') -or ((-not [bool]$state['HasDestructibleTracked']) -and (
                 $state.Classes.ContainsKey($className) -and
@@ -581,7 +581,7 @@
                 $className -cin @(
                     'Error','TypeError','ValueError','ArgumentCountError','ArithmeticError','DivisionByZeroError','UnhandledMatchError',
                     'Exception','RuntimeException','LogicException','InvalidArgumentException','OutOfRangeException','BadMethodCallException',
-                    'DomainException','LengthException','OutOfBoundsException','OverflowException','RangeException','UnderflowException','UnexpectedValueException'
+                    'DomainException','LengthException','OutOfBoundsException','OverflowException','RangeException','UnderflowException','UnexpectedValueException','JsonException'
                 )
             ))
             if ($isFastBuiltinErr) {
@@ -593,15 +593,20 @@
                 }
                 if (-not $state.ParsingInternalPrelude) { [void]$state.TrackedObjects.Add($object) }
                 $object.Props['message'] = if ($null -eq $message) { [AllPhp.ByteValues.PhpBytes]::Empty } else { To-PhpBytes $message }
-                $object.Props['code'] = [long]0
+                $object.Props['code'] = [long]$errorCode
                 Set-PhpThrowablePrivateProp $object 'string' ([AllPhp.ByteValues.PhpBytes]::Empty)
                 Set-PhpThrowablePrivateProp $object 'previous' $null
                 Initialize-PhpThrowable $object
                 Throw-PhpObject $object $legacyText
             }
+            $errArgs = if ($errorCode -ne 0) {
+                @([pscustomobject]@{ Kind='literal'; Value=$message }, [pscustomobject]@{ Kind='literal'; Value=[long]$errorCode })
+            } else {
+                @([pscustomobject]@{ Kind='literal'; Value=$message })
+            }
             $object = Invoke-PhpExpr ([pscustomobject]@{
                 Kind='new'; Name=$className
-                Args=@([pscustomobject]@{ Kind='literal'; Value=$message })
+                Args=$errArgs
             })
             Throw-PhpObject $object $legacyText
         }
@@ -3236,77 +3241,126 @@
                 Remove-PhpReferenceTemporaryRoots $referenceArgumentsRoot
             }
         }
-        function Encode-JsonQuoted($value, [long]$flags=0) {
-            $raw=To-PhpBytes $value
-            $decoded=$null
-            if(-not$raw.TryDecodeUtf8([ref]$decoded)){Throw-PhpJsonFailure 5 'Malformed UTF-8 characters, possibly incorrectly encoded'}
-            $value=$decoded
-            $sb = [System.Text.StringBuilder]::new()
-            [void]$sb.Append('"')
-            for ($i = 0; $i -lt $value.Length; $i++) {
-                $ch = $value[$i]
-                $code = [int]$ch
-                $escape = $null
-                switch ($code) {
-                    34 { $escape = if (($flags -band 8) -ne 0) { '\u0022' } else { '\"' } }
-                    38 { if (($flags -band 2) -ne 0) { $escape = '\u0026' } }
-                    39 { if (($flags -band 4) -ne 0) { $escape = '\u0027' } }
-                    60 { if (($flags -band 1) -ne 0) { $escape = '\u003C' } }
-                    62 { if (($flags -band 1) -ne 0) { $escape = '\u003E' } }
-                    92 { $escape = '\\' }
-                    47 { if (($flags -band 64) -eq 0) { $escape = '\/' } }
-                    8  { $escape = '\b' }
-                    9  { $escape = '\t' }
-                    10 { $escape = '\n' }
-                    12 { $escape = '\f' }
-                    13 { $escape = '\r' }
-                }
-                if ($null -ne $escape) {
-                    [void]$sb.Append($escape)
-                    continue
-                }
-                if ($code -lt 32 -or ($code -gt 127 -and ($flags -band 256) -eq 0)) {
-                    [void]$sb.Append(('\u{0:x4}' -f $code))
-                } else {
-                    [void]$sb.Append($ch)
-                }
+        function Encode-JsonQuoted($value, [long]$flags=0, $errBox=$null) {
+            $raw=(To-PhpBytes $value).ToArray()
+            if ($state.MemoryLimitBytes -ge 0 -and $raw.Length -gt 65536) {
+                Add-PhpMemoryAllocation ([long]$raw.Length * 6)
             }
-            [void]$sb.Append('"')
-            return $sb.ToString()
+            $encRes = [AllPhp.JsonRuntime.JsonCodec]::EncodeString($raw, $flags)
+            if ($encRes.ErrorCode -ne 0) {
+                if ((($flags -band 512) -ne 0) -and $null -ne $errBox) {
+                    $errBox.Code = [long]$encRes.ErrorCode
+                    $errBox.Message = $encRes.ErrorMessage
+                    return '""'
+                }
+                Throw-PhpJsonFailure ([long]$encRes.ErrorCode) $encRes.ErrorMessage
+            }
+            if ($state.MemoryLimitBytes -ge 0 -and $encRes.Bytes.Length -gt 65536) {
+                Add-PhpMemoryAllocation ([long]$encRes.Bytes.Length)
+            }
+            return [System.Text.Encoding]::UTF8.GetString($encRes.Bytes)
         }
         function Throw-PhpJsonFailure([long]$code, [string]$message) {
             $jsonFailure=[InvalidOperationException]::new($message)
             $jsonFailure.Data['AllPhpJsonError']=$code
             throw $jsonFailure
         }
-        function Encode-PhpJson($value, [int]$depth=0, $path=$null, [long]$flags=0, [int]$maxDepth=512) {
+        function Encode-PhpJson($value, [int]$depth=0, $path=$null, [long]$flags=0, [int]$maxDepth=512, $errBox=$null, [bool]$skipJsonSer=$false) {
             if(Is-PhpRefCell $value){$value=$value.Value}
-            if($maxDepth -le 0 -or $depth -ge $maxDepth){Throw-PhpJsonFailure 1 'Maximum stack depth exceeded'}
+            $partial = ((($flags -band 512) -ne 0) -and ($null -ne $errBox))
+            if($maxDepth -le 0 -or $depth -ge $maxDepth){
+                if ($partial) {
+                    $errBox.Code = [long]1
+                    $errBox.Message = 'Maximum stack depth exceeded'
+                    return 'null'
+                }
+                Throw-PhpJsonFailure 1 'Maximum stack depth exceeded'
+            }
             if($null -eq $value){return 'null'}
             if($value -is [bool]){if($value){return 'true'};return 'false'}
             if($value -is [long]){return $value.ToString([Globalization.CultureInfo]::InvariantCulture)}
             if($value -is [double]){
-                if([double]::IsNaN($value)-or[double]::IsInfinity($value)){Throw-PhpJsonFailure 7 'Inf and NaN cannot be JSON encoded'}
+                if([double]::IsNaN($value)-or[double]::IsInfinity($value)){
+                    if ($partial) {
+                        $errBox.Code = [long]7
+                        $errBox.Message = 'Inf and NaN cannot be JSON encoded'
+                        return '0'
+                    }
+                    Throw-PhpJsonFailure 7 'Inf and NaN cannot be JSON encoded'
+                }
                 $jsonFloat = (Format-PhpFloat $value (Get-PhpSerializePrecision)).Replace('E','e')
                 if ((($flags -band 1024) -ne 0) -and $jsonFloat -cnotmatch '[\.e]') { $jsonFloat += '.0' }
                 return $jsonFloat
             }
-            if(Is-PhpStringValue $value){return (Encode-JsonQuoted $value $flags)}
+            if(Is-PhpStringValue $value){
+                if (($flags -band 32) -ne 0) {
+                    $sNumTxt = To-PhpText $value
+                    $mNum = $phpNumericStringRx.Match($sNumTxt)
+                    if ($mNum.Success) {
+                        $numToken = $mNum.Groups[1].Value
+                        if ($numToken -cnotmatch '[\.eE]') {
+                            [long]$parsedLong = 0
+                            if ([long]::TryParse($numToken, [Globalization.NumberStyles]::AllowLeadingSign, [Globalization.CultureInfo]::InvariantCulture, [ref]$parsedLong)) {
+                                return $parsedLong.ToString([Globalization.CultureInfo]::InvariantCulture)
+                            }
+                        }
+                        [double]$parsedDbl = 0.0
+                        if (-not [double]::TryParse($numToken, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$parsedDbl)) {
+                            $parsedDbl = if ($numToken.StartsWith('-')) { [double]::NegativeInfinity } else { [double]::PositiveInfinity }
+                        }
+                        if ([double]::IsNaN($parsedDbl) -or [double]::IsInfinity($parsedDbl)) {
+                            if ($partial) {
+                                $errBox.Code = [long]7
+                                $errBox.Message = 'Inf and NaN cannot be JSON encoded'
+                                return '0'
+                            }
+                            Throw-PhpJsonFailure 7 'Inf and NaN cannot be JSON encoded'
+                        }
+                        $jF = (Format-PhpFloat $parsedDbl (Get-PhpSerializePrecision)).Replace('E','e')
+                        if ((($flags -band 1024) -ne 0) -and $jF -cnotmatch '[\.e]') { $jF += '.0' }
+                        return $jF
+                    }
+                }
+                return (Encode-JsonQuoted $value $flags $errBox)
+            }
             $array=Is-PhpArray $value
             $object=Is-PhpObject $value
-            if(-not$array-and-not$object){Throw-PhpJsonFailure 8 'Type is not supported'}
+            if(-not$array-and-not$object){
+                if ($partial) {
+                    $errBox.Code = [long]8
+                    $errBox.Message = 'Type is not supported'
+                    return 'null'
+                }
+                Throw-PhpJsonFailure 8 'Type is not supported'
+            }
             if($null -eq $path){$path=[Collections.Generic.List[object]]::new()}
-            foreach($ancestor in $path){if([object]::ReferenceEquals($ancestor,$value)){Throw-PhpJsonFailure 6 'Recursion detected'}}
+            foreach($ancestor in $path){if([object]::ReferenceEquals($ancestor,$value)){
+                if ($partial) {
+                    $errBox.Code = [long]6
+                    $errBox.Message = 'Recursion detected'
+                    return 'null'
+                }
+                Throw-PhpJsonFailure 6 'Recursion detected'
+            }}
             [void]$path.Add($value)
             try {
-                if($object -and $value.Class -ne 'stdClass' -and $state.PreludeLoaded -and (Test-PhpInstanceOf $value.Class 'JsonSerializable')) {
+                if($object -and -not $skipJsonSer -and $value.Class -ne 'stdClass' -and $state.PreludeLoaded -and (Test-PhpInstanceOf $value.Class 'JsonSerializable')) {
                     $jsVal = Invoke-PhpMethod $value 'jsonSerialize' @()
-                    return (Encode-PhpJson $jsVal ($depth+1) $path $flags $maxDepth)
+                    if (-not [object]::ReferenceEquals($jsVal, $value)) {
+                        return (Encode-PhpJson $jsVal ($depth+1) $path $flags $maxDepth $errBox $false)
+                    }
                 }
                 if($object-and$state.Classes.ContainsKey($value.Class)-and
                     $state.Classes[$value.Class].PSObject.Properties['Enum']-and$state.Classes[$value.Class].Enum){
-                    if($null -eq $state.Classes[$value.Class].BackingType){Throw-PhpJsonFailure 11 'Non-backed enums have no default serialization'}
-                    return (Encode-PhpJson $value.Props['value'] $depth $path $flags $maxDepth)
+                    if($null -eq $state.Classes[$value.Class].BackingType){
+                        if ($partial) {
+                            $errBox.Code = [long]11
+                            $errBox.Message = 'Non-backed enums have no default serialization'
+                            return 'null'
+                        }
+                        Throw-PhpJsonFailure 11 'Non-backed enums have no default serialization'
+                    }
+                    return (Encode-PhpJson $value.Props['value'] $depth $path $flags $maxDepth $errBox $false)
                 }
                 $parts=[Collections.Generic.List[string]]::new()
                 $pretty = (($flags -band 128) -ne 0)
@@ -3318,18 +3372,14 @@
                         foreach($key in $value.Items.Keys){if(-not$key.IsInteger-or$key.IntegerValue-ne$index){$list=$false;break};$index++}
                     }
                     foreach($key in $value.Items.Keys){
-                        $encoded=Encode-PhpJson $value.Items[$key] ($depth+1) $path $flags $maxDepth
+                        $encoded=Encode-PhpJson $value.Items[$key] ($depth+1) $path $flags $maxDepth $errBox $false
                         if($list){[void]$parts.Add($encoded)}
                         else{
                             $sep = if ($pretty) { ': ' } else { ':' }
-                            [void]$parts.Add((Encode-JsonQuoted (Get-PhpKeyValue $key) $flags)+$sep+$encoded)
+                            [void]$parts.Add((Encode-JsonQuoted (Get-PhpKeyValue $key) $flags $errBox)+$sep+$encoded)
                         }
                     }
                 } else {
-                    if ($value.Class -ne 'stdClass' -and $state.PreludeLoaded -and (Test-PhpInstanceOf $value.Class 'JsonSerializable')) {
-                        $jsVal = Invoke-PhpMethod $value 'jsonSerialize' @()
-                        return (Encode-PhpJson $jsVal ($depth+1) $path $flags $maxDepth)
-                    }
                     [void](Initialize-PhpLazyObject $value)
                     $realJsonObj = Resolve-PhpRealObject $value
                     if ($realJsonObj.Class -cne 'SensitiveParameterValue') {
@@ -3346,16 +3396,16 @@
                                 if ($null -eq $effJp -or $effJp.Visibility -cne 'public') { continue }
                                 if ($effJp.PSObject.Properties['GetHook'] -and $null -ne $effJp.GetHook) {
                                     $hv = Invoke-PhpPropertyHook $value $effJp 'get'
-                                    $encoded = Encode-PhpJson $hv ($depth+1) $path $flags $maxDepth
+                                    $encoded = Encode-PhpJson $hv ($depth+1) $path $flags $maxDepth $errBox $false
                                     $sep = if ($pretty) { ': ' } else { ':' }
-                                    [void]$parts.Add((Encode-JsonQuoted $effJp.Name $flags)+$sep+$encoded)
+                                    [void]$parts.Add((Encode-JsonQuoted $effJp.Name $flags $errBox)+$sep+$encoded)
                                 } elseif (-not (Test-PhpPropertyIsVirtual $effJp)) {
                                     $jst = Get-PhpObjectPropertyStorage $realJsonObj $effJp ([string]$effJp.Name)
                                     $jPres = if ($jst.Store -is [System.Collections.Specialized.OrderedDictionary]) { $jst.Store.Contains($jst.Key) } else { $jst.Store.ContainsKey($jst.Key) }
                                     if ($jPres -and -not (Test-PhpTypedCellUninitialized $jst.Store[$jst.Key] $jst.Store $jst.Key)) {
-                                        $encoded = Encode-PhpJson $jst.Store[$jst.Key] ($depth+1) $path $flags $maxDepth
+                                        $encoded = Encode-PhpJson $jst.Store[$jst.Key] ($depth+1) $path $flags $maxDepth $errBox $false
                                         $sep = if ($pretty) { ': ' } else { ':' }
-                                        [void]$parts.Add((Encode-JsonQuoted $effJp.Name $flags)+$sep+$encoded)
+                                        [void]$parts.Add((Encode-JsonQuoted $effJp.Name $flags $errBox)+$sep+$encoded)
                                     }
                                 }
                             }
@@ -3370,9 +3420,9 @@
                             }
                             if ($null -ne $ownJsonDecl -and $ownJsonDecl.Visibility -cne 'public') { continue }
                         }
-                        $encoded = Encode-PhpJson $realJsonObj.Props[$dk] ($depth+1) $path $flags $maxDepth
+                        $encoded = Encode-PhpJson $realJsonObj.Props[$dk] ($depth+1) $path $flags $maxDepth $errBox $false
                         $sep = if ($pretty) { ': ' } else { ':' }
-                        [void]$parts.Add((Encode-JsonQuoted ([string]$dk) $flags)+$sep+$encoded)
+                        [void]$parts.Add((Encode-JsonQuoted ([string]$dk) $flags $errBox)+$sep+$encoded)
                     }
                     }
                 }
@@ -3384,11 +3434,14 @@
                     $childIndent = '    ' * ($depth + 1)
                     $closeIndent = '    ' * $depth
                     $joined = "`n" + $childIndent + [string]::Join(",`n" + $childIndent, $parts.ToArray()) + "`n" + $closeIndent
+                    if ($state.MemoryLimitBytes -ge 0 -and $joined.Length -gt 65536) { Add-PhpMemoryAllocation ([long]$joined.Length) }
                     if($list){return ('['+$joined+']')}
                     return ('{'+$joined+'}')
                 }
-                if($list){return ('['+[string]::Join(',',$parts.ToArray())+']')}
-                return ('{'+[string]::Join(',',$parts.ToArray())+'}')
+                $flatJoined = [string]::Join(',',$parts.ToArray())
+                if ($state.MemoryLimitBytes -ge 0 -and $flatJoined.Length -gt 65536) { Add-PhpMemoryAllocation ([long]$flatJoined.Length) }
+                if($list){return ('['+$flatJoined+']')}
+                return ('{'+$flatJoined+'}')
             } finally {$path.RemoveAt($path.Count-1)}
         }
         function New-PhpStdObject {
@@ -3457,6 +3510,58 @@
                 return $result
             }
             throw 'ALL PHP: Unsupported decoded JSON type'
+        }
+        function Convert-JsonNodeToPhp([AllPhp.JsonRuntime.JsonNode]$node, [bool]$assoc) {
+            if ($null -eq $node) { return $null }
+            switch ($node.Kind) {
+                0 { return $null }
+                1 { return [bool]$node.BoolVal }
+                2 { return [long]$node.IntVal }
+                3 { return [double]$node.FloatVal }
+                4 { return [AllPhp.ByteValues.PhpBytes]::FromBytes($node.BytesVal) }
+            }
+            $rootVal = if ($node.Kind -eq 5 -or $assoc) { New-PhpArray } else { New-PhpStdObject }
+            $workStack = [System.Collections.Generic.Stack[object]]::new()
+            $workStack.Push([pscustomobject]@{ Container = $rootVal; Node = $node })
+            while ($workStack.Count -gt 0) {
+                $item = $workStack.Pop()
+                $cont = $item.Container
+                $jn = $item.Node
+                if ($jn.Kind -eq 5) {
+                    foreach ($cn in $jn.ArrayItems) {
+                        $cVal = switch ($cn.Kind) {
+                            0 { $null }
+                            1 { [bool]$cn.BoolVal }
+                            2 { [long]$cn.IntVal }
+                            3 { [double]$cn.FloatVal }
+                            4 { [AllPhp.ByteValues.PhpBytes]::FromBytes($cn.BytesVal) }
+                            5 { $na = New-PhpArray; $workStack.Push([pscustomobject]@{ Container = $na; Node = $cn }); $na }
+                            6 { $no = if ($assoc) { New-PhpArray } else { New-PhpStdObject }; $workStack.Push([pscustomobject]@{ Container = $no; Node = $cn }); $no }
+                        }
+                        Set-PhpArrayItem $cont $null $cVal $true
+                    }
+                } else {
+                    foreach ($kv in $jn.ObjectItems) {
+                        $cn = $kv.Value
+                        $cVal = switch ($cn.Kind) {
+                            0 { $null }
+                            1 { [bool]$cn.BoolVal }
+                            2 { [long]$cn.IntVal }
+                            3 { [double]$cn.FloatVal }
+                            4 { [AllPhp.ByteValues.PhpBytes]::FromBytes($cn.BytesVal) }
+                            5 { $na = New-PhpArray; $workStack.Push([pscustomobject]@{ Container = $na; Node = $cn }); $na }
+                            6 { $no = if ($assoc) { New-PhpArray } else { New-PhpStdObject }; $workStack.Push([pscustomobject]@{ Container = $no; Node = $cn }); $no }
+                        }
+                        if ($assoc) {
+                            Set-PhpArrayItem $cont ([AllPhp.ByteValues.PhpBytes]::FromBytes($kv.Key)) $cVal $false
+                        } else {
+                            $kStr = [System.Text.Encoding]::UTF8.GetString($kv.Key)
+                            $cont.Props[$kStr] = $cVal
+                        }
+                    }
+                }
+            }
+            return $rootVal
         }
         # ---- PHP number model: int = System.Int64, float = System.Double (IEEE-754) ----
         $phpIntMinDec = [decimal]::Parse('-9223372036854775808')

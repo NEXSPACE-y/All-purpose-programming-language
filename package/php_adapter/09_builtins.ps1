@@ -831,14 +831,24 @@
                         Throw-PhpError 'ArgumentCountError' ('json_encode() expects ' + $mode + ' arguments, ' + $callArgs.Count + ' given')
                     }
                     $jFlags = if ($callArgs.Count -ge 2) { ConvertTo-PhpBuiltinInteger $callArgs[1] 'json_encode' 2 'flags' } else { [long]0 }
-                    $jDepth = if ($callArgs.Count -ge 3) { [int](ConvertTo-PhpBuiltinInteger $callArgs[2] 'json_encode' 3 'depth') } else { [int]512 }
-                    if ($jDepth -le 0) {
+                    $jDepthRaw = if ($callArgs.Count -ge 3) { ConvertTo-PhpBuiltinInteger $callArgs[2] 'json_encode' 3 'depth' } else { [long]512 }
+                    $throwOnErr = (($jFlags -band 4194304) -ne 0)
+                    $partialOnErr = (($jFlags -band 512) -ne 0)
+                    if ($jDepthRaw -le 0) {
+                        if ($throwOnErr) { Throw-PhpError 'JsonException' 'Maximum stack depth exceeded' '' 1 }
                         $state.JsonError=1;$state.JsonErrorMessage='Maximum stack depth exceeded'
-                        if (($jFlags -band 4194304) -ne 0) { Ensure-PhpPrelude; Throw-PhpError 'JsonException' $state.JsonErrorMessage }
                         return $false
                     }
+                    [int]$jDepth = if ($jDepthRaw -gt [int]::MaxValue) { [int]::MaxValue } else { [int]$jDepthRaw }
+                    $errBox = if ($partialOnErr) { [pscustomobject]@{ Code=[long]0; Message='No error' } } else { $null }
                     try {
-                        $encoded=Encode-PhpJson $callArgs[0] 0 $null $jFlags $jDepth
+                        $encoded = Encode-PhpJson $callArgs[0] 0 $null $jFlags $jDepth $errBox $false
+                        if ($partialOnErr -and $errBox.Code -ne 0) {
+                            if ($throwOnErr) { Throw-PhpError 'JsonException' $errBox.Message '' ([long]$errBox.Code) }
+                            $state.JsonError = [long]$errBox.Code
+                            $state.JsonErrorMessage = [string]$errBox.Message
+                            return (To-PhpBytes $encoded)
+                        }
                         $state.JsonError=0;$state.JsonErrorMessage='No error'
                         return (To-PhpBytes $encoded)
                     } catch {
@@ -846,9 +856,11 @@
                         $cause=$_.Exception
                         while($null-ne$cause-and-not$cause.Data.Contains('AllPhpJsonError')){$cause=$cause.InnerException}
                         if($null-eq$cause){throw}
-                        $state.JsonError=[long]$cause.Data['AllPhpJsonError']
-                        $state.JsonErrorMessage=$cause.Message
-                        if (($jFlags -band 4194304) -ne 0) { Ensure-PhpPrelude; Throw-PhpError 'JsonException' $state.JsonErrorMessage }
+                        $jErrCode = [long]$cause.Data['AllPhpJsonError']
+                        $jErrMsg = [string]$cause.Message
+                        if ($throwOnErr) { Throw-PhpError 'JsonException' $jErrMsg '' $jErrCode }
+                        $state.JsonError = $jErrCode
+                        $state.JsonErrorMessage = $jErrMsg
                         return $false
                     }
                 }
@@ -860,55 +872,68 @@
                         $mode = if ($callArgs.Count -lt 1) { 'at least 1 argument' } else { 'at most 4 arguments' }
                         Throw-PhpError 'ArgumentCountError' ('json_decode() expects ' + $mode + ', ' + $callArgs.Count + ' given')
                     }
-                    $json=$null
-                    if(-not(ConvertTo-PhpBuiltinBytes $callArgs[0] 'json_decode' 1 'json').TryDecodeUtf8([ref]$json)){
-                        $state.JsonError=5
-                        $state.JsonErrorMessage='Malformed UTF-8 characters, possibly incorrectly encoded'
-                        return $null
-                    }
+                    $rawBytes = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'json_decode' 1 'json').ToArray()
                     $assoc = $false
                     if ($callArgs.Count -ge 2) {
                         if($callPolicy.ArgumentStrict-and$null-ne$callArgs[1]-and$callArgs[1]-isnot[bool]){Throw-PhpBuiltinStrictTypeError $callArgs[1] 'json_decode' 2 'associative' '?bool'}
                         if($null-ne$callArgs[1]){$assoc=Is-Truthy $callArgs[1]}
                     }
-                    if ($callArgs.Count -ge 3) {
-                        $jDepth = ConvertTo-PhpBuiltinInteger $callArgs[2] 'json_decode' 3 'depth'
-                        if ($jDepth -le 0) {
-                            Throw-PhpError 'ValueError' 'json_decode(): Argument #3 ($depth) must be greater than 0'
-                        }
+                    $jDepth = if ($callArgs.Count -ge 3) { ConvertTo-PhpBuiltinInteger $callArgs[2] 'json_decode' 3 'depth' } else { [long]512 }
+                    if ($jDepth -le 0) {
+                        Throw-PhpError 'ValueError' 'json_decode(): Argument #3 ($depth) must be greater than 0'
                     }
-                    if ($callArgs.Count -ge 4) {
-                        $jFlags = ConvertTo-PhpBuiltinInteger $callArgs[3] 'json_decode' 4 'flags'
-                        if (($jFlags -band 1) -ne 0 -and ($callArgs.Count -lt 2 -or $null -eq $callArgs[1])) {
-                            $assoc = $true
-                        }
+                    if ($jDepth -gt 2147483647) {
+                        Throw-PhpError 'ValueError' 'json_decode(): Argument #3 ($depth) must be less than 2147483648'
                     }
-                    if ($state.MemoryLimitBytes -ge 0 -and $json.Length -gt 65536) {
-                        Add-PhpMemoryAllocation ([long]$json.Length * 6)
+                    $jFlags = if ($callArgs.Count -ge 4) { ConvertTo-PhpBuiltinInteger $callArgs[3] 'json_decode' 4 'flags' } else { [long]0 }
+                    if (($jFlags -band 1) -ne 0 -and ($callArgs.Count -lt 2 -or $null -eq $callArgs[1])) {
+                        $assoc = $true
                     }
-                    try {
-                        # Windows PowerShell 5.1 emits a JSON array as one
-                        # array object. Wrapping the cmdlet in @() would introduce
-                        # a false extra nesting level on that runtime.
-                        $parsed = ConvertFrom-Json -InputObject $json -ErrorAction Stop
-                        # PowerShell 7 may instead unwrap a singleton/empty array.
-                        # Reconstruct only when the JSON root really was an array.
-                        if ($json.TrimStart().StartsWith('[') -and
-                            $parsed -isnot [System.Collections.IList]) {
-                            if ($null -eq $parsed) { $parsed = @() }
-                            else { $parsed = ,$parsed }
+                    if ($state.MemoryLimitBytes -ge 0 -and $rawBytes.Length -gt 65536) {
+                        $memMult = if (($jFlags -band 2097152) -ne 0) { 10 } else { 6 }
+                        Add-PhpMemoryAllocation ([long]$rawBytes.Length * $memMult)
+                    }
+                    $decRes = [AllPhp.JsonRuntime.JsonCodec]::Parse($rawBytes, [int]$jDepth, $jFlags, $assoc, $false)
+                    if ($decRes.ErrorCode -ne 0) {
+                        if (($jFlags -band 4194304) -ne 0) {
+                            Throw-PhpError 'JsonException' $decRes.ErrorMessage '' ([long]$decRes.ErrorCode)
                         }
-                        $output = Convert-JsonToPhp $parsed $assoc
-                        $state.JsonError = 0
-                        $state.JsonErrorMessage = 'No error'
-                        return $output
-                    } catch {
-                if (($isCli -and (Test-PhpCliExit $_)) -or ((Test-PhpGeneratorYield $_) -or (Test-PhpGeneratorYieldFrom $_))) { throw }
-                        # Invalid JSON is not an interpreter error in PHP without THROW_ON_ERROR.
-                        $state.JsonError = 4
-                        $state.JsonErrorMessage = 'Syntax error'
+                        $state.JsonError = [long]$decRes.ErrorCode
+                        $state.JsonErrorMessage = $decRes.ErrorMessage
                         return $null
                     }
+                    $state.JsonError = 0
+                    $state.JsonErrorMessage = 'No error'
+                    return (Convert-JsonNodeToPhp $decRes.Root $assoc)
+                }
+                'json_validate' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 3) {
+                        $mode = if ($callArgs.Count -lt 1) { 'at least 1 argument' } else { 'at most 3 arguments' }
+                        Throw-PhpError 'ArgumentCountError' ('json_validate() expects ' + $mode + ', ' + $callArgs.Count + ' given')
+                    }
+                    $state.JsonError = [long]0
+                    $state.JsonErrorMessage = 'No error'
+                    $rawBytes = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'json_validate' 1 'json').ToArray()
+                    $jDepth = if ($callArgs.Count -ge 2) { ConvertTo-PhpBuiltinInteger $callArgs[1] 'json_validate' 2 'depth' } else { [long]512 }
+                    $jFlags = if ($callArgs.Count -ge 3) { ConvertTo-PhpBuiltinInteger $callArgs[2] 'json_validate' 3 'flags' } else { [long]0 }
+                    if ($rawBytes.Length -eq 0) {
+                        $state.JsonError = [long]4
+                        $state.JsonErrorMessage = 'Syntax error'
+                        return $false
+                    }
+                    if ($jDepth -le 0) {
+                        Throw-PhpError 'ValueError' 'json_validate(): Argument #2 ($depth) must be greater than 0'
+                    }
+                    if ($jDepth -gt 2147483647) {
+                        Throw-PhpError 'ValueError' 'json_validate(): Argument #2 ($depth) must be less than 2147483648'
+                    }
+                    if (($jFlags -band (-bnot [long]1048576)) -ne 0) {
+                        Throw-PhpError 'ValueError' 'json_validate(): Argument #3 ($flags) must be a valid flag (allowed flags: JSON_INVALID_UTF8_IGNORE)'
+                    }
+                    $valRes = [AllPhp.JsonRuntime.JsonCodec]::Parse($rawBytes, [int]$jDepth, $jFlags, $true, $true)
+                    $state.JsonError = [long]$valRes.ErrorCode
+                    $state.JsonErrorMessage = $valRes.ErrorMessage
+                    return ($valRes.ErrorCode -eq 0)
                 }
                 'json_last_error' {
                     if ($callArgs.Count -ne 0) {
@@ -921,6 +946,43 @@
                         Throw-PhpError 'ArgumentCountError' ('json_last_error_msg() expects exactly 0 arguments, ' + $callArgs.Count + ' given') 'ALL PHP: json_last_error_msg() expects no arguments'
                     }
                     return $state.JsonErrorMessage
+                }
+                'quoted_printable_decode' {
+                    if ($callArgs.Count -ne 1) {
+                        Throw-PhpError 'ArgumentCountError' ('quoted_printable_decode() expects exactly 1 argument, ' + $callArgs.Count + ' given')
+                    }
+                    $qpIn = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'quoted_printable_decode' 1 'string').ToArray()
+                    $qpMs = [System.IO.MemoryStream]::new($qpIn.Length)
+                    $qi = 0
+                    $qlen = $qpIn.Length
+                    while ($qi -lt $qlen) {
+                        [byte]$qb = $qpIn[$qi]
+                        if ($qb -eq 0x3D) {
+                            # Soft line break: = [SP/HT]* (\r\n | \n)
+                            if ($qi + 1 -lt $qlen -and ($qpIn[$qi + 1] -eq 0x0D -or $qpIn[$qi + 1] -eq 0x0A)) {
+                                $qi++
+                                if ($qpIn[$qi] -eq 0x0D -and $qi + 1 -lt $qlen -and $qpIn[$qi + 1] -eq 0x0A) { $qi += 2 }
+                                else { $qi++ }
+                                continue
+                            }
+                            if ($qi + 2 -lt $qlen) {
+                                [byte]$h1 = $qpIn[$qi + 1]; [byte]$h2 = $qpIn[$qi + 2]
+                                $d1 = if ($h1 -ge 48 -and $h1 -le 57) { $h1 - 48 } elseif ($h1 -ge 65 -and $h1 -le 70) { $h1 - 55 } elseif ($h1 -ge 97 -and $h1 -le 102) { $h1 - 87 } else { -1 }
+                                $d2 = if ($h2 -ge 48 -and $h2 -le 57) { $h2 - 48 } elseif ($h2 -ge 65 -and $h2 -le 70) { $h2 - 55 } elseif ($h2 -ge 97 -and $h2 -le 102) { $h2 - 87 } else { -1 }
+                                if ($d1 -ge 0 -and $d2 -ge 0) {
+                                    $qpMs.WriteByte([byte](($d1 -shl 4) -bor $d2))
+                                    $qi += 3
+                                    continue
+                                }
+                            }
+                            $qpMs.WriteByte($qb)
+                            $qi++
+                        } else {
+                            $qpMs.WriteByte($qb)
+                            $qi++
+                        }
+                    }
+                    return [AllPhp.ByteValues.PhpBytes]::FromBytes($qpMs.ToArray())
                 }
                 { $_ -in @('count','sizeof') } {
                     $fnDisp = [AllPhp.ValidTextSymbols.Comparers]::LowerAscii($name)
@@ -2302,7 +2364,7 @@
                         'ctype' { @('ctype_alnum','ctype_alpha','ctype_cntrl','ctype_digit','ctype_graph','ctype_lower','ctype_print','ctype_punct','ctype_space','ctype_upper','ctype_xdigit') }
                         'date' { @('date','time','mktime','strtotime','gmdate') }
                         'hash' { @('hash','hash_hmac','hash_algos') }
-                        'json' { @('json_encode','json_decode') }
+                        'json' { @('json_encode','json_decode','json_validate','json_last_error','json_last_error_msg') }
                         'pcre' { @('preg_match','preg_match_all','preg_replace','preg_split') }
                         'random' { @('random_int','random_bytes') }
                         'reflection' { @() }

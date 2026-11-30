@@ -2157,7 +2157,13 @@
             $cachedConstants['JSON_UNESCAPED_SLASHES'] = [long]64
             $cachedConstants['JSON_PRETTY_PRINT'] = [long]128
             $cachedConstants['JSON_UNESCAPED_UNICODE'] = [long]256
+            $cachedConstants['JSON_PARTIAL_OUTPUT_ON_ERROR'] = [long]512
             $cachedConstants['JSON_PRESERVE_ZERO_FRACTION'] = [long]1024
+            $cachedConstants['JSON_UNESCAPED_LINE_TERMINATORS'] = [long]2048
+            $cachedConstants['JSON_OBJECT_AS_ARRAY'] = [long]1
+            $cachedConstants['JSON_BIGINT_AS_STRING'] = [long]2
+            $cachedConstants['JSON_INVALID_UTF8_IGNORE'] = [long]1048576
+            $cachedConstants['JSON_INVALID_UTF8_SUBSTITUTE'] = [long]2097152
             $cachedConstants['JSON_ERROR_NONE'] = [long]0
             $cachedConstants['JSON_ERROR_DEPTH'] = [long]1
             $cachedConstants['JSON_ERROR_STATE_MISMATCH'] = [long]2
@@ -2195,7 +2201,7 @@
             $builtNames = [System.Collections.Generic.HashSet[string]]::new([AllPhp.ValidTextSymbols.Comparers]::Ascii)
             foreach ($builtinName in @(
                 'get_included_files','get_required_files','get_include_path','set_include_path',
-                'base64_encode','base64_decode','bin2hex','json_encode','json_decode','json_last_error','json_last_error_msg','count','strlen',
+                'base64_encode','base64_decode','bin2hex','json_encode','json_decode','json_validate','json_last_error','json_last_error_msg','quoted_printable_decode','count','strlen',
                 'strtoupper','strtolower','trim','abs','array_sum','array_key_exists','is_array',
                 'is_string','is_bool','array_push','array_pop','array_shift','array_unshift',
                 'array_reverse','array_merge','array_merge_recursive','array_slice','array_keys','array_values',
