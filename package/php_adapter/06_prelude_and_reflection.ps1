@@ -733,7 +733,7 @@ class SplObjectStorage implements Countable, Iterator, ArrayAccess {
     public function detach(object $object): void { __all_internal_dispatch('SplObjectStorage::detach', $this, $object); }
     public function contains(object $object): bool { return __all_internal_dispatch('SplObjectStorage::contains', $this, $object); }
     public function count(): int { return __all_internal_dispatch('SplObjectStorage::count', $this); }
-    public function current(): mixed { return __all_internal_dispatch('SplObjectStorage::current', $this); }
+    public function current(): object { return __all_internal_dispatch('SplObjectStorage::current', $this); }
     public function key(): mixed { return __all_internal_dispatch('SplObjectStorage::key', $this); }
     public function next(): void { __all_internal_dispatch('SplObjectStorage::next', $this); }
     public function rewind(): void { __all_internal_dispatch('SplObjectStorage::rewind', $this); }
@@ -4908,7 +4908,7 @@ class Directory {
                     elseif (Is-PhpStringValue $target) { $className = (Get-PhpHostText $target).TrimStart('\') }
                     else { Throw-PhpError 'TypeError' 'ReflectionClass::__construct(): Argument #1 ($objectOrClass) must be of type object|string' }
                     if ($phpPreludeTriggers.Contains($className)) { Ensure-PhpPrelude }
-                    if ($className -ine 'stdClass' -and -not $state.Classes.ContainsKey($className) -and -not $state.Interfaces.ContainsKey($className) -and -not $state.Traits.ContainsKey($className)) {
+                    if ($className -ine 'stdClass' -and -not $state.Classes.ContainsKey($className) -and -not $state.Interfaces.ContainsKey($className) -and -not $state.Traits.ContainsKey($className) -and -not $state.UnlinkedClasses.ContainsKey($className)) {
                         [void](Invoke-PhpAutoload $className)
                     }
                     $resolved = $className

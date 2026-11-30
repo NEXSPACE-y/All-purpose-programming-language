@@ -2239,7 +2239,7 @@
                 'basename','fwrite','is_resource','escapeshellarg','exec','shell_exec','strtr','var_export','serialize','unserialize','func_num_args','func_get_args','func_get_arg','version_compare',
                 'html_entity_decode','header_register_callback','stream_context_create','stream_filter_append','sleep','usleep','proc_open','proc_get_status','proc_terminate','proc_close','dl','fsockopen',
                 'base_convert','putenv','strip_tags','similar_text','feof','fgets','get_resource_type','get_resource_id','get_resources','stream_get_meta_data',
-                'get_extension_funcs','sscanf','stream_filter_register','stream_bucket_make_writeable','stream_bucket_append','readfile','getimagesize',
+                'get_extension_funcs','sscanf','stream_filter_register','stream_bucket_make_writeable','stream_bucket_append','stream_bucket_new','readfile','getimagesize',
                 'all_eval','all_call','__all_inline_exec'
             )) { [void]$builtNames.Add($builtinName) }
             if ($isCli) {

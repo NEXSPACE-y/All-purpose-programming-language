@@ -4364,7 +4364,7 @@
                         } elseif ($x -is [double] -and $y -is [double]) {
                             $cmpDbl = Compare-PhpNumbers $x $y
                             if ($cmpDbl -ne 0) { return $cmpDbl }
-                            if ((-not [double]::IsFinite($x)) -or ((Get-PhpIntStringOverflowSign $a) -ne 0 -and (Get-PhpIntStringOverflowSign $b) -ne 0)) {
+                            if (([double]::IsNaN($x) -or [double]::IsInfinity($x)) -or ((Get-PhpIntStringOverflowSign $a) -ne 0 -and (Get-PhpIntStringOverflowSign $b) -ne 0)) {
                                 return (To-PhpBytes $a).CompareBinary((To-PhpBytes $b))
                             }
                             return 0
@@ -4378,9 +4378,11 @@
                 if ((Is-PhpStringValue $a)) {
                     $x = ConvertFrom-PhpNumericString $a $false
                     if ($null -ne $x) { return (Compare-PhpNumbers $x $b) }
+                    if ($b -is [double] -and [double]::IsNaN($b)) { return 1 }
                 } else {
                     $y = ConvertFrom-PhpNumericString $b $false
                     if ($null -ne $y) { return (Compare-PhpNumbers $a $y) }
+                    if ($a -is [double] -and [double]::IsNaN($a)) { return 1 }
                 }
                 return (To-PhpBytes $a).CompareBinary((To-PhpBytes $b))
             }

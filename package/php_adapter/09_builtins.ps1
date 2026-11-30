@@ -1448,7 +1448,32 @@
                         Write-PhpDiagnostic 2 ('Constant ' + $constName + ' already defined, this will be an error in PHP 9')
                         return $false
                     }
-                    $state.Constants[$constName] = Copy-PhpValue $callArgs[1]
+                    $sanitizeConstAncestors = [System.Collections.Generic.List[object]]::new()
+                    $sanitizeConstValue = $null
+                    $sanitizeConstValue = {
+                        param($v)
+                        while (Is-PhpRefCell $v) { $v = $v.Value }
+                        if (Is-PhpArray $v) {
+                            foreach ($anc in $sanitizeConstAncestors) {
+                                if ([object]::ReferenceEquals($anc, $v)) {
+                                    Throw-PhpError 'ValueError' 'define(): Argument #2 ($value) cannot be a recursive array'
+                                }
+                            }
+                            [void]$sanitizeConstAncestors.Add($v)
+                            try {
+                                $arrOut = New-PhpArray
+                                foreach ($ck in @($v.Items.Keys)) {
+                                    $elemVal = & $sanitizeConstValue ($v.Items[$ck])
+                                    Set-PhpArrayItem $arrOut $ck $elemVal $false
+                                }
+                                return $arrOut
+                            } finally {
+                                $sanitizeConstAncestors.RemoveAt($sanitizeConstAncestors.Count - 1)
+                            }
+                        }
+                        return (Copy-PhpValue $v)
+                    }
+                    $state.Constants[$constName] = & $sanitizeConstValue $callArgs[1]
                     return $true
                 }
                 'defined' {
@@ -1891,6 +1916,21 @@
                     $brig.Buckets.Enqueue($bkt)
                     return $null
                 }
+                'stream_bucket_new' {
+                    if ($callArgs.Count -ne 2) {
+                        Throw-PhpError 'ArgumentCountError' ('stream_bucket_new() expects exactly 2 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    $stream = $callArgs[0]; if (Is-PhpRefCell $stream) { $stream = $stream.Value }
+                    if ($null -eq $stream -or -not ($stream -is [pscustomobject] -and (($stream.PSObject.Properties['IsPhpResource'] -and [bool]$stream.IsPhpResource) -or ($stream.PSObject.Properties['PhpType'] -and $stream.PhpType -ceq 'resource')))) {
+                        Throw-PhpError 'TypeError' ('stream_bucket_new(): Argument #1 ($stream) must be of type resource, ' + (Get-PhpBuiltinTypeName $stream) + ' given')
+                    }
+                    $bufBytes = ConvertTo-PhpBuiltinBytes $callArgs[1] 'stream_bucket_new' 2 'buffer'
+                    $bProps = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                    $bProps['bucket'] = $null
+                    $bProps['data'] = $bufBytes
+                    $bProps['datalen'] = [long]$bufBytes.Length
+                    return [pscustomobject]@{ PhpType='object'; Id=(New-PhpObjectId); Class='stdClass'; Props=$bProps }
+                }
                 'stream_wrapper_unregister' {
                     Assert-PhpStringBuiltinArity 'stream_wrapper_unregister' $callArgs 1 1
                     $proto = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'stream_wrapper_unregister' 1 'protocol')
@@ -1988,6 +2028,9 @@
                     $cufaCb = if ($cufaSkipAssert) { $callArgs[0] } else { Assert-PhpValueCallable $callArgs[0] $cufaName }
                     if (-not (Is-PhpArray $callArgs[1])) {
                         Throw-PhpError 'TypeError' ($cufaName + '(): Argument #2 ($args) must be of type array, ' + (Get-PhpBuiltinTypeName $callArgs[1]) + ' given')
+                    }
+                    if ($cufaSkipAssert -and $cufaName -ceq 'call_user_func_array') {
+                        $state.ActiveBuiltinFrame = $null
                     }
                     $state['DiscardPendingCall'] = $discardForFunc
                     return (Invoke-PhpValueCallable $cufaCb (Get-PhpCallbackArrayArguments $callArgs[1]) $cufaName (New-PhpCallPolicy $false 'Direct' $false) $true)
@@ -4289,15 +4332,27 @@
                 }
                 'compact' {
                     $out = New-PhpArray
-                    foreach ($arg in $callArgs) {
-                        $names = if (Is-PhpArray $arg) { @($arg.Items.Values) } else { @($arg) }
-                        foreach ($nVal in $names) {
-                            $varName = To-PhpText $nVal
-                            $slot = Get-PhpVariableSlot $varName
-                            if ($slot.Store.ContainsKey($slot.Key)) {
-                                Set-PhpArrayItem $out $varName (Get-PhpVariableValue $varName) $false
+                    $collectCompact = $null
+                    $collectCompact = {
+                        param($item)
+                        if (Is-PhpRefCell $item) { $item = $item.Value }
+                        if (Is-PhpArray $item) {
+                            foreach ($av in @($item.Items.Values)) {
+                                & $collectCompact $av
                             }
+                            return
                         }
+                        if (-not (Is-PhpStringValue $item)) { return }
+                        $varName = To-PhpText $item
+                        $slot = Get-PhpVariableSlot $varName
+                        if ($slot.Store.ContainsKey($slot.Key)) {
+                            Set-PhpArrayItem $out $varName (Get-PhpVariableValue $varName) $false
+                        } else {
+                            Write-PhpDiagnostic 2 ('compact(): Undefined variable $' + $varName)
+                        }
+                    }
+                    foreach ($arg in $callArgs) {
+                        & $collectCompact $arg
                     }
                     return $out
                 }
@@ -4790,19 +4845,49 @@
                     return (Test-PhpInstanceOf $tName $cName)
                 }
                 'get_parent_class' {
-                    $target = if ($callArgs.Count -ge 1) { $callArgs[0] } else { $null }
-                    if (Is-PhpRefCell $target) { $target = $target.Value }
+                    if ($callArgs.Count -gt 1) {
+                        Throw-PhpError 'ArgumentCountError' ('get_parent_class() expects at most 1 argument, ' + $callArgs.Count + ' given')
+                    }
                     if ($callArgs.Count -eq 0) {
                         Write-PhpDiagnostic 8192 'Calling get_parent_class() without arguments is deprecated'
+                        $cName = $state.ClassContext
+                        if ($null -ne $cName -and $state.Classes.ContainsKey($cName) -and $null -ne $state.Classes[$cName].Parent) {
+                            return (To-PhpBytes ([string]$state.Classes[$cName].Parent))
+                        }
+                        return $false
                     }
-                    $cName = if ($callArgs.Count -eq 0) { $state.ClassContext } elseif (Is-PhpObject $target) { [string]$target.Class } elseif (Is-PhpStringValue $target) { (To-PhpText $target).TrimStart('\') } else { return $false }
-                    if ($null -ne $cName -and $cName -ine 'stdClass' -and -not $state.Classes.ContainsKey($cName)) {
-                        [void](Invoke-PhpAutoload $cName)
+                    $target = $callArgs[0]
+                    if (Is-PhpRefCell $target) { $target = $target.Value }
+                    if (Is-PhpObject $target) {
+                        $cName = [string]$target.Class
+                        if ($state.Classes.ContainsKey($cName) -and $null -ne $state.Classes[$cName].Parent) {
+                            return (To-PhpBytes ([string]$state.Classes[$cName].Parent))
+                        }
+                        return $false
                     }
-                    if ($null -ne $cName -and $state.Classes.ContainsKey($cName) -and $null -ne $state.Classes[$cName].Parent) {
-                        return (To-PhpBytes ([string]$state.Classes[$cName].Parent))
+                    if ($null -ne $target -and $target -is [pscustomobject] -and $target.PSObject.Properties['PhpType'] -and $target.PhpType -in @('closure','first_class_callable')) {
+                        return $false
                     }
-                    return $false
+                    if (Is-PhpStringValue $target) {
+                        $cName = (To-PhpText $target).TrimStart('\')
+                        if ($cName.Length -gt 0) {
+                            if ($cName -ieq 'stdClass' -or $phpPreludeTriggers.Contains($cName)) { Ensure-PhpPrelude }
+                            if ($cName -ine 'stdClass' -and -not $state.Classes.ContainsKey($cName) -and -not $state.Interfaces.ContainsKey($cName) -and -not $state.Traits.ContainsKey($cName)) {
+                                [void](Invoke-PhpAutoload $cName)
+                            }
+                            if ($state.Classes.ContainsKey($cName)) {
+                                if ($null -ne $state.Classes[$cName].Parent) {
+                                    return (To-PhpBytes ([string]$state.Classes[$cName].Parent))
+                                }
+                                return $false
+                            }
+                            if ($cName -ieq 'stdClass' -or $state.Interfaces.ContainsKey($cName) -or $state.Traits.ContainsKey($cName)) {
+                                return $false
+                            }
+                        }
+                        Throw-PhpError 'TypeError' 'get_parent_class(): Argument #1 ($object_or_class) must be an object or a valid class name, string given'
+                    }
+                    Throw-PhpError 'TypeError' ('get_parent_class(): Argument #1 ($object_or_class) must be an object or a valid class name, ' + (Get-PhpBuiltinTypeName $target) + ' given')
                 }
                 'class_alias' {
                     if ($callArgs.Count -lt 2 -or $callArgs.Count -gt 3) {
@@ -7135,6 +7220,7 @@
                         }
                     }
                     foreach ($k in @($state.Vars.Keys)) {
+                        if ($state.CallDepth -gt 0 -and $k -ceq 'this') { continue }
                         $v = $state.Vars[$k]; if (Is-PhpRefCell $v) { $v = $v.Value }
                         Set-PhpArrayItem $out $k (Copy-PhpValue $v) $false
                     }

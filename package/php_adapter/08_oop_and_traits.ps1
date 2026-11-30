@@ -2053,7 +2053,119 @@
                     $rootWalk = $rootWalk.Base
                 }
                 $curVal = $null
-                if ($null -ne $rootWalk -and $rootWalk.Kind -ceq 'property' -and -not $rootWalk.NullSafe) {
+                $isVarRoot = ($null -ne $rootWalk -and $rootWalk.Kind -in @('variable','dynamic_variable'))
+                $varRootName = if ($isVarRoot) {
+                    if ($rootWalk.Kind -ceq 'variable') { $rootWalk.Name } else { Resolve-PhpDynamicVariableName $rootWalk }
+                } else { '' }
+                if ($isVarRoot -and $varRootName -cne 'GLOBALS') {
+                    $varSlot = Get-PhpVariableSlot $varRootName
+                    $parentKind = 'var'
+                    $parentArr = $null
+                    $parentKey = $null
+                    $parentRefCell = $null
+                    if ($varSlot.Store.ContainsKey($varSlot.Key)) {
+                        $rawRootVal = $varSlot.Store[$varSlot.Key]
+                        if (Is-PhpRefCell $rawRootVal) {
+                            $parentRefCell = $rawRootVal
+                            $curVal = $rawRootVal.Value
+                        } else {
+                            $curVal = $rawRootVal
+                        }
+                    } else {
+                        if (-not $suppressRootUndefVar -and $varRootName -cne 'this') {
+                            $curVal = Get-PhpVariableValue $varRootName
+                        } else {
+                            $curVal = $null
+                        }
+                    }
+                    $writeBackToParent = {
+                        param($newContainerVal)
+                        if ($null -ne $parentRefCell) {
+                            Set-PhpRefCellValue $parentRefCell $newContainerVal
+                            return $parentRefCell.Value
+                        } elseif ($parentKind -ceq 'var') {
+                            Set-PhpVariableValue $varRootName $newContainerVal
+                            $reSlot = Get-PhpVariableSlot $varRootName
+                            if ($reSlot.Store.ContainsKey($reSlot.Key)) {
+                                $reRaw = $reSlot.Store[$reSlot.Key]
+                                if (Is-PhpRefCell $reRaw) { return $reRaw.Value }
+                                return $reRaw
+                            }
+                            return $newContainerVal
+                        } elseif ($parentKind -ceq 'array' -and (Is-PhpArray $parentArr)) {
+                            Set-PhpArrayItem $parentArr $parentKey $newContainerVal $false
+                            $reKey = To-PhpKey $parentKey $true
+                            if ($parentArr.Items.Contains($reKey)) {
+                                $reRaw = $parentArr.Items[$reKey]
+                                if (Is-PhpRefCell $reRaw) { return $reRaw.Value }
+                                return $reRaw
+                            }
+                            return $newContainerVal
+                        }
+                        return $newContainerVal
+                    }
+                    for ($si = $idxSteps.Count - 1; $si -ge 0; $si--) {
+                        $stepNode = $idxSteps[$si]
+                        $isAppend = ($null -eq $stepNode.Key)
+                        $stepKeyVal = if ($isAppend) { $null } else { Invoke-PhpExpr $stepNode.Key }
+                        if (Is-PhpStringValue $curVal) {
+                            if ($isAppend) { Throw-PhpError 'Error' '[] operator not supported for strings' }
+                            Throw-PhpError 'Error' 'Cannot use string offset as an object'
+                        }
+                        if ($null -eq $curVal -or (($isCli -or $PhpDiagnostics) -and $curVal -is [bool] -and -not $curVal)) {
+                            if ($curVal -is [bool]) {
+                                Write-PhpDiagnostic 8192 'Automatic conversion of false to array is deprecated'
+                            }
+                            $curVal = & $writeBackToParent (New-PhpArray)
+                        }
+                        if (Is-PhpArray $curVal) {
+                            if ($isAppend) {
+                                Set-PhpArrayItem $curVal $null $null $true
+                                $appKey = New-PhpIntegerKey ([long]($curVal.NextIndex - 1))
+                                $parentKind = 'array'
+                                $parentArr = $curVal
+                                $parentKey = $appKey
+                                $parentRefCell = $null
+                                $curVal = $null
+                            } else {
+                                $tk = To-PhpKey $stepKeyVal $true
+                                if ($curVal.Items.Contains($tk)) {
+                                    $rawElem = $curVal.Items[$tk]
+                                    $parentKind = 'array'
+                                    $parentArr = $curVal
+                                    $parentKey = $stepKeyVal
+                                    if (Is-PhpRefCell $rawElem) {
+                                        $parentRefCell = $rawElem
+                                        $curVal = $rawElem.Value
+                                    } else {
+                                        $parentRefCell = $null
+                                        $curVal = $rawElem
+                                    }
+                                } else {
+                                    Set-PhpArrayItem $curVal $stepKeyVal $null $false
+                                    $parentKind = 'array'
+                                    $parentArr = $curVal
+                                    $parentKey = $stepKeyVal
+                                    $parentRefCell = $null
+                                    $curVal = $null
+                                }
+                            }
+                        } else {
+                            if ($isAppend) {
+                                Throw-PhpRuntimeFatalError 'Cannot use [] for reading' 'ALL PHP: Cannot read an empty [] index'
+                            }
+                            $curVal = Get-LValue ([pscustomobject]@{ Kind='index'; Base=[pscustomobject]@{ Kind='literal'; Value=$curVal }; Key=[pscustomobject]@{ Kind='literal'; Value=$stepKeyVal } })
+                            $parentKind = 'none'
+                            $parentArr = $null
+                            $parentKey = $null
+                            $parentRefCell = $null
+                        }
+                    }
+                    return $curVal
+                }
+                if ($isVarRoot -and $varRootName -ceq 'GLOBALS') {
+                    $curVal = Get-PhpVariableValue 'GLOBALS'
+                } elseif ($null -ne $rootWalk -and $rootWalk.Kind -ceq 'property' -and -not $rootWalk.NullSafe) {
                     $rObj = Resolve-PhpPropertyWriteBase $rootWalk.Base $suppressRootUndefVar
                     $rProp = Resolve-PhpMemberNodeName $rootWalk
                     if (-not (Is-PhpObject $rObj)) {

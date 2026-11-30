@@ -5981,6 +5981,140 @@
                         return (Invoke-PhpLoadedUnit $compiled $false $node.Construct $operand)
                     }
                 }
+                if ($pathText -cmatch '(?i)^php://filter/(.+?)/resource=(.+)$') {
+                    $fltSpec = $Matches[1]
+                    $fltResPath = $Matches[2]
+                    $readFilters = [System.Collections.Generic.List[string]]::new()
+                    foreach ($seg in ($fltSpec -split '/')) {
+                        if ($seg -cmatch '(?i)^read=(.+)$') {
+                            foreach ($fn in ($Matches[1] -split '\|')) {
+                                if ($fn.Length -gt 0) { [void]$readFilters.Add($fn) }
+                            }
+                        } elseif ($seg -cnotmatch '(?i)^write=' -and $seg.Length -gt 0) {
+                            foreach ($fn in ($seg -split '\|')) {
+                                if ($fn.Length -gt 0) { [void]$readFilters.Add($fn) }
+                            }
+                        }
+                    }
+                    $targetPhysical = Resolve-PhpLocalSourcePath $fltResPath
+                    if ($null -ne $targetPhysical -and [IO.File]::Exists($targetPhysical)) {
+                        $curBytes = [IO.File]::ReadAllBytes($targetPhysical)
+                        $pathSetting = Get-PhpSourceIncludePath
+                        $incFrame = [pscustomobject]@{Name=$node.Construct;Line=$state.Line;SourcePath=$state.ScriptName;Args=@()}
+                        $fltStream = [pscustomobject]@{
+                            PhpType='object'; Id=(New-PhpObjectId); ResourceId=(New-PhpResourceId); Class='stream'
+                            Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                            IsPhpResource=$true; StreamPath=$targetPhysical; StreamPos=[long]$curBytes.Length; StreamDataBytes=$curBytes
+                        }
+                        $filterFailed = $false
+                        foreach ($fName in $readFilters) {
+                            if ($state.ContainsKey('StreamFilters') -and $null -ne $state['StreamFilters'] -and $state['StreamFilters'].ContainsKey($fName)) {
+                                $fltCls = [string]$state['StreamFilters'][$fName]
+                                $fltObj = Invoke-PhpExpr ([pscustomobject]@{ Kind='new'; Name=$fltCls; Args=@() })
+                                $fltObj.Props['filtername'] = To-PhpBytes $fName
+                                $fltObj.Props['params'] = $null
+                                $fltObj.Props['stream'] = $fltStream
+                                $createdOk = $true
+                                if ($null -ne (Find-OptionalPhpMethod $fltCls 'onCreate')) {
+                                    $createdOk = Is-Truthy (Invoke-PhpMethod $fltObj 'onCreate' @())
+                                }
+                                if (-not $createdOk) {
+                                    $filterFailed = $true
+                                    break
+                                }
+                                try {
+                                    $inB = [pscustomobject]@{ PhpType='object'; Class='stream_bucket_brigade'; IsPhpResource=$true; Buckets=[System.Collections.Generic.Queue[object]]::new() }
+                                    if ($curBytes.Length -gt 0) {
+                                        $bProps = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                                        $bProps['bucket'] = $null
+                                        $bProps['data'] = [AllPhp.ByteValues.PhpBytes]::FromBytes($curBytes)
+                                        $bProps['datalen'] = [long]$curBytes.Length
+                                        $inB.Buckets.Enqueue([pscustomobject]@{ PhpType='object'; Id=(New-PhpObjectId); Class='stdClass'; Props=$bProps })
+                                    }
+                                    $outB = [pscustomobject]@{ PhpType='object'; Class='stream_bucket_brigade'; IsPhpResource=$true; Buckets=[System.Collections.Generic.Queue[object]]::new() }
+                                    $consumedArg = [pscustomobject]@{ PhpType='refargument'; Cell=[pscustomobject]@{ PhpType='refcell'; Value=[long]0 } }
+                                    $fltRes = Invoke-PhpMethod $fltObj 'filter' @($inB, $outB, $consumedArg, $false)
+                                    $fltCode = To-PhpInt $fltRes
+                                    if ($fltCode -eq 0) {
+                                        if ($inB.Buckets.Count -gt 0) {
+                                            [void]$state.CallStack.Add($incFrame)
+                                            try {
+                                                Write-PhpDiagnostic 2 ($node.Construct + '(): Unprocessed filter buckets remaining on input brigade')
+                                            } finally {
+                                                if ($state.CallStack.Count -gt 0) { $state.CallStack.RemoveAt($state.CallStack.Count - 1) }
+                                            }
+                                        }
+                                        $filterFailed = $true
+                                        break
+                                    }
+                                    $ms = [System.IO.MemoryStream]::new()
+                                    try {
+                                        while ($outB.Buckets.Count -gt 0) {
+                                            $ob = $outB.Buckets.Dequeue()
+                                            if ($null -ne $ob -and (Is-PhpObject $ob) -and $ob.Props.ContainsKey('data')) {
+                                                $obBytes = (To-PhpBytes $ob.Props['data']).ToArray()
+                                                if ($obBytes.Length -gt 0) { $ms.Write($obBytes, 0, $obBytes.Length) }
+                                            }
+                                        }
+                                        if ($fltCode -eq 1) {
+                                            $inB2 = [pscustomobject]@{ PhpType='object'; Class='stream_bucket_brigade'; IsPhpResource=$true; Buckets=[System.Collections.Generic.Queue[object]]::new() }
+                                            $outB2 = [pscustomobject]@{ PhpType='object'; Class='stream_bucket_brigade'; IsPhpResource=$true; Buckets=[System.Collections.Generic.Queue[object]]::new() }
+                                            $consumedArg2 = [pscustomobject]@{ PhpType='refargument'; Cell=[pscustomobject]@{ PhpType='refcell'; Value=[long]0 } }
+                                            $fltRes2 = Invoke-PhpMethod $fltObj 'filter' @($inB2, $outB2, $consumedArg2, $true)
+                                            $fltCode2 = To-PhpInt $fltRes2
+                                            if ($fltCode2 -eq 0) {
+                                                if ($inB2.Buckets.Count -gt 0) {
+                                                    [void]$state.CallStack.Add($incFrame)
+                                                    try {
+                                                        Write-PhpDiagnostic 2 ($node.Construct + '(): Unprocessed filter buckets remaining on input brigade')
+                                                    } finally {
+                                                        if ($state.CallStack.Count -gt 0) { $state.CallStack.RemoveAt($state.CallStack.Count - 1) }
+                                                    }
+                                                }
+                                                $filterFailed = $true
+                                                break
+                                            }
+                                            while ($outB2.Buckets.Count -gt 0) {
+                                                $ob2 = $outB2.Buckets.Dequeue()
+                                                if ($null -ne $ob2 -and (Is-PhpObject $ob2) -and $ob2.Props.ContainsKey('data')) {
+                                                    $obBytes2 = (To-PhpBytes $ob2.Props['data']).ToArray()
+                                                    if ($obBytes2.Length -gt 0) { $ms.Write($obBytes2, 0, $obBytes2.Length) }
+                                                }
+                                            }
+                                        }
+                                        $curBytes = $ms.ToArray()
+                                    } finally {
+                                        $ms.Dispose()
+                                    }
+                                } finally {
+                                    if ($null -ne (Find-OptionalPhpMethod $fltCls 'onClose')) {
+                                        try { [void](Invoke-PhpMethod $fltObj 'onClose' @()) } catch {}
+                                    }
+                                }
+                            }
+                        }
+                        if ($filterFailed) {
+                            if ($node.Construct -cin @('require','require_once')) {
+                                Throw-PhpError 'Error' ("Failed opening required '" + $pathText + "' (include_path='" + $pathSetting + "')")
+                            }
+                            [void]$state.CallStack.Add($incFrame)
+                            try {
+                                Write-PhpDiagnostic 2 ($node.Construct + "(): Failed opening '" + $pathText + "' for inclusion (include_path='" + $pathSetting + "')")
+                            } finally {
+                                if ($state.CallStack.Count -gt 0) { $state.CallStack.RemoveAt($state.CallStack.Count - 1) }
+                            }
+                            return $false
+                        }
+                        $fltPhpBytes = [AllPhp.ByteValues.PhpBytes]::FromBytes($curBytes)
+                        $filteredText = $null
+                        if (-not $fltPhpBytes.TryDecodeUtf8([ref]$filteredText)) { Throw-PhpSourceUnsupported 'raw non-UTF8 source lexer; original source bytes were not replaced' }
+                        $once = ($node.Construct -cin @('include_once','require_once'))
+                        $compiled = Compile-PhpNestedSourceUnit $filteredText $pathText $false
+                        if (-not $compiled.Succeeded) { Raise-PhpLoadedCompileFailure $compiled }
+                        $compiled | Add-Member -NotePropertyName RawSourceBytes -NotePropertyValue $fltPhpBytes -Force
+                        return (Invoke-PhpLoadedUnit $compiled $false $node.Construct $operand)
+                    }
+                }
                 if ($pathText -cmatch '^([A-Za-z][A-Za-z0-9+.-]*)://' -and $state.ContainsKey('StreamWrappers') -and $state['StreamWrappers'].ContainsKey($Matches[1])) {
                     $streamUrlToOpen = $pathText
                     $streamScheme = $Matches[1]

@@ -7102,6 +7102,16 @@
                 $fatalBuilder.AppendUtf8("`n")
                 Write-PhpBytes ($fatalBuilder.ToPhpBytes()) $routeFatalToErr
             }
+            $lastErrMsgBuilder = [AllPhp.ByteValues.PhpByteBuilder]::new()
+            $lastErrMsgBuilder.AppendUtf8('Uncaught ')
+            $lastErrMsgBuilder.Append($thrBytes)
+            $lastErrMsgBuilder.AppendUtf8("`n  thrown")
+            $state['LastError'] = @{
+                type    = [long]1
+                message = $lastErrMsgBuilder.ToPhpBytes()
+                file    = $thrFileBytes
+                line    = [long](To-PhpInt $uncaught.Props['line'])
+            }
             if ($isCli) {
                 $CliContext['ExitCode'] = [long]255
                 $CliContext['Terminated'] = $true

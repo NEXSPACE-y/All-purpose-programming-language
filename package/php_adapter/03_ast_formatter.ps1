@@ -1327,6 +1327,7 @@
                 'stream_filter_register' { @((New-PhpBuiltinSigParam 'filter_name'), (New-PhpBuiltinSigParam 'class')) }
                 'stream_bucket_make_writeable' { @((New-PhpBuiltinSigParam 'brigade')) }
                 'stream_bucket_append' { @((New-PhpBuiltinSigParam 'brigade'), (New-PhpBuiltinSigParam 'bucket')) }
+                'stream_bucket_new' { @((New-PhpBuiltinSigParam 'stream'), (New-PhpBuiltinSigParam 'buffer')) }
                 'readfile' { @((New-PhpBuiltinSigParam 'filename'), (New-PhpBuiltinSigParam 'use_include_path' $true $false $false $true $false), (New-PhpBuiltinSigParam 'context' $true $false $false $true $null)) }
                 'random_int' { @((New-PhpBuiltinSigParam 'min'), (New-PhpBuiltinSigParam 'max')) }
                 'random_bytes' { @((New-PhpBuiltinSigParam 'length')) }
