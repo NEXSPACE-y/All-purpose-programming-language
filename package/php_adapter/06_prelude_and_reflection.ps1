@@ -184,6 +184,7 @@ class ReflectionParameter {
     public function isVariadic() { return __all_internal_dispatch('ReflectionParameter::isVariadic', $this); }
     public function isPromoted() { return __all_internal_dispatch('ReflectionParameter::isPromoted', $this); }
     public function getClass(): ?ReflectionClass { return __all_internal_dispatch('ReflectionParameter::getClass', $this); }
+    public function isCallable(): bool { return __all_internal_dispatch('ReflectionParameter::isCallable', $this); }
     public function getAttributes($name = null, int $flags = 0) { return __all_internal_dispatch('ReflectionParameter::getAttributes', $this, $name, $flags); }
     public function __toString(): string { return __all_internal_dispatch('ReflectionParameter::__toString', $this); }
 }
@@ -217,6 +218,7 @@ class ReflectionProperty {
     public function setRawValueWithoutLazyInitialization(object $object, mixed $value): void { __all_internal_dispatch('ReflectionProperty::setRawValueWithoutLazyInitialization', $this, $object, $value); }
     public function skipLazyInitialization(object $object): void { __all_internal_dispatch('ReflectionProperty::skipLazyInitialization', $this, $object); }
     public function isLazy(object $object): bool { return __all_internal_dispatch('ReflectionProperty::isLazy', $this, $object); }
+    public function getDocComment(): string|false { return __all_internal_dispatch('ReflectionProperty::getDocComment', $this); }
     public function getAttributes(?string $name = null, int $flags = 0) { return __all_internal_dispatch('ReflectionProperty::getAttributes', $this, $name, $flags); }
     public function __toString(): string { return __all_internal_dispatch('ReflectionProperty::__toString', $this); }
 }
@@ -236,6 +238,7 @@ class ReflectionFunction {
     public function getParameters() { return __all_internal_dispatch('ReflectionFunction::getParameters', $this); }
     public function hasReturnType() { return __all_internal_dispatch('ReflectionFunction::hasReturnType', $this); }
     public function getReturnType() { return __all_internal_dispatch('ReflectionFunction::getReturnType', $this); }
+    public function getDocComment(): string|false { return __all_internal_dispatch('ReflectionFunction::getDocComment', $this); }
     public function getAttributes($name = null, int $flags = 0) { return __all_internal_dispatch('ReflectionFunction::getAttributes', $this, $name, $flags); }
     public function getClosureScopeClass(): ?ReflectionClass { return __all_internal_dispatch('ReflectionFunction::getClosureScopeClass', $this); }
     public function getClosureCalledClass(): ?ReflectionClass { return __all_internal_dispatch('ReflectionFunction::getClosureCalledClass', $this); }
@@ -264,6 +267,7 @@ class ReflectionMethod {
     public function getParameters() { return __all_internal_dispatch('ReflectionMethod::getParameters', $this); }
     public function hasReturnType() { return __all_internal_dispatch('ReflectionMethod::hasReturnType', $this); }
     public function getReturnType() { return __all_internal_dispatch('ReflectionMethod::getReturnType', $this); }
+    public function getDocComment(): string|false { return __all_internal_dispatch('ReflectionMethod::getDocComment', $this); }
     public function getAttributes($name = null, int $flags = 0) { return __all_internal_dispatch('ReflectionMethod::getAttributes', $this, $name, $flags); }
     public function getClosure(?object $object = null): Closure { return __all_internal_dispatch('ReflectionMethod::getClosure', $this, $object); }
     public function invoke($object, ...$args) { return __all_internal_dispatch('ReflectionMethod::invoke', $this, $object, $args); }
@@ -293,6 +297,8 @@ class ReflectionClass {
     public function isUserDefined(): bool { return __all_internal_dispatch('ReflectionClass::isUserDefined', $this); }
     public function getParentClass() { return __all_internal_dispatch('ReflectionClass::getParentClass', $this); }
     public function getInterfaceNames() { return __all_internal_dispatch('ReflectionClass::getInterfaceNames', $this); }
+    public function getTraitNames(): array { return __all_internal_dispatch('ReflectionClass::getTraitNames', $this); }
+    public function getTraitAliases(): array { return __all_internal_dispatch('ReflectionClass::getTraitAliases', $this); }
     public function implementsInterface(ReflectionClass|string $interface) { return __all_internal_dispatch('ReflectionClass::implementsInterface', $this, $interface); }
     public function hasMethod(string $name) { return __all_internal_dispatch('ReflectionClass::hasMethod', $this, $name); }
     public function getMethod(string $name) { return __all_internal_dispatch('ReflectionClass::getMethod', $this, $name); }
@@ -300,6 +306,7 @@ class ReflectionClass {
     public function hasProperty(string $name) { return __all_internal_dispatch('ReflectionClass::hasProperty', $this, $name); }
     public function getProperty(string $name) { return __all_internal_dispatch('ReflectionClass::getProperty', $this, $name); }
     public function getProperties() { return __all_internal_dispatch('ReflectionClass::getProperties', $this); }
+    public function getDefaultProperties(): array { return __all_internal_dispatch('ReflectionClass::getDefaultProperties', $this); }
     public function hasConstant(string $name) { return __all_internal_dispatch('ReflectionClass::hasConstant', $this, $name); }
     public function getConstant(string $name) { return __all_internal_dispatch('ReflectionClass::getConstant', $this, $name); }
     public function getConstants() { return __all_internal_dispatch('ReflectionClass::getConstants', $this); }
@@ -726,7 +733,7 @@ class SplObjectStorage implements Countable, Iterator, ArrayAccess {
     public function detach(object $object): void { __all_internal_dispatch('SplObjectStorage::detach', $this, $object); }
     public function contains(object $object): bool { return __all_internal_dispatch('SplObjectStorage::contains', $this, $object); }
     public function count(): int { return __all_internal_dispatch('SplObjectStorage::count', $this); }
-    public function current(): mixed { return __all_internal_dispatch('SplObjectStorage::current', $this); }
+    public function current(): object { return __all_internal_dispatch('SplObjectStorage::current', $this); }
     public function key(): mixed { return __all_internal_dispatch('SplObjectStorage::key', $this); }
     public function next(): void { __all_internal_dispatch('SplObjectStorage::next', $this); }
     public function rewind(): void { __all_internal_dispatch('SplObjectStorage::rewind', $this); }
@@ -748,6 +755,101 @@ class IteratorIterator implements OuterIterator {
     public function current(): mixed { return __all_internal_dispatch('IteratorIterator::current', $this); }
     public function key(): mixed { return __all_internal_dispatch('IteratorIterator::key', $this); }
     public function next(): void { __all_internal_dispatch('IteratorIterator::next', $this); }
+}
+class InfiniteIterator extends IteratorIterator {
+    public function next(): void {
+        parent::next();
+        if (!$this->valid()) {
+            $this->rewind();
+        }
+    }
+}
+class LimitIterator extends IteratorIterator {
+    private int $offset = 0;
+    private int $limit = -1;
+    private int $position = 0;
+    public function __construct(Iterator $iterator, int $offset = 0, int $limit = -1) {
+        if ($offset < 0) {
+            throw new ValueError('LimitIterator::__construct(): Argument #2 ($offset) must be greater than or equal to 0');
+        }
+        if ($limit < -1) {
+            throw new ValueError('LimitIterator::__construct(): Argument #3 ($limit) must be greater than or equal to -1');
+        }
+        parent::__construct($iterator);
+        $this->offset = $offset;
+        $this->limit = $limit;
+    }
+    public function rewind(): void {
+        parent::rewind();
+        $this->position = 0;
+        while ($this->position < $this->offset && parent::valid()) {
+            parent::next();
+            $this->position++;
+        }
+    }
+    public function valid(): bool {
+        if ($this->limit >= 0 && $this->position >= ($this->offset + $this->limit)) {
+            return false;
+        }
+        return parent::valid();
+    }
+    public function next(): void {
+        parent::next();
+        $this->position++;
+    }
+    public function getPosition(): int {
+        return $this->position;
+    }
+}
+class ReflectionReference {
+    private string $id = '';
+    private function __construct() {}
+    public static function fromArrayElement(array $array, int|string $key): ?ReflectionReference {
+        return __all_internal_dispatch('ReflectionReference::fromArrayElement', $array, $key);
+    }
+    public function getId(): string { return $this->id; }
+}
+class php_user_filter {
+    public string $filtername = '';
+    public mixed $params = null;
+    public mixed $stream = null;
+    public function filter($in, $out, &$consumed, bool $closing): int { return 0; }
+    public function onCreate(): bool { return true; }
+    public function onClose(): void {}
+}
+class SplFileInfo {
+    private string $pathname;
+    public function __construct(string $filename) { $this->pathname = $filename; }
+    public function getPathname(): string { return $this->pathname; }
+    public function getRealPath(): string|false { return realpath($this->pathname); }
+    public function isDir(): bool { return is_dir($this->pathname); }
+    public function __toString(): string { return $this->pathname; }
+}
+class RecursiveDirectoryIterator extends SplFileInfo implements RecursiveIterator {
+    public const SKIP_DOTS = 4096;
+    private string $dirPath;
+    private int $flags;
+    private array $entries = [];
+    private int $pos = 0;
+    public function __construct(string $directory, int $flags = 0) {
+        parent::__construct($directory);
+        $this->dirPath = $directory;
+        $this->flags = $flags;
+        $raw = scandir($directory);
+        if (is_array($raw)) {
+            foreach ($raw as $e) {
+                if (($flags & self::SKIP_DOTS) && ($e === '.' || $e === '..')) continue;
+                $this->entries[] = rtrim($directory, "\\/") . DIRECTORY_SEPARATOR . $e;
+            }
+        }
+    }
+    public function rewind(): void { $this->pos = 0; }
+    public function valid(): bool { return isset($this->entries[$this->pos]); }
+    public function key(): mixed { return $this->valid() ? $this->entries[$this->pos] : null; }
+    public function current(): mixed { return $this->valid() ? new SplFileInfo($this->entries[$this->pos]) : null; }
+    public function next(): void { $this->pos++; }
+    public function hasChildren(bool $allow_links = false): bool { return $this->valid() && is_dir($this->entries[$this->pos]); }
+    public function getChildren(): RecursiveDirectoryIterator { return new RecursiveDirectoryIterator($this->entries[$this->pos], $this->flags); }
 }
 abstract class FilterIterator extends IteratorIterator {
     public function __construct(Iterator $iterator) {
@@ -910,6 +1012,51 @@ class SplFixedArray implements Iterator, ArrayAccess, Countable, JsonSerializabl
     public function key(): int { return $this->cursor; }
     public function next(): void { $this->cursor++; }
     public function jsonSerialize(): array { return $this->data; }
+    public static function fromArray(array $array, bool $preserveKeys = true): SplFixedArray {
+        if ($preserveKeys) {
+            $maxKey = -1;
+            foreach ($array as $k => $v) {
+                if (!is_int($k) || $k < 0) {
+                    throw new InvalidArgumentException('array must contain only positive integer keys');
+                }
+                if ($k > $maxKey) { $maxKey = $k; }
+            }
+            $inst = new SplFixedArray($maxKey + 1);
+            foreach ($array as $k => $v) {
+                $inst->data[$k] = $v;
+            }
+            return $inst;
+        }
+        $inst = new SplFixedArray(count($array));
+        $idx = 0;
+        foreach ($array as $v) {
+            $inst->data[$idx++] = $v;
+        }
+        return $inst;
+    }
+    public function __wakeup(): void {
+        __all_internal_dispatch('SplFixedArray::__wakeup', $this);
+    }
+    public function __serialize(): array {
+        return $this->data;
+    }
+    public function __unserialize(array $data): void {
+        $this->data = [];
+        $this->cursor = 0;
+        $maxKey = -1;
+        foreach ($data as $k => $v) {
+            if (!is_int($k) || $k < 0) {
+                throw new InvalidArgumentException('array must contain only positive integer keys');
+            }
+            if ($k > $maxKey) { $maxKey = $k; }
+        }
+        $size = $maxKey + 1;
+        $this->size = $size;
+        $this->data = $size > 0 ? array_fill(0, $size, null) : [];
+        foreach ($data as $k => $v) {
+            $this->data[$k] = $v;
+        }
+    }
 }
 class MultipleIterator implements Iterator {
     public const MIT_NEED_ANY = 0;
@@ -931,6 +1078,13 @@ class MultipleIterator implements Iterator {
 }
 #[AllowDynamicProperties]
 class stdClass {}
+class Directory {
+    public string $path;
+    public mixed $handle;
+    public function read(): string|false { return __all_internal_dispatch('Directory::read', $this); }
+    public function rewind(): void { __all_internal_dispatch('Directory::rewind', $this); }
+    public function close(): void { __all_internal_dispatch('Directory::close', $this); }
+}
 '@
         if ($null -eq $script:ALLPhpPreludeTriggersV18) {
             $triggers = [System.Collections.Generic.HashSet[string]]::new(
@@ -940,7 +1094,7 @@ class stdClass {}
                 'DomainException','InvalidArgumentException','LengthException','OutOfRangeException',
                 'OutOfBoundsException','OverflowException','RangeException','UnderflowException',
                 'UnexpectedValueException','JsonException','TypeError','ArgumentCountError','ValueError',
-                'ArithmeticError','DivisionByZeroError','AssertionError','UnhandledMatchError','Traversable','Iterator','EmptyIterator','OuterIterator','RecursiveIterator','IteratorAggregate','Countable','JsonSerializable','ArrayAccess','Serializable','__PHP_Incomplete_Class','Attribute','AllowDynamicProperties','Deprecated','NoDiscard','Override','DelayedTargetValidation','ReturnTypeWillChange','SensitiveParameter','SensitiveParameterValue','WeakReference','WeakMap','WeakMapIterator','MultipleIterator','Random\Engine','Random\Engine\Secure','Random\Engine\Xoshiro256StarStar','Random\IntervalBoundary','Generator','ClosedGeneratorException','Fiber','FiberError','ReflectionException','ReflectionType','ReflectionNamedType','ReflectionUnionType','ReflectionIntersectionType','ReflectionAttribute','ReflectionParameter','ReflectionProperty','ReflectionFunction','ReflectionMethod','ReflectionClass','ReflectionObject','ReflectionConstant','ReflectionClassConstant','UnitEnum','BackedEnum','PropertyHookType','RoundingMode','ReflectionEnum','ReflectionEnumUnitCase','ReflectionEnumBackedCase','SplObjectStorage','ArrayIterator','ArrayObject','IteratorIterator','FilterIterator','CallbackFilterIterator','RegexIterator','RecursiveArrayIterator','RecursiveIteratorIterator','SplDoublyLinkedList','SplStack','SplFixedArray','SplObserver','SplSubject','Closure','DateTimeInterface','DateInterval','DateTimeZone','DateTime','DateTimeImmutable','Uri\UriComparisonMode','Uri\UriError','Uri\UriException','Uri\InvalidUriException','Uri\Rfc3986\Uri','Uri\WhatWg\UrlValidationErrorType','Uri\WhatWg\UrlValidationError','Uri\WhatWg\InvalidUrlException','Uri\WhatWg\Url','yield')) {
+                'ArithmeticError','DivisionByZeroError','AssertionError','UnhandledMatchError','Traversable','Iterator','EmptyIterator','OuterIterator','RecursiveIterator','IteratorAggregate','Countable','JsonSerializable','ArrayAccess','Serializable','__PHP_Incomplete_Class','Attribute','AllowDynamicProperties','Deprecated','NoDiscard','Override','DelayedTargetValidation','ReturnTypeWillChange','SensitiveParameter','SensitiveParameterValue','WeakReference','WeakMap','WeakMapIterator','MultipleIterator','Random\Engine','Random\Engine\Secure','Random\Engine\Xoshiro256StarStar','Random\IntervalBoundary','Generator','ClosedGeneratorException','Fiber','FiberError','ReflectionException','ReflectionType','ReflectionNamedType','ReflectionUnionType','ReflectionIntersectionType','ReflectionAttribute','ReflectionParameter','ReflectionProperty','ReflectionFunction','ReflectionMethod','ReflectionClass','ReflectionObject','ReflectionConstant','ReflectionClassConstant','UnitEnum','BackedEnum','PropertyHookType','RoundingMode','ReflectionEnum','ReflectionEnumUnitCase','ReflectionEnumBackedCase','SplObjectStorage','ArrayIterator','ArrayObject','IteratorIterator','InfiniteIterator','LimitIterator','SplFileInfo','RecursiveDirectoryIterator','FilterIterator','CallbackFilterIterator','RegexIterator','RecursiveArrayIterator','RecursiveIteratorIterator','SplDoublyLinkedList','SplStack','SplFixedArray','SplObserver','SplSubject','ReflectionReference','php_user_filter','Closure','DateTimeInterface','DateInterval','DateTimeZone','DateTime','DateTimeImmutable','Uri\UriComparisonMode','Uri\UriError','Uri\UriException','Uri\InvalidUriException','Uri\Rfc3986\Uri','Uri\WhatWg\UrlValidationErrorType','Uri\WhatWg\UrlValidationError','Uri\WhatWg\InvalidUrlException','Uri\WhatWg\Url','Directory','dir','yield')) {
                 [void]$triggers.Add($word)
             }
             $script:ALLPhpPreludeTriggersV18 = $triggers
@@ -2381,6 +2535,7 @@ class stdClass {}
             $oldGlobals = $state.GlobalBindings
             $oldStatics = $state.StaticBindings
             $oldCallable = $state.CurrentCallable
+            $oldStaticScope = $state['CurrentStaticScope']
             $oldContext = $state.ClassContext
             $oldCalledClass = $state['CalledClass']
             $oldTraitContext = $state.TraitContext
@@ -2399,6 +2554,7 @@ class stdClass {}
                 NextAutoKey = [long]0
                 FiberSuspendIndex = [long]0
                 TryCaptureIndex = [long]0
+                ForeachGenIndex = [long]0
                 ForceCloseThrown = $false
                 RefTmpStart = $state.ReferenceTemporaryRoots.Count
             }
@@ -2443,10 +2599,11 @@ class stdClass {}
                 $state.CurrentMethodName = [string]$definition.Name
                 $state.CurrentPropertyName = if ($definition.PSObject.Properties['PropertyHookName'] -and -not [string]::IsNullOrEmpty([string]$definition.PropertyHookName)) { [string]$definition.PropertyHookName } else { '' }
             }
-            $state.CurrentCallable = if ($gs.Owner.Length -gt 0) { $gs.Owner + '::' + $definition.Name } else { $definition.Name }
+            $state.CurrentCallable = if ($null -ne $gs.Closure) { $state.CurrentFunctionName } elseif ($gs.Owner.Length -gt 0) { $gs.Owner + '::' + $definition.Name } else { $definition.Name }
+            $state['CurrentStaticScope'] = if ($null -ne $gs.Closure) { '{closure#' + [string]$gs.Closure.Id + '}' } else { $state.CurrentCallable }
             $state.CallDepth++
             $isClosureGenFrame = ($null -ne $gs.Closure -or [string]::IsNullOrEmpty([string]$definition.Name) -or $definition.Name -ceq '(closure)')
-            $calledFromGenMethod = (-not [bool]$gs.ForceClosing -and $state.CallStack.Count -gt 0 -and [string]$state.CallStack[$state.CallStack.Count - 1].Name -like 'Generator->*')
+            $calledFromGenMethod = (-not [bool]$gs.ForceClosing -and $state.CallStack.Count -gt 0 -and (([string]$state.CallStack[$state.CallStack.Count - 1].Name -like 'Generator->*') -or ([string]$state.CallStack[$state.CallStack.Count - 1].Name -in @('iterator_to_array','iterator_count'))))
             $isShutdownForceClose = ([bool]$gs.ForceClosing -and $gs.PSObject.Properties['ForceCloseInShutdown'] -and [bool]$gs.ForceCloseInShutdown)
             $genFrameName = if ($gs.Owner.Length -gt 0) {
                 if ($null -ne $gs.Object) { $gs.Owner + '->' + $definition.Name } else { $gs.Owner + '::' + $definition.Name }
@@ -2584,6 +2741,7 @@ class stdClass {}
                 $gs.InitialVars.Clear()
                 $varsCopy.Clear()
                 if ($gs.PSObject.Properties['CapturedTryPendings']) { $gs.CapturedTryPendings.Clear() }
+                if ($gs.PSObject.Properties['CapturedForeachGenerators']) { $gs.CapturedForeachGenerators.Clear() }
                 if ($state.GeneratorReplayMute -eq 0 -and -not $hasYfParent -and $state.TrackedObjects.Count -gt 0 -and [bool]$state['HasDestructibleTracked']) {
                     Reclaim-PhpUnreachableObjects $gs.ReturnValue $null $false ($state.TrackedObjects.Count -gt 64)
                 }
@@ -2610,6 +2768,7 @@ class stdClass {}
                     if ($null -ne $gs.LiveYieldVars) { $gs.LiveYieldVars.Clear() }
                     $gs.InitialVars.Clear()
                     if ($gs.PSObject.Properties['CapturedTryPendings']) { $gs.CapturedTryPendings.Clear() }
+                    if ($gs.PSObject.Properties['CapturedForeachGenerators']) { $gs.CapturedForeachGenerators.Clear() }
                     if ($state.TrackedObjects.Count -le 128) { Update-PhpHasDestructibleTracked }
                 } else {
                     $gs.Finished = $true
@@ -2626,6 +2785,7 @@ class stdClass {}
                     $gs.InitialVars.Clear()
                     $varsCopy.Clear()
                     if ($gs.PSObject.Properties['CapturedTryPendings']) { $gs.CapturedTryPendings.Clear() }
+                    if ($gs.PSObject.Properties['CapturedForeachGenerators']) { $gs.CapturedForeachGenerators.Clear() }
                     if ($state.TrackedObjects.Count -le 128) { Update-PhpHasDestructibleTracked }
                     throw
                 }
@@ -2640,6 +2800,7 @@ class stdClass {}
                 $state.GlobalBindings = $oldGlobals
                 $state.StaticBindings = $oldStatics
                 $state.CurrentCallable = $oldCallable
+                $state['CurrentStaticScope'] = $oldStaticScope
                 $state.ClassContext = $oldContext
                 $state['CalledClass'] = $oldCalledClass
                 $state.TraitContext = $oldTraitContext
@@ -2707,6 +2868,7 @@ class stdClass {}
                 $gs.YieldFromResults.Clear()
                 $gs.CapturedGlobals.Clear()
                 if ($gs.PSObject.Properties['CapturedTryPendings']) { $gs.CapturedTryPendings.Clear() }
+                if ($gs.PSObject.Properties['CapturedForeachGenerators']) { $gs.CapturedForeachGenerators.Clear() }
                 if ($state.TrackedObjects.Count -le 128) { Update-PhpHasDestructibleTracked }
                 return
             }
@@ -2726,6 +2888,7 @@ class stdClass {}
                 $gs.InitialVars.Clear()
                 $gs.CapturedGlobals.Clear()
                 if ($gs.PSObject.Properties['CapturedTryPendings']) { $gs.CapturedTryPendings.Clear() }
+                if ($gs.PSObject.Properties['CapturedForeachGenerators']) { $gs.CapturedForeachGenerators.Clear() }
                 if ($state.TrackedObjects.Count -le 128) { Update-PhpHasDestructibleTracked }
             }
         }
@@ -4480,13 +4643,20 @@ class stdClass {}
                     return [long]$self.WeakEntries.Count
                 }
                 'WeakMap::getIterator' {
+                    $firstKey = $null
+                    $firstCell = $null
+                    if ($self.WeakEntries.Count -gt 0) {
+                        $firstEntry = $self.WeakEntries[0]
+                        $firstKey = $firstEntry.KeyObj
+                        $firstCell = $firstEntry.ValueCell
+                    }
                     $it = [pscustomobject]@{
                         PhpType = 'object'; Id = (New-PhpObjectId); Class = 'WeakMapIterator'
                         Props = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
                         TargetMap = $self
                         Position = 0
-                        CurrentKey = $null
-                        CurrentCell = $null
+                        CurrentKey = $firstKey
+                        CurrentCell = $firstCell
                     }
                     if (-not $state.ParsingInternalPrelude) { [void]$state.TrackedObjects.Add($it) }
                     return $it
@@ -4508,13 +4678,13 @@ class stdClass {}
                 }
                 'WeakMapIterator::current' {
                     if ($null -eq $self.CurrentKey) {
-                        Throw-PhpError 'Error' 'Cannot access the current value of an invalid iterator'
+                        return $null
                     }
                     return $self.CurrentCell
                 }
                 'WeakMapIterator::key' {
                     if ($null -eq $self.CurrentKey) {
-                        Throw-PhpError 'Error' 'Cannot access the current key of an invalid iterator'
+                        return $null
                     }
                     return $self.CurrentKey
                 }
@@ -4633,10 +4803,11 @@ class stdClass {}
                                     $caIdx = 0
                                     foreach ($caArg in @($ca.Args)) {
                                         if ($null -ne $caArg -and $caArg.PSObject.Properties['Kind'] -and $caArg.Kind -ceq 'named_argument') {
-                                            if ($caArg.Name -ceq 'flags') {
+                                            if ($caArg.Name -ceq 'flags' -or $caIdx -eq 0) {
                                                 $flagsRawVal = Invoke-PhpExpr $caArg.Expr
                                                 $flagsExplicit = $true
                                             }
+                                            $caIdx++
                                         } else {
                                             $evCa = Invoke-PhpExpr $caArg
                                             if ($caIdx -eq 0) {
@@ -4737,7 +4908,7 @@ class stdClass {}
                     elseif (Is-PhpStringValue $target) { $className = (Get-PhpHostText $target).TrimStart('\') }
                     else { Throw-PhpError 'TypeError' 'ReflectionClass::__construct(): Argument #1 ($objectOrClass) must be of type object|string' }
                     if ($phpPreludeTriggers.Contains($className)) { Ensure-PhpPrelude }
-                    if ($className -ine 'stdClass' -and -not $state.Classes.ContainsKey($className) -and -not $state.Interfaces.ContainsKey($className) -and -not $state.Traits.ContainsKey($className)) {
+                    if ($className -ine 'stdClass' -and -not $state.Classes.ContainsKey($className) -and -not $state.Interfaces.ContainsKey($className) -and -not $state.Traits.ContainsKey($className) -and -not $state.UnlinkedClasses.ContainsKey($className)) {
                         [void](Invoke-PhpAutoload $className)
                     }
                     $resolved = $className
@@ -5005,6 +5176,37 @@ class stdClass {}
                     }
                     return $out
                 }
+                'ReflectionClass::getDefaultProperties' {
+                    $c = [string]$self.TargetClass
+                    $out = New-PhpArray
+                    $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+                    if ($state.Classes.ContainsKey($c)) {
+                        foreach ($cls in (Get-PhpClassChain $c)) {
+                            $isOwnCls = ($cls.Name -ieq $c)
+                            foreach ($p in $cls.Properties) {
+                                if (-not $isOwnCls -and $p.Visibility -ceq 'private') { continue }
+                                if (-not $seen.Add([string]$p.Name)) { continue }
+                                $hasType = (-not [string]::IsNullOrEmpty([string]$p.TypeName))
+                                if ($null -ne $p.Default) {
+                                    $prevDefCtx = $state.ClassContext
+                                    $state.ClassContext = [string]$p.Owner
+                                    $prevDefInConst = ($state.ContainsKey('InConstExpr') -and [bool]$state['InConstExpr'])
+                                    $state['InConstExpr'] = $true
+                                    try {
+                                        $defVal = Invoke-PhpExpr $p.Default
+                                    } finally {
+                                        $state.ClassContext = $prevDefCtx
+                                        $state['InConstExpr'] = $prevDefInConst
+                                    }
+                                    Set-PhpArrayItem $out ([string]$p.Name) (Copy-PhpValue $defVal) $false
+                                } elseif (-not $hasType) {
+                                    Set-PhpArrayItem $out ([string]$p.Name) $null $false
+                                }
+                            }
+                        }
+                    }
+                    return $out
+                }
                 'ReflectionClass::hasConstant' {
                     $c = [string]$self.TargetClass
                     $kName = Get-PhpHostText $evalArgs[2]
@@ -5043,8 +5245,40 @@ class stdClass {}
                         foreach ($iface in (Get-PhpInterfaceChain $c)) {
                             if ($iface.Constants.ContainsKey($kName)) { return (Evaluate-PhpLazyConstantEntry $iface.Constants[$kName] $kName) }
                         }
+                    } elseif ($state.Traits.ContainsKey($c)) {
+                        $trDefC = $state.Traits[$c]
+                        if ($trDefC.PSObject.Properties['ConstantEntries'] -and $trDefC.ConstantEntries.ContainsKey($kName)) {
+                            return (Evaluate-PhpLazyConstantEntry $trDefC.ConstantEntries[$kName] $kName)
+                        }
                     }
                     return $false
+                }
+                'ReflectionClass::getTraitNames' {
+                    $c = [string]$self.TargetClass
+                    $out = New-PhpArray
+                    if ($state.Classes.ContainsKey($c) -and $state.Classes[$c].PSObject.Properties['Traits'] -and $null -ne $state.Classes[$c].Traits) {
+                        foreach ($tn in @($state.Classes[$c].Traits)) {
+                            $tDisp = if ($state.Traits.ContainsKey($tn)) { [string]$state.Traits[$tn].Name } else { [string]$tn }
+                            Set-PhpArrayItem $out $null (To-PhpBytes $tDisp) $true
+                        }
+                    } elseif ($state.Traits.ContainsKey($c) -and $state.Traits[$c].PSObject.Properties['Traits'] -and $null -ne $state.Traits[$c].Traits) {
+                        foreach ($tn in @($state.Traits[$c].Traits)) {
+                            $tDisp = if ($state.Traits.ContainsKey($tn)) { [string]$state.Traits[$tn].Name } else { [string]$tn }
+                            Set-PhpArrayItem $out $null (To-PhpBytes $tDisp) $true
+                        }
+                    }
+                    return $out
+                }
+                'ReflectionClass::getTraitAliases' {
+                    $c = [string]$self.TargetClass
+                    $out = New-PhpArray
+                    if ($state.Classes.ContainsKey($c) -and $state.Classes[$c].PSObject.Properties['TraitAliases'] -and $null -ne $state.Classes[$c].TraitAliases) {
+                        $taMap = $state.Classes[$c].TraitAliases
+                        foreach ($ak in @($taMap.Keys)) {
+                            Set-PhpArrayItem $out ([string]$ak) (To-PhpBytes ([string]$taMap[$ak])) $false
+                        }
+                    }
+                    return $out
                 }
                 'ReflectionClass::getConstants' {
                     $c = [string]$self.TargetClass
@@ -5069,6 +5303,13 @@ class stdClass {}
                         foreach ($iface in (Get-PhpInterfaceChain $c)) {
                             foreach ($k in $iface.Constants.Keys) {
                                 Set-PhpArrayItem $out $k (Evaluate-PhpLazyConstantEntry $iface.Constants[$k] $k) $false
+                            }
+                        }
+                    } elseif ($state.Traits.ContainsKey($c)) {
+                        $trDefC = $state.Traits[$c]
+                        if ($trDefC.PSObject.Properties['ConstantEntries']) {
+                            foreach ($k in $trDefC.ConstantEntries.Keys) {
+                                Set-PhpArrayItem $out $k (Evaluate-PhpLazyConstantEntry $trDefC.ConstantEntries[$k] $k) $false
                             }
                         }
                     }
@@ -5100,6 +5341,11 @@ class stdClass {}
                     } elseif ($state.Interfaces.ContainsKey($c)) {
                         foreach ($iface in (Get-PhpInterfaceChain $c)) {
                             if ($iface.Constants.ContainsKey($kName)) { $found = $true; break }
+                        }
+                    } elseif ($state.Traits.ContainsKey($c)) {
+                        $trDefC = $state.Traits[$c]
+                        if ($trDefC.PSObject.Properties['ConstantEntries'] -and $trDefC.ConstantEntries.ContainsKey($kName)) {
+                            $found = $true
                         }
                     }
                     if (-not $found) { return $false }
@@ -5167,6 +5413,23 @@ class stdClass {}
                                         Kind='new'; Name='ReflectionClassConstant'
                                         Args=@(
                                             [pscustomobject]@{Kind='literal'; Value=(To-PhpBytes ([string]$iface.Name))},
+                                            [pscustomobject]@{Kind='literal'; Value=(To-PhpBytes ([string]$k))}
+                                        )
+                                    })
+                                    Set-PhpArrayItem $out $null $rcc $true
+                                }
+                            }
+                        }
+                    } elseif ($state.Traits.ContainsKey($c)) {
+                        $trDefC = $state.Traits[$c]
+                        if ($trDefC.PSObject.Properties['ConstantEntries']) {
+                            foreach ($k in $trDefC.ConstantEntries.Keys) {
+                                $ce = $trDefC.ConstantEntries[$k]
+                                if ($seen.Add([string]$k) -and (& $matchFilter $ce)) {
+                                    $rcc = Invoke-PhpExpr ([pscustomobject]@{
+                                        Kind='new'; Name='ReflectionClassConstant'
+                                        Args=@(
+                                            [pscustomobject]@{Kind='literal'; Value=(To-PhpBytes ([string]$trDefC.Name))},
                                             [pscustomobject]@{Kind='literal'; Value=(To-PhpBytes ([string]$k))}
                                         )
                                     })
@@ -5620,6 +5883,13 @@ class stdClass {}
                 'ReflectionFunction::getReturnType' {
                     return (New-PhpReflectionNamedType ([string]$self.TargetDef.ReturnType))
                 }
+                'ReflectionFunction::getDocComment' {
+                    $saveComments = if ($state.Ini.ContainsKey('opcache.save_comments')) { [string]$state.Ini['opcache.save_comments'] } else { '1' }
+                    if ($saveComments -in @('0','false','off','no','')) { return $false }
+                    $doc = if ($null -ne $self.TargetDef -and $self.TargetDef.PSObject.Properties['DocComment']) { [string]$self.TargetDef.DocComment } else { '' }
+                    if ([string]::IsNullOrEmpty($doc)) { return $false }
+                    return (To-PhpBytes $doc)
+                }
                 'ReflectionFunction::getAttributes' {
                     $attrs = if ($self.TargetDef.PSObject.Properties['Attributes']) { $self.TargetDef.Attributes } else { @() }
                     $filter = if ($evalArgs.Count -ge 3) { $evalArgs[2] } else { $null }
@@ -5707,6 +5977,9 @@ class stdClass {}
                     }
                     if ($null -ne $self.TargetClosure) {
                         return (Invoke-PhpCallable $self.TargetDef $vals $self.TargetClosure.BoundThis '' $self.TargetClosure)
+                    }
+                    if ($null -ne $self.TargetDef -and $self.TargetDef.PSObject.Properties['IsInternal'] -and [bool]$self.TargetDef.IsInternal) {
+                        return (Invoke-PhpFunction ([string]$self.TargetDef.Name) $vals)
                     }
                     return (Invoke-PhpCallable $self.TargetDef $vals $null)
                 }
@@ -5813,6 +6086,26 @@ class stdClass {}
                 }
                 'ReflectionMethod::hasReturnType' { return (-not [string]::IsNullOrEmpty([string]$self.TargetDef.ReturnType)) }
                 'ReflectionMethod::getReturnType' { return (New-PhpReflectionNamedType ([string]$self.TargetDef.ReturnType)) }
+                'ReflectionMethod::getDocComment' {
+                    $saveComments = if ($state.Ini.ContainsKey('opcache.save_comments')) { [string]$state.Ini['opcache.save_comments'] } else { '1' }
+                    if ($saveComments -in @('0','false','off','no','')) { return $false }
+                    $doc = if ($null -ne $self.TargetDef -and $self.TargetDef.PSObject.Properties['DocComment']) { [string]$self.TargetDef.DocComment } else { '' }
+                    if ([string]::IsNullOrEmpty($doc)) { return $false }
+                    return (To-PhpBytes $doc)
+                }
+                'SplFixedArray::__wakeup' {
+                    Write-PhpDiagnostic 8192 'Method SplFixedArray::__wakeup() is deprecated since 8.4, this method is obsolete, as serialization hooks are provided by __unserialize() and __serialize()'
+                    $dataCnt = if ($self.Props.ContainsKey('data') -and (Is-PhpArray $self.Props['data'])) { [long]$self.Props['data'].Items.Count } else { [long]0 }
+                    $propCnt = if ($null -ne $self.Props) { [long]$self.Props.Count } else { [long]0 }
+                    $sfCnt = [Math]::Max($dataCnt, $propCnt)
+                    if ($sfCnt -gt 0 -and $state.MemoryLimitBytes -ge 0) {
+                        Add-PhpMemoryAllocation ($sfCnt * [long]32)
+                    }
+                    if ($self.Props.ContainsKey('data') -and (Is-PhpArray $self.Props['data'])) {
+                        $self.Props['size'] = $dataCnt
+                    }
+                    return $null
+                }
                 'ReflectionMethod::getAttributes' {
                     $attrs = if ($self.TargetDef.PSObject.Properties['Attributes']) { $self.TargetDef.Attributes } else { @() }
                     $filter = if ($evalArgs.Count -ge 3) { $evalArgs[2] } else { $null }
@@ -6151,6 +6444,30 @@ class stdClass {}
                     $slotKey = Get-PhpLazySlotKeyForDeclared $leaf.Class $effDecl
                     return ($null -ne $leaf.LazyState.LazyProps -and $leaf.LazyState.LazyProps.Contains($slotKey))
                 }
+                'ReflectionProperty::getDocComment' {
+                    $saveComments = if ($state.Ini.ContainsKey('opcache.save_comments')) { [string]$state.Ini['opcache.save_comments'] } else { '1' }
+                    if ($saveComments -in @('0','false','off','no','')) { return $false }
+                    $doc = if ($self.TargetProp.PSObject.Properties['DocComment']) { [string]$self.TargetProp.DocComment } else { '' }
+                    if ([string]::IsNullOrEmpty($doc)) { return $false }
+                    return (To-PhpBytes $doc)
+                }
+                'ReflectionReference::fromArrayElement' {
+                    $rArr = $evalArgs[1]
+                    $rKey = To-PhpKey $evalArgs[2]
+                    if (-not (Is-PhpArray $rArr) -or -not $rArr.Items.Contains($rKey)) { return $null }
+                    $el = $rArr.Items[$rKey]
+                    if (-not (Is-PhpRefCell $el)) { return $null }
+                    Ensure-PhpPrelude
+                    $rrObj = [pscustomobject]@{
+                        PhpType='object'; Id=(New-PhpObjectId); Class='ReflectionReference'
+                        Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                        PrivateProps=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                    }
+                    $rrId = [string][System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($el)
+                    $rrObj.PrivateProps['ReflectionReference::id'] = To-PhpBytes $rrId
+                    if (-not $state.ParsingInternalPrelude) { [void]$state.TrackedObjects.Add($rrObj) }
+                    return $rrObj
+                }
                 'ReflectionProperty::skipLazyInitialization' {
                     $p = $self.TargetProp
                     $obj = $evalArgs[2]
@@ -6324,6 +6641,15 @@ class stdClass {}
                 'ReflectionParameter::isPassedByReference' { return [bool]$self.ParamDef.ByRef }
                 'ReflectionParameter::isVariadic' { return [bool]$self.ParamDef.Variadic }
                 'ReflectionParameter::isPromoted' { return [bool]$self.ParamDef.Promoted }
+                'ReflectionParameter::isCallable' {
+                    Write-PhpDiagnostic 8192 'Method ReflectionParameter::isCallable() is deprecated since 8.0, use ReflectionParameter::getType() instead'
+                    $rawT = ([string]$self.ParamDef.TypeName).TrimStart('?')
+                    if ([string]::IsNullOrEmpty($rawT)) { return $false }
+                    foreach ($pt in @($rawT.Split([char]'|') | ForEach-Object { $_.Trim().TrimStart('\').ToLowerInvariant() })) {
+                        if ($pt -ceq 'callable') { return $true }
+                    }
+                    return $false
+                }
                 'ReflectionParameter::getClass' {
                     Write-PhpDiagnostic 8192 'Method ReflectionParameter::getClass() is deprecated since 8.0, use ReflectionParameter::getType() instead'
                     $rawT = ([string]$self.ParamDef.TypeName).TrimStart('?')
@@ -6368,7 +6694,7 @@ class stdClass {}
                     if (-not $state.Classes.ContainsKey($className) -and -not $state.Interfaces.ContainsKey($className) -and -not $state.Traits.ContainsKey($className)) {
                         [void](Invoke-PhpAutoload $className)
                     }
-                    if (-not $state.Classes.ContainsKey($className) -and -not $state.Interfaces.ContainsKey($className)) {
+                    if (-not $state.Classes.ContainsKey($className) -and -not $state.Interfaces.ContainsKey($className) -and -not $state.Traits.ContainsKey($className)) {
                         Throw-PhpError 'ReflectionException' ('Class "' + $className + '" does not exist')
                     }
                     $entry = $null
@@ -6394,6 +6720,11 @@ class stdClass {}
                     } elseif ($state.Interfaces.ContainsKey($className)) {
                         foreach ($iface in (Get-PhpInterfaceChain $className)) {
                             if ($iface.Constants.ContainsKey($kName)) { $entry = $iface.Constants[$kName]; break }
+                        }
+                    } elseif ($state.Traits.ContainsKey($className)) {
+                        $trDefC = $state.Traits[$className]
+                        if ($trDefC.PSObject.Properties['ConstantEntries'] -and $trDefC.ConstantEntries.ContainsKey($kName)) {
+                            $entry = $trDefC.ConstantEntries[$kName]
                         }
                     }
                     if ($null -eq $entry) {
@@ -6673,6 +7004,9 @@ class stdClass {}
                     $src = if ($evalArgs.Count -ge 3) { $evalArgs[2] } else { New-PhpArray }
                     if (Is-PhpObject $src) {
                         Write-PhpDiagnostic 8192 'ArrayIterator::__construct(): Using an object as a backing array for ArrayIterator is deprecated, as it allows violating class constraints and invariants'
+                        $self | Add-Member -NotePropertyName BackingObject -NotePropertyValue $src -Force
+                    } else {
+                        $self | Add-Member -NotePropertyName BackingObject -NotePropertyValue $null -Force
                     }
                     $arr = ConvertTo-PhpContainerArray $src 'ArrayIterator::__construct'
                     $self | Add-Member -NotePropertyName ArrayData -NotePropertyValue $arr -Force
@@ -7804,6 +8138,26 @@ class stdClass {}
                     foreach ($entry in $self.MultiIterList) {
                         [void](Invoke-PhpMethod $entry.Iter 'next' @())
                     }
+                    return $null
+                }
+                'Directory::read' {
+                    $h = if ($self.Props.ContainsKey('handle')) { $self.Props['handle'] } else { $null }
+                    if ($null -eq $h -or -not ($h.PSObject.Properties['DirEntries']) -or $null -eq $h.DirEntries) {
+                        return $false
+                    }
+                    if ($h.DirPos -ge $h.DirEntries.Count) { return $false }
+                    $ent = [string]$h.DirEntries[$h.DirPos]
+                    $h.DirPos = [long]$h.DirPos + 1
+                    return (To-PhpBytes $ent)
+                }
+                'Directory::rewind' {
+                    $h = if ($self.Props.ContainsKey('handle')) { $self.Props['handle'] } else { $null }
+                    if ($null -ne $h -and $h.PSObject.Properties['DirEntries']) { $h.DirPos = [long]0 }
+                    return $null
+                }
+                'Directory::close' {
+                    $h = if ($self.Props.ContainsKey('handle')) { $self.Props['handle'] } else { $null }
+                    if ($null -ne $h -and $h.PSObject.Properties['DirEntries']) { $h.DirEntries = $null; $h.DirClosed = $true }
                     return $null
                 }
             }

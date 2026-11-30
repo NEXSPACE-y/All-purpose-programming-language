@@ -3036,6 +3036,19 @@ impl BytecodeVm {
                 let (Val::Int(start), Val::Int(end)) = (&args[0], &args[1]) else {
                     return StepSignal::Fallback("range_non_int".into());
                 };
+                let count_u128 = (*end as i128 - *start as i128).unsigned_abs() + 1;
+                if count_u128 > 100_000 {
+                    if self.mem.limit_bytes().is_some() {
+                        let req_bytes = count_u128.saturating_mul(32).min(usize::MAX as u128) as usize;
+                        if let Err(me) = self.mem.try_alloc(req_bytes) {
+                            let (file, _) = self.current_file_line();
+                            return StepSignal::Fatal {
+                                msg: me.format_fatal(&file, line),
+                            };
+                        }
+                    }
+                    return StepSignal::Fallback("range_large".into());
+                }
                 let mut arr = HeapArray::new();
                 if *start <= *end {
                     let mut x = *start;

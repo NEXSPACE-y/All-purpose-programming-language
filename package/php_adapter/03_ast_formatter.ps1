@@ -935,7 +935,7 @@
                         }
                         $prevSkipAcAttrs = ($state.ContainsKey('AstExportSkipClassAttributes') -and [bool]$state['AstExportSkipClassAttributes'])
                         $state['AstExportSkipClassAttributes'] = $true
-                        try { $acBody = Format-PhpAstStatement $ac '' }
+                        try { $acBody = Format-PhpAstStatement $ac $indent }
                         finally { $state['AstExportSkipClassAttributes'] = $prevSkipAcAttrs }
                         $braceIdx = $acBody.IndexOf('{')
                         if ($braceIdx -ge 0) {
@@ -1064,6 +1064,29 @@
             finally { if ($state.CallStack.Count -gt 0) { $state.CallStack.RemoveAt($state.CallStack.Count - 1) } }
         }
         function Move-PhpArrayPointer($arr, [string]$op, [string]$funcName) {
+            if (Is-PhpObject $arr) {
+                Write-PhpDiagnostic 8192 ($funcName + '(): Calling ' + $funcName + '() on an object is deprecated')
+                [void](Initialize-PhpLazyObject $arr)
+                $realObj = Resolve-PhpRealObject $arr
+                $entries = @((Get-PhpObjectDumpEntries $realObj) | Where-Object { $_.Present })
+                $oCnt = $entries.Count
+                $ptr = if ($realObj.PSObject.Properties['_ObjArrayPtr']) { [int]$realObj._ObjArrayPtr } else { 0 }
+                if ($op -ceq 'reset') { $ptr = 0 }
+                elseif ($op -ceq 'end') { $ptr = if ($oCnt -gt 0) { $oCnt - 1 } else { 0 } }
+                elseif ($op -ceq 'next') { if ($ptr -ge 0 -and $ptr -lt $oCnt) { $ptr++ } }
+                elseif ($op -ceq 'prev') { if ($ptr -ge 0 -and $ptr -lt $oCnt) { $ptr-- } }
+                if ($realObj.PSObject.Properties['_ObjArrayPtr']) { $realObj._ObjArrayPtr = $ptr }
+                else { $realObj | Add-Member -NotePropertyName _ObjArrayPtr -NotePropertyValue $ptr -Force }
+                if ($ptr -lt 0 -or $ptr -ge $oCnt) {
+                    if ($op -ceq 'key') { return $null }
+                    return $false
+                }
+                $e = $entries[$ptr]
+                if ($op -ceq 'key') { return (To-PhpBytes ([string]$e.Name)) }
+                $v = $e.Value
+                if (Is-PhpRefCell $v) { $v = $v.Value }
+                return $v
+            }
             if (-not (Is-PhpArray $arr)) {
                 Throw-PhpError 'TypeError' ($funcName + '(): Argument #1 ($array) must be of type array, ' + (Get-PhpBuiltinTypeName $arr) + ' given')
             }
@@ -1087,7 +1110,7 @@
             return $v
         }
         function Invoke-PhpArrayWalk($target, $cb, $userdata, [bool]$hasUserdata, [bool]$recursive, [string]$funcName) {
-            $cb = Assert-PhpValueCallable $cb
+            $cb = Assert-PhpValueCallable $cb $funcName
             $def = Get-PhpValueCallableDefinition $cb
             $passByRef = ($null -ne $def -and $def.Params.Count -gt 0 -and $def.Params[0].ByRef)
             if (Is-PhpArray $target) {
@@ -1161,7 +1184,7 @@
                 if ($forDefined) { return $false }
                 Throw-PhpError 'Error' ('Class "' + $rawCls + '" not found')
             }
-            if (-not $state.Classes.ContainsKey($resolvedCls) -and -not $state.Interfaces.ContainsKey($resolvedCls)) {
+            if (-not $state.Classes.ContainsKey($resolvedCls) -and -not $state.Interfaces.ContainsKey($resolvedCls) -and -not $state.Traits.ContainsKey($resolvedCls)) {
                 if ($forDefined) { return $false }
                 Throw-PhpError 'Error' ('Class "' + $rawCls + '" not found')
             }
@@ -1183,29 +1206,44 @@
         function Write-PhpBytes($value, [bool]$ErrorStream=$false) {
             if ($null -ne $state -and $state.ContainsKey('GeneratorReplayMute') -and $state.GeneratorReplayMute -gt 0) { return }
             $bytes=To-PhpBytes $value
+            if (-not $ErrorStream -and $null -ne $state -and [bool]$state['InObHandler']) {
+                $state['ObHandlerSideOutput'] = $true
+                return
+            }
             if (-not $ErrorStream -and $null -ne $state -and $state.ContainsKey('OutputBuffers') -and $state.OutputBuffers.Count -gt 0) {
                 Add-PhpMemoryAllocation $bytes.Length
                 $obIdx = $state.OutputBuffers.Count - 1
                 $topOb = $state.OutputBuffers[$obIdx]
                 $topOb.Builder.Append($bytes)
-                if ($topOb.ChunkSize -gt 0 -and $topOb.Builder.ToPhpBytes().Length -ge $topOb.ChunkSize) {
+                if (-not ($topOb.PSObject.Properties['Disabled'] -and [bool]$topOb.Disabled) -and
+                    $topOb.ChunkSize -gt 0 -and $topOb.Builder.ToPhpBytes().Length -ge $topOb.ChunkSize) {
                     $chunk = $topOb.Builder.ToPhpBytes()
                     $topOb.Builder = [AllPhp.ByteValues.PhpByteBuilder]::new()
+                    $outBytes = $chunk
+                    $hadSideChunk = $false
                     try {
-                        $out = Invoke-PhpObHandler $topOb $chunk ([long]0)
+                        $hRes = Invoke-PhpObHandler $topOb $chunk ([long]0) ''
+                        if ($hRes -is [AllPhp.ByteValues.PhpBytes]) { $outBytes = $hRes }
+                        else { $outBytes = $hRes.Bytes; $hadSideChunk = [bool]$hRes.HadSideOutput }
                     } catch {
+                        if ($isCli -and (Test-PhpCliExit $_)) { throw }
+                        $topOb | Add-Member -NotePropertyName Disabled -NotePropertyValue $true -Force
+                        if ($topOb.PSObject.Properties['Flags']) {
+                            $topOb.Flags = ([long]$topOb.Flags -bor [long]8192)
+                        }
                         if ($obIdx -gt 0 -and ($obIdx - 1) -lt $state.OutputBuffers.Count) {
                             $state.OutputBuffers[$obIdx - 1].Builder.Append($chunk)
                         } else {
                             Write-PhpBytesDirect $chunk $false
                         }
-                        if ($obIdx -lt $state.OutputBuffers.Count -and [object]::ReferenceEquals($state.OutputBuffers[$obIdx], $topOb)) {
-                            $state.OutputBuffers.RemoveAt($obIdx)
-                        }
                         throw
                     }
-                    if ($obIdx -gt 0) { $state.OutputBuffers[$obIdx - 1].Builder.Append($out) }
-                    else { Write-PhpBytesDirect $out $false }
+                    try {
+                        Test-PhpObOutputDeprecation $topOb '' $hadSideChunk
+                    } finally {
+                        if ($obIdx -gt 0 -and ($obIdx - 1) -lt $state.OutputBuffers.Count) { $state.OutputBuffers[$obIdx - 1].Builder.Append($outBytes) }
+                        else { Write-PhpBytesDirect $outBytes $false }
+                    }
                 }
                 return
             }
@@ -1255,6 +1293,8 @@
             $ps = switch ($low) {
                 'strrev' { @((New-PhpBuiltinSigParam 'string')) }
                 'strlen' { @((New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string')) }
+                'strcmp' { @((New-PhpBuiltinSigParam 'string1'), (New-PhpBuiltinSigParam 'string2')) }
+                'strcasecmp' { @((New-PhpBuiltinSigParam 'string1'), (New-PhpBuiltinSigParam 'string2')) }
                 'sin' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'float')) }
                 'iterator_to_array' { @((New-PhpBuiltinSigParam 'iterator' $false $false $false $true $null 'Traversable|array'), (New-PhpBuiltinSigParam 'preserve_keys' $true $false $false $true $true 'bool')) }
                 'assert' { @((New-PhpBuiltinSigParam 'assertion'), (New-PhpBuiltinSigParam 'description' $true $false $false $true $null)) }
@@ -1267,8 +1307,28 @@
                 'strtolower' { @((New-PhpBuiltinSigParam 'string')) }
                 'strtoupper' { @((New-PhpBuiltinSigParam 'string')) }
                 'strpos' { @((New-PhpBuiltinSigParam 'haystack'), (New-PhpBuiltinSigParam 'needle'), (New-PhpBuiltinSigParam 'offset' $true $false $false $true ([long]0))) }
+                'str_replace' { @((New-PhpBuiltinSigParam 'search'), (New-PhpBuiltinSigParam 'replace'), (New-PhpBuiltinSigParam 'subject'), (New-PhpBuiltinSigParam 'count' $true $true $false $true $null)) }
+                'str_ireplace' { @((New-PhpBuiltinSigParam 'search'), (New-PhpBuiltinSigParam 'replace'), (New-PhpBuiltinSigParam 'subject'), (New-PhpBuiltinSigParam 'count' $true $true $false $true $null)) }
                 'is_callable' { @((New-PhpBuiltinSigParam 'value'), (New-PhpBuiltinSigParam 'syntax_only' $true $false $false $true $false), (New-PhpBuiltinSigParam 'callable_name' $true $true $false $true $null)) }
                 'count' { @((New-PhpBuiltinSigParam 'value'), (New-PhpBuiltinSigParam 'mode' $true $false $false $true ([long]0))) }
+                'json_decode' { @((New-PhpBuiltinSigParam 'json'), (New-PhpBuiltinSigParam 'associative' $true $false $false $true $null), (New-PhpBuiltinSigParam 'depth' $true $false $false $true ([long]512)), (New-PhpBuiltinSigParam 'flags' $true $false $false $true ([long]0))) }
+                'base_convert' { @((New-PhpBuiltinSigParam 'num'), (New-PhpBuiltinSigParam 'from_base'), (New-PhpBuiltinSigParam 'to_base')) }
+                'strip_tags' { @((New-PhpBuiltinSigParam 'string'), (New-PhpBuiltinSigParam 'allowed_tags' $true $false $false $true $null)) }
+                'similar_text' { @((New-PhpBuiltinSigParam 'string1'), (New-PhpBuiltinSigParam 'string2'), (New-PhpBuiltinSigParam 'percent' $true $true $false $true $null)) }
+                'putenv' { @((New-PhpBuiltinSigParam 'assignment')) }
+                'feof' { @((New-PhpBuiltinSigParam 'stream')) }
+                'fgets' { @((New-PhpBuiltinSigParam 'stream'), (New-PhpBuiltinSigParam 'length' $true $false $false $true $null)) }
+                'get_resource_type' { @((New-PhpBuiltinSigParam 'resource')) }
+                'get_resource_id' { @((New-PhpBuiltinSigParam 'resource')) }
+                'get_resources' { @((New-PhpBuiltinSigParam 'type' $true $false $false $true $null)) }
+                'stream_get_meta_data' { @((New-PhpBuiltinSigParam 'stream')) }
+                'get_extension_funcs' { @((New-PhpBuiltinSigParam 'extension')) }
+                'sscanf' { @((New-PhpBuiltinSigParam 'string'), (New-PhpBuiltinSigParam 'format'), (New-PhpBuiltinSigParam 'vars' $true $true $true)) }
+                'stream_filter_register' { @((New-PhpBuiltinSigParam 'filter_name'), (New-PhpBuiltinSigParam 'class')) }
+                'stream_bucket_make_writeable' { @((New-PhpBuiltinSigParam 'brigade')) }
+                'stream_bucket_append' { @((New-PhpBuiltinSigParam 'brigade'), (New-PhpBuiltinSigParam 'bucket')) }
+                'stream_bucket_new' { @((New-PhpBuiltinSigParam 'stream'), (New-PhpBuiltinSigParam 'buffer')) }
+                'readfile' { @((New-PhpBuiltinSigParam 'filename'), (New-PhpBuiltinSigParam 'use_include_path' $true $false $false $true $false), (New-PhpBuiltinSigParam 'context' $true $false $false $true $null)) }
                 'random_int' { @((New-PhpBuiltinSigParam 'min'), (New-PhpBuiltinSigParam 'max')) }
                 'random_bytes' { @((New-PhpBuiltinSigParam 'length')) }
                 'array_map' { @((New-PhpBuiltinSigParam 'callback'), (New-PhpBuiltinSigParam 'array'), (New-PhpBuiltinSigParam 'arrays' $true $false $true)) }
@@ -1285,6 +1345,7 @@
                 'die' { @((New-PhpBuiltinSigParam 'status' $true $false $false $true ([long]0))) }
                 'ob_start' { @((New-PhpBuiltinSigParam 'callback' $true $false $false $true $null), (New-PhpBuiltinSigParam 'chunk_size' $true $false $false $true ([long]0)), (New-PhpBuiltinSigParam 'flags' $true $false $false $true ([long]112))) }
                 'exec' { @((New-PhpBuiltinSigParam 'command'), (New-PhpBuiltinSigParam 'output' $true $true $false $true $null), (New-PhpBuiltinSigParam 'result_code' $true $true $false $true $null)) }
+                'getimagesize' { @((New-PhpBuiltinSigParam 'filename'), (New-PhpBuiltinSigParam 'image_info' $true $true $false $true $null)) }
                 default { $null }
             }
             if ($null -eq $ps) { return $null }
@@ -1292,6 +1353,7 @@
         }
         function Resolve-PhpBuiltinNamedArguments([string]$fnName, $callArgs) {
             $low = ConvertTo-PhpAsciiLower $fnName
+            $errFnDisp = if ($state.ContainsKey('BuiltinDisplayOverride') -and -not [string]::IsNullOrEmpty([string]$state['BuiltinDisplayOverride'])) { [string]$state['BuiltinDisplayOverride'] } else { $low }
             $def = Get-PhpBuiltinSignatureDef $low
             if ($null -eq $def) {
                 throw 'ALL PHP: Named arguments for builtins are not yet supported'
@@ -1339,7 +1401,7 @@
                                     if ($null -ne $poppedWrap) { [void]$state.CallStack.Add($poppedWrap) }
                                 }
                             }
-                            Throw-PhpError 'ArgumentCountError' ($low + '() does not accept unknown named parameters')
+                            Throw-PhpError 'ArgumentCountError' ($errFnDisp + '() does not accept unknown named parameters')
                         }
                         if (-not $extraNamedSeen.Add([string]$arg.Name)) {
                             Throw-PhpError 'Error' ('Named parameter $' + $arg.Name + ' overwrites previous argument')
@@ -1373,10 +1435,10 @@
                 if ($bound.ContainsKey($pi)) {
                     [void]$resolved.Add($bound[$pi])
                 } elseif (-not $p.Optional) {
-                    Throw-PhpError 'ArgumentCountError' ($low + '(): Argument #' + ($pi + 1) + ' ($' + $p.Name + ') not passed')
+                    Throw-PhpError 'ArgumentCountError' ($errFnDisp + '(): Argument #' + ($pi + 1) + ' ($' + $p.Name + ') not passed')
                 } elseif ($pi -lt $maxNonVarBound -or $extraPos.Count -gt 0) {
                     if (-not [bool]$p.HasKnownDefault) {
-                        Throw-PhpError 'ArgumentCountError' ($low + '(): Argument #' + ($pi + 1) + ' ($' + $p.Name + ') must be passed explicitly, because the default value is not known')
+                        Throw-PhpError 'ArgumentCountError' ($errFnDisp + '(): Argument #' + ($pi + 1) + ' ($' + $p.Name + ') must be passed explicitly, because the default value is not known')
                     }
                     [void]$resolved.Add((Copy-PhpValue $p.DefaultValue))
                 }
@@ -2047,13 +2109,20 @@
             $isHeadersSent=($lowerName -ceq 'headers_sent')
             $isIsCallable=($lowerName -ceq 'is_callable')
             $isExec=($lowerName -ceq 'exec')
+            $isParseStr=($lowerName -ceq 'parse_str')
+            $isProcOpen=($lowerName -ceq 'proc_open')
+            $isFsockopen=($lowerName -ceq 'fsockopen')
+            $isStrReplace=($lowerName -cin @('str_replace','str_ireplace'))
+            $isSimilarText=($lowerName -ceq 'similar_text')
+            $isSscanf=($lowerName -ceq 'sscanf')
+            $isGetimagesize=($lowerName -ceq 'getimagesize')
             $posIndex=0
             $sawNamed=$false
             for($i=0;$i-lt$expressions.Count;$i++) {
                 $expression=$expressions[$i]
                 if($expression.Kind-ceq'named_argument') {
                     $sawNamed=$true
-                    if(($isSettype -and $expression.Name -ceq 'var') -or ($isHeadersSent -and $expression.Name -in @('filename','line')) -or ($isIsCallable -and $expression.Name -ceq 'callable_name') -or ($isExec -and $expression.Name -in @('output','result_code'))) {
+                    if(($isSettype -and $expression.Name -ceq 'var') -or ($isHeadersSent -and $expression.Name -in @('filename','line')) -or ($isIsCallable -and $expression.Name -ceq 'callable_name') -or ($isExec -and $expression.Name -in @('output','result_code')) -or ($isParseStr -and $expression.Name -ceq 'result') -or ($isProcOpen -and $expression.Name -ceq 'pipes') -or ($isFsockopen -and $expression.Name -in @('error_code','error_message')) -or ($isStrReplace -and $expression.Name -ceq 'count') -or ($isSimilarText -and $expression.Name -ceq 'percent') -or ($isGetimagesize -and $expression.Name -ceq 'image_info')) {
                         $exprInner=$expression.Expr
                         if($exprInner.Kind -notin @('variable','dynamic_variable','index','property','static_property') -or ($exprInner.Kind -ceq 'variable' -and $exprInner.Name -ceq 'GLOBALS')) {
                             Throw-PhpError 'Error' ($lowerName + '(): Argument ($' + $expression.Name + ') could not be passed by reference') ('ALL PHP: ' + $lowerName + '() argument must be passed by reference')
@@ -2096,9 +2165,10 @@
                     if ($sawNamed) {
                         Throw-PhpError 'Error' 'Cannot use positional argument after named argument' 'ALL PHP: Positional argument after named argument'
                     }
-                    if(($isSettype -and $posIndex -eq 0) -or ($isPregMatch -and $posIndex -eq 2) -or ($isHeadersSent -and ($posIndex -eq 0 -or $posIndex -eq 1)) -or ($isIsCallable -and $posIndex -eq 2) -or ($isExec -and ($posIndex -eq 1 -or $posIndex -eq 2))) {
+                    if(($isSettype -and $posIndex -eq 0) -or ($isPregMatch -and $posIndex -eq 2) -or ($isHeadersSent -and ($posIndex -eq 0 -or $posIndex -eq 1)) -or ($isIsCallable -and $posIndex -eq 2) -or ($isExec -and ($posIndex -eq 1 -or $posIndex -eq 2)) -or ($isParseStr -and $posIndex -eq 1) -or ($isProcOpen -and $posIndex -eq 2) -or ($isFsockopen -and ($posIndex -eq 2 -or $posIndex -eq 3)) -or ($isStrReplace -and $posIndex -eq 3) -or ($isSimilarText -and $posIndex -eq 2) -or ($isSscanf -and $posIndex -ge 2) -or ($isGetimagesize -and $posIndex -eq 1)) {
                         if($expression.Kind -notin @('variable','dynamic_variable','index','property','static_property') -or ($expression.Kind -ceq 'variable' -and $expression.Name -ceq 'GLOBALS')) {
-                            Throw-PhpError 'Error' ($lowerName + '(): Argument #' + ($posIndex + 1) + ' could not be passed by reference') ('ALL PHP: ' + $lowerName + '() reference argument must be passed by reference')
+                            $refParamLabel = if ($isStrReplace -and $posIndex -eq 3) { ' ($count)' } elseif ($isSimilarText -and $posIndex -eq 2) { ' ($percent)' } else { '' }
+                            Throw-PhpError 'Error' ($lowerName + '(): Argument #' + ($posIndex + 1) + $refParamLabel + ' could not be passed by reference') ('ALL PHP: ' + $lowerName + '() reference argument must be passed by reference')
                         }
                         $cell=Get-PhpLValueCell $expression
                         [void]$result.Add($cell)

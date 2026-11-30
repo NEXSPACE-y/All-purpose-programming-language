@@ -6,7 +6,8 @@
 use std::collections::{BTreeMap, HashMap};
 use std::env;
 use std::fs;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
@@ -24,9 +25,12 @@ pub struct PhptCase {
     pub expect_regex: Option<String>,
     pub skipif: Option<String>,
     pub ini: Option<String>,
+    pub env: Option<String>,
     pub args: Option<String>,
     pub stdin: Option<String>,
+    pub capture_stdio: Option<String>,
     pub clean: Option<String>,
+    pub conflicts: bool,
     pub unsupported_section: Option<String>,
 }
 
@@ -45,9 +49,35 @@ const UNSUPPORTED_SECTIONS: &[&str] = &[
     "DEFLATE_POST",
 ];
 
+fn decode_phpt_bytes(raw: &[u8]) -> String {
+    match std::str::from_utf8(raw) {
+        Ok(s) => s.to_string(),
+        Err(_) => raw.iter().map(|&b| b as char).collect(),
+    }
+}
+
+fn normalize_lexical_path(p: &Path) -> PathBuf {
+    let abs = if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        env::current_dir().map(|cwd| cwd.join(p)).unwrap_or_else(|_| p.to_path_buf())
+    };
+    let mut out = PathBuf::new();
+    for comp in abs.components() {
+        match comp {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            c => out.push(c.as_os_str()),
+        }
+    }
+    out
+}
+
 pub fn parse_phpt(path: &Path) -> Option<PhptCase> {
     let raw = fs::read(path).ok()?;
-    let text = String::from_utf8_lossy(&raw).replace("\r\n", "\n");
+    let text = decode_phpt_bytes(&raw).replace("\r\n", "\n");
     let mut current_sec = String::new();
     let mut sections: HashMap<String, String> = HashMap::new();
     let mut has_lines: HashMap<String, bool> = HashMap::new();
@@ -116,29 +146,61 @@ pub fn parse_phpt(path: &Path) -> Option<PhptCase> {
         }
     }
 
+    let read_external = |key: &str| -> Option<String> {
+        let rel = sections.get(key)?.trim();
+        if rel.is_empty() {
+            return None;
+        }
+        let ext_path = path.parent()?.join(rel);
+        let bytes = fs::read(&ext_path).ok()?;
+        Some(decode_phpt_bytes(&bytes).replace("\r\n", "\n"))
+    };
+    let expect = sections.get("EXPECT").cloned().or_else(|| read_external("EXPECT_EXTERNAL"));
+    let expectf = sections.get("EXPECTF").cloned().or_else(|| read_external("EXPECTF_EXTERNAL"));
+    let expect_regex = sections.get("EXPECTREGEX").cloned().or_else(|| read_external("EXPECTREGEX_EXTERNAL"));
+    let has_conflicts = sections.contains_key("CONFLICTS")
+        || path.parent().is_some_and(|p| p.join("open_basedir.inc").exists())
+        || path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.contains("open_basedir"));
+
+    let stdin = sections.get("STDIN").map(|s| {
+        let mut out = s.clone();
+        if has_lines.get("STDIN").copied().unwrap_or(false) {
+            out.push('\n');
+        }
+        out
+    });
+
     Some(PhptCase {
         path: path.to_path_buf(),
         title,
         code,
-        expect: sections.get("EXPECT").cloned(),
-        expectf: sections.get("EXPECTF").cloned(),
-        expect_regex: sections.get("EXPECTREGEX").cloned(),
+        expect,
+        expectf,
+        expect_regex,
         skipif,
         ini: sections.get("INI").cloned(),
+        env: sections.get("ENV").cloned(),
         args: sections.get("ARGS").cloned(),
-        stdin: sections.get("STDIN").cloned(),
+        stdin,
+        capture_stdio: sections.get("CAPTURE_STDIO").cloned(),
         clean: sections.get("CLEAN").cloned(),
+        conflicts: has_conflicts,
         unsupported_section,
     })
 }
 
-fn collect_phpt_files(dir: &Path, out: &mut Vec<PathBuf>) {
+fn collect_phpt_files(dir: &Path, out: &mut Vec<PathBuf>, recursive: bool) {
     if let Ok(entries) = fs::read_dir(dir) {
         let mut children: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
         children.sort();
         for p in children {
             if p.is_dir() {
-                collect_phpt_files(&p, out);
+                if recursive {
+                    collect_phpt_files(&p, out, true);
+                }
             } else if p.extension().and_then(|e| e.to_str()) == Some("phpt") {
                 out.push(p);
             }
@@ -163,6 +225,7 @@ enum ExpectToken {
     UnsignedInt,
     Hex,
     Float,
+    InlineRegex(Vec<RxInst>),
 }
 
 fn compile_expectf(pattern: &str) -> Vec<ExpectToken> {
@@ -181,6 +244,24 @@ fn compile_expectf(pattern: &str) -> Vec<ExpectToken> {
         if chars[i] == '%' && i + 1 < chars.len() {
             let next = chars[i + 1];
             match next {
+                'r' => {
+                    if let Some(end_r) = (i + 2..chars.len().saturating_sub(1))
+                        .find(|&j| chars[j] == '%' && chars[j + 1] == 'r')
+                    {
+                        flush_lit(&mut lit, &mut tokens);
+                        let inner = &chars[i + 2..end_r];
+                        let mut rpos = 0usize;
+                        let mut rprog = Vec::new();
+                        if compile_regex_seq(inner, &mut rpos, &mut rprog, false, false) {
+                            rprog.push(RxInst::Match);
+                            tokens.push(ExpectToken::InlineRegex(rprog));
+                        }
+                        i = end_r + 2;
+                    } else {
+                        lit.push('%');
+                        i += 1;
+                    }
+                }
                 '%' => {
                     lit.push('%');
                     i += 2;
@@ -337,6 +418,9 @@ fn normalize_diag_newlines(s: &str) -> String {
                 if prev_byte != b'\n'
                     && prev_byte != b'"'
                     && prev_byte != b'\''
+                    && prev_byte != b'|'
+                    && prev_byte != b'('
+                    && (before.matches("%r").count() % 2 == 0)
                     && !before.ends_with("PHP ")
                 {
                     rebuilt.push('\n');
@@ -375,7 +459,25 @@ pub fn match_expectf(pattern: &str, actual: &str) -> bool {
             norm_act = stripped.trim_end();
         }
     }
+    if match_expectf_tokens(norm_pat, norm_act) {
+        return true;
+    }
+    if norm_pat.contains("%r") {
+        let raw_act_owned = actual.replace("\r\n", "\n");
+        let mut raw_act = raw_act_owned.trim();
+        if !norm_pat.contains("Stack trace:") {
+            if let Some(stripped) = raw_act.strip_suffix("\nStack trace:\n#0 {main}") {
+                raw_act = stripped.trim_end();
+            }
+        }
+        if match_expectf_tokens(norm_pat, raw_act) {
+            return true;
+        }
+    }
+    false
+}
 
+fn match_expectf_tokens(norm_pat: &str, norm_act: &str) -> bool {
     let tokens = compile_expectf(norm_pat);
     let chars: Vec<char> = norm_act.chars().collect();
     let tlen = tokens.len();
@@ -384,6 +486,19 @@ pub fn match_expectf(pattern: &str, actual: &str) -> bool {
 
     // Guard against extreme memory allocation on multi-megabyte outputs
     if (tlen + 1).saturating_mul(stride) > 20_000_000 {
+        if !norm_pat.contains("%a") && !norm_pat.contains("%A") && !norm_pat.contains("%r") {
+            let pat_lines: Vec<&str> = norm_pat.split('\n').collect();
+            let act_lines: Vec<&str> = norm_act.split('\n').collect();
+            if pat_lines.len() != act_lines.len() {
+                return false;
+            }
+            for (pl, al) in pat_lines.iter().zip(act_lines.iter()) {
+                if !match_expectf_tokens(pl, al) {
+                    return false;
+                }
+            }
+            return true;
+        }
         return norm_pat == norm_act;
     }
 
@@ -473,10 +588,72 @@ pub fn match_expectf(pattern: &str, actual: &str) -> bool {
                     stack.push((ti + 1, end));
                 }
             }
+            ExpectToken::InlineRegex(prog) => {
+                for end in run_inline_regex_ends(prog, &chars, ci) {
+                    stack.push((ti + 1, end));
+                }
+            }
         }
     }
 
     false
+}
+
+fn run_inline_regex_ends(prog: &[RxInst], chars: &[char], start_ci: usize) -> Vec<usize> {
+    let plen = prog.len();
+    let clen = chars.len();
+    let rem_stride = (clen - start_ci) + 1;
+    let total = plen.saturating_mul(rem_stride);
+    let mut visited = if total <= 20_000_000 { Some(vec![false; total]) } else { None };
+    let mut visited_set = if visited.is_none() { Some(std::collections::HashSet::new()) } else { None };
+    let mut ends: Vec<usize> = Vec::new();
+    let mut seen_ends = std::collections::HashSet::new();
+    let mut stack: Vec<(usize, usize)> = Vec::with_capacity(64);
+    stack.push((0, start_ci));
+
+    while let Some((pc, ci)) = stack.pop() {
+        if let Some(ref mut v) = visited {
+            let idx = pc * rem_stride + (ci - start_ci);
+            if v[idx] {
+                continue;
+            }
+            v[idx] = true;
+        } else if let Some(ref mut s) = visited_set {
+            if !s.insert((pc, ci)) {
+                continue;
+            }
+        }
+        match &prog[pc] {
+            RxInst::Match => {
+                if seen_ends.insert(ci) {
+                    ends.push(ci);
+                }
+            }
+            RxInst::Jmp(target) => {
+                stack.push((*target, ci));
+            }
+            RxInst::Split(a, b) => {
+                stack.push((*b, ci));
+                stack.push((*a, ci));
+            }
+            RxInst::StartAnchor => {
+                if ci == 0 || chars[ci - 1] == '\n' {
+                    stack.push((pc + 1, ci));
+                }
+            }
+            RxInst::EndAnchor => {
+                if ci == clen || chars[ci] == '\n' {
+                    stack.push((pc + 1, ci));
+                }
+            }
+            RxInst::Class(cls) => {
+                if ci < clen && cls.matches(chars[ci]) {
+                    stack.push((pc + 1, ci + 1));
+                }
+            }
+        }
+    }
+    ends
 }
 
 #[derive(Debug, Clone)]
@@ -531,7 +708,7 @@ enum RxInst {
     Match,
 }
 
-fn compile_regex_seq(p: &[char], pos: &mut usize, prog: &mut Vec<RxInst>, stop_on_rparen: bool) -> bool {
+fn compile_regex_seq(p: &[char], pos: &mut usize, prog: &mut Vec<RxInst>, stop_on_rparen: bool, dotall: bool) -> bool {
     let mut branches: Vec<Vec<RxInst>> = vec![Vec::new()];
 
     let parse_escape = |p: &[char], idx: &mut usize| -> RxAtomClass {
@@ -580,7 +757,7 @@ fn compile_regex_seq(p: &[char], pos: &mut usize, prog: &mut Vec<RxInst>, stop_o
                     *pos += 2;
                 }
             }
-            if !compile_regex_seq(p, pos, &mut item_insts, true) {
+            if !compile_regex_seq(p, pos, &mut item_insts, true, dotall) {
                 return false;
             }
         } else if ch == '[' {
@@ -635,7 +812,7 @@ fn compile_regex_seq(p: &[char], pos: &mut usize, prog: &mut Vec<RxInst>, stop_o
             item_insts.push(RxInst::Class(RxAtomClass::Set { negated, ranges, specials }));
         } else if ch == '.' {
             *pos += 1;
-            item_insts.push(RxInst::Class(RxAtomClass::AnyNonNl));
+            item_insts.push(RxInst::Class(if dotall { RxAtomClass::AnyChar } else { RxAtomClass::AnyNonNl }));
         } else if ch == '\\' {
             *pos += 1;
             item_insts.push(RxInst::Class(parse_escape(p, pos)));
@@ -817,7 +994,7 @@ pub fn match_expect_regex(pattern: &str, actual: &str) -> bool {
     let pchars: Vec<char> = norm_pat.chars().collect();
     let mut pos = 0usize;
     let mut prog: Vec<RxInst> = Vec::new();
-    if !compile_regex_seq(&pchars, &mut pos, &mut prog, false) {
+    if !compile_regex_seq(&pchars, &mut pos, &mut prog, false, true) {
         return false;
     }
     prog.push(RxInst::Match);
@@ -1055,18 +1232,22 @@ function Parse-PhptErrorReporting([string]$expr) {
     $val = [long]0
     if ([long]::TryParse($expr.Trim(), [ref]$val)) { return [string]$val }
     try {
-        $tokens = [regex]::Matches($expr, '[~&|^()]|[A-Za-z_0-9]+') | ForEach-Object { $_.Value }
+        $tokens = [regex]::Matches($expr, '[~!&|^()]|[A-Za-z_0-9]+') | ForEach-Object { $_.Value }
         $acc = [long]0
         $op = '|'
-        $neg = $false
+        $unaryOps = [System.Collections.Generic.List[string]]::new()
         foreach ($tok in $tokens) {
-            if ($tok -eq '~') { $neg = -not $neg; continue }
+            if ($tok -eq '~' -or $tok -eq '!') { [void]$unaryOps.Add($tok); continue }
             if ($tok -in @('&','|','^')) { $op = $tok; continue }
             if ($tok -in @('(',')')) { continue }
             $num = [long]0
             if ($map.ContainsKey($tok)) { $num = [long]$map[$tok] }
             elseif (-not [long]::TryParse($tok, [ref]$num)) { return '30719' }
-            if ($neg) { $num = -bnot $num; $neg = $false }
+            for ($ui = $unaryOps.Count - 1; $ui -ge 0; $ui--) {
+                if ($unaryOps[$ui] -eq '~') { $num = -bnot $num }
+                elseif ($unaryOps[$ui] -eq '!') { $num = if ($num -eq 0) { [long]1 } else { [long]0 } }
+            }
+            $unaryOps.Clear()
             if ($op -eq '|') { $acc = $acc -bor $num }
             elseif ($op -eq '&') { $acc = $acc -band $num }
             elseif ($op -eq '^') { $acc = $acc -bxor $num }
@@ -1087,12 +1268,16 @@ function Parse-PhptIni([string]$iniText) {
         if ($eq -le 0) { continue }
         $k = $line.Substring(0, $eq).Trim()
         $v = $line.Substring($eq + 1).Trim()
-        if (($v.StartsWith('"') -and $v.EndsWith('"')) -or ($v.StartsWith("'") -and $v.EndsWith("'"))) {
+        $wasQuoted = (($v.StartsWith('"') -and $v.EndsWith('"')) -or ($v.StartsWith("'") -and $v.EndsWith("'")))
+        if ($wasQuoted) {
             if ($v.Length -ge 2) { $v = $v.Substring(1, $v.Length - 2) }
         }
         if ($k -ceq 'error_reporting') { $v = Parse-PhptErrorReporting $v }
         elseif ($v -ieq 'On' -or $v -ieq 'True') { $v = '1' }
         elseif ($v -ieq 'Off' -or $v -ieq 'False') { $v = '0' }
+        elseif ($k -ceq 'sys_temp_dir' -and -not $wasQuoted -and $v.IndexOf('\') -ge 0 -and -not $v.Contains('\\')) {
+            $v = $v.Replace('\', '\\')
+        }
         $tbl[$k] = $v
     }
     return $tbl
@@ -1109,7 +1294,22 @@ function Parse-PhptArgs([string]$argsText) {
     return @($list.ToArray())
 }
 
-function Invoke-PhptSnippet([string]$code, [string]$sourcePath, $iniMap, [string[]]$scriptArgs, [string]$stdinText = '') {
+function Parse-PhptEnv([string]$envText) {
+    $tbl = @{}
+    if ([string]::IsNullOrWhiteSpace($envText)) { return $tbl }
+    foreach ($rawLine in ($envText -split "`r?`n")) {
+        $line = $rawLine.Trim()
+        if ($line.Length -eq 0 -or $line.StartsWith('#') -or $line.StartsWith(';')) { continue }
+        $eq = $line.IndexOf('=')
+        if ($eq -le 0) { continue }
+        $k = $line.Substring(0, $eq).Trim()
+        $v = $line.Substring($eq + 1)
+        if ($k.Length -gt 0) { $tbl[$k] = $v }
+    }
+    return $tbl
+}
+
+function Invoke-PhptSnippet([string]$code, [string]$sourcePath, $iniMap, [string[]]$scriptArgs, [string]$stdinText = '', $envMap = $null, [string]$captureStdio = '') {
     $mem = [System.IO.MemoryStream]::new()
     $swOut = [System.IO.StringWriter]::new([System.Globalization.CultureInfo]::InvariantCulture)
     $swErr = [System.IO.StringWriter]::new([System.Globalization.CultureInfo]::InvariantCulture)
@@ -1117,6 +1317,13 @@ function Invoke-PhptSnippet([string]$code, [string]$sourcePath, $iniMap, [string
     $oldErr = [Console]::Error
     $oldIn = [Console]::In
     $oldLoc = Get-Location
+    $savedEnv = @{}
+    if ($null -ne $envMap) {
+        foreach ($ek in @($envMap.Keys)) {
+            $savedEnv[$ek] = [Environment]::GetEnvironmentVariable([string]$ek)
+            [Environment]::SetEnvironmentVariable([string]$ek, [string]$envMap[$ek])
+        }
+    }
     $ctx = @{
         SourceMode = 'file'
         SourcePath = $sourcePath
@@ -1127,6 +1334,9 @@ function Invoke-PhptSnippet([string]$code, [string]$sourcePath, $iniMap, [string
     }
     if ($stdinText.Length -gt 0) {
         $ctx['StdinText'] = $stdinText
+    }
+    if ($captureStdio.Length -gt 0) {
+        $ctx['CaptureStdio'] = $captureStdio
     }
     $errMsg = $null
     try {
@@ -1144,6 +1354,11 @@ function Invoke-PhptSnippet([string]$code, [string]$sourcePath, $iniMap, [string
     } catch {
         $errMsg = $_.Exception.Message
     } finally {
+        if ($null -ne $envMap) {
+            foreach ($ek in @($savedEnv.Keys)) {
+                [Environment]::SetEnvironmentVariable([string]$ek, $savedEnv[$ek])
+            }
+        }
         [Console]::SetIn($oldIn)
         [Console]::SetOut($oldOut)
         [Console]::SetError($oldErr)
@@ -1155,11 +1370,20 @@ function Invoke-PhptSnippet([string]$code, [string]$sourcePath, $iniMap, [string
     $consoleErr = $swErr.ToString()
     $swOut.Dispose()
     $swErr.Dispose()
+    $allBytes = $rawBytes
+    if ($consoleOut.Length -gt 0 -or $consoleErr.Length -gt 0) {
+        $extraB = [System.Text.Encoding]::UTF8.GetBytes($consoleOut + $consoleErr)
+        $joined = [byte[]]::new($rawBytes.Length + $extraB.Length)
+        [Array]::Copy($rawBytes, 0, $joined, 0, $rawBytes.Length)
+        [Array]::Copy($extraB, 0, $joined, $rawBytes.Length, $extraB.Length)
+        $allBytes = $joined
+    }
     $combined = [System.Text.Encoding]::UTF8.GetString($rawBytes)
     if ($consoleOut.Length -gt 0) { $combined += $consoleOut }
     if ($consoleErr.Length -gt 0) { $combined += $consoleErr }
     return [pscustomobject]@{
         Output = $combined
+        OutputBytes = $allBytes
         Error = $errMsg
     }
 }
@@ -1175,6 +1399,7 @@ foreach ($c in @($cases)) {
     [Console]::Out.WriteLine("__PHPT_START__:$idx")
     [Console]::Out.Flush()
     $sourcePath = [string]$c.source_path
+    try { if ($sourcePath.Length -gt 0) { $sourcePath = [System.IO.Path]::GetFullPath($sourcePath) } } catch {}
     $unsupportedSec = [string]$c.unsupported_section
     if ($unsupportedSec.Length -gt 0) {
         $obj = @{ index=$idx; status='skipif'; output_b64=''; error_b64=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("Unsupported PHPT section: --$unsupportedSec--")) }
@@ -1184,13 +1409,15 @@ foreach ($c in @($cases)) {
     }
     $iniText = if ($c.ini_b64) { [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([string]$c.ini_b64)) } else { '' }
     $iniMap = Parse-PhptIni $iniText
+    $envText = if ($c.env_b64) { [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([string]$c.env_b64)) } else { '' }
+    $envMap = Parse-PhptEnv $envText
     $argsText = if ($c.args_b64) { [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([string]$c.args_b64)) } else { '' }
     $extraArgs = Parse-PhptArgs $argsText
     $scriptArgs = [string[]]@(@($sourcePath) + @($extraArgs))
 
     $skipifCode = if ($c.skipif_b64) { [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([string]$c.skipif_b64)) } else { '' }
     if ($skipifCode.Length -gt 0) {
-        $skipRes = Invoke-PhptSnippet $skipifCode $sourcePath $iniMap $scriptArgs
+        $skipRes = Invoke-PhptSnippet $skipifCode $sourcePath $iniMap $scriptArgs '' $envMap
         $trimmedSkip = $skipRes.Output.Trim()
         if ($trimmedSkip -imatch '^skip') {
             $obj = @{ index=$idx; status='skipif'; output_b64=''; error_b64=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($trimmedSkip)) }
@@ -1215,8 +1442,9 @@ foreach ($c in @($cases)) {
             $createdTempPhp = $true
         } catch {}
     }
+    $capStdio = if ($c.capture_stdio) { [string]$c.capture_stdio } else { '' }
     try {
-        $runRes = Invoke-PhptSnippet $fileCode $sourcePath $iniMap $scriptArgs $stdinText
+        $runRes = Invoke-PhptSnippet $fileCode $sourcePath $iniMap $scriptArgs $stdinText $envMap $capStdio
     } finally {
         if ($createdTempPhp) {
             try { [System.IO.File]::Delete($sourcePath) } catch {}
@@ -1224,9 +1452,9 @@ foreach ($c in @($cases)) {
     }
     $cleanCode = if ($c.clean_b64) { [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([string]$c.clean_b64)) } else { '' }
     if ($cleanCode.Length -gt 0) {
-        [void](Invoke-PhptSnippet $cleanCode $sourcePath $iniMap $scriptArgs '')
+        [void](Invoke-PhptSnippet $cleanCode $sourcePath @{} $scriptArgs '' $envMap)
     }
-    $outB64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($runRes.Output))
+    $outB64 = [Convert]::ToBase64String($runRes.OutputBytes)
     if ($null -ne $runRes.Error) {
         $errB64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($runRes.Error))
         $obj = @{ index=$idx; status='unsupported'; output_b64=$outB64; error_b64=$errB64 }
@@ -1405,6 +1633,11 @@ fn run_worker_batch(
                 .as_deref()
                 .map(|s| base64_encode(s.as_bytes()))
                 .unwrap_or_default();
+            let env_b64 = case
+                .env
+                .as_deref()
+                .map(|s| base64_encode(s.as_bytes()))
+                .unwrap_or_default();
             let args_b64 = case
                 .args
                 .as_deref()
@@ -1422,14 +1655,17 @@ fn run_worker_batch(
                 .unwrap_or_default();
             let code_b64 = base64_encode(case.code.as_bytes());
             let unsup_sec = case.unsupported_section.as_deref().unwrap_or("");
+            let cap_stdio = case.capture_stdio.as_deref().unwrap_or("");
 
             manifest.push_str(&format!(
-                "  {{\"index\":{},\"source_path\":{},\"unsupported_section\":{},\"skipif_b64\":{},\"ini_b64\":{},\"args_b64\":{},\"stdin_b64\":{},\"clean_b64\":{},\"code_b64\":{}}}",
+                "  {{\"index\":{},\"source_path\":{},\"unsupported_section\":{},\"capture_stdio\":{},\"skipif_b64\":{},\"ini_b64\":{},\"env_b64\":{},\"args_b64\":{},\"stdin_b64\":{},\"clean_b64\":{},\"code_b64\":{}}}",
                 orig_idx,
                 json_escape(&source_path.to_string_lossy()),
                 json_escape(unsup_sec),
+                json_escape(cap_stdio),
                 json_escape(&skipif_b64),
                 json_escape(&ini_b64),
+                json_escape(&env_b64),
                 json_escape(&args_b64),
                 json_escape(&stdin_b64),
                 json_escape(&clean_b64),
@@ -1441,13 +1677,22 @@ fn run_worker_batch(
         let _ = fs::write(&manifest_path, manifest.as_bytes());
         let _ = fs::write(&worker_ps1_path, WORKER_PS1.as_bytes());
 
+        let self_exe_str = env::current_exe()
+            .map(|p| normalize_lexical_path(&p).to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let self_exe_escaped = if self_exe_str.is_empty() {
+            String::new()
+        } else {
+            format!("\"{}\"", self_exe_str)
+        };
+        let adapter_abs = normalize_lexical_path(adapter_path).to_string_lossy().into_owned();
         let mut child = Err(std::io::Error::new(
             std::io::ErrorKind::NotFound,
             "No PowerShell binary found",
         ));
         for shell in shells {
-            match Command::new(shell)
-                .arg("-NoProfile")
+            let mut cmd = Command::new(shell);
+            cmd.arg("-NoProfile")
                 .arg("-ExecutionPolicy")
                 .arg("Bypass")
                 .arg("-File")
@@ -1455,8 +1700,14 @@ fn run_worker_batch(
                 .arg(&manifest_path)
                 .arg(adapter_path)
                 .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
+                .stderr(Stdio::piped());
+            if !self_exe_str.is_empty() {
+                cmd.env("ALL_PHP_BINARY", &self_exe_str);
+                cmd.env("TEST_PHP_EXECUTABLE", &self_exe_str);
+                cmd.env("TEST_PHP_EXECUTABLE_ESCAPED", &self_exe_escaped);
+            }
+            cmd.env("ALL_PHP_ADAPTER_PATH", &adapter_abs);
+            match cmd.spawn()
             {
                 Ok(h) => {
                     child = Ok(h);
@@ -1491,8 +1742,7 @@ fn run_worker_batch(
                                             .unwrap_or_default();
                                         let err_b64 = extract_json_str_field(json_part, "error_b64")
                                             .unwrap_or_default();
-                                        let output = String::from_utf8_lossy(&base64_decode(&out_b64))
-                                            .into_owned();
+                                        let output = decode_phpt_bytes(&base64_decode(&out_b64));
                                         let error = String::from_utf8_lossy(&base64_decode(&err_b64))
                                             .into_owned();
                                         let _ = tx.send(WorkerEvent::Result(WorkerCaseResult {
@@ -1626,7 +1876,7 @@ fn cmd_scan_phpt(dir_arg: &str) {
     let start = Instant::now();
     let root = Path::new(dir_arg);
     let mut files = Vec::new();
-    collect_phpt_files(root, &mut files);
+    collect_phpt_files(root, &mut files, true);
     let total_files = files.len();
 
     let workers = thread::available_parallelism()
@@ -1718,7 +1968,7 @@ fn parse_phpt_error_reporting_rust(expr: &str) -> String {
     let mut i = 0usize;
     while i < chars.len() {
         let c = chars[i];
-        if matches!(c, '~' | '&' | '|' | '^' | '(' | ')') {
+        if matches!(c, '~' | '!' | '&' | '|' | '^' | '(' | ')') {
             tokens.push(c.to_string());
             i += 1;
         } else if c.is_ascii_alphanumeric() || c == '_' {
@@ -1734,10 +1984,10 @@ fn parse_phpt_error_reporting_rust(expr: &str) -> String {
 
     let mut acc: i64 = 0;
     let mut op = '|';
-    let mut neg = false;
+    let mut unary_ops: Vec<char> = Vec::new();
     for tok in tokens {
-        if tok == "~" {
-            neg = !neg;
+        if tok == "~" || tok == "!" {
+            unary_ops.push(tok.chars().next().unwrap());
             continue;
         }
         if tok == "&" || tok == "|" || tok == "^" {
@@ -1754,10 +2004,14 @@ fn parse_phpt_error_reporting_rust(expr: &str) -> String {
         } else {
             return "30719".to_string();
         };
-        if neg {
-            num = !num;
-            neg = false;
+        for u in unary_ops.iter().rev() {
+            match u {
+                '~' => num = !num,
+                '!' => num = if num == 0 { 1 } else { 0 },
+                _ => {}
+            }
         }
+        unary_ops.clear();
         match op {
             '|' => acc |= num,
             '&' => acc &= num,
@@ -1852,9 +2106,6 @@ fn try_execute_phpt_native(idx: usize, case: &PhptCase) -> Option<WorkerCaseResu
     if case.stdin.as_ref().is_some_and(|s| !s.is_empty()) {
         return None;
     }
-    if case.clean.as_ref().is_some_and(|s| !s.is_empty()) {
-        return None;
-    }
 
     let stem = case
         .path
@@ -1935,9 +2186,31 @@ fn try_execute_phpt_native(idx: usize, case: &PhptCase) -> Option<WorkerCaseResu
     })
     .ok()?;
 
+    let run_clean_in_rust = || -> bool {
+        let Some(ref clean_code) = case.clean else {
+            return true;
+        };
+        if clean_code.is_empty() {
+            return true;
+        }
+        let clean_res = std::panic::catch_unwind(|| {
+            all_engine::php_vm::execute_php_script(
+                clean_code,
+                &source_path_str,
+                &ini,
+                &script_args,
+                &[],
+            )
+        });
+        matches!(clean_res, Ok(all_engine::php_vm::PhpVmOutcome::Executed { .. }))
+    };
+
     if let all_engine::php_vm::PhpVmOutcome::Executed { output, .. } = main_res {
         let out_str = String::from_utf8_lossy(&output).into_owned();
         if match_phpt_output(&out_str, case) {
+            if !run_clean_in_rust() {
+                return None;
+            }
             return Some(WorkerCaseResult {
                 index: idx,
                 status: "executed".to_string(),
@@ -1963,6 +2236,9 @@ fn try_execute_phpt_native(idx: usize, case: &PhptCase) -> Option<WorkerCaseResu
     {
         let out_str = String::from_utf8_lossy(&combined_output).into_owned();
         if match_phpt_output(&out_str, case) {
+            if !run_clean_in_rust() {
+                return None;
+            }
             return Some(WorkerCaseResult {
                 index: idx,
                 status: "executed".to_string(),
@@ -2019,7 +2295,7 @@ fn cmd_run_phpt(args: &[String]) {
         std::process::exit(2);
     }
 
-    let root = PathBuf::from(&args[0]);
+    let root = normalize_lexical_path(Path::new(&args[0]));
     let mut filter: Option<String> = None;
     let mut limit: Option<usize> = None;
     let mut shard: Option<(usize, usize)> = None;
@@ -2028,6 +2304,7 @@ fn cmd_run_phpt(args: &[String]) {
     let mut oracle_path: Option<PathBuf> = None;
     let mut report_path: Option<PathBuf> = None;
     let mut timeout_sec: u64 = 0;
+    let mut top_only = false;
     let mut workers = thread::available_parallelism()
         .map(|n| n.get().min(8))
         .unwrap_or(4);
@@ -2092,6 +2369,10 @@ fn cmd_run_phpt(args: &[String]) {
                 }
                 i += 2;
             }
+            "--top-only" => {
+                top_only = true;
+                i += 1;
+            }
             other => {
                 eprintln!("Unknown option: {}", other);
                 std::process::exit(2);
@@ -2106,7 +2387,7 @@ fn cmd_run_phpt(args: &[String]) {
 
     let start = Instant::now();
     let mut files = Vec::new();
-    collect_phpt_files(&root, &mut files);
+    collect_phpt_files(&root, &mut files, !top_only);
     files.sort();
     if let Some(ref f) = filter {
         let fl = f.to_lowercase();
@@ -2146,8 +2427,16 @@ fn cmd_run_phpt(args: &[String]) {
         }
     } else {
         let mut native_buckets: Vec<Vec<(usize, PhptCase)>> = vec![Vec::new(); actual_workers];
+        let mut non_conflict_slot = 0usize;
         for (idx, c) in cases.iter().enumerate() {
-            native_buckets[idx % actual_workers].push((idx, c.clone()));
+            let bucket_idx = if c.conflicts {
+                0
+            } else {
+                let s = non_conflict_slot;
+                non_conflict_slot += 1;
+                if actual_workers > 1 { 1 + (s % (actual_workers - 1)) } else { 0 }
+            };
+            native_buckets[bucket_idx].push((idx, c.clone()));
         }
         let mut native_handles = Vec::new();
         for bucket in native_buckets {
@@ -2157,7 +2446,10 @@ fn cmd_run_phpt(args: &[String]) {
             let nres_arc = Arc::clone(&native_results);
             let fb_arc = Arc::clone(&fallback_cases);
             let is_rust_only = engine_mode == EngineMode::Rust;
-            native_handles.push(thread::spawn(move || {
+            native_handles.push(
+                thread::Builder::new()
+                    .stack_size(16 * 1024 * 1024)
+                    .spawn(move || {
                 let mut local_ok = Vec::new();
                 let mut local_fb = Vec::new();
                 for (idx, case) in bucket {
@@ -2180,7 +2472,9 @@ fn cmd_run_phpt(args: &[String]) {
                 if !local_fb.is_empty() {
                     fb_arc.lock().unwrap().extend(local_fb);
                 }
-            }));
+            })
+            .expect("spawn native worker"),
+            );
         }
         for h in native_handles {
             let _ = h.join();
@@ -2198,8 +2492,16 @@ fn cmd_run_phpt(args: &[String]) {
         native_results.lock().unwrap().drain(..).collect::<Vec<_>>(),
     ));
     let mut buckets: Vec<Vec<(usize, PhptCase)>> = vec![Vec::new(); actual_workers];
-    for (slot, pair) in pending_fallback.into_iter().enumerate() {
-        buckets[slot % actual_workers].push(pair);
+    let mut non_conflict_fb_slot = 0usize;
+    for (idx, c) in pending_fallback {
+        let bucket_idx = if c.conflicts {
+            0
+        } else {
+            let s = non_conflict_fb_slot;
+            non_conflict_fb_slot += 1;
+            if actual_workers > 1 { 1 + (s % (actual_workers - 1)) } else { 0 }
+        };
+        buckets[bucket_idx].push((idx, c));
     }
     let adapter_arc = Arc::new(adapter_path.clone());
     let mut handles = Vec::new();
@@ -2210,10 +2512,15 @@ fn cmd_run_phpt(args: &[String]) {
         }
         let res_arc = Arc::clone(&all_results);
         let adp = Arc::clone(&adapter_arc);
-        handles.push(thread::spawn(move || {
-            let batch_res = run_worker_batch(wid, &bucket, &adp, timeout_sec);
-            res_arc.lock().unwrap().extend(batch_res);
-        }));
+        handles.push(
+            thread::Builder::new()
+                .stack_size(16 * 1024 * 1024)
+                .spawn(move || {
+                    let batch_res = run_worker_batch(wid, &bucket, &adp, timeout_sec);
+                    res_arc.lock().unwrap().extend(batch_res);
+                })
+                .expect("spawn ps worker"),
+        );
     }
     for h in handles {
         let _ = h.join();
@@ -2426,6 +2733,385 @@ fn cmd_run_phpt(args: &[String]) {
     );
 }
 
+const SERVER_WORKER_PS1: &str = r#"
+param([string]$AdapterPath)
+$ErrorActionPreference = 'Stop'
+$adapter = & $AdapterPath -EmitPackage
+while (($line = [Console]::In.ReadLine()) -ne $null) {
+    if ([string]::IsNullOrWhiteSpace($line)) { continue }
+    $req = ConvertFrom-Json -InputObject $line
+    $iniMap = @{}
+    if ($null -ne $req.ini) {
+        foreach ($p in $req.ini.PSObject.Properties) { $iniMap[[string]$p.Name] = [string]$p.Value }
+    }
+    $srvMap = @{}
+    if ($null -ne $req.server) {
+        foreach ($p in $req.server.PSObject.Properties) { $srvMap[[string]$p.Name] = [string]$p.Value }
+    }
+    $bodyBytes = if ($req.body_b64) { [Convert]::FromBase64String([string]$req.body_b64) } else { [byte[]]@() }
+    $scriptPath = [string]$req.script
+    $code = if ([IO.File]::Exists($scriptPath)) { [IO.File]::ReadAllText($scriptPath, [Text.Encoding]::UTF8) } else { '' }
+    $mem = [IO.MemoryStream]::new()
+    $ctx = @{
+        SourceMode = 'file'
+        SourcePath = $scriptPath
+        OutputByteStream = $mem
+        ErrorByteStream = $mem
+        InitialIni = $iniMap
+        PhpInputBytes = $bodyBytes
+        ServerVars = $srvMap
+    }
+    try {
+        [void](& $adapter.Run -Code $code -PhpDiagnostics -CliContext $ctx)
+    } catch {}
+    $outBytes = $mem.ToArray()
+    $mem.Dispose()
+    [Console]::Out.WriteLine('__HTTP_RES__:' + [Convert]::ToBase64String($outBytes))
+    [Console]::Out.Flush()
+}
+"#;
+
+fn resolve_runtime_adapter_path() -> PathBuf {
+    if let Ok(env_p) = env::var("ALL_PHP_ADAPTER_PATH") {
+        let p = PathBuf::from(env_p);
+        if p.exists() {
+            return p;
+        }
+    }
+    if let Ok(exe) = env::current_exe() {
+        for anc in exe.ancestors() {
+            let cand = anc.join("package").join("ALL_PHP_v3_12_adapter.ps1");
+            if cand.exists() {
+                return cand;
+            }
+        }
+    }
+    default_adapter_path()
+}
+
+fn cmd_php_cli(args: &[String]) {
+    let mut show_version = false;
+    let mut interactive = false;
+    let mut ini_pairs: Vec<(String, String)> = Vec::new();
+    let mut ext_dir = String::new();
+    let mut extensions: Vec<String> = Vec::new();
+    let mut listen_addr: Option<String> = None;
+    let mut doc_root: Option<PathBuf> = None;
+    let mut eval_code: Option<String> = None;
+    let mut pos_args: Vec<String> = Vec::new();
+
+    let mut i = 0usize;
+    while i < args.len() {
+        let a = &args[i];
+        if a == "-n" || a == "--no-php-ini" {
+            i += 1;
+        } else if a == "-a" {
+            interactive = true;
+            i += 1;
+        } else if a == "-e" {
+            i += 1;
+        } else if a == "-v" || a == "--version" {
+            show_version = true;
+            i += 1;
+        } else if a == "-d" && i + 1 < args.len() {
+            let kv = &args[i + 1];
+            if let Some(eq) = kv.find('=') {
+                let k = kv[..eq].trim().to_string();
+                let v = kv[eq + 1..].to_string();
+                if k == "extension_dir" {
+                    ext_dir = v.clone();
+                } else if k == "extension" {
+                    extensions.push(v.clone());
+                }
+                ini_pairs.push((k, v));
+            }
+            i += 2;
+        } else if let Some(kv) = a.strip_prefix("-d") {
+            if let Some(eq) = kv.find('=') {
+                let k = kv[..eq].trim().to_string();
+                let v = kv[eq + 1..].to_string();
+                if k == "extension_dir" {
+                    ext_dir = v.clone();
+                } else if k == "extension" {
+                    extensions.push(v.clone());
+                }
+                ini_pairs.push((k, v));
+            }
+            i += 1;
+        } else if a == "-t" && i + 1 < args.len() {
+            doc_root = Some(PathBuf::from(&args[i + 1]));
+            i += 2;
+        } else if a == "-S" && i + 1 < args.len() {
+            listen_addr = Some(args[i + 1].clone());
+            i += 2;
+        } else if a == "-r" && i + 1 < args.len() {
+            eval_code = Some(args[i + 1].clone());
+            i += 2;
+        } else {
+            pos_args.push(a.clone());
+            i += 1;
+        }
+    }
+
+    for ext in &extensions {
+        let joined = if ext_dir.is_empty() {
+            ext.clone()
+        } else {
+            let sep = std::path::MAIN_SEPARATOR;
+            format!("{}{}{}", ext_dir.trim_end_matches(&['/', '\\'][..]), sep, ext)
+        };
+        if !Path::new(&joined).exists() {
+            println!(
+                "Warning: PHP Startup: Unable to load dynamic library '{}' (tried: {} (The specified module could not be found)) in Unknown on line 0",
+                ext, joined
+            );
+        }
+    }
+
+    if show_version {
+        println!("PHP 8.5.12 (cli) (built: Nov 28 2026 00:00:00) (ALL-Engine)");
+        let _ = std::io::stdout().flush();
+        return;
+    }
+
+    if interactive {
+        println!("Interactive shell (-a) requires the readline extension.");
+        let _ = std::io::stdout().flush();
+        return;
+    }
+
+    if let Some(addr) = listen_addr {
+        let bind_target = if addr.starts_with("localhost:") {
+            addr.replacen("localhost:", "127.0.0.1:", 1)
+        } else {
+            addr.clone()
+        };
+        let listener = match TcpListener::bind(&bind_target) {
+            Ok(l) => l,
+            Err(e) => {
+                eprintln!("Failed to listen on {}: {}", bind_target, e);
+                std::process::exit(1);
+            }
+        };
+        let port = listener.local_addr().map(|a| a.port()).unwrap_or(8000);
+        let root_dir = doc_root
+            .unwrap_or_else(|| env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+        let router_arg = pos_args.first().cloned();
+        let adapter_path = resolve_runtime_adapter_path();
+
+        let srv_tmp = env::temp_dir().join(format!("all_php_srv_{}", std::process::id()));
+        let _ = fs::create_dir_all(&srv_tmp);
+        let srv_ps1_path = srv_tmp.join("server_worker.ps1");
+        let _ = fs::write(&srv_ps1_path, SERVER_WORKER_PS1.as_bytes());
+
+        let shells: &[&str] = if cfg!(windows) {
+            &["pwsh.exe", "powershell.exe"]
+        } else {
+            &["pwsh", "powershell"]
+        };
+        let mut worker_child = None;
+        for shell in shells {
+            if let Ok(ch) = Command::new(shell)
+                .arg("-NoProfile")
+                .arg("-ExecutionPolicy")
+                .arg("Bypass")
+                .arg("-File")
+                .arg(&srv_ps1_path)
+                .arg(&adapter_path)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+            {
+                worker_child = Some(ch);
+                break;
+            }
+        }
+        let mut worker = match worker_child {
+            Some(ch) => ch,
+            None => {
+                eprintln!("No PowerShell binary found for server worker");
+                std::process::exit(1);
+            }
+        };
+        let w_in = worker.stdin.take().unwrap();
+        let w_out = BufReader::new(worker.stdout.take().unwrap());
+        let worker_io = Arc::new(Mutex::new((w_in, w_out)));
+
+        println!("PHP 8.5.12 Development Server (http://127.0.0.1:{}) started", port);
+        let _ = std::io::stdout().flush();
+
+        let mut ini_json = String::from("{");
+        for (idx, (k, v)) in ini_pairs.iter().enumerate() {
+            if idx > 0 {
+                ini_json.push(',');
+            }
+            ini_json.push_str(&format!("{}:{}", json_escape(k), json_escape(v)));
+        }
+        ini_json.push('}');
+        let ini_json = Arc::new(ini_json);
+        let root_dir = Arc::new(root_dir);
+        let router_arg = Arc::new(router_arg);
+
+        for stream_res in listener.incoming() {
+            let mut stream = match stream_res {
+                Ok(s) => s,
+                Err(_) => continue,
+            };
+            let worker_io = Arc::clone(&worker_io);
+            let ini_json = Arc::clone(&ini_json);
+            let root_dir = Arc::clone(&root_dir);
+            let router_arg = Arc::clone(&router_arg);
+            thread::spawn(move || {
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
+                let mut buf = Vec::with_capacity(4096);
+                let mut tmp = [0u8; 4096];
+                let mut header_end: Option<usize> = None;
+                while header_end.is_none() {
+                    match stream.read(&mut tmp) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => {
+                            buf.extend_from_slice(&tmp[..n]);
+                            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                                header_end = Some(pos + 4);
+                            }
+                        }
+                    }
+                }
+                let hdr_end = match header_end {
+                    Some(h) => h,
+                    None => return,
+                };
+                let hdr_str = String::from_utf8_lossy(&buf[..hdr_end]);
+                let mut lines = hdr_str.lines();
+                let req_line = lines.next().unwrap_or("GET / HTTP/1.1");
+                let mut parts = req_line.split_whitespace();
+                let method = parts.next().unwrap_or("GET").to_string();
+                let uri = parts.next().unwrap_or("/").to_string();
+                let mut content_len = 0usize;
+                let mut expect_continue = false;
+                for l in lines {
+                    if let Some((hk, hv)) = l.split_once(':') {
+                        if hk.trim().eq_ignore_ascii_case("content-length") {
+                            content_len = hv.trim().parse::<usize>().unwrap_or(0);
+                        } else if hk.trim().eq_ignore_ascii_case("expect") && hv.to_ascii_lowercase().contains("100-continue") {
+                            expect_continue = true;
+                        }
+                    }
+                }
+                if expect_continue {
+                    let _ = stream.write_all(b"HTTP/1.1 100 Continue\r\n\r\n");
+                    let _ = stream.flush();
+                }
+                let mut body = buf[hdr_end..].to_vec();
+                while body.len() < content_len {
+                    let need = content_len - body.len();
+                    let mut chunk = vec![0u8; need.min(65536)];
+                    match stream.read(&mut chunk) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => body.extend_from_slice(&chunk[..n]),
+                    }
+                }
+                body.truncate(content_len);
+
+                let uri_path = uri.split('?').next().unwrap_or("/").trim_start_matches('/');
+                let target_script = if let Some(ref r) = *router_arg {
+                    let rp = Path::new(r);
+                    if rp.is_absolute() { rp.to_path_buf() } else { root_dir.join(rp) }
+                } else if !uri_path.is_empty() && root_dir.join(uri_path).is_file() {
+                    root_dir.join(uri_path)
+                } else {
+                    root_dir.join("index.php")
+                };
+
+                let req_json = format!(
+                    "{{\"script\":{},\"body_b64\":{},\"ini\":{},\"server\":{{\"REQUEST_METHOD\":{},\"REQUEST_URI\":{}}}}}\n",
+                    json_escape(&target_script.to_string_lossy()),
+                    json_escape(&base64_encode(&body)),
+                    *ini_json,
+                    json_escape(&method),
+                    json_escape(&uri)
+                );
+                let mut resp_body = Vec::new();
+                if let Ok(mut guard) = worker_io.lock() {
+                    let (ref mut wi, ref mut wo) = *guard;
+                    if wi.write_all(req_json.as_bytes()).is_ok() && wi.flush().is_ok() {
+                        let mut resp_line = String::new();
+                        loop {
+                            resp_line.clear();
+                            match wo.read_line(&mut resp_line) {
+                                Ok(0) | Err(_) => break,
+                                Ok(_) => {
+                                    if let Some(b64) = resp_line.trim().strip_prefix("__HTTP_RES__:") {
+                                        resp_body = base64_decode(b64);
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                let http_hdr = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    resp_body.len()
+                );
+                let _ = stream.write_all(http_hdr.as_bytes());
+                let _ = stream.write_all(&resp_body);
+                let _ = stream.flush();
+                let _ = stream.shutdown(std::net::Shutdown::Both);
+            });
+        }
+        let _ = worker.kill();
+        let _ = fs::remove_dir_all(&srv_tmp);
+        return;
+    }
+
+    if let Some(code) = eval_code {
+        let adapter_path = resolve_runtime_adapter_path();
+        let shells: &[&str] = if cfg!(windows) { &["pwsh.exe", "powershell.exe"] } else { &["pwsh", "powershell"] };
+        let tmp_run = env::temp_dir().join(format!("all_php_cli_{}.ps1", std::process::id()));
+        let mut ini_lit = String::from("@{");
+        for (k, v) in &ini_pairs {
+            ini_lit.push_str(&format!("'{}'='{}';", k.replace('\'', "''"), v.replace('\'', "''")));
+        }
+        ini_lit.push('}');
+        let ps = format!(
+            "$a=& '{}' -EmitPackage; $m=[IO.MemoryStream]::new(); $ctx=@{{SourceMode='body';SourcePath='Command line code';OutputByteStream=$m;ErrorByteStream=$m;InitialIni={}}}; & $a.Run -Code ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{}'))) -PhpDiagnostics -CliContext $ctx; $b=$m.ToArray(); [Console]::OpenStandardOutput().Write($b,0,$b.Length)",
+            adapter_path.to_string_lossy().replace('\'', "''"),
+            ini_lit,
+            base64_encode(code.as_bytes())
+        );
+        let _ = fs::write(&tmp_run, ps.as_bytes());
+        for sh in shells {
+            if let Ok(st) = Command::new(sh).args(["-NoProfile","-ExecutionPolicy","Bypass","-File"]).arg(&tmp_run).status() {
+                let _ = fs::remove_file(&tmp_run);
+                std::process::exit(st.code().unwrap_or(0));
+            }
+        }
+    }
+
+    if !pos_args.is_empty() {
+        let script_path = Path::new(&pos_args[0]);
+        if script_path.is_file() {
+            let adapter_path = resolve_runtime_adapter_path();
+            let shells: &[&str] = if cfg!(windows) { &["pwsh.exe", "powershell.exe"] } else { &["pwsh", "powershell"] };
+            let tmp_run = env::temp_dir().join(format!("all_php_cli_{}.ps1", std::process::id()));
+            let ps = format!(
+                "$a=& '{}' -EmitPackage; $m=[IO.MemoryStream]::new(); $sp='{}'; $code=[IO.File]::ReadAllText($sp,[Text.Encoding]::UTF8); $ctx=@{{SourceMode='file';SourcePath=$sp;OutputByteStream=$m;ErrorByteStream=$m;InitialIni=@{{}};ScriptArguments=@($sp)}}; & $a.Run -Code $code -PhpDiagnostics -CliContext $ctx; $b=$m.ToArray(); [Console]::OpenStandardOutput().Write($b,0,$b.Length)",
+                adapter_path.to_string_lossy().replace('\'', "''"),
+                script_path.to_string_lossy().replace('\'', "''")
+            );
+            let _ = fs::write(&tmp_run, ps.as_bytes());
+            for sh in shells {
+                if let Ok(st) = Command::new(sh).args(["-NoProfile","-ExecutionPolicy","Bypass","-File"]).arg(&tmp_run).status() {
+                    let _ = fs::remove_file(&tmp_run);
+                    std::process::exit(st.code().unwrap_or(0));
+                }
+            }
+        }
+    }
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 {
@@ -2441,8 +3127,7 @@ fn main() {
     } else if cmd == "run-phpt" || cmd == "phpt" {
         cmd_run_phpt(&args[2..]);
     } else {
-        eprintln!("Unknown command: {}", cmd);
-        std::process::exit(2);
+        cmd_php_cli(&args[1..]);
     }
 }
 

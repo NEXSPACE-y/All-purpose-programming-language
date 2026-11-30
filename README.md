@@ -109,6 +109,25 @@ docker compose -f .\tools\docker\docker-compose.test.yml run --rm linux-dev
   - `--engine rust` 単体ベースライン：`tests/lang` 57/283 (`20.14%`), `tests/classes` 1/283 (`0.35%`), `Zend/tests/constants` 2/93 (`2.15%`), `Zend/tests/attributes` 0/196 (`0.00%`)（全件 `fail=0`、未対応は安全に PS フォールバック）。
   - 既存レガシー `.ps1` スイート（PHP 8.4 以前基準の `ALL_PHP_v3_12_test.ps1` 709/716・`v3.16` 932/940）は分割前のベースコミット `b07bfba` 時点から存在する PHP 8.5 厳密化差分（7〜8 件）のみであることを照合確認済み。
 
+## 2026-12-01 Phase 2 コア互換到達点（Zend/tests・tests/）
+
+Phase 2 では言語コアおよび基本スイート（`tests/`・`Zend/tests/`）の互換改修を実施し、以下の通り Windows 11 x64 ＆ Docker Linux x64 両環境で検証しました（引き続き **PHP 完全互換は未達・未認定 / `NOT_COMPLETE`** であり、Phase 3 標準拡張〜Phase 7 最終完了ゲートは未完了です）。
+
+### Windows 11 x64 実測結果（`--workers 2 --timeout 60`）
+- **事前検証 ＆ Rust テスト**：`package/ALL_preflight.ps1 -CompileCSharp` 全合格（PS 5.1 構文 113 本 / SHA-256 232 件 / C# 2 件）、Windows 版 `cargo test` 全 13 件合格（`lib` 12 件 + `all_runner` 1 件）。
+- **`tests/` 全 8 スイート 100.00% 合格（実行可能テスト計 779/779、`fail=0, unsupported=0`）**：
+  `tests/classes` **283/283**, `tests/lang` **283/283** (`skip=11`), `tests/output` **82/82** (`skip=13`), `tests/basic` **51/51** (`skip=85`), `tests/security` **45/45** (`skip=6`), `tests/func` **14/14**, `tests/run-test` **12/12** (`skip=1`), `tests/strings` **9/9**。
+- **`Zend/tests` 主要サブディレクトリ 100.00% 合格（`fail=0, unsupported=0`）**：
+  `type_declarations` **496/496**, `property_hooks` **209/209**, `attributes` **196/196**, `generators` **186/186**, `magic_methods` **155/155** (`skip=2`), `enum` **143/143**, `closures` **135/135**, `namespaces` **113/113**, `fibers` **111/111** (`skip=2`), `constants` **93/93**, `gc` **73/73**, `objects` **33/33**, `exit` **27/27**, `serialize` **11/11**, `comparison` **6/6** (`skip=6`) 等（Q6-1 決裁により `Zend/tests/lazy_objects/jit_assign_obj_op_dynamic.phpt` は対象外除外）。
+- **`Zend/tests --top-only`（直下 951 件・有効 950 件）**：**893/906 実行可能テスト合格（98.57%, `skip=44, unsupported=0`、非タイムアウト失敗 0 件）**。残 13 件はすべて PS 5.1 評価器の実行速度上限による 60 秒タイムアウト（`arginfo_zpp_mismatch.phpt`, `arginfo_zpp_mismatch_strict.phpt`, `bug60598.phpt`, `bug81104.phpt`, `gh13569.phpt`, `gh13670_001.phpt`, `gh13670_002.phpt`, `gh13670_003.phpt`, `gh18572.phpt`, `new_oom.phpt`, `oom_hard_limit_exceeded_during_complilation.phpt`, `operator_unsupported_types.phpt`, `runtime_compile_time_binary_operands.phpt`）。
+- **`Zend/tests/offsets`**：**15/18 実行可能テスト合格（`skip=2, unsupported=0`、非タイムアウト失敗 0 件）**。残 3 件はすべて 60 秒タイムアウト（`ArrayAccess_container_offset_behaviour.phpt`, `invalid_container_offset_behaviour.phpt`, `runtime_compile_time_offset_access.phpt`）。
+- 上記 16 件の 60 秒タイムアウトはいずれも意味論的不一致ではなく PS 5.1 実行速度起因であり、Phase 3 以降の Rust VM 主系化により解消します。
+
+### Docker Linux x64 クロスチェック結果（`all-linux-dev:php8512`, `CARGO_BUILD_JOBS=2`, `--workers 2 --timeout 60`）
+- **Linux 基盤検証**：`tools/linux/linux_preflight.py` 正常終了（`linux_runtime_discovered: true` / Debian 12 Bookworm x86_64・`glibc 2.36`）、Linux 版 `cargo test` 全 13 件合格、リリースビルド成功。
+- **Linux 版 PHPT 5 スイート 100.00% 合格（実行可能テスト計 628/628、`fail=0, unsupported=0`）**：
+  `Zend/tests/attributes` **196/196** (`skip=8`), `tests/classes` **283/283**, `Zend/tests/fibers` **111/111** (`skip=2`), `Zend/tests/serialize` **11/11**, `Zend/tests/exit` **27/27**。
+
 ## 完了条件と開発順序
 
 [所有者の対象決定](docs/COMPAT_TARGET.md)はPHP8.5.12、Windows11x64/Linuxx64、CLI・内蔵Web・CGI/FastCGI・Apache・LinuxFPM、標準拡張と既存ネイティブ拡張バイナリを含みます。

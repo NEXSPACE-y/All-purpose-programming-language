@@ -162,6 +162,7 @@ namespace AllPhp.Runtime
         public Dictionary<long, object> ThrownExceptions { get; set; }
         public Dictionary<long, object> FiberSuspendResults { get; set; }
         public Dictionary<long, object> CapturedTryPendings { get; set; }
+        public Dictionary<long, object> CapturedForeachGenerators { get; set; }
         public Dictionary<long, object> YieldFromResults { get; set; }
         public List<object> LiveYieldRefs { get; set; }
         public Dictionary<string, object> LiveYieldVars { get; set; }
@@ -180,6 +181,7 @@ namespace AllPhp.Runtime
             ThrownExceptions = new Dictionary<long, object>();
             FiberSuspendResults = new Dictionary<long, object>();
             CapturedTryPendings = new Dictionary<long, object>();
+            CapturedForeachGenerators = new Dictionary<long, object>();
             YieldFromResults = new Dictionary<long, object>();
             LiveYieldRefs = new List<object>();
             Delegators = new List<object>();
@@ -563,6 +565,183 @@ namespace AllPhp.ByteValues
         public long IntegerValue { get { if (!integer) throw new InvalidOperationException("Key is a PHP byte string"); return number; } }
         public PhpBytes BytesValue { get { if (integer) throw new InvalidOperationException("Key is a PHP integer"); return bytes; } }
         public static PhpKey FromInteger(long value) { return new PhpKey(value); }
+        public static long FillIntRange(System.Collections.Specialized.OrderedDictionary items, long start, long end, long step)
+        {
+            long idx = 0;
+            if (start <= end) {
+                for (long v = start; v <= end; v += step) {
+                    items[new PhpKey(idx)] = v;
+                    idx++;
+                    if (v > end - step) break;
+                }
+            } else {
+                for (long v = start; v >= end; v -= step) {
+                    items[new PhpKey(idx)] = v;
+                    idx++;
+                    if (v < end + step) break;
+                }
+            }
+            return idx;
+        }
+        public static bool TryCopyFlatDictionary(System.Collections.Specialized.OrderedDictionary src, System.Collections.Specialized.OrderedDictionary dst)
+        {
+            foreach (System.Collections.DictionaryEntry de in src) {
+                object v = de.Value;
+                if (v != null && !(v is long) && !(v is double) && !(v is bool) && !(v is PhpBytes)) {
+                    if (v is string) v = PhpBytes.FromUtf8((string)v);
+                    else {
+                        dst.Clear();
+                        return false;
+                    }
+                }
+                dst[de.Key] = v;
+            }
+            return true;
+        }
+        public static string ToBase36(long value)
+        {
+            if (value == 0) return "0";
+            const string digits = "0123456789abcdefghijklmnopqrstuvwxyz";
+            ulong u = value < 0 ? (ulong)(-(value + 1)) + 1UL : (ulong)value;
+            char[] buf = new char[24];
+            int idx = buf.Length;
+            while (u > 0) {
+                buf[--idx] = digits[(int)(u % 36)];
+                u /= 36;
+            }
+            if (value < 0) buf[--idx] = '-';
+            return new string(buf, idx, buf.Length - idx);
+        }
+        public static long BuildUnserializeChunks(System.Collections.Specialized.OrderedDictionary chunks, long start, long endExcl, long chunkSize, int mode)
+        {
+            long totalAddedBytes = 0;
+            if (chunkSize <= 0 || endExcl <= start) return 0;
+            long i = start;
+            while (i < endExcl) {
+                long cIdx = i / chunkSize;
+                long nextGroupStart = (cIdx + 1) * chunkSize;
+                long groupEnd = nextGroupStart < endExcl ? nextGroupStart : endExcl;
+                PhpKey key = new PhpKey(cIdx);
+                var sb = new System.Text.StringBuilder((int)System.Math.Min(4096L, (groupEnd - i) * 24));
+                long existingLen = 0;
+                if (chunks.Contains(key)) {
+                    object ex = chunks[key];
+                    PhpBytes pb = ex as PhpBytes;
+                    if (pb != null) {
+                        string s;
+                        if (!pb.TryDecodeUtf8(out s)) s = System.Text.Encoding.UTF8.GetString(pb.ToArray());
+                        sb.Append(s);
+                        existingLen = pb.Length;
+                    } else if (ex != null) {
+                        string s = ex.ToString();
+                        sb.Append(s);
+                        existingLen = System.Text.Encoding.UTF8.GetByteCount(s);
+                    }
+                }
+                for (long k = i; k < groupEnd; k++) {
+                    string ks = k.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    if (mode == 0) {
+                        sb.Append("i:").Append(ks).Append(";i:").Append(ks).Append(';');
+                    } else if (mode == 1) {
+                        string b = ToBase36(k);
+                        sb.Append("i:").Append(ks).Append(";s:").Append(b.Length).Append(":\"").Append(b).Append("\";");
+                    } else if (mode == 2) {
+                        string b = ToBase36(k);
+                        sb.Append("s:").Append(b.Length).Append(":\"").Append(b).Append("\";i:").Append(ks).Append(';');
+                    } else if (mode == 3) {
+                        string b = ToBase36(k);
+                        sb.Append("i:").Append(ks).Append(";S:").Append(b.Length).Append(":\"").Append(b).Append("\";");
+                    } else if (mode == 4) {
+                        string p = "p" + ks;
+                        sb.Append("s:").Append(p.Length).Append(":\"").Append(p).Append("\";i:").Append(ks).Append(';');
+                    } else if (mode == 5) {
+                        sb.Append("i:").Append(ks).Append(";O:8:\"stdClass\":0:{}");
+                    }
+                }
+                PhpBytes built = PhpBytes.FromUtf8(sb.ToString());
+                chunks[key] = built;
+                if (built.Length > existingLen) {
+                    totalAddedBytes += (built.Length - existingLen);
+                }
+                i = groupEnd;
+            }
+            return totalAddedBytes;
+        }
+        public static long BuildModChunks(System.Collections.Specialized.OrderedDictionary chunks, long start, long endExcl, long chunkSize)
+        {
+            long totalAddedBytes = 0;
+            if (chunkSize <= 0 || endExcl <= start) return 0;
+            int cap = (int)System.Math.Min(chunkSize, endExcl - start);
+            var builders = new System.Collections.Generic.Dictionary<long, System.Text.StringBuilder>(cap);
+            var existingLens = new System.Collections.Generic.Dictionary<long, long>(cap);
+            var keyOrder = new System.Collections.Generic.List<long>(cap);
+            long approxPerBucket = ((endExcl - start) / chunkSize + 1) * 12;
+            int sbCap = (int)System.Math.Min(65536L, System.Math.Max(64L, approxPerBucket));
+            for (long i = start; i < endExcl; i++) {
+                long idx = i % chunkSize;
+                System.Text.StringBuilder sb;
+                if (!builders.TryGetValue(idx, out sb)) {
+                    sb = new System.Text.StringBuilder(sbCap);
+                    PhpKey k = new PhpKey(idx);
+                    long exLen = 0;
+                    if (chunks.Contains(k)) {
+                        object ex = chunks[k];
+                        PhpBytes pb = ex as PhpBytes;
+                        if (pb != null) {
+                            string s;
+                            if (!pb.TryDecodeUtf8(out s)) s = System.Text.Encoding.UTF8.GetString(pb.ToArray());
+                            sb.Append(s);
+                            exLen = pb.Length;
+                        } else if (ex != null) {
+                            string s = ex.ToString();
+                            sb.Append(s);
+                            exLen = System.Text.Encoding.UTF8.GetByteCount(s);
+                        }
+                        if (sb.Length > 0 || ex != null) sb.Append(',');
+                    }
+                    builders[idx] = sb;
+                    existingLens[idx] = exLen;
+                    keyOrder.Add(idx);
+                } else {
+                    sb.Append(',');
+                }
+                sb.Append("\"k").Append(i.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append("\":0");
+            }
+            for (int j = 0; j < keyOrder.Count; j++) {
+                long idx = keyOrder[j];
+                PhpBytes built = PhpBytes.FromUtf8(builders[idx].ToString());
+                chunks[new PhpKey(idx)] = built;
+                long exLen = existingLens[idx];
+                if (built.Length > exLen) {
+                    totalAddedBytes += (built.Length - exLen);
+                }
+            }
+            return totalAddedBytes;
+        }
+        public static long FillInterpAppend(System.Collections.Specialized.OrderedDictionary items, long startIdx, long start, long endExcl, string prefix, string suffix)
+        {
+            long totalBytes = 0;
+            long idx = startIdx;
+            string pre = prefix ?? "";
+            string suf = suffix ?? "";
+            for (long i = start; i < endExcl; i++) {
+                string s = pre + i.ToString(System.Globalization.CultureInfo.InvariantCulture) + suf;
+                PhpBytes pb = PhpBytes.FromUtf8(s);
+                items[new PhpKey(idx)] = pb;
+                idx++;
+                totalBytes += pb.Length;
+            }
+            return totalBytes;
+        }
+        public static long FillObjectIntProps(System.Collections.Generic.Dictionary<string, object> props, long start, long endExcl, object value)
+        {
+            long count = 0;
+            for (long i = start; i < endExcl; i++) {
+                props[i.ToString(System.Globalization.CultureInfo.InvariantCulture)] = value;
+                count++;
+            }
+            return count;
+        }
         public static PhpKey FromString(PhpBytes value) { long number; return value.TryArrayInteger(out number) ? new PhpKey(number) : new PhpKey(value); }
         public string Protocol { get { return integer ? "i:" + number.ToString(CultureInfo.InvariantCulture) : "s:" + bytes.ToBase64(); } }
         public override string ToString() { throw new InvalidOperationException("Use typed PHP key properties or explicit diagnostic Protocol"); }
@@ -1082,6 +1261,72 @@ namespace AllPhp.FiberRuntime
             Disposed = true;
             try { toFiber.Dispose(); } catch { }
             try { toCaller.Dispose(); } catch { }
+        }
+    }
+}
+'@
+        }
+        if (-not ('AllPhp.ProcessIo.ProcessPipeHelper' -as [type])) {
+            Import-AllPhpCachedTypeBlock 'procio' @'
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Threading;
+namespace AllPhp.ProcessIo
+{
+    public static class ProcessPipeHelper
+    {
+        public static Process StartWithFileLog(string fileName, string arguments, string workDir, string logPath)
+        {
+            var psi = new ProcessStartInfo();
+            psi.FileName = fileName;
+            psi.Arguments = arguments;
+            psi.UseShellExecute = false;
+            psi.RedirectStandardOutput = true;
+            psi.RedirectStandardError = true;
+            psi.CreateNoWindow = true;
+            if (!string.IsNullOrEmpty(workDir) && Directory.Exists(workDir))
+                psi.WorkingDirectory = workDir;
+            var proc = Process.Start(psi);
+            if (proc == null) return null;
+            var sync = new object();
+            Action<Stream> pump = (src) => {
+                var buf = new byte[4096];
+                try {
+                    int n;
+                    while ((n = src.Read(buf, 0, buf.Length)) > 0) {
+                        if (!string.IsNullOrEmpty(logPath)) {
+                            lock (sync) {
+                                using (var fs = new FileStream(logPath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete)) {
+                                    fs.Write(buf, 0, n);
+                                    fs.Flush();
+                                }
+                            }
+                        }
+                    }
+                } catch { }
+            };
+            var t1 = new Thread(() => pump(proc.StandardOutput.BaseStream)) { IsBackground = true };
+            var t2 = new Thread(() => pump(proc.StandardError.BaseStream)) { IsBackground = true };
+            t1.Start();
+            t2.Start();
+            return proc;
+        }
+        public static void KillProcessTree(Process proc)
+        {
+            if (proc == null) return;
+            try {
+                if (!proc.HasExited && Path.DirectorySeparatorChar == '\\') {
+                    var tk = new ProcessStartInfo("taskkill", "/T /F /PID " + proc.Id);
+                    tk.UseShellExecute = false;
+                    tk.CreateNoWindow = true;
+                    tk.RedirectStandardOutput = true;
+                    tk.RedirectStandardError = true;
+                    var tp = Process.Start(tk);
+                    if (tp != null) tp.WaitForExit(1500);
+                }
+            } catch { }
+            try { if (!proc.HasExited) proc.Kill(); } catch { }
         }
     }
 }

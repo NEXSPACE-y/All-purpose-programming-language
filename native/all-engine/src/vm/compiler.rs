@@ -742,6 +742,7 @@ pub struct BytecodeCompiler<'a> {
     chunks: Vec<FuncChunk>,
     next_scope_id: u32,
     compiling_generator_body: bool,
+    depth: usize,
 }
 
 impl<'a> BytecodeCompiler<'a> {
@@ -754,6 +755,7 @@ impl<'a> BytecodeCompiler<'a> {
             chunks: Vec::new(),
             next_scope_id: 1,
             compiling_generator_body: false,
+            depth: 0,
         }
     }
 
@@ -979,6 +981,23 @@ impl<'a> BytecodeCompiler<'a> {
     }
 
     fn compile_stmt(
+        &mut self,
+        code: &mut Vec<Instr>,
+        loops: &mut Vec<LoopPatch>,
+        scope_stack: &mut Vec<u32>,
+        labels: &mut HashMap<String, GotoLabelDef>,
+        gotos: &mut Vec<GotoJumpRef>,
+    ) -> Result<(), CompileOutcome> {
+        if self.depth >= 64 {
+            return Err(CompileOutcome::Fallback("nesting_depth_exceeded".into()));
+        }
+        self.depth += 1;
+        let res = self.compile_stmt_inner(code, loops, scope_stack, labels, gotos);
+        self.depth -= 1;
+        res
+    }
+
+    fn compile_stmt_inner(
         &mut self,
         code: &mut Vec<Instr>,
         loops: &mut Vec<LoopPatch>,
@@ -1879,6 +1898,16 @@ impl<'a> BytecodeCompiler<'a> {
     // ========================================================================
 
     fn compile_expr(&mut self, code: &mut Vec<Instr>) -> Result<(), CompileOutcome> {
+        if self.depth >= 64 {
+            return Err(CompileOutcome::Fallback("nesting_depth_exceeded".into()));
+        }
+        self.depth += 1;
+        let res = self.compile_expr_inner(code);
+        self.depth -= 1;
+        res
+    }
+
+    fn compile_expr_inner(&mut self, code: &mut Vec<Instr>) -> Result<(), CompileOutcome> {
         self.compile_or_word(code)
     }
 
