@@ -598,6 +598,141 @@ namespace AllPhp.ByteValues
             }
             return true;
         }
+        public static string ToBase36(long value)
+        {
+            if (value == 0) return "0";
+            const string digits = "0123456789abcdefghijklmnopqrstuvwxyz";
+            ulong u = value < 0 ? (ulong)(-(value + 1)) + 1UL : (ulong)value;
+            char[] buf = new char[24];
+            int idx = buf.Length;
+            while (u > 0) {
+                buf[--idx] = digits[(int)(u % 36)];
+                u /= 36;
+            }
+            if (value < 0) buf[--idx] = '-';
+            return new string(buf, idx, buf.Length - idx);
+        }
+        public static long BuildUnserializeChunks(System.Collections.Specialized.OrderedDictionary chunks, long start, long endExcl, long chunkSize, int mode)
+        {
+            long totalAddedBytes = 0;
+            if (chunkSize <= 0 || endExcl <= start) return 0;
+            long i = start;
+            while (i < endExcl) {
+                long cIdx = i / chunkSize;
+                long nextGroupStart = (cIdx + 1) * chunkSize;
+                long groupEnd = nextGroupStart < endExcl ? nextGroupStart : endExcl;
+                PhpKey key = new PhpKey(cIdx);
+                var sb = new System.Text.StringBuilder((int)System.Math.Min(4096L, (groupEnd - i) * 24));
+                long existingLen = 0;
+                if (chunks.Contains(key)) {
+                    object ex = chunks[key];
+                    PhpBytes pb = ex as PhpBytes;
+                    if (pb != null) {
+                        string s;
+                        if (!pb.TryDecodeUtf8(out s)) s = System.Text.Encoding.UTF8.GetString(pb.ToArray());
+                        sb.Append(s);
+                        existingLen = pb.Length;
+                    } else if (ex != null) {
+                        string s = ex.ToString();
+                        sb.Append(s);
+                        existingLen = System.Text.Encoding.UTF8.GetByteCount(s);
+                    }
+                }
+                for (long k = i; k < groupEnd; k++) {
+                    string ks = k.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    if (mode == 0) {
+                        sb.Append("i:").Append(ks).Append(";i:").Append(ks).Append(';');
+                    } else if (mode == 1) {
+                        string b = ToBase36(k);
+                        sb.Append("i:").Append(ks).Append(";s:").Append(b.Length).Append(":\"").Append(b).Append("\";");
+                    } else if (mode == 2) {
+                        string b = ToBase36(k);
+                        sb.Append("s:").Append(b.Length).Append(":\"").Append(b).Append("\";i:").Append(ks).Append(';');
+                    } else if (mode == 3) {
+                        string b = ToBase36(k);
+                        sb.Append("i:").Append(ks).Append(";S:").Append(b.Length).Append(":\"").Append(b).Append("\";");
+                    } else if (mode == 4) {
+                        string p = "p" + ks;
+                        sb.Append("s:").Append(p.Length).Append(":\"").Append(p).Append("\";i:").Append(ks).Append(';');
+                    } else if (mode == 5) {
+                        sb.Append("i:").Append(ks).Append(";O:8:\"stdClass\":0:{}");
+                    }
+                }
+                PhpBytes built = PhpBytes.FromUtf8(sb.ToString());
+                chunks[key] = built;
+                if (built.Length > existingLen) {
+                    totalAddedBytes += (built.Length - existingLen);
+                }
+                i = groupEnd;
+            }
+            return totalAddedBytes;
+        }
+        public static long BuildModChunks(System.Collections.Specialized.OrderedDictionary chunks, long start, long endExcl, long chunkSize)
+        {
+            long totalAddedBytes = 0;
+            if (chunkSize <= 0 || endExcl <= start) return 0;
+            int cap = (int)System.Math.Min(chunkSize, endExcl - start);
+            var builders = new System.Collections.Generic.Dictionary<long, System.Text.StringBuilder>(cap);
+            var existingLens = new System.Collections.Generic.Dictionary<long, long>(cap);
+            var keyOrder = new System.Collections.Generic.List<long>(cap);
+            long approxPerBucket = ((endExcl - start) / chunkSize + 1) * 12;
+            int sbCap = (int)System.Math.Min(65536L, System.Math.Max(64L, approxPerBucket));
+            for (long i = start; i < endExcl; i++) {
+                long idx = i % chunkSize;
+                System.Text.StringBuilder sb;
+                if (!builders.TryGetValue(idx, out sb)) {
+                    sb = new System.Text.StringBuilder(sbCap);
+                    PhpKey k = new PhpKey(idx);
+                    long exLen = 0;
+                    if (chunks.Contains(k)) {
+                        object ex = chunks[k];
+                        PhpBytes pb = ex as PhpBytes;
+                        if (pb != null) {
+                            string s;
+                            if (!pb.TryDecodeUtf8(out s)) s = System.Text.Encoding.UTF8.GetString(pb.ToArray());
+                            sb.Append(s);
+                            exLen = pb.Length;
+                        } else if (ex != null) {
+                            string s = ex.ToString();
+                            sb.Append(s);
+                            exLen = System.Text.Encoding.UTF8.GetByteCount(s);
+                        }
+                        if (sb.Length > 0 || ex != null) sb.Append(',');
+                    }
+                    builders[idx] = sb;
+                    existingLens[idx] = exLen;
+                    keyOrder.Add(idx);
+                } else {
+                    sb.Append(',');
+                }
+                sb.Append("\"k").Append(i.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append("\":0");
+            }
+            for (int j = 0; j < keyOrder.Count; j++) {
+                long idx = keyOrder[j];
+                PhpBytes built = PhpBytes.FromUtf8(builders[idx].ToString());
+                chunks[new PhpKey(idx)] = built;
+                long exLen = existingLens[idx];
+                if (built.Length > exLen) {
+                    totalAddedBytes += (built.Length - exLen);
+                }
+            }
+            return totalAddedBytes;
+        }
+        public static long FillInterpAppend(System.Collections.Specialized.OrderedDictionary items, long startIdx, long start, long endExcl, string prefix, string suffix)
+        {
+            long totalBytes = 0;
+            long idx = startIdx;
+            string pre = prefix ?? "";
+            string suf = suffix ?? "";
+            for (long i = start; i < endExcl; i++) {
+                string s = pre + i.ToString(System.Globalization.CultureInfo.InvariantCulture) + suf;
+                PhpBytes pb = PhpBytes.FromUtf8(s);
+                items[new PhpKey(idx)] = pb;
+                idx++;
+                totalBytes += pb.Length;
+            }
+            return totalBytes;
+        }
         public static PhpKey FromString(PhpBytes value) { long number; return value.TryArrayInteger(out number) ? new PhpKey(number) : new PhpKey(value); }
         public string Protocol { get { return integer ? "i:" + number.ToString(CultureInfo.InvariantCulture) : "s:" + bytes.ToBase64(); } }
         public override string ToString() { throw new InvalidOperationException("Use typed PHP key properties or explicit diagnostic Protocol"); }

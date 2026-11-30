@@ -4309,6 +4309,9 @@
                 'array_splice' {
                     Assert-PhpStringBuiltinArity 'array_splice' $callArgs 2 4
                     $arr = Assert-PhpBuiltinArrayArg $callArgs[0] 'array_splice' 1 'array'
+                    if ($state.MemoryLimitBytes -ge 0 -and $arr.Items.Count -gt 4096) {
+                        Add-PhpMemoryAllocation ([long]$arr.Items.Count * 32)
+                    }
                     Separate-PhpReferenceBacking $arr
                     $keys = @($arr.Items.Keys)
                     $count = $keys.Count
@@ -5670,6 +5673,7 @@
                     $unserRefs = [System.Collections.Generic.List[object]]::new()
                     [void]$unserRefs.Add($null)
                     $unserRefCells = [System.Collections.Generic.Dictionary[int,object]]::new()
+                    $delayedUnserHooks = [System.Collections.Generic.List[object]]::new()
                     $unser = {
                         param([bool]$track = $true)
                         if ($script:unserPos -ge $rawLen) { & $unserFail $rawLen }
@@ -5803,7 +5807,8 @@
                             if (-not [int]::TryParse((& $uAsciiStr ($script:unserPos + 2) ($colon - ($script:unserPos + 2))), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$cnt) -or $cnt -lt 0) { & $unserFail $script:unserPos }
                             if ($colon + 2 -gt $rawLen -or $rawBytes[$colon + 1] -ne 123) { & $unserFail ($colon + 1) }
                             if ($cnt -gt 0 -and $state.MemoryLimitBytes -ge 0 -and ($cnt -gt 1024 -or $rawLen -ge 1024)) {
-                                Add-PhpMemoryAllocation ([long]$cnt * 64)
+                                $aAllocSz = [Math]::Max([long]320, [long]$cnt * 128)
+                                Add-PhpMemoryAllocation $aAllocSz
                             }
                             $script:unserPos = $colon + 2
                             $arr = New-PhpArray
@@ -5937,8 +5942,9 @@
                             [int]$pCnt = 0
                             if (-not [int]::TryParse((& $uAsciiStr $colon2Start ($colon2 - $colon2Start)), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$pCnt) -or $pCnt -lt 0) { & $unserFail $colon2Start }
                             if ($colon2 + 2 -gt $rawLen -or $rawBytes[$colon2 + 1] -ne 123) { & $unserFail ($colon2 + 1) }
-                            if ($pCnt -gt 0 -and $state.MemoryLimitBytes -ge 0 -and ($pCnt -gt 1024 -or $rawLen -ge 1024)) {
-                                Add-PhpMemoryAllocation ([long]$pCnt * 64)
+                            if ($state.MemoryLimitBytes -ge 0 -and ($pCnt -gt 1024 -or $rawLen -ge 1024)) {
+                                $oAllocSz = if ($pCnt -gt 0) { [long]$pCnt * 128 } else { [long]64 }
+                                Add-PhpMemoryAllocation $oAllocSz
                             }
                             $script:unserPos = $colon2 + 2
                             if ($phpPreludeTriggers.Contains($cName)) { Ensure-PhpPrelude }
@@ -6096,7 +6102,7 @@
                                 }
                                 $wakeupHook = Find-OptionalPhpMethod $realCls '__wakeup'
                                 if ($null -ne $wakeupHook) {
-                                    [void](Invoke-PhpMethod $inst '__wakeup' @())
+                                    [void]$delayedUnserHooks.Add([pscustomobject]@{ Kind='wakeup'; Inst=$inst; Arg=$null })
                                 }
                                 if ($null -ne (Find-OptionalPhpMethod $realCls '__destruct')) {
                                     $inst | Add-Member -NotePropertyName Destructed -NotePropertyValue $false -Force
@@ -6116,7 +6122,7 @@
                                 if ($preSlotIdx -ge 0) { $unserRefs[$preSlotIdx] = $inst }
                                 if (-not $state.ParsingInternalPrelude) { [void]$state.TrackedObjects.Add($inst) }
                                 Initialize-PhpObjectProperties $inst $chain $false
-                                [void](Invoke-PhpMethod $inst '__unserialize' @($pArr))
+                                [void]$delayedUnserHooks.Add([pscustomobject]@{ Kind='unserialize'; Inst=$inst; Arg=$pArr })
                                 if ($null -ne (Find-OptionalPhpMethod $realCls '__destruct')) {
                                     $inst | Add-Member -NotePropertyName Destructed -NotePropertyValue $false -Force
                                     [void]$state.LiveObjects.Add($inst)
@@ -6139,7 +6145,17 @@
                         & $unserFail $script:unserPos
                     }
                     try {
-                        return (& $unser)
+                        $uRootVal = (& $unser)
+                        if ($delayedUnserHooks.Count -gt 0) {
+                            foreach ($dHook in $delayedUnserHooks) {
+                                if ($dHook.Kind -ceq 'wakeup') {
+                                    [void](Invoke-PhpMethod $dHook.Inst '__wakeup' @())
+                                } else {
+                                    [void](Invoke-PhpMethod $dHook.Inst '__unserialize' @($dHook.Arg))
+                                }
+                            }
+                        }
+                        return $uRootVal
                     } catch {
                         if ($_.Exception -is [System.FormatException] -and $_.Exception.Message -like 'ALLPHP_UNSER_ERR:*') {
                             $errOff = [int]$_.Exception.Message.Substring(17)

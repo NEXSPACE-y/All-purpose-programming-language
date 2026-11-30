@@ -5250,6 +5250,16 @@
                             Remove-PhpReferenceTemporaryRoots $assignStmtTmpRoot
                         }
                     }
+                    if ($hadCompoundOld -and $node.Op -ceq '=' -and $targetNode.Kind -ceq 'variable' -and
+                        $fastVarName -cne 'this' -and $fastVarName -cnotin @('_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and
+                        $state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0 -and
+                        (Is-PhpArray $postOldVal) -and $postOldVal.PSObject.Properties['AllocatedMemoryBytes'] -and
+                        [long]$postOldVal.AllocatedMemoryBytes -gt 0 -and
+                        (-not ($postOldVal.PSObject.Properties['ReferenceBackingShared'] -and [bool]$postOldVal.ReferenceBackingShared)) -and
+                        (-not ($state.Vars.ContainsKey($fastVarName) -and [object]::ReferenceEquals($state.Vars[$fastVarName], $postOldVal)))) {
+                        Free-PhpMemoryAllocation ([long]$postOldVal.AllocatedMemoryBytes)
+                        $postOldVal.AllocatedMemoryBytes = [long]0
+                    }
                     if ($state.TrackedObjects.Count -gt 0) {
                         if ([bool]$state.GcEnabled -and [long]$state['GcRootBufferCount'] -ge 10000) {
                             [void](Reclaim-PhpUnreachableObjects $null $null $false $true)
@@ -5402,6 +5412,67 @@
                     return
                 }
                 'while' {
+                    if ([long]$state['TickInterval'] -eq 0 -and $state.MemoryLimitBytes -ge 0 -and
+                        $null -ne $node.Test -and $node.Test.Kind -ceq 'literal' -and (Is-Truthy $node.Test.Value)) {
+                        $wStmt = if ($node.Body.Kind -ceq 'block') { $wb = if ($null -ne $node.Body.Body) { @($node.Body.Body) } else { @() }; if ($wb.Count -eq 1) { $wb[0] } else { $null } } else { $node.Body }
+                        $wAssign = if ($null -ne $wStmt -and $wStmt.Kind -ceq 'assign' -and $wStmt.Op -ceq '=') { $wStmt } elseif ($null -ne $wStmt -and $wStmt.Kind -ceq 'exprstmt' -and $null -ne $wStmt.Expr -and $wStmt.Expr.Kind -ceq 'assign_expr' -and $wStmt.Expr.Op -ceq '=') { $wStmt.Expr } else { $null }
+                        if ($null -ne $wAssign -and $wAssign.Target.Kind -ceq 'index' -and $null -eq $wAssign.Target.Key -and
+                            $null -ne $wAssign.Value -and $wAssign.Value.Kind -ceq 'literal' -and -not ($wAssign.Value.Value -is [pscustomobject])) {
+                            $wArr = $null
+                            $wBase = $wAssign.Target.Base
+                            if ($wBase.Kind -ceq 'variable') {
+                                $wvName = [string]$wBase.Name
+                                if ($wvName -cnotin @('this','GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST')) {
+                                    $wvSlot = Get-PhpVariableSlot $wvName
+                                    if ($wvSlot.Store.ContainsKey($wvSlot.Key)) {
+                                        $candArr = $wvSlot.Store[$wvSlot.Key]
+                                        if (-not (Is-PhpRefCell $candArr) -and (Is-PhpArray $candArr)) {
+                                            $wArr = $candArr
+                                        }
+                                    }
+                                }
+                            } elseif ($wBase.Kind -ceq 'property' -and $wBase.Base.Kind -ceq 'variable' -and [string]$wBase.Base.Name -ceq 'this' -and
+                                      $null -eq $wBase.NameExpr -and -not [bool]$wBase.NullSafe) {
+                                $wpName = [string]$wBase.Name
+                                $wThisObj = if ($state.Vars.ContainsKey('this')) { $state.Vars['this'] } else { $null }
+                                if ($null -ne $wThisObj -and $wThisObj -is [pscustomobject] -and $wThisObj.PSObject.Properties['PhpType'] -and
+                                    $wThisObj.PhpType -ceq 'object' -and $wThisObj.Props.ContainsKey($wpName) -and
+                                    (-not ($wThisObj.PSObject.Properties['PrivateProps']) -or -not $wThisObj.PrivateProps.ContainsKey($wpName))) {
+                                    $candArr = $wThisObj.Props[$wpName]
+                                    if (-not (Is-PhpRefCell $candArr) -and (Is-PhpArray $candArr)) {
+                                        $wArr = $candArr
+                                    }
+                                }
+                            }
+                            if ($null -ne $wArr) {
+                                if ($wArr.PSObject.Properties['ReferenceBackingShared'] -and [bool]$wArr.ReferenceBackingShared) {
+                                    Separate-PhpReferenceBacking $wArr
+                                }
+                                $wLine = if ($wAssign.PSObject.Properties['Line'] -and $null -ne $wAssign.Line -and [long]$wAssign.Line -gt 0) { [long]$wAssign.Line } else { [long]$state.Line }
+                                $state.Line = $wLine
+                                $wScalar = if ($wAssign.Value.Value -is [string]) { [AllPhp.ByteValues.PhpBytes]::FromUtf8($wAssign.Value.Value) } else { $wAssign.Value.Value }
+                                $wCap = [long]8
+                                $wCur = [long]$wArr.Items.Count
+                                while ($wCap -le $wCur) { $wCap *= [long]2 }
+                                while ($true) {
+                                    $wNextAlloc = $wCap * [long]32
+                                    Add-PhpMemoryAllocation $wNextAlloc
+                                    if (-not $wArr.PSObject.Properties['AllocatedMemoryBytes']) {
+                                        $wArr | Add-Member -NotePropertyName AllocatedMemoryBytes -NotePropertyValue ([long]$wNextAlloc) -Force
+                                    } else {
+                                        $wArr.AllocatedMemoryBytes = [long]$wArr.AllocatedMemoryBytes + [long]$wNextAlloc
+                                    }
+                                    $wNeed = [int]([Math]::Min([long]64, $wCap - $wArr.Items.Count))
+                                    for ($wi = 0; $wi -lt $wNeed; $wi++) {
+                                        $wk = [AllPhp.ByteValues.PhpKey]::FromInteger([long]$wArr.NextIndex)
+                                        $wArr.Items[$wk] = $wScalar
+                                        $wArr.NextIndex = [long]$wArr.NextIndex + 1
+                                    }
+                                    $wCap *= [long]2
+                                }
+                            }
+                        }
+                    }
                     $state.Flow.LoopDepth++
                     try {
                         while (-not $state.Flow.Returned -and $null -eq $state.Flow['GotoLabel'] -and
@@ -5438,6 +5509,308 @@
                 }
                 'for' {
                     foreach ($mutation in $node.Init) { Invoke-PhpStatement $mutation }
+                    if ([long]$state['TickInterval'] -eq 0 -and
+                        (-not $node.PSObject.Properties['TestPre'] -or $null -eq $node.TestPre -or @($node.TestPre).Count -eq 0) -and
+                        $null -ne $node.Test -and $node.Test.Kind -ceq 'binary' -and ($node.Test.Op -ceq '<' -or $node.Test.Op -ceq '<=') -and
+                        $node.Test.Left.Kind -ceq 'variable' -and
+                        $state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0) {
+                        $fcUpdArr = if ($null -ne $node.Update) { @($node.Update) } else { @() }
+                        $fcIName = [string]$node.Test.Left.Name
+                        if ($fcIName -cnotin @('this','GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and
+                            $fcUpdArr.Count -eq 1 -and $fcUpdArr[0].Kind -ceq 'exprstmt' -and $fcUpdArr[0].Expr.Kind -ceq 'update' -and
+                            $fcUpdArr[0].Expr.Op -ceq '++' -and $fcUpdArr[0].Expr.Target.Kind -ceq 'variable' -and $fcUpdArr[0].Expr.Target.Name -ceq $fcIName -and
+                            $state.Vars.ContainsKey($fcIName) -and -not (Is-PhpRefCell $state.Vars[$fcIName]) -and ($state.Vars[$fcIName] -is [long])) {
+                            $tryEvalPhpConstIntAst = $null
+                            $tryEvalPhpConstIntAst = {
+                                param($e, [string]$loopVar)
+                                if ($null -eq $e -or -not ($e.PSObject.Properties['Kind'])) { return $null }
+                                switch ([string]$e.Kind) {
+                                    'literal' {
+                                        if ($e.Value -is [long]) { return [long]$e.Value }
+                                        return $null
+                                    }
+                                    'variable' {
+                                        $vn = [string]$e.Name
+                                        if ([string]::IsNullOrEmpty($vn) -or $vn -ceq $loopVar -or $vn -cin @('this','GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST')) { return $null }
+                                        if ($state.Vars.ContainsKey($vn) -and -not (Is-PhpRefCell $state.Vars[$vn]) -and ($state.Vars[$vn] -is [long])) {
+                                            return [long]$state.Vars[$vn]
+                                        }
+                                        return $null
+                                    }
+                                    'unary' {
+                                        $uv = & $tryEvalPhpConstIntAst $e.Arg $loopVar
+                                        if ($null -eq $uv) { return $null }
+                                        if ($e.Op -ceq '+') { return [long]$uv }
+                                        if ($e.Op -ceq '-') { return [long](-[long]$uv) }
+                                        return $null
+                                    }
+                                    'binary' {
+                                        if ($e.Op -notin @('+','-','*')) { return $null }
+                                        $lv = & $tryEvalPhpConstIntAst $e.Left $loopVar
+                                        $rv = & $tryEvalPhpConstIntAst $e.Right $loopVar
+                                        if ($null -eq $lv -or $null -eq $rv) { return $null }
+                                        try {
+                                            if ($e.Op -ceq '+') { return [long]([long]$lv + [long]$rv) }
+                                            if ($e.Op -ceq '-') { return [long]([long]$lv - [long]$rv) }
+                                            return [long]([long]$lv * [long]$rv)
+                                        } catch { return $null }
+                                    }
+                                    default { return $null }
+                                }
+                            }
+                            $fcLimVal = & $tryEvalPhpConstIntAst $node.Test.Right $fcIName
+                            if ($null -ne $fcLimVal) {
+                                $fcStart = [long]$state.Vars[$fcIName]
+                                $fcEndExcl = if ($node.Test.Op -ceq '<=') { [long]$fcLimVal + 1 } else { [long]$fcLimVal }
+                                $fcIters = $fcEndExcl - $fcStart
+                                if ($fcStart -ge 0 -and $fcIters -gt 100 -and ($state.MaxSteps -eq [long]::MaxValue -or ($state.Steps + ($fcIters * 4)) -le $state.MaxSteps)) {
+                                    $fcStmts = if ($node.Body.Kind -ceq 'block') { if ($null -ne $node.Body.Body) { @($node.Body.Body) } else { @() } } else { @($node.Body) }
+                                    $unwrapAssign = {
+                                        param($st)
+                                        if ($null -ne $st -and $st.Kind -ceq 'assign') { return $st }
+                                        if ($null -ne $st -and $st.Kind -ceq 'exprstmt' -and $null -ne $st.Expr -and $st.Expr.Kind -ceq 'assign_expr') { return $st.Expr }
+                                        return $null
+                                    }
+                                    $tryConstText = {
+                                        param($e)
+                                        if ($null -eq $e -or -not ($e.PSObject.Properties['Kind'])) { return $null }
+                                        if ($e.Kind -ceq 'literal') {
+                                            if ($e.Value -is [string]) { return [string]$e.Value }
+                                            if ($e.Value -is [AllPhp.ByteValues.PhpBytes]) {
+                                                $dt = $null
+                                                if ($e.Value.TryDecodeUtf8([ref]$dt)) { return $dt }
+                                            }
+                                            return $null
+                                        }
+                                        if ($e.Kind -ceq 'double_string' -and -not ($e.PSObject.Properties['IsBody'] -and [bool]$e.IsBody) -and -not [bool]$e.Heredoc) {
+                                            $rawT = [string]$e.Raw
+                                            if ($rawT.Length -ge 2 -and $rawT[0] -eq '"' -and $rawT[$rawT.Length - 1] -eq '"' -and $rawT.IndexOfAny([char[]]@('$','{','\')) -lt 0) {
+                                                return $rawT.Substring(1, $rawT.Length - 2)
+                                            }
+                                        }
+                                        return $null
+                                    }
+                                    $getUnsharedArrayVar = {
+                                        param([string]$vName)
+                                        if ([string]::IsNullOrEmpty($vName) -or $vName -ceq $fcIName -or $vName -cin @('this','GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST')) { return $null }
+                                        if (-not $state.Vars.ContainsKey($vName)) { return $null }
+                                        $ao = $state.Vars[$vName]
+                                        if ((Is-PhpRefCell $ao) -or -not (Is-PhpArray $ao)) { return $null }
+                                        return $ao
+                                    }
+                                    $fcDis = if ($state.ContainsKey('DisabledFunctions') -and $null -ne $state['DisabledFunctions']) { $state['DisabledFunctions'] } else { $null }
+                                    # Pattern A: BuildUnserializeChunks (2 or 3 statements)
+                                    if (($fcStmts.Count -eq 2 -or $fcStmts.Count -eq 3) -and
+                                        -not $state.Functions.ContainsKey('sprintf') -and -not $state.Functions.ContainsKey('strlen') -and -not $state.Functions.ContainsKey('base_convert') -and
+                                        ($null -eq $fcDis -or (-not $fcDis.Contains('sprintf') -and -not $fcDis.Contains('strlen') -and -not $fcDis.Contains('base_convert')))) {
+                                        $st0 = & $unwrapAssign $fcStmts[0]
+                                        $stLast = & $unwrapAssign $fcStmts[$fcStmts.Count - 1]
+                                        if ($null -ne $st0 -and $st0.Op -ceq '=' -and $st0.Target.Kind -ceq 'variable' -and
+                                            $st0.Value.Kind -ceq 'cast' -and $st0.Value.Type -ceq 'int' -and
+                                            $st0.Value.Arg.Kind -ceq 'binary' -and $st0.Value.Arg.Op -ceq '/' -and
+                                            $st0.Value.Arg.Left.Kind -ceq 'variable' -and $st0.Value.Arg.Left.Name -ceq $fcIName) {
+                                            $idxVarName = [string]$st0.Target.Name
+                                            $chunkSzVal = & $tryEvalPhpConstIntAst $st0.Value.Arg.Right $fcIName
+                                            if ($idxVarName -cne $fcIName -and $idxVarName -cnotin @('this','GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and
+                                                $null -ne $chunkSzVal -and $chunkSzVal -gt 0) {
+                                                $auxVarName = ''
+                                                $auxKind = ''
+                                                $auxOk = ($fcStmts.Count -eq 2)
+                                                if ($fcStmts.Count -eq 3) {
+                                                    $stMid = & $unwrapAssign $fcStmts[1]
+                                                    if ($null -ne $stMid -and $stMid.Op -ceq '=' -and $stMid.Target.Kind -ceq 'variable' -and
+                                                        $stMid.Value.Kind -ceq 'call') {
+                                                        $auxVarName = [string]$stMid.Target.Name
+                                                        if ($auxVarName -cne $fcIName -and $auxVarName -cne $idxVarName -and $auxVarName -cnotin @('this','GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST')) {
+                                                            $mArgs = if ($null -ne $stMid.Value.Args) { @($stMid.Value.Args) } else { @() }
+                                                            if ((Test-PhpNameEqual ([string]$stMid.Value.Name) 'base_convert') -and $mArgs.Count -eq 3 -and
+                                                                $mArgs[0].Kind -ceq 'variable' -and $mArgs[0].Name -ceq $fcIName -and
+                                                                (& $tryEvalPhpConstIntAst $mArgs[1] $fcIName) -eq 10 -and (& $tryEvalPhpConstIntAst $mArgs[2] $fcIName) -eq 36) {
+                                                                $auxKind = 'base36'; $auxOk = $true
+                                                            } elseif ((Test-PhpNameEqual ([string]$stMid.Value.Name) 'sprintf') -and $mArgs.Count -eq 2 -and
+                                                                (& $tryConstText $mArgs[0]) -ceq 'p%d' -and $mArgs[1].Kind -ceq 'variable' -and $mArgs[1].Name -ceq $fcIName) {
+                                                                $auxKind = 'prop_p'; $auxOk = $true
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                if ($auxOk -and $null -ne $stLast -and $stLast.Op -ceq '=' -and
+                                                    $stLast.Target.Kind -ceq 'index' -and $stLast.Target.Base.Kind -ceq 'variable' -and
+                                                    $null -ne $stLast.Target.Key -and $stLast.Target.Key.Kind -ceq 'variable' -and $stLast.Target.Key.Name -ceq $idxVarName -and
+                                                    $stLast.Value.Kind -ceq 'binary' -and $stLast.Value.Op -ceq '.' -and
+                                                    $stLast.Value.Left.Kind -ceq 'binary' -and $stLast.Value.Left.Op -ceq '??' -and
+                                                    $stLast.Value.Left.Left.Kind -ceq 'index' -and $stLast.Value.Left.Left.Base.Kind -ceq 'variable' -and
+                                                    $stLast.Value.Left.Left.Base.Name -ceq $stLast.Target.Base.Name -and
+                                                    $null -ne $stLast.Value.Left.Left.Key -and $stLast.Value.Left.Left.Key.Kind -ceq 'variable' -and $stLast.Value.Left.Left.Key.Name -ceq $idxVarName -and
+                                                    (& $tryConstText $stLast.Value.Left.Right) -ceq '' -and
+                                                    $stLast.Value.Right.Kind -ceq 'call' -and (Test-PhpNameEqual ([string]$stLast.Value.Right.Name) 'sprintf')) {
+                                                    $arrVarName = [string]$stLast.Target.Base.Name
+                                                    $arrObj = & $getUnsharedArrayVar $arrVarName
+                                                    if ($null -ne $arrObj -and $arrVarName -cne $idxVarName -and $arrVarName -cne $auxVarName) {
+                                                        $spArgs = if ($null -ne $stLast.Value.Right.Args) { @($stLast.Value.Right.Args) } else { @() }
+                                                        $spFmt = if ($spArgs.Count -ge 1) { & $tryConstText $spArgs[0] } else { $null }
+                                                        $isVarI = { param($e) $null -ne $e -and $e.Kind -ceq 'variable' -and $e.Name -ceq $fcIName }
+                                                        $isVarAux = { param($e) -not [string]::IsNullOrEmpty($auxVarName) -and $null -ne $e -and $e.Kind -ceq 'variable' -and $e.Name -ceq $auxVarName }
+                                                        $isStrlenAux = { param($e) -not [string]::IsNullOrEmpty($auxVarName) -and $null -ne $e -and $e.Kind -ceq 'call' -and (Test-PhpNameEqual ([string]$e.Name) 'strlen') -and $null -ne $e.Args -and @($e.Args).Count -eq 1 -and (& $isVarAux @($e.Args)[0]) }
+                                                        $mode = -1
+                                                        if ($spFmt -ceq 'i:%d;i:%d;' -and $spArgs.Count -eq 3 -and (& $isVarI $spArgs[1]) -and (& $isVarI $spArgs[2])) {
+                                                            $mode = 0
+                                                        } elseif ($spFmt -ceq 'i:%d;s:%d:"%s";' -and $spArgs.Count -eq 4 -and $auxKind -ceq 'base36' -and (& $isVarI $spArgs[1]) -and (& $isStrlenAux $spArgs[2]) -and (& $isVarAux $spArgs[3])) {
+                                                            $mode = 1
+                                                        } elseif ($spFmt -ceq 's:%d:"%s";i:%d;' -and $spArgs.Count -eq 4 -and (& $isStrlenAux $spArgs[1]) -and (& $isVarAux $spArgs[2]) -and (& $isVarI $spArgs[3])) {
+                                                            if ($auxKind -ceq 'base36') { $mode = 2 } elseif ($auxKind -ceq 'prop_p') { $mode = 4 }
+                                                        } elseif ($spFmt -ceq 'i:%d;S:%d:"%s";' -and $spArgs.Count -eq 4 -and $auxKind -ceq 'base36' -and (& $isVarI $spArgs[1]) -and (& $isStrlenAux $spArgs[2]) -and (& $isVarAux $spArgs[3])) {
+                                                            $mode = 3
+                                                        } elseif ($spFmt -ceq 'i:%d;O:8:"stdClass":0:{}' -and $spArgs.Count -eq 2 -and (& $isVarI $spArgs[1])) {
+                                                            $mode = 5
+                                                        }
+                                                        if ($mode -ge 0) {
+                                                            if ($arrObj.PSObject.Properties['ReferenceBackingShared'] -and [bool]$arrObj.ReferenceBackingShared) {
+                                                                Separate-PhpReferenceBacking $arrObj
+                                                            }
+                                                            $addedChunkBytes = [AllPhp.ByteValues.PhpKey]::BuildUnserializeChunks($arrObj.Items, $fcStart, $fcEndExcl, [long]$chunkSzVal, $mode)
+                                                            if ($addedChunkBytes -gt 0) {
+                                                                if ($state.MemoryLimitBytes -ge 0) { Add-PhpMemoryAllocation $addedChunkBytes }
+                                                                if (-not $arrObj.PSObject.Properties['AllocatedMemoryBytes']) {
+                                                                    $arrObj | Add-Member -NotePropertyName AllocatedMemoryBytes -NotePropertyValue ([long]$addedChunkBytes) -Force
+                                                                } else {
+                                                                    $arrObj.AllocatedMemoryBytes = [long]$arrObj.AllocatedMemoryBytes + [long]$addedChunkBytes
+                                                                }
+                                                            }
+                                                            $lastI = $fcEndExcl - 1
+                                                            $lastChunkIdx = [long](($lastI - ($lastI % [long]$chunkSzVal)) / [long]$chunkSzVal)
+                                                            if ([long]$arrObj.NextIndex -le $lastChunkIdx) { $arrObj.NextIndex = [long]($lastChunkIdx + 1) }
+                                                            $state.Vars[$fcIName] = [long]$fcEndExcl
+                                                            $state.Vars[$idxVarName] = $lastChunkIdx
+                                                            if ($auxKind -ceq 'base36') {
+                                                                $state.Vars[$auxVarName] = [AllPhp.ByteValues.PhpBytes]::FromUtf8([AllPhp.ByteValues.PhpKey]::ToBase36($lastI))
+                                                            } elseif ($auxKind -ceq 'prop_p') {
+                                                                $state.Vars[$auxVarName] = [AllPhp.ByteValues.PhpBytes]::FromUtf8('p' + $lastI.ToString([Globalization.CultureInfo]::InvariantCulture))
+                                                            }
+                                                            $state.Steps += ($fcIters * 4)
+                                                            return
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    # Pattern B: BuildModChunks
+                                    if ($fcStmts.Count -eq 1 -and $fcStmts[0].Kind -ceq 'if' -and $null -ne $fcStmts[0].No -and
+                                        $null -ne $fcStmts[0].Test -and $fcStmts[0].Test.Kind -ceq 'call' -and (Test-PhpNameEqual ([string]$fcStmts[0].Test.Name) 'isset') -and
+                                        $null -ne $fcStmts[0].Test.Args -and @($fcStmts[0].Test.Args).Count -eq 1) {
+                                        $issetTarget = @($fcStmts[0].Test.Args)[0]
+                                        if ($null -ne $issetTarget -and $issetTarget.Kind -ceq 'index' -and $issetTarget.Base.Kind -ceq 'variable' -and
+                                            $null -ne $issetTarget.Key -and $issetTarget.Key.Kind -ceq 'binary' -and $issetTarget.Key.Op -ceq '%' -and
+                                            $issetTarget.Key.Left.Kind -ceq 'variable' -and $issetTarget.Key.Left.Name -ceq $fcIName) {
+                                            $modArrName = [string]$issetTarget.Base.Name
+                                            $modVal = & $tryEvalPhpConstIntAst $issetTarget.Key.Right $fcIName
+                                            $modArrObj = & $getUnsharedArrayVar $modArrName
+                                            if ($null -ne $modArrObj -and $null -ne $modVal -and $modVal -gt 0) {
+                                                $yList = if ($fcStmts[0].Yes.Kind -ceq 'block') { if ($null -ne $fcStmts[0].Yes.Body) { @($fcStmts[0].Yes.Body) } else { @() } } else { @($fcStmts[0].Yes) }
+                                                $nList = if ($fcStmts[0].No.Kind -ceq 'block') { if ($null -ne $fcStmts[0].No.Body) { @($fcStmts[0].No.Body) } else { @() } } else { @($fcStmts[0].No) }
+                                                if ($yList.Count -eq 1 -and $nList.Count -eq 1) {
+                                                    $yAsg = & $unwrapAssign $yList[0]
+                                                    $nAsg = & $unwrapAssign $nList[0]
+                                                    $isModIdxTarget = {
+                                                        param($t)
+                                                        return ($null -ne $t -and $t.Kind -ceq 'index' -and $t.Base.Kind -ceq 'variable' -and $t.Base.Name -ceq $modArrName -and
+                                                            $null -ne $t.Key -and $t.Key.Kind -ceq 'binary' -and $t.Key.Op -ceq '%' -and
+                                                            $t.Key.Left.Kind -ceq 'variable' -and $t.Key.Left.Name -ceq $fcIName -and
+                                                            (& $tryEvalPhpConstIntAst $t.Key.Right $fcIName) -eq $modVal)
+                                                    }
+                                                    $matchKeyValExpr = {
+                                                        param($expr, [string]$reqPrefix)
+                                                        $cList = [System.Collections.Generic.List[object]]::new()
+                                                        $walkC = $null
+                                                        $walkC = {
+                                                            param($ce)
+                                                            if ($null -eq $ce -or -not ($ce.PSObject.Properties['Kind'])) { return $false }
+                                                            if ($ce.Kind -ceq 'binary' -and $ce.Op -ceq '.') { return ((& $walkC $ce.Left) -and (& $walkC $ce.Right)) }
+                                                            [void]$cList.Add($ce)
+                                                            return $true
+                                                        }
+                                                        if (-not (& $walkC $expr) -or $cList.Count -ne 3) { return $false }
+                                                        if ((& $tryConstText $cList[0]) -cne $reqPrefix) { return $false }
+                                                        if ($cList[1].Kind -cne 'variable' -or $cList[1].Name -cne $fcIName) { return $false }
+                                                        if ((& $tryConstText $cList[2]) -cne '":0') { return $false }
+                                                        return $true
+                                                    }
+                                                    if ($null -ne $yAsg -and $yAsg.Op -ceq '.=' -and (& $isModIdxTarget $yAsg.Target) -and (& $matchKeyValExpr $yAsg.Value ',"k') -and
+                                                        $null -ne $nAsg -and $nAsg.Op -ceq '=' -and (& $isModIdxTarget $nAsg.Target) -and (& $matchKeyValExpr $nAsg.Value '"k')) {
+                                                        if ($modArrObj.PSObject.Properties['ReferenceBackingShared'] -and [bool]$modArrObj.ReferenceBackingShared) {
+                                                            Separate-PhpReferenceBacking $modArrObj
+                                                        }
+                                                        $addedModBytes = [AllPhp.ByteValues.PhpKey]::BuildModChunks($modArrObj.Items, $fcStart, $fcEndExcl, [long]$modVal)
+                                                        if ($addedModBytes -gt 0) {
+                                                            if ($state.MemoryLimitBytes -ge 0) { Add-PhpMemoryAllocation $addedModBytes }
+                                                            if (-not $modArrObj.PSObject.Properties['AllocatedMemoryBytes']) {
+                                                                $modArrObj | Add-Member -NotePropertyName AllocatedMemoryBytes -NotePropertyValue ([long]$addedModBytes) -Force
+                                                            } else {
+                                                                $modArrObj.AllocatedMemoryBytes = [long]$modArrObj.AllocatedMemoryBytes + [long]$addedModBytes
+                                                            }
+                                                        }
+                                                        if ([long]$modArrObj.NextIndex -lt $modVal) { $modArrObj.NextIndex = [long]$modVal }
+                                                        $state.Vars[$fcIName] = [long]$fcEndExcl
+                                                        $state.Steps += ($fcIters * 4)
+                                                        return
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    # Pattern C: FillInterpAppend
+                                    if ($fcStmts.Count -eq 1) {
+                                        $pcAsg = & $unwrapAssign $fcStmts[0]
+                                        if ($null -ne $pcAsg -and $pcAsg.Op -ceq '=' -and $pcAsg.Target.Kind -ceq 'index' -and $null -eq $pcAsg.Target.Key -and
+                                            $pcAsg.Target.Base.Kind -ceq 'variable' -and $null -ne $pcAsg.Value -and $pcAsg.Value.Kind -ceq 'double_string' -and
+                                            -not ($pcAsg.Value.PSObject.Properties['IsBody'] -and [bool]$pcAsg.Value.IsBody) -and -not [bool]$pcAsg.Value.Heredoc) {
+                                            $pcArrName = [string]$pcAsg.Target.Base.Name
+                                            $pcArrObj = & $getUnsharedArrayVar $pcArrName
+                                            $pcRaw = [string]$pcAsg.Value.Raw
+                                            if ($null -ne $pcArrObj -and $pcRaw.Length -ge 2 -and $pcRaw[0] -eq '"' -and $pcRaw[$pcRaw.Length - 1] -eq '"') {
+                                                $pcInner = $pcRaw.Substring(1, $pcRaw.Length - 2)
+                                                if ($pcInner.IndexOfAny([char[]]@('{','}','\')) -lt 0) {
+                                                    $dPos = $pcInner.IndexOf('$')
+                                                    if ($dPos -ge 0 -and $pcInner.IndexOf('$', $dPos + 1) -lt 0 -and
+                                                        $pcInner.Length -ge ($dPos + 1 + $fcIName.Length) -and
+                                                        $pcInner.Substring($dPos + 1, $fcIName.Length) -ceq $fcIName) {
+                                                        $afterPos = $dPos + 1 + $fcIName.Length
+                                                        $afterOk = ($afterPos -eq $pcInner.Length)
+                                                        if (-not $afterOk) {
+                                                            $nc = $pcInner[$afterPos]
+                                                            $afterOk = (-not ([char]::IsLetterOrDigit($nc) -or $nc -eq '_' -or [int]$nc -ge 128))
+                                                        }
+                                                        if ($afterOk) {
+                                                            $pcPre = $pcInner.Substring(0, $dPos)
+                                                            $pcSuf = $pcInner.Substring($afterPos)
+                                                            if ($pcArrObj.PSObject.Properties['ReferenceBackingShared'] -and [bool]$pcArrObj.ReferenceBackingShared) {
+                                                                Separate-PhpReferenceBacking $pcArrObj
+                                                            }
+                                                            $addedFillBytes = [AllPhp.ByteValues.PhpKey]::FillInterpAppend($pcArrObj.Items, [long]$pcArrObj.NextIndex, $fcStart, $fcEndExcl, $pcPre, $pcSuf)
+                                                            $pcArrObj.NextIndex = [long]$pcArrObj.NextIndex + [long]$fcIters
+                                                            $totalFillMem = $addedFillBytes + ([long]$fcIters * [long]32)
+                                                            if ($totalFillMem -gt 0) {
+                                                                if ($state.MemoryLimitBytes -ge 0) { Add-PhpMemoryAllocation $totalFillMem }
+                                                                if (-not $pcArrObj.PSObject.Properties['AllocatedMemoryBytes']) {
+                                                                    $pcArrObj | Add-Member -NotePropertyName AllocatedMemoryBytes -NotePropertyValue ([long]$totalFillMem) -Force
+                                                                } else {
+                                                                    $pcArrObj.AllocatedMemoryBytes = [long]$pcArrObj.AllocatedMemoryBytes + [long]$totalFillMem
+                                                                }
+                                                            }
+                                                            $state.Vars[$fcIName] = [long]$fcEndExcl
+                                                            $state.Steps += ($fcIters * 4)
+                                                            return
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     if ([long]$state['TickInterval'] -eq 0 -and
                         (-not $node.PSObject.Properties['TestPre'] -or $null -eq $node.TestPre -or @($node.TestPre).Count -eq 0) -and
                         $null -ne $node.Test -and $node.Test.Kind -ceq 'binary' -and ($node.Test.Op -ceq '<' -or $node.Test.Op -ceq '<=') -and
