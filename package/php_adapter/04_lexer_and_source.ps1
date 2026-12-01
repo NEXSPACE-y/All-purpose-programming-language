@@ -2263,6 +2263,27 @@
             $cachedConstants['ASSERT_ACTIVE'] = [long]1
             $cachedConstants['ASSERT_CALLBACK'] = [long]2
             $cachedConstants['ASSERT_BAIL'] = [long]3
+            $cachedConstants['CAL_GREGORIAN'] = [long]0
+            $cachedConstants['CAL_JULIAN'] = [long]1
+            $cachedConstants['CAL_JEWISH'] = [long]2
+            $cachedConstants['CAL_FRENCH'] = [long]3
+            $cachedConstants['CAL_NUM_CALS'] = [long]4
+            $cachedConstants['CAL_DOW_DAYNO'] = [long]0
+            $cachedConstants['CAL_DOW_LONG'] = [long]1
+            $cachedConstants['CAL_DOW_SHORT'] = [long]2
+            $cachedConstants['CAL_MONTH_GREGORIAN_SHORT'] = [long]0
+            $cachedConstants['CAL_MONTH_GREGORIAN_LONG'] = [long]1
+            $cachedConstants['CAL_MONTH_JULIAN_SHORT'] = [long]2
+            $cachedConstants['CAL_MONTH_JULIAN_LONG'] = [long]3
+            $cachedConstants['CAL_MONTH_JEWISH'] = [long]4
+            $cachedConstants['CAL_MONTH_FRENCH'] = [long]5
+            $cachedConstants['CAL_EASTER_DEFAULT'] = [long]0
+            $cachedConstants['CAL_EASTER_ROMAN'] = [long]1
+            $cachedConstants['CAL_EASTER_ALWAYS_GREGORIAN'] = [long]2
+            $cachedConstants['CAL_EASTER_ALWAYS_JULIAN'] = [long]3
+            $cachedConstants['CAL_JEWISH_ADD_ALAFIM_GERESH'] = [long]2
+            $cachedConstants['CAL_JEWISH_ADD_ALAFIM'] = [long]4
+            $cachedConstants['CAL_JEWISH_ADD_GERESHAYIM'] = [long]8
             $cachedConstants['ASSERT_WARNING'] = [long]4
             $cachedConstants['ASSERT_QUIET_EVAL'] = [long]5
             $cachedConstants['ASSERT_EXCEPTION'] = [long]6
@@ -2482,6 +2503,7 @@
                 'get_extension_funcs','sscanf','stream_filter_register','stream_bucket_make_writeable','stream_bucket_append','stream_bucket_new','readfile','getimagesize',
                 'ctype_alnum','ctype_alpha','ctype_cntrl','ctype_digit','ctype_graph','ctype_lower','ctype_print','ctype_punct','ctype_space','ctype_upper','ctype_xdigit',
                 'token_get_all','token_name','__all_php_tokenize',
+                'cal_days_in_month','cal_from_jd','cal_info','cal_to_jd','easter_date','easter_days','frenchtojd','gregoriantojd','jddayofweek','jdmonthname','jdtofrench','jdtogregorian','jdtojewish','jdtojulian','jdtounix','jewishtojd','juliantojd','unixtojd',
                 'all_eval','all_call','__all_inline_exec'
             )) { [void]$builtNames.Add($builtinName) }
             if ($isCli) {

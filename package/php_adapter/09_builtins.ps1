@@ -2467,14 +2467,14 @@
                 'extension_loaded' {
                     if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('extension_loaded() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
                     $extName = (Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'extension_loaded' 1 'extension')).ToLowerInvariant()
-                    return ($extName -in @('core','ctype','date','filter','hash','json','pcre','random','reflection','spl','standard','tokenizer','uri'))
+                    return ($extName -in @('calendar','core','ctype','date','filter','hash','json','pcre','random','reflection','spl','standard','tokenizer','uri'))
                 }
                 'get_loaded_extensions' {
                     if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('get_loaded_extensions() expects at most 1 argument, ' + $callArgs.Count + ' given') }
                     $zendExt = if ($callArgs.Count -eq 1) { ConvertTo-PhpBuiltinBoolean $callArgs[0] 'get_loaded_extensions' 1 'zend_extensions' } else { $false }
                     $arr = New-PhpArray
                     if (-not $zendExt) {
-                        foreach ($en in @('Core','ctype','date','filter','hash','json','pcre','random','Reflection','SPL','standard','tokenizer','uri')) {
+                        foreach ($en in @('Core','calendar','ctype','date','filter','hash','json','pcre','random','Reflection','SPL','standard','tokenizer','uri')) {
                             Set-PhpArrayItem $arr $null (To-PhpBytes $en) $true
                         }
                     }
@@ -2922,6 +2922,7 @@
                         'zend' { @('zend_version','func_num_args','func_get_arg','func_get_args','get_defined_functions','get_defined_constants','get_defined_vars','get_declared_classes','get_declared_interfaces','get_declared_traits','get_class','get_called_class','debug_backtrace','debug_print_backtrace','error_reporting') }
                         'core' { @('zend_version','strlen','strcmp','strcasecmp','func_num_args','func_get_arg','func_get_args','get_defined_functions','get_defined_constants','get_defined_vars','get_declared_classes','get_declared_interfaces','get_declared_traits','get_class','get_called_class','error_reporting','define','defined','extension_loaded','get_extension_funcs','get_loaded_extensions','get_resource_type','get_resources') }
                         'ctype' { @('ctype_alnum','ctype_alpha','ctype_cntrl','ctype_digit','ctype_graph','ctype_lower','ctype_print','ctype_punct','ctype_space','ctype_upper','ctype_xdigit') }
+                        'calendar' { @('cal_days_in_month','cal_from_jd','cal_info','cal_to_jd','easter_date','easter_days','frenchtojd','gregoriantojd','jddayofweek','jdmonthname','jdtofrench','jdtogregorian','jdtojewish','jdtojulian','jdtounix','jewishtojd','juliantojd','unixtojd') }
                         'date' { @('date','time','mktime','strtotime','gmdate') }
                         'filter' { @('filter_has_var','filter_input','filter_var','filter_input_array','filter_var_array','filter_list','filter_id') }
                         'hash' { @('hash','hash_file','hash_hmac','hash_hmac_file','hash_init','hash_update','hash_update_stream','hash_update_file','hash_final','hash_copy','hash_algos','hash_hmac_algos','hash_pbkdf2','hash_equals','hash_hkdf') }
@@ -9265,6 +9266,294 @@
                     $y = ConvertTo-PhpBuiltinInteger $callArgs[2] 'checkdate' 3 'year'
                     if ($y -lt 1 -or $y -gt 32767 -or $m -lt 1 -or $m -gt 12 -or $d -lt 1) { return $false }
                     return ($d -le [DateTime]::DaysInMonth([int]$y, [int]$m))
+                }
+                { $_ -in @('cal_days_in_month','cal_from_jd','cal_info','cal_to_jd','easter_date','easter_days','frenchtojd','gregoriantojd','jddayofweek','jdmonthname','jdtofrench','jdtogregorian','jdtojewish','jdtojulian','jdtounix','jewishtojd','juliantojd','unixtojd') } {
+                    $calFn = ConvertTo-PhpAsciiLower $name
+
+                    $resolveCalTzOffset = {
+                        param([DateTime]$refUtcDt)
+                        $tzStr = if ($state.Ini.ContainsKey('date.timezone') -and [string]$state.Ini['date.timezone'] -ne '') { [string]$state.Ini['date.timezone'] } elseif ($state.ContainsKey('Timezone') -and [string]$state.Timezone -ne '') { [string]$state.Timezone } else { 'UTC' }
+                        if ($tzStr -eq 'Asia/Tokyo' -or $tzStr -eq 'Japan') { return [TimeSpan]::FromHours(9) }
+                        if ($tzStr -in @('UTC','GMT','UCT','Universal','Zulu')) { return [TimeSpan]::Zero }
+                        try {
+                            $tzi = [TimeZoneInfo]::FindSystemTimeZoneById($tzStr)
+                            return $tzi.GetUtcOffset($refUtcDt)
+                        } catch {}
+                        return [TimeSpan]::Zero
+                    }
+
+                    $buildSingleCalInfo = {
+                        param([int]$calId)
+                        $info = New-PhpArray
+                        $monthsArr = New-PhpArray
+                        $abbrArr = New-PhpArray
+                        switch ($calId) {
+                            0 {
+                                $mNames = @('January','February','March','April','May','June','July','August','September','October','November','December')
+                                $mAbbrs = @('Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec')
+                                for ($mi = 0; $mi -lt 12; $mi++) {
+                                    Set-PhpArrayItem $monthsArr ([long]($mi + 1)) (To-PhpBytes $mNames[$mi]) $false
+                                    Set-PhpArrayItem $abbrArr ([long]($mi + 1)) (To-PhpBytes $mAbbrs[$mi]) $false
+                                }
+                                Set-PhpArrayItem $info 'months' $monthsArr $false
+                                Set-PhpArrayItem $info 'abbrevmonths' $abbrArr $false
+                                Set-PhpArrayItem $info 'maxdaysinmonth' ([long]31) $false
+                                Set-PhpArrayItem $info 'calname' (To-PhpBytes 'Gregorian') $false
+                                Set-PhpArrayItem $info 'calsymbol' (To-PhpBytes 'CAL_GREGORIAN') $false
+                            }
+                            1 {
+                                $mNames = @('January','February','March','April','May','June','July','August','September','October','November','December')
+                                $mAbbrs = @('Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec')
+                                for ($mi = 0; $mi -lt 12; $mi++) {
+                                    Set-PhpArrayItem $monthsArr ([long]($mi + 1)) (To-PhpBytes $mNames[$mi]) $false
+                                    Set-PhpArrayItem $abbrArr ([long]($mi + 1)) (To-PhpBytes $mAbbrs[$mi]) $false
+                                }
+                                Set-PhpArrayItem $info 'months' $monthsArr $false
+                                Set-PhpArrayItem $info 'abbrevmonths' $abbrArr $false
+                                Set-PhpArrayItem $info 'maxdaysinmonth' ([long]31) $false
+                                Set-PhpArrayItem $info 'calname' (To-PhpBytes 'Julian') $false
+                                Set-PhpArrayItem $info 'calsymbol' (To-PhpBytes 'CAL_JULIAN') $false
+                            }
+                            2 {
+                                $mNames = @('Tishri','Heshvan','Kislev','Tevet','Shevat','Adar I','Adar II','Nisan','Iyyar','Sivan','Tammuz','Av','Elul')
+                                for ($mi = 0; $mi -lt 13; $mi++) {
+                                    Set-PhpArrayItem $monthsArr ([long]($mi + 1)) (To-PhpBytes $mNames[$mi]) $false
+                                    Set-PhpArrayItem $abbrArr ([long]($mi + 1)) (To-PhpBytes $mNames[$mi]) $false
+                                }
+                                Set-PhpArrayItem $info 'months' $monthsArr $false
+                                Set-PhpArrayItem $info 'abbrevmonths' $abbrArr $false
+                                Set-PhpArrayItem $info 'maxdaysinmonth' ([long]30) $false
+                                Set-PhpArrayItem $info 'calname' (To-PhpBytes 'Jewish') $false
+                                Set-PhpArrayItem $info 'calsymbol' (To-PhpBytes 'CAL_JEWISH') $false
+                            }
+                            3 {
+                                $mNames = @('Vendemiaire','Brumaire','Frimaire','Nivose','Pluviose','Ventose','Germinal','Floreal','Prairial','Messidor','Thermidor','Fructidor','Extra')
+                                for ($mi = 0; $mi -lt 13; $mi++) {
+                                    Set-PhpArrayItem $monthsArr ([long]($mi + 1)) (To-PhpBytes $mNames[$mi]) $false
+                                    Set-PhpArrayItem $abbrArr ([long]($mi + 1)) (To-PhpBytes $mNames[$mi]) $false
+                                }
+                                Set-PhpArrayItem $info 'months' $monthsArr $false
+                                Set-PhpArrayItem $info 'abbrevmonths' $abbrArr $false
+                                Set-PhpArrayItem $info 'maxdaysinmonth' ([long]30) $false
+                                Set-PhpArrayItem $info 'calname' (To-PhpBytes 'French') $false
+                                Set-PhpArrayItem $info 'calsymbol' (To-PhpBytes 'CAL_FRENCH') $false
+                            }
+                        }
+                        return $info
+                    }
+
+                    switch ($calFn) {
+                        'cal_info' {
+                            Assert-PhpStringBuiltinArity 'cal_info' $callArgs 0 1
+                            $calId = if ($callArgs.Count -ge 1) { ConvertTo-PhpBuiltinInteger $callArgs[0] 'cal_info' 1 'calendar' } else { [long]-1 }
+                            if ($calId -eq -1) {
+                                $all = New-PhpArray
+                                for ($ci = 0; $ci -lt 4; $ci++) {
+                                    Set-PhpArrayItem $all ([long]$ci) (& $buildSingleCalInfo $ci) $false
+                                }
+                                return $all
+                            }
+                            if ($calId -lt 0 -or $calId -ge 4) {
+                                Throw-PhpError 'ValueError' 'cal_info(): Argument #1 ($calendar) must be a valid calendar ID'
+                            }
+                            return (& $buildSingleCalInfo ([int]$calId))
+                        }
+                        'cal_days_in_month' {
+                            Assert-PhpStringBuiltinArity 'cal_days_in_month' $callArgs 3 3
+                            $cal = ConvertTo-PhpBuiltinInteger $callArgs[0] 'cal_days_in_month' 1 'calendar'
+                            $mo = ConvertTo-PhpBuiltinInteger $callArgs[1] 'cal_days_in_month' 2 'month'
+                            $yr = ConvertTo-PhpBuiltinInteger $callArgs[2] 'cal_days_in_month' 3 'year'
+                            $errMsg = $null
+                            $days = [AllPhp.CalendarRuntime.PhpCalendarOps]::CalDaysInMonth($cal, $mo, $yr, [ref]$errMsg)
+                            if ($null -ne $errMsg) { Throw-PhpError 'ValueError' $errMsg }
+                            return [long]$days
+                        }
+                        'cal_to_jd' {
+                            Assert-PhpStringBuiltinArity 'cal_to_jd' $callArgs 4 4
+                            $cal = ConvertTo-PhpBuiltinInteger $callArgs[0] 'cal_to_jd' 1 'calendar'
+                            $mo = ConvertTo-PhpBuiltinInteger $callArgs[1] 'cal_to_jd' 2 'month'
+                            $da = ConvertTo-PhpBuiltinInteger $callArgs[2] 'cal_to_jd' 3 'day'
+                            $yr = ConvertTo-PhpBuiltinInteger $callArgs[3] 'cal_to_jd' 4 'year'
+                            $errMsg = $null
+                            $jdVal = [AllPhp.CalendarRuntime.PhpCalendarOps]::CalToJd($cal, $mo, $da, $yr, [ref]$errMsg)
+                            if ($null -ne $errMsg) { Throw-PhpError 'ValueError' $errMsg }
+                            return [long]$jdVal
+                        }
+                        'cal_from_jd' {
+                            Assert-PhpStringBuiltinArity 'cal_from_jd' $callArgs 2 2
+                            $jd = ConvertTo-PhpBuiltinInteger $callArgs[0] 'cal_from_jd' 1 'julian_day'
+                            $cal = ConvertTo-PhpBuiltinInteger $callArgs[1] 'cal_from_jd' 2 'calendar'
+                            $res = [AllPhp.CalendarRuntime.PhpCalendarOps]::CalFromJd($jd, $cal)
+                            if ($null -ne $res.ErrorMessage) { Throw-PhpError 'ValueError' $res.ErrorMessage }
+                            $outArr = New-PhpArray
+                            Set-PhpArrayItem $outArr 'date' (To-PhpBytes $res.DateText) $false
+                            Set-PhpArrayItem $outArr 'month' ([long]$res.Month) $false
+                            Set-PhpArrayItem $outArr 'day' ([long]$res.Day) $false
+                            Set-PhpArrayItem $outArr 'year' ([long]$res.Year) $false
+                            $dowVal = if ($res.HasDow) { [long]$res.Dow } else { $null }
+                            Set-PhpArrayItem $outArr 'dow' $dowVal $false
+                            Set-PhpArrayItem $outArr 'abbrevdayname' (To-PhpBytes $res.AbbrevDayName) $false
+                            Set-PhpArrayItem $outArr 'dayname' (To-PhpBytes $res.DayName) $false
+                            Set-PhpArrayItem $outArr 'abbrevmonth' (To-PhpBytes $res.AbbrevMonth) $false
+                            Set-PhpArrayItem $outArr 'monthname' (To-PhpBytes $res.MonthName) $false
+                            return $outArr
+                        }
+                        'gregoriantojd' {
+                            Assert-PhpStringBuiltinArity 'gregoriantojd' $callArgs 3 3
+                            $mo = ConvertTo-PhpBuiltinInteger $callArgs[0] 'gregoriantojd' 1 'month'
+                            $da = ConvertTo-PhpBuiltinInteger $callArgs[1] 'gregoriantojd' 2 'day'
+                            $yr = ConvertTo-PhpBuiltinInteger $callArgs[2] 'gregoriantojd' 3 'year'
+                            return [long]([AllPhp.CalendarRuntime.PhpCalendarOps]::GregorianToJd($mo, $da, $yr))
+                        }
+                        'juliantojd' {
+                            Assert-PhpStringBuiltinArity 'juliantojd' $callArgs 3 3
+                            $mo = ConvertTo-PhpBuiltinInteger $callArgs[0] 'juliantojd' 1 'month'
+                            $da = ConvertTo-PhpBuiltinInteger $callArgs[1] 'juliantojd' 2 'day'
+                            $yr = ConvertTo-PhpBuiltinInteger $callArgs[2] 'juliantojd' 3 'year'
+                            return [long]([AllPhp.CalendarRuntime.PhpCalendarOps]::JulianToJd($mo, $da, $yr))
+                        }
+                        'frenchtojd' {
+                            Assert-PhpStringBuiltinArity 'frenchtojd' $callArgs 3 3
+                            $mo = ConvertTo-PhpBuiltinInteger $callArgs[0] 'frenchtojd' 1 'month'
+                            $da = ConvertTo-PhpBuiltinInteger $callArgs[1] 'frenchtojd' 2 'day'
+                            $yr = ConvertTo-PhpBuiltinInteger $callArgs[2] 'frenchtojd' 3 'year'
+                            return [long]([AllPhp.CalendarRuntime.PhpCalendarOps]::FrenchToJd($mo, $da, $yr))
+                        }
+                        'jewishtojd' {
+                            Assert-PhpStringBuiltinArity 'jewishtojd' $callArgs 3 3
+                            $mo = ConvertTo-PhpBuiltinInteger $callArgs[0] 'jewishtojd' 1 'month'
+                            $da = ConvertTo-PhpBuiltinInteger $callArgs[1] 'jewishtojd' 2 'day'
+                            $yr = ConvertTo-PhpBuiltinInteger $callArgs[2] 'jewishtojd' 3 'year'
+                            $jd = [AllPhp.CalendarRuntime.PhpCalendarOps]::JewishToJd($mo, $da, $yr)
+                            if ($jd -eq -1L) {
+                                Throw-PhpError 'ValueError' 'jewishtojd(): Argument #3 ($year) must be between -2147483648 and 2147483647'
+                            }
+                            return [long]$jd
+                        }
+                        'jdtogregorian' {
+                            Assert-PhpStringBuiltinArity 'jdtogregorian' $callArgs 1 1
+                            $jd = ConvertTo-PhpBuiltinInteger $callArgs[0] 'jdtogregorian' 1 'julian_day'
+                            [long]$y = 0; [long]$m = 0; [long]$d = 0
+                            [AllPhp.CalendarRuntime.PhpCalendarOps]::JdToGregorian($jd, [ref]$y, [ref]$m, [ref]$d)
+                            return (To-PhpBytes ("$m/$d/$y"))
+                        }
+                        'jdtojulian' {
+                            Assert-PhpStringBuiltinArity 'jdtojulian' $callArgs 1 1
+                            $jd = ConvertTo-PhpBuiltinInteger $callArgs[0] 'jdtojulian' 1 'julian_day'
+                            [long]$y = 0; [long]$m = 0; [long]$d = 0
+                            [AllPhp.CalendarRuntime.PhpCalendarOps]::JdToJulian($jd, [ref]$y, [ref]$m, [ref]$d)
+                            return (To-PhpBytes ("$m/$d/$y"))
+                        }
+                        'jdtofrench' {
+                            Assert-PhpStringBuiltinArity 'jdtofrench' $callArgs 1 1
+                            $jd = ConvertTo-PhpBuiltinInteger $callArgs[0] 'jdtofrench' 1 'julian_day'
+                            [long]$y = 0; [long]$m = 0; [long]$d = 0
+                            [AllPhp.CalendarRuntime.PhpCalendarOps]::JdToFrench($jd, [ref]$y, [ref]$m, [ref]$d)
+                            return (To-PhpBytes ("$m/$d/$y"))
+                        }
+                        'jdtojewish' {
+                            Assert-PhpStringBuiltinArity 'jdtojewish' $callArgs 1 3
+                            $jd = ConvertTo-PhpBuiltinInteger $callArgs[0] 'jdtojewish' 1 'julian_day'
+                            $heb = if ($callArgs.Count -ge 2) { ConvertTo-PhpBuiltinBoolean $callArgs[1] 'jdtojewish' 2 'hebrew' } else { $false }
+                            $fl = if ($callArgs.Count -ge 3) { ConvertTo-PhpBuiltinInteger $callArgs[2] 'jdtojewish' 3 'flags' } else { [long]0 }
+                            $res = [AllPhp.CalendarRuntime.PhpCalendarOps]::FormatJdToJewish($jd, $heb, $fl)
+                            if ($null -ne $res.ErrorMessage) { Throw-PhpError 'ValueError' $res.ErrorMessage }
+                            return [AllPhp.ByteValues.PhpBytes]::FromBytes($res.HebrewBytes)
+                        }
+                        'jddayofweek' {
+                            Assert-PhpStringBuiltinArity 'jddayofweek' $callArgs 1 2
+                            $jd = ConvertTo-PhpBuiltinInteger $callArgs[0] 'jddayofweek' 1 'julian_day'
+                            $mode = if ($callArgs.Count -ge 2) { ConvertTo-PhpBuiltinInteger $callArgs[1] 'jddayofweek' 2 'mode' } else { [long]0 }
+                            if ($mode -eq 1 -or $mode -eq 2) {
+                                return (To-PhpBytes ([AllPhp.CalendarRuntime.PhpCalendarOps]::JdDayOfWeekModeString($jd, $mode)))
+                            }
+                            return [long]([AllPhp.CalendarRuntime.PhpCalendarOps]::JdDayOfWeekNum($jd))
+                        }
+                        'jdmonthname' {
+                            Assert-PhpStringBuiltinArity 'jdmonthname' $callArgs 2 2
+                            $jd = ConvertTo-PhpBuiltinInteger $callArgs[0] 'jdmonthname' 1 'julian_day'
+                            $mode = ConvertTo-PhpBuiltinInteger $callArgs[1] 'jdmonthname' 2 'mode'
+                            return (To-PhpBytes ([AllPhp.CalendarRuntime.PhpCalendarOps]::JdMonthName($jd, $mode)))
+                        }
+                        'easter_days' {
+                            Assert-PhpStringBuiltinArity 'easter_days' $callArgs 0 2
+                            $yr = if ($callArgs.Count -ge 1 -and $null -ne $callArgs[0]) {
+                                ConvertTo-PhpBuiltinInteger $callArgs[0] 'easter_days' 1 'year'
+                            } else {
+                                $nowUtc = [DateTimeOffset]::UtcNow
+                                $off = & $resolveCalTzOffset $nowUtc.UtcDateTime
+                                [long]$nowUtc.ToOffset($off).Year
+                            }
+                            $mode = if ($callArgs.Count -ge 2) { ConvertTo-PhpBuiltinInteger $callArgs[1] 'easter_days' 2 'mode' } else { [long]0 }
+                            [int]$em = 3; [int]$ed = 22; $errMsg = $null
+                            $d = [AllPhp.CalendarRuntime.PhpCalendarOps]::EasterDays($yr, $mode, [ref]$em, [ref]$ed, [ref]$errMsg)
+                            if ($null -ne $errMsg) { Throw-PhpError 'ValueError' $errMsg }
+                            return [long]$d
+                        }
+                        'easter_date' {
+                            Assert-PhpStringBuiltinArity 'easter_date' $callArgs 0 2
+                            $yr = if ($callArgs.Count -ge 1 -and $null -ne $callArgs[0]) {
+                                ConvertTo-PhpBuiltinInteger $callArgs[0] 'easter_date' 1 'year'
+                            } else {
+                                $nowUtc = [DateTimeOffset]::UtcNow
+                                $off = & $resolveCalTzOffset $nowUtc.UtcDateTime
+                                [long]$nowUtc.ToOffset($off).Year
+                            }
+                            if ($yr -lt 1L -or $yr -gt 7378697629483820644L) {
+                                Throw-PhpError 'ValueError' 'easter_date(): Argument #1 ($year) must be between 1 and 7378697629483820644'
+                            }
+                            if ($yr -lt 1970L) {
+                                Throw-PhpError 'ValueError' 'easter_date(): Argument #1 ($year) must be a year after 1970 (inclusive)'
+                            }
+                            if ($yr -gt 2000000000L) {
+                                Throw-PhpError 'ValueError' 'easter_date(): Argument #1 ($year) must be a year before 2.000.000.000 (inclusive)'
+                            }
+                            $mode = if ($callArgs.Count -ge 2) { ConvertTo-PhpBuiltinInteger $callArgs[1] 'easter_date' 2 'mode' } else { [long]0 }
+                            [int]$em = 3; [int]$ed = 22; $errMsg = $null
+                            [void][AllPhp.CalendarRuntime.PhpCalendarOps]::EasterDays($yr, $mode, [ref]$em, [ref]$ed, [ref]$errMsg)
+                            if ($null -ne $errMsg) { Throw-PhpError 'ValueError' $errMsg }
+                            if ($yr -le 9999L) {
+                                $baseUtc = [DateTime]::new([int]$yr, $em, $ed, 0, 0, 0, [DateTimeKind]::Utc)
+                                $off = & $resolveCalTzOffset $baseUtc
+                                $dto = [DateTimeOffset]::new([DateTime]::SpecifyKind($baseUtc, [DateTimeKind]::Unspecified), $off)
+                                return [long]$dto.ToUnixTimeSeconds()
+                            } else {
+                                $jd = [AllPhp.CalendarRuntime.PhpCalendarOps]::GregorianToJd([long]$em, [long]$ed, $yr)
+                                $off = & $resolveCalTzOffset ([DateTime]::UtcNow)
+                                return ([long](($jd - 2440588L) * 86400L) - [long]$off.TotalSeconds)
+                            }
+                        }
+                        'jdtounix' {
+                            Assert-PhpStringBuiltinArity 'jdtounix' $callArgs 1 1
+                            $jd = ConvertTo-PhpBuiltinInteger $callArgs[0] 'jdtounix' 1 'julian_day'
+                            $errMsg = $null
+                            $ts = [AllPhp.CalendarRuntime.PhpCalendarOps]::JdToUnix($jd, [ref]$errMsg)
+                            if ($null -ne $errMsg) { Throw-PhpError 'ValueError' $errMsg }
+                            return [long]$ts
+                        }
+                        'unixtojd' {
+                            Assert-PhpStringBuiltinArity 'unixtojd' $callArgs 0 1
+                            $ts = if ($callArgs.Count -ge 1 -and $null -ne $callArgs[0]) {
+                                ConvertTo-PhpBuiltinInteger $callArgs[0] 'unixtojd' 1 'timestamp'
+                            } else {
+                                [long][DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+                            }
+                            if ($ts -lt 0L) {
+                                Throw-PhpError 'ValueError' 'unixtojd(): Argument #1 ($timestamp) must be greater than or equal to 0'
+                            }
+                            if ($ts -le 253402214400L) {
+                                $dtoUtc = [DateTimeOffset]::FromUnixTimeSeconds($ts)
+                                $off = & $resolveCalTzOffset $dtoUtc.UtcDateTime
+                                $localDt = $dtoUtc.ToOffset($off).DateTime
+                                return [long]([AllPhp.CalendarRuntime.PhpCalendarOps]::GregorianToJd([long]$localDt.Month, [long]$localDt.Day, [long]$localDt.Year))
+                            } else {
+                                $off = & $resolveCalTzOffset ([DateTime]::UtcNow)
+                                $adj = $ts + [long]$off.TotalSeconds
+                                $daysSinceEpoch = if ($adj -ge 0) { $adj / 86400L } else { ($adj - 86399L) / 86400L }
+                                return (2440588L + $daysSinceEpoch)
+                            }
+                        }
+                    }
                 }
                 { $_ -in @('mktime','gmmktime') } {
                     $isGm = ((ConvertTo-PhpAsciiLower $name) -ceq 'gmmktime')

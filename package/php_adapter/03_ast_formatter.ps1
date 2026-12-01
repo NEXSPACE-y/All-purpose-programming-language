@@ -1359,6 +1359,24 @@
                 'preg_grep' { @((New-PhpBuiltinSigParam 'pattern' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'array' $false $false $false $true $null 'array'), (New-PhpBuiltinSigParam 'flags' $true $false $false $true ([long]0) 'int')) }
                 'preg_last_error' { @() }
                 'preg_last_error_msg' { @() }
+                'cal_days_in_month' { @((New-PhpBuiltinSigParam 'calendar' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'month' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'year' $false $false $false $true $null 'int')) }
+                'cal_from_jd' { @((New-PhpBuiltinSigParam 'julian_day' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'calendar' $false $false $false $true $null 'int')) }
+                'cal_info' { @((New-PhpBuiltinSigParam 'calendar' $true $false $false $true ([long]-1) 'int')) }
+                'cal_to_jd' { @((New-PhpBuiltinSigParam 'calendar' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'month' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'day' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'year' $false $false $false $true $null 'int')) }
+                'easter_date' { @((New-PhpBuiltinSigParam 'year' $true $false $false $true $null '?int'), (New-PhpBuiltinSigParam 'mode' $true $false $false $true ([long]0) 'int')) }
+                'easter_days' { @((New-PhpBuiltinSigParam 'year' $true $false $false $true $null '?int'), (New-PhpBuiltinSigParam 'mode' $true $false $false $true ([long]0) 'int')) }
+                'frenchtojd' { @((New-PhpBuiltinSigParam 'month' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'day' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'year' $false $false $false $true $null 'int')) }
+                'gregoriantojd' { @((New-PhpBuiltinSigParam 'month' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'day' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'year' $false $false $false $true $null 'int')) }
+                'jddayofweek' { @((New-PhpBuiltinSigParam 'julian_day' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'mode' $true $false $false $true ([long]0) 'int')) }
+                'jdmonthname' { @((New-PhpBuiltinSigParam 'julian_day' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'mode' $false $false $false $true $null 'int')) }
+                'jdtofrench' { @((New-PhpBuiltinSigParam 'julian_day' $false $false $false $true $null 'int')) }
+                'jdtogregorian' { @((New-PhpBuiltinSigParam 'julian_day' $false $false $false $true $null 'int')) }
+                'jdtojewish' { @((New-PhpBuiltinSigParam 'julian_day' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'hebrew' $true $false $false $true $false 'bool'), (New-PhpBuiltinSigParam 'flags' $true $false $false $true ([long]0) 'int')) }
+                'jdtojulian' { @((New-PhpBuiltinSigParam 'julian_day' $false $false $false $true $null 'int')) }
+                'jdtounix' { @((New-PhpBuiltinSigParam 'julian_day' $false $false $false $true $null 'int')) }
+                'jewishtojd' { @((New-PhpBuiltinSigParam 'month' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'day' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'year' $false $false $false $true $null 'int')) }
+                'juliantojd' { @((New-PhpBuiltinSigParam 'month' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'day' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'year' $false $false $false $true $null 'int')) }
+                'unixtojd' { @((New-PhpBuiltinSigParam 'timestamp' $true $false $false $true $null '?int')) }
                 'array_map' { @((New-PhpBuiltinSigParam 'callback'), (New-PhpBuiltinSigParam 'array'), (New-PhpBuiltinSigParam 'arrays' $true $false $true)) }
                 'array_filter' { @((New-PhpBuiltinSigParam 'array'), (New-PhpBuiltinSigParam 'callback' $true $false $false $true $null), (New-PhpBuiltinSigParam 'mode' $true $false $false $true ([long]0))) }
                 'array_slice' { @((New-PhpBuiltinSigParam 'array'), (New-PhpBuiltinSigParam 'offset'), (New-PhpBuiltinSigParam 'length' $true $false $false $true $null), (New-PhpBuiltinSigParam 'preserve_keys' $true $false $false $true $false)) }
