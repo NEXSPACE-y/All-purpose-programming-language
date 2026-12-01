@@ -1421,6 +1421,23 @@
                 'hash_pbkdf2' { @((New-PhpBuiltinSigParam 'algo' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'password' $false $false $false $true $null 'string' $sensAttr), (New-PhpBuiltinSigParam 'salt' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'iterations' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'length' $true $false $false $true ([long]0) 'int'), (New-PhpBuiltinSigParam 'binary' $true $false $false $true $false 'bool'), (New-PhpBuiltinSigParam 'options' $true $false $false $true (New-PhpArray) 'array')) }
                 'hash_equals' { @((New-PhpBuiltinSigParam 'known_string' $false $false $false $true $null 'string' $sensAttr), (New-PhpBuiltinSigParam 'user_string' $false $false $false $true $null 'string' $sensAttr)) }
                 'hash_hkdf' { @((New-PhpBuiltinSigParam 'algo' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'key' $false $false $false $true $null 'string' $sensAttr), (New-PhpBuiltinSigParam 'length' $true $false $false $true ([long]0) 'int'), (New-PhpBuiltinSigParam 'info' $true $false $false $true ([AllPhp.ByteValues.PhpBytes]::Empty) 'string'), (New-PhpBuiltinSigParam 'salt' $true $false $false $true ([AllPhp.ByteValues.PhpBytes]::Empty) 'string')) }
+                'md5' { @((New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'binary' $true $false $false $true $false 'bool')) }
+                'md5_file' { @((New-PhpBuiltinSigParam 'filename' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'binary' $true $false $false $true $false 'bool')) }
+                'xmlwriter_open_uri' { @((New-PhpBuiltinSigParam 'uri' $false $false $false $true $null 'string')) }
+                'xmlwriter_open_memory' { @() }
+                'xmlwriter_set_indent' { @((New-PhpBuiltinSigParam 'writer' $false $false $false $true $null 'XMLWriter'), (New-PhpBuiltinSigParam 'enable' $false $false $false $true $null 'bool')) }
+                'xmlwriter_set_indent_string' { @((New-PhpBuiltinSigParam 'writer' $false $false $false $true $null 'XMLWriter'), (New-PhpBuiltinSigParam 'indentation' $false $false $false $true $null 'string')) }
+                'xmlwriter_start_attribute' { @((New-PhpBuiltinSigParam 'writer' $false $false $false $true $null 'XMLWriter'), (New-PhpBuiltinSigParam 'name' $false $false $false $true $null 'string')) }
+                'xmlwriter_end_attribute' { @((New-PhpBuiltinSigParam 'writer' $false $false $false $true $null 'XMLWriter')) }
+                'xmlwriter_write_attribute' { @((New-PhpBuiltinSigParam 'writer' $false $false $false $true $null 'XMLWriter'), (New-PhpBuiltinSigParam 'name' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'value' $false $false $false $true $null 'string')) }
+                'xmlwriter_start_element' { @((New-PhpBuiltinSigParam 'writer' $false $false $false $true $null 'XMLWriter'), (New-PhpBuiltinSigParam 'name' $false $false $false $true $null 'string')) }
+                'xmlwriter_end_element' { @((New-PhpBuiltinSigParam 'writer' $false $false $false $true $null 'XMLWriter')) }
+                'xmlwriter_full_end_element' { @((New-PhpBuiltinSigParam 'writer' $false $false $false $true $null 'XMLWriter')) }
+                'xmlwriter_write_element' { @((New-PhpBuiltinSigParam 'writer' $false $false $false $true $null 'XMLWriter'), (New-PhpBuiltinSigParam 'name' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'content' $true $false $false $true $null '?string')) }
+                'xmlwriter_start_document' { @((New-PhpBuiltinSigParam 'writer' $false $false $false $true $null 'XMLWriter'), (New-PhpBuiltinSigParam 'version' $true $false $false $true (To-PhpBytes '1.0') '?string'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string'), (New-PhpBuiltinSigParam 'standalone' $true $false $false $true $null '?string')) }
+                'xmlwriter_end_document' { @((New-PhpBuiltinSigParam 'writer' $false $false $false $true $null 'XMLWriter')) }
+                'xmlwriter_output_memory' { @((New-PhpBuiltinSigParam 'writer' $false $false $false $true $null 'XMLWriter'), (New-PhpBuiltinSigParam 'flush' $true $false $false $true $true 'bool')) }
+                'xmlwriter_flush' { @((New-PhpBuiltinSigParam 'writer' $false $false $false $true $null 'XMLWriter'), (New-PhpBuiltinSigParam 'empty' $true $false $false $true $true 'bool')) }
                 default { $null }
             }
             if ($null -eq $ps) { return $null }

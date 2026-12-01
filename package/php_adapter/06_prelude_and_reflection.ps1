@@ -711,6 +711,54 @@ final readonly class Uri\WhatWg\Url {
     public function __unserialize(array $data): void { __all_internal_dispatch('Uri\WhatWg\Url::__unserialize', $this, $data); }
     public function __debugInfo(): array { return __all_internal_dispatch('Uri\WhatWg\Url::__debugInfo', $this); }
 }
+class XMLWriter {
+    public function openUri(string $uri): bool { return __all_internal_dispatch('XMLWriter::openUri', $this, $uri, 'XMLWriter::openUri', 1); }
+    public static function toUri(string $uri): static { return __all_internal_dispatch('XMLWriter::toUri', $uri); }
+    public function openMemory(): bool { return __all_internal_dispatch('XMLWriter::openMemory', $this); }
+    public static function toMemory(): static { return __all_internal_dispatch('XMLWriter::toMemory'); }
+    public static function toStream($stream): static { return __all_internal_dispatch('XMLWriter::toStream', $stream); }
+    public function setIndent(bool $enable): bool { return __all_internal_dispatch('XMLWriter::setIndent', $this, $enable); }
+    public function setIndentString(string $indentation): bool { return __all_internal_dispatch('XMLWriter::setIndentString', $this, $indentation); }
+    public function startComment(): bool { return __all_internal_dispatch('XMLWriter::startComment', $this); }
+    public function endComment(): bool { return __all_internal_dispatch('XMLWriter::endComment', $this); }
+    public function startAttribute(string $name): bool { return __all_internal_dispatch('XMLWriter::startAttribute', $this, $name, 'XMLWriter::startAttribute', 1); }
+    public function endAttribute(): bool { return __all_internal_dispatch('XMLWriter::endAttribute', $this); }
+    public function writeAttribute(string $name, string $value): bool { return __all_internal_dispatch('XMLWriter::writeAttribute', $this, $name, $value, 'XMLWriter::writeAttribute', 1); }
+    public function startAttributeNs(?string $prefix, string $name, ?string $namespace): bool { return __all_internal_dispatch('XMLWriter::startAttributeNs', $this, $prefix, $name, $namespace, 'XMLWriter::startAttributeNs', 1); }
+    public function writeAttributeNs(?string $prefix, string $name, ?string $namespace, string $value): bool { return __all_internal_dispatch('XMLWriter::writeAttributeNs', $this, $prefix, $name, $namespace, $value, 'XMLWriter::writeAttributeNs', 1); }
+    public function startElement(string $name): bool { return __all_internal_dispatch('XMLWriter::startElement', $this, $name, 'XMLWriter::startElement'); }
+    public function endElement(): bool { return __all_internal_dispatch('XMLWriter::endElement', $this, false); }
+    public function fullEndElement(): bool { return __all_internal_dispatch('XMLWriter::endElement', $this, true); }
+    public function startElementNs(?string $prefix, string $name, ?string $namespace): bool { return __all_internal_dispatch('XMLWriter::startElementNs', $this, $prefix, $name, $namespace, 'XMLWriter::startElementNs'); }
+    public function writeElement(string $name, ?string $content = null): bool { return __all_internal_dispatch('XMLWriter::writeElement', $this, $name, $content, 'XMLWriter::writeElement'); }
+    public function writeElementNs(?string $prefix, string $name, ?string $namespace, ?string $content = null): bool { return __all_internal_dispatch('XMLWriter::writeElementNs', $this, $prefix, $name, $namespace, $content, 'XMLWriter::writeElementNs'); }
+    public function startPi(string $target): bool { return __all_internal_dispatch('XMLWriter::startPi', $this, $target, 'XMLWriter::startPi', 1); }
+    public function endPi(): bool { return __all_internal_dispatch('XMLWriter::endPi', $this); }
+    public function writePi(string $target, string $content): bool { return __all_internal_dispatch('XMLWriter::writePi', $this, $target, $content, 'XMLWriter::writePi', 1); }
+    public function startCdata(): bool { return __all_internal_dispatch('XMLWriter::startCdata', $this); }
+    public function endCdata(): bool { return __all_internal_dispatch('XMLWriter::endCdata', $this); }
+    public function writeCdata(string $content): bool { return __all_internal_dispatch('XMLWriter::writeCdata', $this, $content); }
+    public function text(string $content): bool { return __all_internal_dispatch('XMLWriter::text', $this, $content); }
+    public function writeRaw(string $content): bool { return __all_internal_dispatch('XMLWriter::writeRaw', $this, $content); }
+    public function startDocument(?string $version = '1.0', ?string $encoding = null, ?string $standalone = null): bool { return __all_internal_dispatch('XMLWriter::startDocument', $this, $version, $encoding, $standalone); }
+    public function endDocument(): bool { return __all_internal_dispatch('XMLWriter::endDocument', $this); }
+    public function writeComment(string $content): bool { return __all_internal_dispatch('XMLWriter::writeComment', $this, $content); }
+    public function startDtd(string $qualifiedName, ?string $publicId = null, ?string $systemId = null): bool { return __all_internal_dispatch('XMLWriter::startDtd', $this, $qualifiedName, $publicId, $systemId); }
+    public function endDtd(): bool { return __all_internal_dispatch('XMLWriter::endDtd', $this); }
+    public function writeDtd(string $name, ?string $publicId = null, ?string $systemId = null, ?string $content = null): bool { return __all_internal_dispatch('XMLWriter::writeDtd', $this, $name, $publicId, $systemId, $content); }
+    public function startDtdElement(string $qualifiedName): bool { return __all_internal_dispatch('XMLWriter::startDtdElement', $this, $qualifiedName); }
+    public function endDtdElement(): bool { return __all_internal_dispatch('XMLWriter::endDtdElement', $this); }
+    public function writeDtdElement(string $name, string $content): bool { return __all_internal_dispatch('XMLWriter::writeDtdElement', $this, $name, $content); }
+    public function startDtdAttlist(string $name): bool { return __all_internal_dispatch('XMLWriter::startDtdAttlist', $this, $name); }
+    public function endDtdAttlist(): bool { return __all_internal_dispatch('XMLWriter::endDtdAttlist', $this); }
+    public function writeDtdAttlist(string $name, string $content): bool { return __all_internal_dispatch('XMLWriter::writeDtdAttlist', $this, $name, $content); }
+    public function startDtdEntity(string $name, bool $isParam): bool { return __all_internal_dispatch('XMLWriter::startDtdEntity', $this, $name, $isParam); }
+    public function endDtdEntity(): bool { return __all_internal_dispatch('XMLWriter::endDtdEntity', $this); }
+    public function writeDtdEntity(string $name, string $content, bool $isParam = false, ?string $publicId = null, ?string $systemId = null, ?string $notationData = null): bool { return __all_internal_dispatch('XMLWriter::writeDtdEntity', $this, $name, $content, $isParam, $publicId, $systemId, $notationData); }
+    public function outputMemory(bool $flush = true): string { return __all_internal_dispatch('XMLWriter::outputMemory', $this, $flush); }
+    public function flush(bool $empty = true): string|int { return __all_internal_dispatch('XMLWriter::flush', $this, $empty); }
+    public function __destruct() { __all_internal_dispatch('XMLWriter::__destruct', $this); }
+}
 interface DateTimeInterface {
     public const string ATOM = 'Y-m-d\TH:i:sP';
     public const string COOKIE = 'l, d-M-Y H:i:s T';
@@ -1338,7 +1386,7 @@ final readonly class BcMath\Number implements Stringable {
                 'DomainException','InvalidArgumentException','LengthException','OutOfRangeException',
                 'OutOfBoundsException','OverflowException','RangeException','UnderflowException',
                 'UnexpectedValueException','JsonException','TypeError','ArgumentCountError','ValueError',
-                'ArithmeticError','DivisionByZeroError','AssertionError','UnhandledMatchError','Traversable','Iterator','EmptyIterator','OuterIterator','RecursiveIterator','IteratorAggregate','Countable','JsonSerializable','ArrayAccess','Serializable','__PHP_Incomplete_Class','Attribute','AllowDynamicProperties','Deprecated','NoDiscard','Override','DelayedTargetValidation','ReturnTypeWillChange','SensitiveParameter','SensitiveParameterValue','WeakReference','WeakMap','WeakMapIterator','MultipleIterator','Random\Engine','Random\CryptoSafeEngine','Random\RandomError','Random\BrokenRandomEngineError','Random\RandomException','Random\Engine\Mt19937','Random\Engine\PcgOneseq128XslRr64','Random\Engine\Xoshiro256StarStar','Random\Engine\Secure','Random\IntervalBoundary','Random\Randomizer','Filter\FilterException','Filter\FilterFailedException','FilterException','FilterFailedException','Generator','ClosedGeneratorException','Fiber','FiberError','ReflectionException','ReflectionType','ReflectionNamedType','ReflectionUnionType','ReflectionIntersectionType','ReflectionAttribute','ReflectionParameter','ReflectionProperty','ReflectionFunction','ReflectionMethod','ReflectionClass','ReflectionObject','ReflectionConstant','ReflectionClassConstant','UnitEnum','BackedEnum','PropertyHookType','RoundingMode','ReflectionEnum','ReflectionEnumUnitCase','ReflectionEnumBackedCase','SplObjectStorage','ArrayIterator','ArrayObject','IteratorIterator','InfiniteIterator','LimitIterator','SplFileInfo','RecursiveDirectoryIterator','FilterIterator','CallbackFilterIterator','RegexIterator','RecursiveArrayIterator','RecursiveIteratorIterator','SplDoublyLinkedList','SplStack','SplFixedArray','SplObserver','SplSubject','ReflectionReference','php_user_filter','Closure','DateTimeInterface','DateInterval','DateTimeZone','DateTime','DateTimeImmutable','Uri\UriComparisonMode','Uri\UriError','Uri\UriException','Uri\InvalidUriException','Uri\Rfc3986\Uri','Uri\WhatWg\UrlValidationErrorType','Uri\WhatWg\UrlValidationError','Uri\WhatWg\InvalidUrlException','Uri\WhatWg\Url','Directory','PhpToken','HashContext','BcMath\Number','BcMath','Number','dir','yield')) {
+                'ArithmeticError','DivisionByZeroError','AssertionError','UnhandledMatchError','Traversable','Iterator','EmptyIterator','OuterIterator','RecursiveIterator','IteratorAggregate','Countable','JsonSerializable','ArrayAccess','Serializable','__PHP_Incomplete_Class','Attribute','AllowDynamicProperties','Deprecated','NoDiscard','Override','DelayedTargetValidation','ReturnTypeWillChange','SensitiveParameter','SensitiveParameterValue','WeakReference','WeakMap','WeakMapIterator','MultipleIterator','Random\Engine','Random\CryptoSafeEngine','Random\RandomError','Random\BrokenRandomEngineError','Random\RandomException','Random\Engine\Mt19937','Random\Engine\PcgOneseq128XslRr64','Random\Engine\Xoshiro256StarStar','Random\Engine\Secure','Random\IntervalBoundary','Random\Randomizer','Filter\FilterException','Filter\FilterFailedException','FilterException','FilterFailedException','Generator','ClosedGeneratorException','Fiber','FiberError','ReflectionException','ReflectionType','ReflectionNamedType','ReflectionUnionType','ReflectionIntersectionType','ReflectionAttribute','ReflectionParameter','ReflectionProperty','ReflectionFunction','ReflectionMethod','ReflectionClass','ReflectionObject','ReflectionConstant','ReflectionClassConstant','UnitEnum','BackedEnum','PropertyHookType','RoundingMode','ReflectionEnum','ReflectionEnumUnitCase','ReflectionEnumBackedCase','SplObjectStorage','ArrayIterator','ArrayObject','IteratorIterator','InfiniteIterator','LimitIterator','SplFileInfo','RecursiveDirectoryIterator','FilterIterator','CallbackFilterIterator','RegexIterator','RecursiveArrayIterator','RecursiveIteratorIterator','SplDoublyLinkedList','SplStack','SplFixedArray','SplObserver','SplSubject','ReflectionReference','php_user_filter','Closure','DateTimeInterface','DateInterval','DateTimeZone','DateTime','DateTimeImmutable','Uri\UriComparisonMode','Uri\UriError','Uri\UriException','Uri\InvalidUriException','Uri\Rfc3986\Uri','Uri\WhatWg\UrlValidationErrorType','Uri\WhatWg\UrlValidationError','Uri\WhatWg\InvalidUrlException','Uri\WhatWg\Url','Directory','PhpToken','HashContext','BcMath\Number','BcMath','Number','XMLWriter','XmlWriter','xmlwriter_open_uri','xmlwriter_open_memory','dir','yield')) {
                 [void]$triggers.Add($word)
             }
             $script:ALLPhpPreludeTriggersV18 = $triggers
@@ -5026,6 +5074,232 @@ final readonly class BcMath\Number implements Stringable {
             }
             return (To-PhpBytes $res.Value)
         }
+        function Convert-PhpXmlOptStr($v) {
+            if ($null -eq $v) { return [NullString]::Value }
+            return [string](Get-PhpHostText $v)
+        }
+        function Convert-PhpXmlReqStr($v) {
+            if ($null -eq $v) { return '' }
+            return [string](Get-PhpHostText $v)
+        }
+        function Invoke-PhpXmlWriterOp([string]$op, $self, [object[]]$opArgs) {
+            if ($null -eq $opArgs) { $opArgs = @() }
+            if ($op -ceq 'XMLWriter::openUri') {
+                $uriStr = if ($opArgs.Length -ge 1 -and $null -ne $opArgs[0]) { Get-PhpHostText $opArgs[0] } else { '' }
+                $fnName = if ($opArgs.Length -ge 2 -and $null -ne $opArgs[1]) { Get-PhpHostText $opArgs[1] } else { 'XMLWriter::openUri' }
+                $isToUri = ($fnName -ceq 'XMLWriter::toUri')
+                if ([string]::IsNullOrEmpty($uriStr)) {
+                    Throw-PhpError 'ValueError' ($fnName + '(): Argument #1 ($uri) must not be empty')
+                }
+                $xwObj = [AllPhp.XmlWriterRuntime.PhpXmlWriter]::new()
+                $xwObj.Open()
+                $xwMode = 'uri'; $xwFile = $null; $xwStream = $null
+                if ($uriStr -ieq 'php://memory' -or $uriStr -ieq 'php://temp') {
+                    $xwMode = 'memory_discard'
+                } elseif ($uriStr -ieq 'php://output' -or $uriStr -ieq 'php://stdout') {
+                    $xwMode = 'stdout'
+                } else {
+                    $pathCand = $uriStr
+                    if ($pathCand.IndexOf([char]0) -ge 0) {
+                        if ($isToUri) { Throw-PhpError 'ValueError' 'XMLWriter::toUri(): Argument #1 ($uri) must resolve to a valid file path' }
+                        Write-PhpDiagnostic 2 ($fnName + '(): Unable to resolve file path')
+                        return $false
+                    }
+                    if ($pathCand -cmatch '^file://(.*)$') {
+                        $restFile = $Matches[1]
+                        if ($restFile -cmatch '^localhost(/.*)$') { $restFile = $Matches[1] }
+                        elseif ($restFile -cnotmatch '^/') { $restFile = '' }
+                        $restFile = $restFile.TrimStart('/')
+                        $pathCand = $restFile
+                    }
+                    $maxP = if ($script:ALLPhpCachedConstantsV1 -and $script:ALLPhpCachedConstantsV1.ContainsKey('PHP_MAXPATHLEN')) { [int]$script:ALLPhpCachedConstantsV1['PHP_MAXPATHLEN'] } else { 2048 }
+                    if ([string]::IsNullOrEmpty($pathCand) -or $pathCand.EndsWith('/') -or $pathCand.EndsWith('\') -or $uriStr.Length -gt $maxP) {
+                        if ($isToUri) { Throw-PhpError 'ValueError' 'XMLWriter::toUri(): Argument #1 ($uri) must resolve to a valid file path' }
+                        Write-PhpDiagnostic 2 ($fnName + '(): Unable to resolve file path')
+                        return $false
+                    }
+                    $resolved = Resolve-PhpFilesystemPath $pathCand $true
+                    $parentDir = [IO.Path]::GetDirectoryName($resolved)
+                    if ([string]::IsNullOrEmpty($resolved) -or [IO.Directory]::Exists($resolved) -or (-not [string]::IsNullOrEmpty($parentDir) -and -not [IO.Directory]::Exists($parentDir))) {
+                        if ($isToUri) { Throw-PhpError 'ValueError' 'XMLWriter::toUri(): Argument #1 ($uri) must resolve to a valid file path' }
+                        Write-PhpDiagnostic 2 ($fnName + '(): Unable to resolve file path')
+                        return $false
+                    }
+                    try {
+                        [IO.File]::WriteAllBytes($resolved, [byte[]]@())
+                    } catch {
+                        if ($isToUri) { Throw-PhpError 'ValueError' 'XMLWriter::toUri(): Argument #1 ($uri) must resolve to a valid file path' }
+                        Write-PhpDiagnostic 2 ($fnName + '(): Unable to resolve file path')
+                        return $false
+                    }
+                    $xwFile = $resolved
+                }
+                $self | Add-Member -NotePropertyName XmlWriter -NotePropertyValue $xwObj -Force
+                $self | Add-Member -NotePropertyName XmlWriterMode -NotePropertyValue $xwMode -Force
+                $self | Add-Member -NotePropertyName XmlWriterFile -NotePropertyValue $xwFile -Force
+                $self | Add-Member -NotePropertyName XmlWriterStream -NotePropertyValue $xwStream -Force
+                return $true
+            }
+            if ($op -ceq 'XMLWriter::toUri') {
+                $uriArg = $opArgs[0]
+                $calledCls = if ($state.ContainsKey('CalledClass') -and -not [string]::IsNullOrEmpty([string]$state['CalledClass'])) { [string]$state['CalledClass'] } else { 'XMLWriter' }
+                $inst = Invoke-PhpExpr ([pscustomobject]@{ Kind = 'new'; Name = $calledCls; Args = @() })
+                [void](Invoke-PhpXmlWriterOp 'XMLWriter::openUri' $inst @($uriArg, (To-PhpBytes 'XMLWriter::toUri'), [long]1))
+                return $inst
+            }
+            if ($op -ceq 'XMLWriter::openMemory') {
+                $xwObj = [AllPhp.XmlWriterRuntime.PhpXmlWriter]::new()
+                $xwObj.Open()
+                $self | Add-Member -NotePropertyName XmlWriter -NotePropertyValue $xwObj -Force
+                $self | Add-Member -NotePropertyName XmlWriterMode -NotePropertyValue 'memory' -Force
+                $self | Add-Member -NotePropertyName XmlWriterFile -NotePropertyValue $null -Force
+                $self | Add-Member -NotePropertyName XmlWriterStream -NotePropertyValue $null -Force
+                return $true
+            }
+            if ($op -ceq 'XMLWriter::toMemory') {
+                $calledCls = if ($state.ContainsKey('CalledClass') -and -not [string]::IsNullOrEmpty([string]$state['CalledClass'])) { [string]$state['CalledClass'] } else { 'XMLWriter' }
+                $inst = Invoke-PhpExpr ([pscustomobject]@{ Kind = 'new'; Name = $calledCls; Args = @() })
+                [void](Invoke-PhpXmlWriterOp 'XMLWriter::openMemory' $inst @())
+                return $inst
+            }
+            if ($op -ceq 'XMLWriter::toStream') {
+                $stream = $opArgs[0]; if (Is-PhpRefCell $stream) { $stream = $stream.Value }
+                $isValidSt = ($stream -is [pscustomobject]) -and ($stream.PSObject.Properties['IsPhpResource'] -and [bool]$stream.IsPhpResource) -and ($stream.Class -ceq 'stream') -and (-not ($stream.PSObject.Properties['IsClosed'] -and [bool]$stream.IsClosed))
+                if (-not $isValidSt) {
+                    Throw-PhpError 'TypeError' 'XMLWriter::toStream(): supplied resource is not a valid stream resource'
+                }
+                $calledCls = if ($state.ContainsKey('CalledClass') -and -not [string]::IsNullOrEmpty([string]$state['CalledClass'])) { [string]$state['CalledClass'] } else { 'XMLWriter' }
+                $inst = Invoke-PhpExpr ([pscustomobject]@{ Kind = 'new'; Name = $calledCls; Args = @() })
+                $xwObj = [AllPhp.XmlWriterRuntime.PhpXmlWriter]::new()
+                $xwObj.Open()
+                $inst | Add-Member -NotePropertyName XmlWriter -NotePropertyValue $xwObj -Force
+                $inst | Add-Member -NotePropertyName XmlWriterMode -NotePropertyValue 'stream' -Force
+                $inst | Add-Member -NotePropertyName XmlWriterFile -NotePropertyValue $null -Force
+                $inst | Add-Member -NotePropertyName XmlWriterStream -NotePropertyValue $stream -Force
+                return $inst
+            }
+            if ($op -ceq 'XMLWriter::__destruct') {
+                if ($null -ne $self -and $self.PSObject.Properties['XmlWriter'] -and $null -ne $self.XmlWriter) {
+                    $mode = [string]$self.XmlWriterMode
+                    if ($mode -in @('uri','stream','stdout') -and $self.XmlWriter.HasPendingBytes()) {
+                        [void](Invoke-PhpXmlWriterOp 'XMLWriter::flush' $self @($true))
+                    }
+                }
+                return $null
+            }
+            if ($op -ceq 'XMLWriter::outputMemory') {
+                if ($null -eq $self -or -not $self.PSObject.Properties['XmlWriter'] -or $null -eq $self.XmlWriter) { return ([AllPhp.ByteValues.PhpBytes]::Empty) }
+                $flush = if ($opArgs.Length -ge 1) { Is-Truthy $opArgs[0] } else { $true }
+                if ([string]$self.XmlWriterMode -cne 'memory') { return ([AllPhp.ByteValues.PhpBytes]::Empty) }
+                return ([AllPhp.ByteValues.PhpBytes]::FromBytes($self.XmlWriter.FlushBytes($flush)))
+            }
+            if ($op -ceq 'XMLWriter::flush') {
+                if ($null -eq $self -or -not $self.PSObject.Properties['XmlWriter'] -or $null -eq $self.XmlWriter) { return [long]0 }
+                $empty = if ($opArgs.Length -ge 1) { Is-Truthy $opArgs[0] } else { $true }
+                $mode = [string]$self.XmlWriterMode
+                $b = $self.XmlWriter.FlushBytes($empty)
+                if ($mode -ceq 'memory') { return ([AllPhp.ByteValues.PhpBytes]::FromBytes($b)) }
+                if ($mode -ceq 'memory_discard') { return [long]$b.Length }
+                if ($mode -ceq 'stdout') {
+                    if ($b.Length -gt 0) { Write-PhpBytesDirect ([AllPhp.ByteValues.PhpBytes]::FromBytes($b)) $false }
+                    return [long]$b.Length
+                }
+                if ($mode -ceq 'uri') {
+                    $fPath = [string]$self.XmlWriterFile
+                    if ($b.Length -gt 0 -and -not [string]::IsNullOrEmpty($fPath)) {
+                        $fs = [IO.FileStream]::new($fPath, [IO.FileMode]::Append, [IO.FileAccess]::Write, [IO.FileShare]::ReadWrite)
+                        try { $fs.Write($b, 0, $b.Length) } finally { $fs.Dispose() }
+                    }
+                    return [long]$b.Length
+                }
+                if ($mode -ceq 'stream') {
+                    $st = $self.XmlWriterStream
+                    if ($null -eq $st -or ($st.PSObject.Properties['IsClosed'] -and [bool]$st.IsClosed)) { return [long]-1 }
+                    $resId = if ($st.PSObject.Properties['ResourceId']) { [long]$st.ResourceId } else { [long]0 }
+                    if ($resId -eq 2) {
+                        if ($b.Length -gt 0) { Write-PhpBytesDirect ([AllPhp.ByteValues.PhpBytes]::FromBytes($b)) $false }
+                        return [long]$b.Length
+                    }
+                    if ($resId -eq 3) {
+                        if ($b.Length -gt 0) { Write-PhpBytesDirect ([AllPhp.ByteValues.PhpBytes]::FromBytes($b)) $true }
+                        return [long]$b.Length
+                    }
+                    if ($st.PSObject.Properties['StreamKind'] -and $st.StreamKind -ceq 'memory') {
+                        $cur = if ($st.PSObject.Properties['StreamDataBytes'] -and $null -ne $st.StreamDataBytes) { [byte[]]$st.StreamDataBytes } else { [byte[]]@() }
+                        $pos = if ($st.PSObject.Properties['StreamPos']) { [int]$st.StreamPos } else { 0 }
+                        $newLen = [Math]::Max($cur.Length, $pos + $b.Length)
+                        $nextBuf = New-Object byte[] $newLen
+                        if ($cur.Length -gt 0) { [Array]::Copy($cur, 0, $nextBuf, 0, $cur.Length) }
+                        if ($b.Length -gt 0) { [Array]::Copy($b, 0, $nextBuf, $pos, $b.Length) }
+                        $st.StreamDataBytes = $nextBuf
+                        $st.StreamPos = [long]($pos + $b.Length)
+                        return [long]$b.Length
+                    }
+                    $sPath = if ($st.PSObject.Properties['StreamPath']) { [string]$st.StreamPath } else { '' }
+                    if (-not [string]::IsNullOrEmpty($sPath) -and -not ($sPath -cmatch '^data:')) {
+                        $curPos = if ($st.PSObject.Properties['StreamPos']) { [long]$st.StreamPos } else { [long]0 }
+                        $fs = [IO.File]::Open($sPath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::Write, [IO.FileShare]::ReadWrite)
+                        try {
+                            [void]$fs.Seek($curPos, [IO.SeekOrigin]::Begin)
+                            if ($b.Length -gt 0) { $fs.Write($b, 0, $b.Length) }
+                            $newWPos = $curPos + $b.Length
+                            if ($st.PSObject.Properties['StreamPos']) { $st.StreamPos = $newWPos }
+                            else { $st | Add-Member -NotePropertyName StreamPos -NotePropertyValue $newWPos -Force }
+                        } finally { $fs.Dispose() }
+                        return [long]$b.Length
+                    }
+                    return [long]-1
+                }
+                return [long]0
+            }
+            if ($null -eq $self -or -not $self.PSObject.Properties['XmlWriter'] -or $null -eq $self.XmlWriter) { return $false }
+            $xw = $self.XmlWriter
+            $res = $null
+            switch ($op) {
+                'XMLWriter::setIndent'       { return [bool]($xw.SetIndent((Is-Truthy $opArgs[0]))) }
+                'XMLWriter::setIndentString' { return [bool]($xw.SetIndentString((Convert-PhpXmlReqStr $opArgs[0]))) }
+                'XMLWriter::startComment'    { return [bool]($xw.StartComment()) }
+                'XMLWriter::endComment'      { return [bool]($xw.EndComment()) }
+                'XMLWriter::endAttribute'    { return [bool]($xw.EndAttribute()) }
+                'XMLWriter::endElement'      { return [bool]($xw.EndElement([bool]$opArgs[0])) }
+                'XMLWriter::endPi'           { return [bool]($xw.EndPi()) }
+                'XMLWriter::startCdata'      { return [bool]($xw.StartCdata()) }
+                'XMLWriter::endCdata'        { return [bool]($xw.EndCdata()) }
+                'XMLWriter::writeCdata'      { return [bool]($xw.WriteCdata((Convert-PhpXmlReqStr $opArgs[0]))) }
+                'XMLWriter::text'            { return [bool]($xw.Text((Convert-PhpXmlReqStr $opArgs[0]))) }
+                'XMLWriter::writeRaw'        { return [bool]($xw.WriteRaw((Convert-PhpXmlReqStr $opArgs[0]))) }
+                'XMLWriter::startDocument'   { return [bool]($xw.StartDocument((Convert-PhpXmlOptStr $opArgs[0]), (Convert-PhpXmlOptStr $opArgs[1]), (Convert-PhpXmlOptStr $opArgs[2]))) }
+                'XMLWriter::endDocument'     { return [bool]($xw.EndDocument()) }
+                'XMLWriter::writeComment'    { return [bool]($xw.WriteComment((Convert-PhpXmlReqStr $opArgs[0]))) }
+                'XMLWriter::startDtd'        { return [bool]($xw.StartDtd((Convert-PhpXmlReqStr $opArgs[0]), (Convert-PhpXmlOptStr $opArgs[1]), (Convert-PhpXmlOptStr $opArgs[2]))) }
+                'XMLWriter::endDtd'          { return [bool]($xw.EndDtd()) }
+                'XMLWriter::writeDtd'        { return [bool]($xw.WriteDtd((Convert-PhpXmlReqStr $opArgs[0]), (Convert-PhpXmlOptStr $opArgs[1]), (Convert-PhpXmlOptStr $opArgs[2]), (Convert-PhpXmlOptStr $opArgs[3]))) }
+                'XMLWriter::startDtdElement' { return [bool]($xw.StartDtdElement((Convert-PhpXmlReqStr $opArgs[0]))) }
+                'XMLWriter::endDtdElement'   { return [bool]($xw.EndDtdElement()) }
+                'XMLWriter::writeDtdElement' { return [bool]($xw.WriteDtdElement((Convert-PhpXmlReqStr $opArgs[0]), (Convert-PhpXmlReqStr $opArgs[1]))) }
+                'XMLWriter::startDtdAttlist' { return [bool]($xw.StartDtdAttlist((Convert-PhpXmlReqStr $opArgs[0]))) }
+                'XMLWriter::endDtdAttlist'   { return [bool]($xw.EndDtdAttlist()) }
+                'XMLWriter::writeDtdAttlist' { return [bool]($xw.WriteDtdAttlist((Convert-PhpXmlReqStr $opArgs[0]), (Convert-PhpXmlReqStr $opArgs[1]))) }
+                'XMLWriter::startDtdEntity'  { return [bool]($xw.StartDtdEntity((Convert-PhpXmlReqStr $opArgs[0]), (Is-Truthy $opArgs[1]))) }
+                'XMLWriter::endDtdEntity'    { return [bool]($xw.EndDtdEntity()) }
+                'XMLWriter::writeDtdEntity'  { return [bool]($xw.WriteDtdEntity((Convert-PhpXmlReqStr $opArgs[0]), (Convert-PhpXmlReqStr $opArgs[1]), (Is-Truthy $opArgs[2]), (Convert-PhpXmlOptStr $opArgs[3]), (Convert-PhpXmlOptStr $opArgs[4]), (Convert-PhpXmlOptStr $opArgs[5]))) }
+                'XMLWriter::startAttribute'  { $fn = if ($opArgs.Length -ge 2 -and $null -ne $opArgs[1]) { Get-PhpHostText $opArgs[1] } else { 'XMLWriter::startAttribute' }; $ano = if ($opArgs.Length -ge 3) { [int]$opArgs[2] } else { 1 }; $res = $xw.StartAttribute($fn, $ano, (Convert-PhpXmlReqStr $opArgs[0])) }
+                'XMLWriter::writeAttribute'  { $fn = if ($opArgs.Length -ge 3 -and $null -ne $opArgs[2]) { Get-PhpHostText $opArgs[2] } else { 'XMLWriter::writeAttribute' }; $ano = if ($opArgs.Length -ge 4) { [int]$opArgs[3] } else { 1 }; $res = $xw.WriteAttribute($fn, $ano, (Convert-PhpXmlReqStr $opArgs[0]), (Convert-PhpXmlReqStr $opArgs[1])) }
+                'XMLWriter::startAttributeNs'{ $fn = if ($opArgs.Length -ge 4 -and $null -ne $opArgs[3]) { Get-PhpHostText $opArgs[3] } else { 'XMLWriter::startAttributeNs' }; $pno = if ($opArgs.Length -ge 5) { [int]$opArgs[4] } else { 1 }; $res = $xw.StartAttributeNs($fn, $pno, (Convert-PhpXmlOptStr $opArgs[0]), ($pno + 1), (Convert-PhpXmlReqStr $opArgs[1]), (Convert-PhpXmlOptStr $opArgs[2])) }
+                'XMLWriter::writeAttributeNs'{ $fn = if ($opArgs.Length -ge 5 -and $null -ne $opArgs[4]) { Get-PhpHostText $opArgs[4] } else { 'XMLWriter::writeAttributeNs' }; $pno = if ($opArgs.Length -ge 6) { [int]$opArgs[5] } else { 1 }; $res = $xw.WriteAttributeNs($fn, $pno, (Convert-PhpXmlOptStr $opArgs[0]), ($pno + 1), (Convert-PhpXmlReqStr $opArgs[1]), (Convert-PhpXmlOptStr $opArgs[2]), (Convert-PhpXmlReqStr $opArgs[3])) }
+                'XMLWriter::startElement'    { $fn = if ($opArgs.Length -ge 2 -and $null -ne $opArgs[1]) { Get-PhpHostText $opArgs[1] } else { 'XMLWriter::startElement' }; $res = $xw.StartElement($fn, (Convert-PhpXmlReqStr $opArgs[0])) }
+                'XMLWriter::startElementNs'  { $fn = if ($opArgs.Length -ge 4 -and $null -ne $opArgs[3]) { Get-PhpHostText $opArgs[3] } else { 'XMLWriter::startElementNs' }; $res = $xw.StartElementNs($fn, (Convert-PhpXmlOptStr $opArgs[0]), (Convert-PhpXmlReqStr $opArgs[1]), (Convert-PhpXmlOptStr $opArgs[2])) }
+                'XMLWriter::writeElement'    { $fn = if ($opArgs.Length -ge 3 -and $null -ne $opArgs[2]) { Get-PhpHostText $opArgs[2] } else { 'XMLWriter::writeElement' }; $res = $xw.WriteElement($fn, (Convert-PhpXmlReqStr $opArgs[0]), (Convert-PhpXmlOptStr $opArgs[1])) }
+                'XMLWriter::writeElementNs'  { $fn = if ($opArgs.Length -ge 5 -and $null -ne $opArgs[4]) { Get-PhpHostText $opArgs[4] } else { 'XMLWriter::writeElementNs' }; $res = $xw.WriteElementNs($fn, (Convert-PhpXmlOptStr $opArgs[0]), (Convert-PhpXmlReqStr $opArgs[1]), (Convert-PhpXmlOptStr $opArgs[2]), (Convert-PhpXmlOptStr $opArgs[3])) }
+                'XMLWriter::startPi'         { $fn = if ($opArgs.Length -ge 2 -and $null -ne $opArgs[1]) { Get-PhpHostText $opArgs[1] } else { 'XMLWriter::startPi' }; $ano = if ($opArgs.Length -ge 3) { [int]$opArgs[2] } else { 1 }; $res = $xw.StartPi($fn, $ano, (Convert-PhpXmlReqStr $opArgs[0])) }
+                'XMLWriter::writePi'         { $fn = if ($opArgs.Length -ge 3 -and $null -ne $opArgs[2]) { Get-PhpHostText $opArgs[2] } else { 'XMLWriter::writePi' }; $ano = if ($opArgs.Length -ge 4) { [int]$opArgs[3] } else { 1 }; $res = $xw.WritePi($fn, $ano, (Convert-PhpXmlReqStr $opArgs[0]), (Convert-PhpXmlReqStr $opArgs[1])) }
+            }
+            if ($null -ne $res) {
+                if ($null -ne $res.ErrorType) { Throw-PhpError $res.ErrorType $res.ErrorMessage }
+                return [bool]$res.BoolValue
+            }
+            return $false
+        }
         function Invoke-PhpInternalDispatch($argExprs) {
             $evalArgs = [System.Collections.Generic.List[object]]::new()
             foreach ($expr in $argExprs) {
@@ -8466,6 +8740,14 @@ final readonly class BcMath\Number implements Stringable {
                     Set-PhpArrayItem $arr 'query' $(if ($null -eq $d.query) { $null } else { To-PhpBytes ([string]$d.query) }) $false
                     Set-PhpArrayItem $arr 'fragment' $(if ($null -eq $d.fragment) { $null } else { To-PhpBytes ([string]$d.fragment) }) $false
                     return $arr
+                }
+                { $_ -in @('XMLWriter::toUri','XMLWriter::toMemory','XMLWriter::toStream') } {
+                    $sArgs = if ($evalArgs.Count -gt 1) { $evalArgs.GetRange(1, $evalArgs.Count - 1).ToArray() } else { @() }
+                    return (Invoke-PhpXmlWriterOp $op $null $sArgs)
+                }
+                { $_ -like 'XMLWriter::*' } {
+                    $mArgs = if ($evalArgs.Count -gt 2) { $evalArgs.GetRange(2, $evalArgs.Count - 2).ToArray() } else { @() }
+                    return (Invoke-PhpXmlWriterOp $op $self $mArgs)
                 }
                 'BcMath\Number::__construct' {
                     if ($self.Props.ContainsKey('value') -and -not $self.UnsetProps.Contains('value')) {

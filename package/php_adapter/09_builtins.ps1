@@ -2475,14 +2475,14 @@
                 'extension_loaded' {
                     if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('extension_loaded() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
                     $extName = (Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'extension_loaded' 1 'extension')).ToLowerInvariant()
-                    return ($extName -in @('bcmath','calendar','core','ctype','date','filter','hash','json','pcre','random','reflection','spl','standard','tokenizer','uri'))
+                    return ($extName -in @('bcmath','calendar','core','ctype','date','filter','hash','json','pcre','random','reflection','spl','standard','tokenizer','uri','xmlwriter'))
                 }
                 'get_loaded_extensions' {
                     if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('get_loaded_extensions() expects at most 1 argument, ' + $callArgs.Count + ' given') }
                     $zendExt = if ($callArgs.Count -eq 1) { ConvertTo-PhpBuiltinBoolean $callArgs[0] 'get_loaded_extensions' 1 'zend_extensions' } else { $false }
                     $arr = New-PhpArray
                     if (-not $zendExt) {
-                        foreach ($en in @('Core','bcmath','calendar','ctype','date','filter','hash','json','pcre','random','Reflection','SPL','standard','tokenizer','uri')) {
+                        foreach ($en in @('Core','bcmath','calendar','ctype','date','filter','hash','json','pcre','random','Reflection','SPL','standard','tokenizer','uri','xmlwriter')) {
                             Set-PhpArrayItem $arr $null (To-PhpBytes $en) $true
                         }
                     }
@@ -2945,6 +2945,7 @@
                         'spl' { @('spl_autoload_register','spl_autoload_unregister','spl_object_id','spl_object_hash') }
                         'tokenizer' { @('token_get_all','token_name') }
                         'uri' { @() }
+                        'xmlwriter' { @('xmlwriter_open_uri','xmlwriter_open_memory','xmlwriter_set_indent','xmlwriter_set_indent_string','xmlwriter_start_comment','xmlwriter_end_comment','xmlwriter_start_attribute','xmlwriter_end_attribute','xmlwriter_write_attribute','xmlwriter_start_attribute_ns','xmlwriter_write_attribute_ns','xmlwriter_start_element','xmlwriter_end_element','xmlwriter_full_end_element','xmlwriter_start_element_ns','xmlwriter_write_element','xmlwriter_write_element_ns','xmlwriter_start_pi','xmlwriter_end_pi','xmlwriter_write_pi','xmlwriter_start_cdata','xmlwriter_end_cdata','xmlwriter_write_cdata','xmlwriter_text','xmlwriter_write_raw','xmlwriter_start_document','xmlwriter_end_document','xmlwriter_write_comment','xmlwriter_start_dtd','xmlwriter_end_dtd','xmlwriter_write_dtd','xmlwriter_start_dtd_element','xmlwriter_end_dtd_element','xmlwriter_write_dtd_element','xmlwriter_start_dtd_attlist','xmlwriter_end_dtd_attlist','xmlwriter_write_dtd_attlist','xmlwriter_start_dtd_entity','xmlwriter_end_dtd_entity','xmlwriter_write_dtd_entity','xmlwriter_output_memory','xmlwriter_flush') }
                         default { $null }
                     }
                     if ($null -eq $modList) { return $false }
@@ -3664,6 +3665,23 @@
                 'md5' {
                     Assert-PhpStringBuiltinArity 'md5' $callArgs 1 2
                     $bytes = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'md5' 1 'string').ToArray()
+                    $raw = if ($callArgs.Count -eq 2) { Is-Truthy $callArgs[1] } else { $false }
+                    $out = [AllPhp.NativeEngine.RustBridge]::Md5($bytes, $raw, $phpAdapterDir)
+                    return [AllPhp.ByteValues.PhpBytes]::FromBytes($out)
+                }
+                'md5_file' {
+                    Assert-PhpStringBuiltinArity 'md5_file' $callArgs 1 2
+                    $fPath = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'md5_file' 1 'filename')
+                    if ([string]::IsNullOrEmpty($fPath) -or $fPath.IndexOf([char]0) -ge 0) {
+                        Write-PhpDiagnostic 2 ('md5_file(' + $fPath + '): Failed to open stream: No such file or directory')
+                        return $false
+                    }
+                    $resolved = Resolve-PhpFilesystemPath $fPath $false
+                    if (-not [IO.File]::Exists($resolved)) {
+                        Write-PhpDiagnostic 2 ('md5_file(' + $fPath + '): Failed to open stream: No such file or directory')
+                        return $false
+                    }
+                    $bytes = [IO.File]::ReadAllBytes($resolved)
                     $raw = if ($callArgs.Count -eq 2) { Is-Truthy $callArgs[1] } else { $false }
                     $out = [AllPhp.NativeEngine.RustBridge]::Md5($bytes, $raw, $phpAdapterDir)
                     return [AllPhp.ByteValues.PhpBytes]::FromBytes($out)
@@ -9405,6 +9423,85 @@
                             $bcRes = [AllPhp.BcMathRuntime.PhpBcMathOps]::Round($s1, $prec, $modeInt, 'bcround')
                             return (Complete-PhpBcMathResult $bcRes $false)
                         }
+                    }
+                }
+                { $_ -in @('xmlwriter_open_uri','xmlwriter_open_memory','xmlwriter_set_indent','xmlwriter_set_indent_string','xmlwriter_start_comment','xmlwriter_end_comment','xmlwriter_start_attribute','xmlwriter_end_attribute','xmlwriter_write_attribute','xmlwriter_start_attribute_ns','xmlwriter_write_attribute_ns','xmlwriter_start_element','xmlwriter_end_element','xmlwriter_full_end_element','xmlwriter_start_element_ns','xmlwriter_write_element','xmlwriter_write_element_ns','xmlwriter_start_pi','xmlwriter_end_pi','xmlwriter_write_pi','xmlwriter_start_cdata','xmlwriter_end_cdata','xmlwriter_write_cdata','xmlwriter_text','xmlwriter_write_raw','xmlwriter_start_document','xmlwriter_end_document','xmlwriter_write_comment','xmlwriter_start_dtd','xmlwriter_end_dtd','xmlwriter_write_dtd','xmlwriter_start_dtd_element','xmlwriter_end_dtd_element','xmlwriter_write_dtd_element','xmlwriter_start_dtd_attlist','xmlwriter_end_dtd_attlist','xmlwriter_write_dtd_attlist','xmlwriter_start_dtd_entity','xmlwriter_end_dtd_entity','xmlwriter_write_dtd_entity','xmlwriter_output_memory','xmlwriter_flush') } {
+                    if (-not $state.PreludeLoaded) { Ensure-PhpPrelude }
+                    $xwFn = ConvertTo-PhpAsciiLower $name
+                    if ($xwFn -ceq 'xmlwriter_open_memory') {
+                        Assert-PhpStringBuiltinArity 'xmlwriter_open_memory' $callArgs 0 0
+                        $inst = Invoke-PhpExpr ([pscustomobject]@{ Kind = 'new'; Name = 'XMLWriter'; Args = @() })
+                        [void](Invoke-PhpXmlWriterOp 'XMLWriter::openMemory' $inst @())
+                        return $inst
+                    }
+                    if ($xwFn -ceq 'xmlwriter_open_uri') {
+                        Assert-PhpStringBuiltinArity 'xmlwriter_open_uri' $callArgs 1 1
+                        $uBytes = ConvertTo-PhpBuiltinBytes $callArgs[0] 'xmlwriter_open_uri' 1 'uri'
+                        $inst = Invoke-PhpExpr ([pscustomobject]@{ Kind = 'new'; Name = 'XMLWriter'; Args = @() })
+                        $ok = Invoke-PhpXmlWriterOp 'XMLWriter::openUri' $inst @($uBytes, (To-PhpBytes 'xmlwriter_open_uri'), [long]1)
+                        if (-not [bool]$ok) { return $false }
+                        return $inst
+                    }
+                    if ($callArgs.Count -lt 1) { Throw-PhpError 'ArgumentCountError' ($xwFn + '() expects at least 1 argument, 0 given') }
+                    $xwInst = $callArgs[0]; if (Is-PhpRefCell $xwInst) { $xwInst = $xwInst.Value }
+                    if (-not ((Is-PhpObject $xwInst) -and (Test-PhpInstanceOf $xwInst.Class 'XMLWriter'))) {
+                        Throw-PhpError 'TypeError' ($xwFn + '(): Argument #1 ($writer) must be of type XMLWriter, ' + (Get-PhpBuiltinTypeName $xwInst) + ' given')
+                    }
+                    $strOpt = {
+                        param([int]$idx, [string]$pName)
+                        if ($callArgs.Count -le $idx -or $null -eq $callArgs[$idx]) { return $null }
+                        return (ConvertTo-PhpBuiltinBytes $callArgs[$idx] $xwFn ($idx + 1) $pName)
+                    }
+                    $strReq = {
+                        param([int]$idx, [string]$pName)
+                        return (ConvertTo-PhpBuiltinBytes $callArgs[$idx] $xwFn ($idx + 1) $pName)
+                    }
+                    $boolArg = {
+                        param([int]$idx, [string]$pName, [bool]$defVal)
+                        if ($callArgs.Count -le $idx) { return $defVal }
+                        return (ConvertTo-PhpBuiltinBoolean $callArgs[$idx] $xwFn ($idx + 1) $pName)
+                    }
+                    switch ($xwFn) {
+                        'xmlwriter_set_indent'        { Assert-PhpStringBuiltinArity $xwFn $callArgs 2 2; return (Invoke-PhpXmlWriterOp 'XMLWriter::setIndent' $xwInst @((& $boolArg 1 'enable' $false))) }
+                        'xmlwriter_set_indent_string' { Assert-PhpStringBuiltinArity $xwFn $callArgs 2 2; return (Invoke-PhpXmlWriterOp 'XMLWriter::setIndentString' $xwInst @((& $strReq 1 'indentation'))) }
+                        'xmlwriter_start_comment'     { Assert-PhpStringBuiltinArity $xwFn $callArgs 1 1; return (Invoke-PhpXmlWriterOp 'XMLWriter::startComment' $xwInst @()) }
+                        'xmlwriter_end_comment'       { Assert-PhpStringBuiltinArity $xwFn $callArgs 1 1; return (Invoke-PhpXmlWriterOp 'XMLWriter::endComment' $xwInst @()) }
+                        'xmlwriter_start_attribute'   { Assert-PhpStringBuiltinArity $xwFn $callArgs 2 2; return (Invoke-PhpXmlWriterOp 'XMLWriter::startAttribute' $xwInst @((& $strReq 1 'name'), (To-PhpBytes $xwFn), [long]2)) }
+                        'xmlwriter_end_attribute'     { Assert-PhpStringBuiltinArity $xwFn $callArgs 1 1; return (Invoke-PhpXmlWriterOp 'XMLWriter::endAttribute' $xwInst @()) }
+                        'xmlwriter_write_attribute'   { Assert-PhpStringBuiltinArity $xwFn $callArgs 3 3; return (Invoke-PhpXmlWriterOp 'XMLWriter::writeAttribute' $xwInst @((& $strReq 1 'name'), (& $strReq 2 'value'), (To-PhpBytes $xwFn), [long]2)) }
+                        'xmlwriter_start_attribute_ns'{ Assert-PhpStringBuiltinArity $xwFn $callArgs 4 4; return (Invoke-PhpXmlWriterOp 'XMLWriter::startAttributeNs' $xwInst @((& $strOpt 1 'prefix'), (& $strReq 2 'name'), (& $strOpt 3 'namespace'), (To-PhpBytes $xwFn), [long]2)) }
+                        'xmlwriter_write_attribute_ns'{ Assert-PhpStringBuiltinArity $xwFn $callArgs 5 5; return (Invoke-PhpXmlWriterOp 'XMLWriter::writeAttributeNs' $xwInst @((& $strOpt 1 'prefix'), (& $strReq 2 'name'), (& $strOpt 3 'namespace'), (& $strReq 4 'value'), (To-PhpBytes $xwFn), [long]2)) }
+                        'xmlwriter_start_element'     { Assert-PhpStringBuiltinArity $xwFn $callArgs 2 2; return (Invoke-PhpXmlWriterOp 'XMLWriter::startElement' $xwInst @((& $strReq 1 'name'), (To-PhpBytes $xwFn))) }
+                        'xmlwriter_end_element'       { Assert-PhpStringBuiltinArity $xwFn $callArgs 1 1; return (Invoke-PhpXmlWriterOp 'XMLWriter::endElement' $xwInst @($false)) }
+                        'xmlwriter_full_end_element'  { Assert-PhpStringBuiltinArity $xwFn $callArgs 1 1; return (Invoke-PhpXmlWriterOp 'XMLWriter::endElement' $xwInst @($true)) }
+                        'xmlwriter_start_element_ns'  { Assert-PhpStringBuiltinArity $xwFn $callArgs 4 4; return (Invoke-PhpXmlWriterOp 'XMLWriter::startElementNs' $xwInst @((& $strOpt 1 'prefix'), (& $strReq 2 'name'), (& $strOpt 3 'namespace'), (To-PhpBytes $xwFn))) }
+                        'xmlwriter_write_element'     { Assert-PhpStringBuiltinArity $xwFn $callArgs 2 3; return (Invoke-PhpXmlWriterOp 'XMLWriter::writeElement' $xwInst @((& $strReq 1 'name'), (& $strOpt 2 'content'), (To-PhpBytes $xwFn))) }
+                        'xmlwriter_write_element_ns'  { Assert-PhpStringBuiltinArity $xwFn $callArgs 4 5; return (Invoke-PhpXmlWriterOp 'XMLWriter::writeElementNs' $xwInst @((& $strOpt 1 'prefix'), (& $strReq 2 'name'), (& $strOpt 3 'namespace'), (& $strOpt 4 'content'), (To-PhpBytes $xwFn))) }
+                        'xmlwriter_start_pi'          { Assert-PhpStringBuiltinArity $xwFn $callArgs 2 2; return (Invoke-PhpXmlWriterOp 'XMLWriter::startPi' $xwInst @((& $strReq 1 'target'), (To-PhpBytes $xwFn), [long]2)) }
+                        'xmlwriter_end_pi'            { Assert-PhpStringBuiltinArity $xwFn $callArgs 1 1; return (Invoke-PhpXmlWriterOp 'XMLWriter::endPi' $xwInst @()) }
+                        'xmlwriter_write_pi'          { Assert-PhpStringBuiltinArity $xwFn $callArgs 3 3; return (Invoke-PhpXmlWriterOp 'XMLWriter::writePi' $xwInst @((& $strReq 1 'target'), (& $strReq 2 'content'), (To-PhpBytes $xwFn), [long]2)) }
+                        'xmlwriter_start_cdata'       { Assert-PhpStringBuiltinArity $xwFn $callArgs 1 1; return (Invoke-PhpXmlWriterOp 'XMLWriter::startCdata' $xwInst @()) }
+                        'xmlwriter_end_cdata'         { Assert-PhpStringBuiltinArity $xwFn $callArgs 1 1; return (Invoke-PhpXmlWriterOp 'XMLWriter::endCdata' $xwInst @()) }
+                        'xmlwriter_write_cdata'       { Assert-PhpStringBuiltinArity $xwFn $callArgs 2 2; return (Invoke-PhpXmlWriterOp 'XMLWriter::writeCdata' $xwInst @((& $strReq 1 'content'))) }
+                        'xmlwriter_text'              { Assert-PhpStringBuiltinArity $xwFn $callArgs 2 2; return (Invoke-PhpXmlWriterOp 'XMLWriter::text' $xwInst @((& $strReq 1 'content'))) }
+                        'xmlwriter_write_raw'         { Assert-PhpStringBuiltinArity $xwFn $callArgs 2 2; return (Invoke-PhpXmlWriterOp 'XMLWriter::writeRaw' $xwInst @((& $strReq 1 'content'))) }
+                        'xmlwriter_start_document'    { Assert-PhpStringBuiltinArity $xwFn $callArgs 1 4; $vArg = if ($callArgs.Count -ge 2) { (& $strOpt 1 'version') } else { To-PhpBytes '1.0' }; return (Invoke-PhpXmlWriterOp 'XMLWriter::startDocument' $xwInst @($vArg, (& $strOpt 2 'encoding'), (& $strOpt 3 'standalone'))) }
+                        'xmlwriter_end_document'      { Assert-PhpStringBuiltinArity $xwFn $callArgs 1 1; return (Invoke-PhpXmlWriterOp 'XMLWriter::endDocument' $xwInst @()) }
+                        'xmlwriter_write_comment'     { Assert-PhpStringBuiltinArity $xwFn $callArgs 2 2; return (Invoke-PhpXmlWriterOp 'XMLWriter::writeComment' $xwInst @((& $strReq 1 'content'))) }
+                        'xmlwriter_start_dtd'         { Assert-PhpStringBuiltinArity $xwFn $callArgs 2 4; return (Invoke-PhpXmlWriterOp 'XMLWriter::startDtd' $xwInst @((& $strReq 1 'qualifiedName'), (& $strOpt 2 'publicId'), (& $strOpt 3 'systemId'))) }
+                        'xmlwriter_end_dtd'           { Assert-PhpStringBuiltinArity $xwFn $callArgs 1 1; return (Invoke-PhpXmlWriterOp 'XMLWriter::endDtd' $xwInst @()) }
+                        'xmlwriter_write_dtd'         { Assert-PhpStringBuiltinArity $xwFn $callArgs 2 5; return (Invoke-PhpXmlWriterOp 'XMLWriter::writeDtd' $xwInst @((& $strReq 1 'name'), (& $strOpt 2 'publicId'), (& $strOpt 3 'systemId'), (& $strOpt 4 'content'))) }
+                        'xmlwriter_start_dtd_element' { Assert-PhpStringBuiltinArity $xwFn $callArgs 2 2; return (Invoke-PhpXmlWriterOp 'XMLWriter::startDtdElement' $xwInst @((& $strReq 1 'qualifiedName'))) }
+                        'xmlwriter_end_dtd_element'   { Assert-PhpStringBuiltinArity $xwFn $callArgs 1 1; return (Invoke-PhpXmlWriterOp 'XMLWriter::endDtdElement' $xwInst @()) }
+                        'xmlwriter_write_dtd_element' { Assert-PhpStringBuiltinArity $xwFn $callArgs 3 3; return (Invoke-PhpXmlWriterOp 'XMLWriter::writeDtdElement' $xwInst @((& $strReq 1 'name'), (& $strReq 2 'content'))) }
+                        'xmlwriter_start_dtd_attlist' { Assert-PhpStringBuiltinArity $xwFn $callArgs 2 2; return (Invoke-PhpXmlWriterOp 'XMLWriter::startDtdAttlist' $xwInst @((& $strReq 1 'name'))) }
+                        'xmlwriter_end_dtd_attlist'   { Assert-PhpStringBuiltinArity $xwFn $callArgs 1 1; return (Invoke-PhpXmlWriterOp 'XMLWriter::endDtdAttlist' $xwInst @()) }
+                        'xmlwriter_write_dtd_attlist' { Assert-PhpStringBuiltinArity $xwFn $callArgs 3 3; return (Invoke-PhpXmlWriterOp 'XMLWriter::writeDtdAttlist' $xwInst @((& $strReq 1 'name'), (& $strReq 2 'content'))) }
+                        'xmlwriter_start_dtd_entity'  { Assert-PhpStringBuiltinArity $xwFn $callArgs 3 3; return (Invoke-PhpXmlWriterOp 'XMLWriter::startDtdEntity' $xwInst @((& $strReq 1 'name'), (& $boolArg 2 'isParam' $false))) }
+                        'xmlwriter_end_dtd_entity'    { Assert-PhpStringBuiltinArity $xwFn $callArgs 1 1; return (Invoke-PhpXmlWriterOp 'XMLWriter::endDtdEntity' $xwInst @()) }
+                        'xmlwriter_write_dtd_entity'  { Assert-PhpStringBuiltinArity $xwFn $callArgs 3 7; return (Invoke-PhpXmlWriterOp 'XMLWriter::writeDtdEntity' $xwInst @((& $strReq 1 'name'), (& $strReq 2 'content'), (& $boolArg 3 'isParam' $false), (& $strOpt 4 'publicId'), (& $strOpt 5 'systemId'), (& $strOpt 6 'notationData'))) }
+                        'xmlwriter_output_memory'     { Assert-PhpStringBuiltinArity $xwFn $callArgs 1 2; return (Invoke-PhpXmlWriterOp 'XMLWriter::outputMemory' $xwInst @((& $boolArg 1 'flush' $true))) }
+                        'xmlwriter_flush'             { Assert-PhpStringBuiltinArity $xwFn $callArgs 1 2; return (Invoke-PhpXmlWriterOp 'XMLWriter::flush' $xwInst @((& $boolArg 1 'empty' $true))) }
                     }
                 }
                 { $_ -in @('cal_days_in_month','cal_from_jd','cal_info','cal_to_jd','easter_date','easter_days','frenchtojd','gregoriantojd','jddayofweek','jdmonthname','jdtofrench','jdtogregorian','jdtojewish','jdtojulian','jdtounix','jewishtojd','juliantojd','unixtojd') } {
