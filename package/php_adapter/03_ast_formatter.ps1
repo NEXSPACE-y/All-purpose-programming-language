@@ -1341,6 +1341,13 @@
                 'random_bytes' { @((New-PhpBuiltinSigParam 'length' $false $false $false $true $null 'int')) }
                 'array_rand' { @((New-PhpBuiltinSigParam 'array' $false $false $false $true $null 'array'), (New-PhpBuiltinSigParam 'num' $true $false $false $true ([long]1) 'int')) }
                 'pack' { $acceptsNamedVariadic = $false; @((New-PhpBuiltinSigParam 'format' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'values' $true $false $true)) }
+                'filter_has_var' { @((New-PhpBuiltinSigParam 'input_type' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'var_name' $false $false $false $true $null 'string')) }
+                'filter_input' { @((New-PhpBuiltinSigParam 'type' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'var_name' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'filter' $true $false $false $true ([long]516) 'int'), (New-PhpBuiltinSigParam 'options' $true $false $false $true ([long]0) 'array|int')) }
+                'filter_var' { @((New-PhpBuiltinSigParam 'value' $false $false $false $true $null 'mixed'), (New-PhpBuiltinSigParam 'filter' $true $false $false $true ([long]516) 'int'), (New-PhpBuiltinSigParam 'options' $true $false $false $true ([long]0) 'array|int')) }
+                'filter_input_array' { @((New-PhpBuiltinSigParam 'type' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'options' $true $false $false $true ([long]516) 'array|int'), (New-PhpBuiltinSigParam 'add_empty' $true $false $false $true $true 'bool')) }
+                'filter_var_array' { @((New-PhpBuiltinSigParam 'array' $false $false $false $true $null 'array'), (New-PhpBuiltinSigParam 'options' $true $false $false $true ([long]516) 'array|int'), (New-PhpBuiltinSigParam 'add_empty' $true $false $false $true $true 'bool')) }
+                'filter_list' { @() }
+                'filter_id' { @((New-PhpBuiltinSigParam 'name' $false $false $false $true $null 'string')) }
                 'array_map' { @((New-PhpBuiltinSigParam 'callback'), (New-PhpBuiltinSigParam 'array'), (New-PhpBuiltinSigParam 'arrays' $true $false $true)) }
                 'array_filter' { @((New-PhpBuiltinSigParam 'array'), (New-PhpBuiltinSigParam 'callback' $true $false $false $true $null), (New-PhpBuiltinSigParam 'mode' $true $false $false $true ([long]0))) }
                 'array_slice' { @((New-PhpBuiltinSigParam 'array'), (New-PhpBuiltinSigParam 'offset'), (New-PhpBuiltinSigParam 'length' $true $false $false $true $null), (New-PhpBuiltinSigParam 'preserve_keys' $true $false $false $true $false)) }

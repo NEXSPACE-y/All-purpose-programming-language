@@ -29,6 +29,526 @@
             }
             return $lcg
         }
+        $script:ALLPhpFilterIdByName = @{
+            'int' = [long]257; 'boolean' = [long]258; 'float' = [long]259
+            'validate_regexp' = [long]272; 'validate_url' = [long]273; 'validate_email' = [long]274
+            'validate_ip' = [long]275; 'validate_mac' = [long]276; 'validate_domain' = [long]277
+            'string' = [long]513; 'stripped' = [long]513; 'encoded' = [long]514
+            'special_chars' = [long]515; 'unsafe_raw' = [long]516; 'email' = [long]517
+            'url' = [long]518; 'number_int' = [long]519; 'number_float' = [long]520
+            'full_special_chars' = [long]522; 'add_slashes' = [long]523; 'callback' = [long]1024
+        }
+        $script:ALLPhpFilterNameById = @{
+            [long]257 = 'int'; [long]258 = 'boolean'; [long]259 = 'float'
+            [long]272 = 'validate_regexp'; [long]273 = 'validate_url'; [long]274 = 'validate_email'
+            [long]275 = 'validate_ip'; [long]276 = 'validate_mac'; [long]277 = 'validate_domain'
+            [long]513 = 'stripped'; [long]514 = 'encoded'
+            [long]515 = 'special_chars'; [long]516 = 'unsafe_raw'; [long]517 = 'email'
+            [long]518 = 'url'; [long]519 = 'number_int'; [long]520 = 'number_float'
+            [long]522 = 'full_special_chars'; [long]523 = 'add_slashes'; [long]1024 = 'callback'
+        }
+        $script:ALLPhpFilterOrderedNames = @(
+            'int','boolean','float','validate_regexp','validate_domain','validate_url','validate_email','validate_ip','validate_mac',
+            'string','stripped','encoded','special_chars','full_special_chars','unsafe_raw','email','url','number_int','number_float','add_slashes','callback'
+        )
+        function Get-PhpFilterDebugScalarType($val) {
+            if ($null -eq $val) { return 'null' }
+            if ($val -is [bool]) { return 'bool' }
+            if ($val -is [long]) { return 'int' }
+            if ($val -is [double]) { return 'float' }
+            if (Is-PhpStringValue $val) { return 'string' }
+            if (Is-PhpArray $val) { return 'array' }
+            if (Is-PhpObject $val) { return (Format-PhpClassDisplayName ([string]$val.Class)) }
+            return (Get-PhpBuiltinTypeName $val)
+        }
+        $script:ALLPhpFilterOptKeys = @{}
+        foreach ($fkOptName in @('flags','options','default','filter','min_range','max_range','decimal','thousand','separator','regexp')) {
+            $script:ALLPhpFilterOptKeys[$fkOptName] = To-PhpKey (To-PhpBytes $fkOptName)
+        }
+        function Try-PhpFilterArrayField($arr, [string]$fieldName, [ref]$valOut) {
+            $valOut.Value = $null
+            if ($null -eq $arr -or -not (Is-PhpArray $arr)) { return $false }
+            $pk = if ($script:ALLPhpFilterOptKeys.ContainsKey($fieldName)) { $script:ALLPhpFilterOptKeys[$fieldName] } else { To-PhpKey (To-PhpBytes $fieldName) }
+            if (-not $arr.Items.Contains($pk)) { return $false }
+            $v = $arr.Items[$pk]
+            if (Is-PhpRefCell $v) { $v = $v.Value }
+            $valOut.Value = $v
+            return $true
+        }
+        function Resolve-PhpDefaultFilterSettings {
+            $defName = if ($state.Ini.ContainsKey('filter.default') -and -not [string]::IsNullOrEmpty([string]$state.Ini['filter.default'])) {
+                ([string]$state.Ini['filter.default']).Trim()
+            } else { 'unsafe_raw' }
+            $fid = if ($script:ALLPhpFilterIdByName.ContainsKey($defName)) {
+                [long]$script:ALLPhpFilterIdByName[$defName]
+            } elseif ($defName -ceq 'raw') {
+                [long]516
+            } else {
+                [long]516
+            }
+            $dFlags = [long]0
+            if ($state.Ini.ContainsKey('filter.default_flags') -and $null -ne $state.Ini['filter.default_flags']) {
+                $rawFl = ([string]$state.Ini['filter.default_flags']).Trim()
+                if ($rawFl.Length -gt 0) {
+                    $parsedFl = [long]0
+                    if ([long]::TryParse($rawFl, [ref]$parsedFl)) { $dFlags = $parsedFl }
+                }
+            }
+            return @{ Id = $fid; Flags = $dFlags; Name = $defName }
+        }
+        function Invoke-PhpFilterValueToBytes($val, [string]$callerFn, [bool]$forValidation, [ref]$failReasonOut) {
+            $failReasonOut.Value = ''
+            if ($null -eq $val) { return [AllPhp.ByteValues.PhpBytes]::Empty }
+            if ($val -is [bool]) {
+                if ($val) { return (To-PhpBytes '1') }
+                return [AllPhp.ByteValues.PhpBytes]::Empty
+            }
+            if ($val -is [long]) {
+                return (To-PhpBytes ($val.ToString([System.Globalization.CultureInfo]::InvariantCulture)))
+            }
+            if ($val -is [double]) {
+                if ([double]::IsNaN($val)) {
+                    Write-PhpDiagnostic 2 'unexpected NAN value was coerced to string'
+                    return (To-PhpBytes 'NAN')
+                }
+                return (To-PhpBytes $val)
+            }
+            if (Is-PhpStringValue $val) {
+                return (To-PhpBytes $val)
+            }
+            if (Is-PhpObject $val) {
+                if ($null -eq (Find-OptionalPhpMethod $val.Class '__toString')) {
+                    $cDisp = Format-PhpClassDisplayName ([string]$val.Class)
+                    $failReasonOut.Value = ('object of type ' + $cDisp + ' has no __toString() method')
+                    return $null
+                }
+                return (To-PhpBytes $val)
+            }
+            if (Is-PhpResource $val) {
+                return (To-PhpBytes $val)
+            }
+            $failReasonOut.Value = ('not a scalar value (got ' + (Get-PhpFilterDebugScalarType $val) + ')')
+            return $null
+        }
+        function Test-PhpFilterRegexp([string]$rawPat, [byte[]]$subjBytes, [string]$callerFn) {
+            $trimmedPat = $rawPat.TrimStart([char[]]@(' ', "`t", "`r", "`n", "`v", "`f"))
+            if ($trimmedPat.Length -eq 0) {
+                Write-PhpDiagnostic 2 ($callerFn + '(): Empty regular expression')
+                return $false
+            }
+            $delim = $trimmedPat[0]
+            if ($delim -cmatch '^[A-Za-z0-9\\]$' -or $delim -eq [char]0) {
+                Write-PhpDiagnostic 2 ($callerFn + '(): Delimiter must not be alphanumeric, backslash, or NUL byte')
+                return $false
+            }
+            if ($trimmedPat.Length -lt 2) {
+                Write-PhpDiagnostic 2 ($callerFn + "(): No ending delimiter '$delim' found")
+                return $false
+            }
+            $closeDelim = switch ($delim) { '(' {')'} '[' {']'} '{' {'}'} '<' {'>'} default {$delim} }
+            $lastIdx = $trimmedPat.LastIndexOf($closeDelim)
+            if ($lastIdx -le 0) {
+                Write-PhpDiagnostic 2 ($callerFn + "(): No ending delimiter '$closeDelim' found")
+                return $false
+            }
+            $innerPat = $trimmedPat.Substring(1, $lastIdx - 1)
+            $mods = $trimmedPat.Substring($lastIdx + 1)
+            $opts = [Text.RegularExpressions.RegexOptions]::None
+            if ($mods.Contains('i')) { $opts = $opts -bor [Text.RegularExpressions.RegexOptions]::IgnoreCase }
+            if ($mods.Contains('m')) { $opts = $opts -bor [Text.RegularExpressions.RegexOptions]::Multiline }
+            if ($mods.Contains('s')) { $opts = $opts -bor [Text.RegularExpressions.RegexOptions]::Singleline }
+            if ($mods.Contains('x')) { $opts = $opts -bor [Text.RegularExpressions.RegexOptions]::IgnorePatternWhitespace }
+            try {
+                $rxObj = [regex]::new($innerPat, $opts)
+                $subjText = if ($mods.Contains('u')) { [System.Text.Encoding]::UTF8.GetString($subjBytes) } else { [System.Text.Encoding]::GetEncoding(28591).GetString($subjBytes) }
+                return $rxObj.IsMatch($subjText)
+            } catch {
+                Write-PhpDiagnostic 2 ($callerFn + '(): Compilation failed: ' + $_.Exception.Message)
+                return $false
+            }
+        }
+        function Get-PhpFilterFailureResult([long]$flags, [bool]$hasDefault, $defaultVal, [string]$failDetail, [string]$callerFn) {
+            if ($hasDefault) { return (Copy-PhpValue $defaultVal) }
+            if (($flags -band [long]268435456) -ne 0) {
+                if (-not $state.Classes.ContainsKey('Filter\FilterFailedException')) { Ensure-PhpPrelude }
+                Throw-PhpError 'Filter\FilterFailedException' $failDetail
+            }
+            if (($flags -band [long]134217728) -ne 0) { return $null }
+            return $false
+        }
+        function Invoke-PhpFilterLeaf($rawVal, [long]$filterId, [long]$flags, $optsDict, [bool]$hasDefault, $defaultVal, [string]$callerFn) {
+            if ($filterId -eq [long]1024) {
+                if ($null -eq $optsDict -or -not (Invoke-PhpFunctionCore 'is_callable' @($optsDict))) {
+                    Throw-PhpError 'TypeError' ($callerFn + '(): Option must be a valid callback')
+                }
+                return (Invoke-PhpValueCallable $optsDict @($rawVal) $callerFn (New-PhpInternalCallPolicy $false))
+            }
+
+            $failReason = ''
+            $inBytesObj = Invoke-PhpFilterValueToBytes $rawVal $callerFn $true ([ref]$failReason)
+            if ($null -eq $inBytesObj) {
+                return (Get-PhpFilterFailureResult $flags $hasDefault $defaultVal ('filter validation failed: ' + $failReason) $callerFn)
+            }
+            [byte[]]$inBytes = $inBytesObj.ToArray()
+
+            $budget = if ($state.MemoryLimitBytes -lt 0) { [long]::MaxValue } else { [long][Math]::Max([long]0, [long]($state.MemoryLimitBytes - $state.MemoryBytes)) }
+            $res = $null
+
+            switch ($filterId) {
+                257 { # FILTER_VALIDATE_INT
+                    $hasMin = $false; $minR = [long]0
+                    $hasMax = $false; $maxR = [long]0
+                    $mv = $null; $xv = $null
+                    if (Try-PhpFilterArrayField $optsDict 'min_range' ([ref]$mv)) {
+                        if ($mv -is [long]) { $hasMin = $true; $minR = $mv }
+                        elseif ($mv -is [double] -and -not [double]::IsNaN($mv) -and -not [double]::IsInfinity($mv)) { $hasMin = $true; $minR = [long]$mv }
+                        elseif (Is-PhpStringValue $mv) {
+                            $parsedMn = [long]0
+                            if ([long]::TryParse((Get-PhpHostText $mv).Trim(), [System.Globalization.NumberStyles]::Integer, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$parsedMn)) {
+                                $hasMin = $true; $minR = $parsedMn
+                            }
+                        }
+                    }
+                    if (Try-PhpFilterArrayField $optsDict 'max_range' ([ref]$xv)) {
+                        if ($xv -is [long]) { $hasMax = $true; $maxR = $xv }
+                        elseif ($xv -is [double] -and -not [double]::IsNaN($xv) -and -not [double]::IsInfinity($xv)) { $hasMax = $true; $maxR = [long]$xv }
+                        elseif (Is-PhpStringValue $xv) {
+                            $parsedMx = [long]0
+                            if ([long]::TryParse((Get-PhpHostText $xv).Trim(), [System.Globalization.NumberStyles]::Integer, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$parsedMx)) {
+                                $hasMax = $true; $maxR = $parsedMx
+                            }
+                        }
+                    }
+                    if ($rawVal -is [long]) {
+                        if (($hasMin -and $rawVal -lt $minR) -or ($hasMax -and $rawVal -gt $maxR)) {
+                            $res = [AllPhp.FilterRuntime.FilterResult]::Fail()
+                        } else {
+                            $res = [AllPhp.FilterRuntime.FilterResult]::FromInt($rawVal)
+                        }
+                    } else {
+                        $res = [AllPhp.FilterRuntime.PhpFilterOps]::ValidateInt($inBytes, $flags, $hasMin, $minR, $hasMax, $maxR)
+                    }
+                }
+                258 { # FILTER_VALIDATE_BOOLEAN / BOOL
+                    $res = [AllPhp.FilterRuntime.PhpFilterOps]::ValidateBoolean($inBytes)
+                }
+                259 { # FILTER_VALIDATE_FLOAT
+                    $decChar = [char]'.'
+                    $thChar = [char]','
+                    $hasMin = $false; $minD = 0.0
+                    $hasMax = $false; $maxD = 0.0
+                    $dv = $null; $tv = $null; $mv = $null; $xv = $null
+                    if (Try-PhpFilterArrayField $optsDict 'decimal' ([ref]$dv)) {
+                        [byte[]]$dBytes = if (Is-PhpStringValue $dv) { (To-PhpBytes $dv).ToArray() } else { [byte[]]::new(0) }
+                        if ($dBytes.Length -ne 1) {
+                            Throw-PhpError 'ValueError' ($callerFn + '(): "decimal" option must be one character long')
+                        }
+                        $decChar = [char]$dBytes[0]
+                    }
+                    if (Try-PhpFilterArrayField $optsDict 'thousand' ([ref]$tv)) {
+                        [byte[]]$tBytes = if (Is-PhpStringValue $tv) { (To-PhpBytes $tv).ToArray() } else { [byte[]]::new(0) }
+                        if ($tBytes.Length -eq 0) {
+                            Throw-PhpError 'ValueError' ($callerFn + '(): "thousand" option must not be empty')
+                        }
+                        $thChar = [char]$tBytes[0]
+                    }
+                    if (Try-PhpFilterArrayField $optsDict 'min_range' ([ref]$mv)) {
+                        if ($mv -is [long]) { $hasMin = $true; $minD = [double]$mv }
+                        elseif ($mv -is [double]) { $hasMin = $true; $minD = $mv }
+                        elseif (Is-PhpStringValue $mv) {
+                            $pd = 0.0
+                            if ([double]::TryParse((Get-PhpHostText $mv).Trim(), [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$pd)) {
+                                $hasMin = $true; $minD = $pd
+                            }
+                        }
+                    }
+                    if (Try-PhpFilterArrayField $optsDict 'max_range' ([ref]$xv)) {
+                        if ($xv -is [long]) { $hasMax = $true; $maxD = [double]$xv }
+                        elseif ($xv -is [double]) { $hasMax = $true; $maxD = $xv }
+                        elseif (Is-PhpStringValue $xv) {
+                            $pd = 0.0
+                            if ([double]::TryParse((Get-PhpHostText $xv).Trim(), [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$pd)) {
+                                $hasMax = $true; $maxD = $pd
+                            }
+                        }
+                    }
+                    if ($rawVal -is [long] -or $rawVal -is [double]) {
+                        $dvVal = [double]$rawVal
+                        if ([double]::IsNaN($dvVal) -or [double]::IsInfinity($dvVal) -or ($hasMin -and $dvVal -lt $minD) -or ($hasMax -and $dvVal -gt $maxD)) {
+                            $res = [AllPhp.FilterRuntime.FilterResult]::Fail()
+                        } else {
+                            $res = [AllPhp.FilterRuntime.FilterResult]::FromFloat($dvVal)
+                        }
+                    } else {
+                        $res = [AllPhp.FilterRuntime.PhpFilterOps]::ValidateFloat($inBytes, $flags, $decChar, $thChar, $hasMin, $minD, $hasMax, $maxD)
+                    }
+                }
+                272 { # FILTER_VALIDATE_REGEXP
+                    $rxVal = $null
+                    if (-not (Try-PhpFilterArrayField $optsDict 'regexp' ([ref]$rxVal))) {
+                        Throw-PhpError 'ValueError' ($callerFn + '(): "regexp" option is missing')
+                    }
+                    $rxStr = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $rxVal $callerFn 3 'options')
+                    if (Test-PhpFilterRegexp $rxStr $inBytes $callerFn) {
+                        $res = [AllPhp.FilterRuntime.FilterResult]::FromBytes($inBytes)
+                    } else {
+                        $res = [AllPhp.FilterRuntime.FilterResult]::Fail()
+                    }
+                }
+                273 { $res = [AllPhp.FilterRuntime.PhpFilterOps]::ValidateUrl($inBytes, $flags) }
+                274 { $res = [AllPhp.FilterRuntime.PhpFilterOps]::ValidateEmail($inBytes, $flags) }
+                275 { $res = [AllPhp.FilterRuntime.PhpFilterOps]::ValidateIp($inBytes, $flags) }
+                276 {
+                    $hasSep = $false; $sepB = [byte]0
+                    $sv = $null
+                    if (Try-PhpFilterArrayField $optsDict 'separator' ([ref]$sv)) {
+                        [byte[]]$sBytes = if (Is-PhpStringValue $sv) { (To-PhpBytes $sv).ToArray() } else { [byte[]]::new(0) }
+                        if ($sBytes.Length -ne 1) {
+                            Throw-PhpError 'ValueError' ($callerFn + '(): "separator" option must be one character long')
+                        }
+                        $hasSep = $true; $sepB = $sBytes[0]
+                    }
+                    $res = [AllPhp.FilterRuntime.PhpFilterOps]::ValidateMac($inBytes, $hasSep, $sepB)
+                }
+                277 { $res = [AllPhp.FilterRuntime.PhpFilterOps]::ValidateDomain($inBytes, $flags) }
+                513 { $res = [AllPhp.FilterRuntime.PhpFilterOps]::SanitizeString($inBytes, $flags, $budget) }
+                514 { $res = [AllPhp.FilterRuntime.PhpFilterOps]::SanitizeEncoded($inBytes, $flags, $budget) }
+                515 { $res = [AllPhp.FilterRuntime.PhpFilterOps]::SanitizeSpecialChars($inBytes, $flags, $budget) }
+                516 { $res = [AllPhp.FilterRuntime.PhpFilterOps]::SanitizeUnsafeRaw($inBytes, $flags, $budget) }
+                517 { $res = [AllPhp.FilterRuntime.PhpFilterOps]::SanitizeEmail($inBytes) }
+                518 { $res = [AllPhp.FilterRuntime.PhpFilterOps]::SanitizeUrl($inBytes) }
+                519 { $res = [AllPhp.FilterRuntime.PhpFilterOps]::SanitizeNumberInt($inBytes) }
+                520 { $res = [AllPhp.FilterRuntime.PhpFilterOps]::SanitizeNumberFloat($inBytes, $flags) }
+                522 {
+                    $defCs = if ($state.Ini.ContainsKey('default_charset') -and -not [string]::IsNullOrEmpty([string]$state.Ini['default_charset'])) { [string]$state.Ini['default_charset'] } else { 'UTF-8' }
+                    $isUtf8 = -not ($defCs -imatch '^(cp1252|windows-1252|iso-8859-1|iso8859-1|latin1)$')
+                    $res = [AllPhp.FilterRuntime.PhpFilterOps]::SanitizeFullSpecialChars($inBytes, $flags, $isUtf8, $budget)
+                }
+                523 { $res = [AllPhp.FilterRuntime.PhpFilterOps]::SanitizeAddSlashes($inBytes, $budget) }
+                default { $res = [AllPhp.FilterRuntime.FilterResult]::Fail() }
+            }
+
+            if ($res.Kind -eq 8) {
+                $limB = [long]$state.MemoryLimitBytes
+                Throw-PhpRuntimeFatalError ('Allowed memory size of ' + $limB + ' bytes exhausted (tried to allocate ' + $res.NeededBytes + ' bytes)')
+            }
+            if ($res.Kind -eq 6) { Throw-PhpError 'ValueError' ($callerFn + '(): ' + $res.ErrorMessage) }
+            if ($res.Kind -eq 1) { return [AllPhp.ByteValues.PhpBytes]::FromBytes($res.BytesVal) }
+            if ($res.Kind -eq 2) { return [long]$res.IntVal }
+            if ($res.Kind -eq 3) { return [double]$res.FloatVal }
+            if ($res.Kind -eq 4) { return [bool]$res.BoolVal }
+            if ($res.Kind -eq 5) { return $null }
+
+            $fName = if ($script:ALLPhpFilterNameById.ContainsKey($filterId)) { $script:ALLPhpFilterNameById[$filterId] } else { [string]$filterId }
+            $inPreview = [System.Text.Encoding]::GetEncoding(28591).GetString($inBytes)
+            return (Get-PhpFilterFailureResult $flags $hasDefault $defaultVal ("filter validation failed: filter $fName not satisfied by '$inPreview'") $callerFn)
+        }
+        function Invoke-PhpFilterRecurse($val, [long]$filterId, [long]$flags, $optsDict, [bool]$hasDefault, $defaultVal, [string]$callerFn, [bool]$allowImplicitArray = $false) {
+            $childFlags = $flags -band (-bnot ([long]16777216 -bor [long]67108864))
+            if (Is-PhpRefCell $val) {
+                $inner = $val.Value
+                if (Is-PhpArray $inner) {
+                    if ($filterId -eq [long]1024) {
+                        if (($flags -band [long]33554432) -ne 0) {
+                            return (Get-PhpFilterFailureResult $flags $hasDefault $defaultVal 'filter validation failed: not a scalar value (got an array)' $callerFn)
+                        }
+                    } elseif (-not $allowImplicitArray -and ($flags -band ([long]16777216 -bor [long]67108864)) -eq 0) {
+                        return (Get-PhpFilterFailureResult $flags $hasDefault $defaultVal 'filter validation failed: not a scalar value (got an array)' $callerFn)
+                    }
+                    $newArr = New-PhpArray
+                    foreach ($ak in @($inner.Items.Keys)) {
+                        $subRes = Invoke-PhpFilterRecurse $inner.Items[$ak] $filterId $childFlags $optsDict $hasDefault $defaultVal $callerFn $true
+                        $inner.Items[$ak] = $subRes
+                        Set-PhpArrayItem $newArr (Get-PhpKeyValue $ak) $subRes $false
+                    }
+                    return $val
+                }
+            }
+            $uVal = if (Is-PhpRefCell $val) { $val.Value } else { $val }
+            if (Is-PhpArray $uVal) {
+                if ($filterId -eq [long]1024) {
+                    if (($flags -band [long]33554432) -ne 0) {
+                        return (Get-PhpFilterFailureResult $flags $hasDefault $defaultVal 'filter validation failed: not a scalar value (got an array)' $callerFn)
+                    }
+                } elseif (-not $allowImplicitArray -and ($flags -band ([long]16777216 -bor [long]67108864)) -eq 0) {
+                    return (Get-PhpFilterFailureResult $flags $hasDefault $defaultVal 'filter validation failed: not a scalar value (got an array)' $callerFn)
+                }
+                $outArr = New-PhpArray
+                foreach ($ak in @($uVal.Items.Keys)) {
+                    $elem = $uVal.Items[$ak]
+                    $subRes = Invoke-PhpFilterRecurse $elem $filterId $childFlags $optsDict $hasDefault $defaultVal $callerFn $true
+                    Set-PhpArrayItem $outArr (Get-PhpKeyValue $ak) $subRes $false
+                }
+                return $outArr
+            }
+            if (($flags -band [long]16777216) -ne 0) {
+                $gotT = Get-PhpFilterDebugScalarType $uVal
+                return (Get-PhpFilterFailureResult $flags $hasDefault $defaultVal ("filter validation failed: not an array (got $gotT)") $callerFn)
+            }
+            $leafRes = Invoke-PhpFilterLeaf $uVal $filterId $childFlags $optsDict $hasDefault $defaultVal $callerFn
+            if (($flags -band [long]67108864) -ne 0) {
+                $wrapped = New-PhpArray
+                Set-PhpArrayItem $wrapped $null $leafRes $true
+                return $wrapped
+            }
+            return $leafRes
+        }
+        function Parse-PhpFilterOptionsArg($optionsArg, [long]$filterId, [string]$callerFn, [int]$optParamNum) {
+            $uOpt = if (Is-PhpRefCell $optionsArg) { $optionsArg.Value } else { $optionsArg }
+            $flags = [long]0
+            $optsDict = $null
+            $hasDefault = $false
+            $defaultVal = $null
+            if ($null -eq $uOpt) {
+                $flags = [long]0
+            } elseif (Is-PhpArray $uOpt) {
+                $fv = $null
+                if (Try-PhpFilterArrayField $uOpt 'flags' ([ref]$fv)) {
+                    if ($null -ne $fv) { $flags = ConvertTo-PhpBuiltinInteger $fv $callerFn $optParamNum 'options' }
+                }
+                $ov = $null
+                if (Try-PhpFilterArrayField $uOpt 'options' ([ref]$ov)) {
+                    if ($filterId -eq [long]1024) {
+                        $optsDict = $ov
+                    } elseif (Is-PhpArray $ov) {
+                        $optsDict = $ov
+                        $dv = $null
+                        if (Try-PhpFilterArrayField $ov 'default' ([ref]$dv)) {
+                            $hasDefault = $true
+                            $defaultVal = $dv
+                        }
+                    }
+                }
+            } else {
+                $flags = ConvertTo-PhpBuiltinInteger $uOpt $callerFn $optParamNum 'options'
+            }
+            if ((($flags -band [long]134217728) -ne 0) -and (($flags -band [long]268435456) -ne 0)) {
+                Throw-PhpError 'ValueError' ($callerFn + '(): Argument #' + $optParamNum + ' ($options) cannot use both FILTER_NULL_ON_FAILURE and FILTER_THROW_ON_FAILURE')
+            }
+            return @{ Flags = $flags; OptsDict = $optsDict; HasDefault = $hasDefault; DefaultVal = $defaultVal }
+        }
+        function Invoke-PhpFilterVarCore($val, [long]$filterId, $optionsArg, [string]$callerFn, [int]$optParamNum, [bool]$isInput, [bool]$inputExists, [string]$inputVarName) {
+            $parsed = Parse-PhpFilterOptionsArg $optionsArg $filterId $callerFn $optParamNum
+            $flags = $parsed.Flags
+            $optsDict = $parsed.OptsDict
+            $hasDefault = $parsed.HasDefault
+            $defaultVal = $parsed.DefaultVal
+
+            if ($isInput -and -not $inputExists) {
+                if ($hasDefault) { return (Copy-PhpValue $defaultVal) }
+                if (($flags -band [long]268435456) -ne 0) {
+                    if (-not $state.Classes.ContainsKey('Filter\FilterFailedException')) { Ensure-PhpPrelude }
+                    Throw-PhpError 'Filter\FilterFailedException' ("input value '$inputVarName' not found")
+                }
+                if (($flags -band [long]134217728) -ne 0) { return $false }
+                return $null
+            }
+            if (-not $script:ALLPhpFilterNameById.ContainsKey($filterId)) {
+                Write-PhpDiagnostic 2 ($callerFn + '(): Unknown filter with ID ' + $filterId)
+                return $false
+            }
+            return (Invoke-PhpFilterRecurse $val $filterId $flags $optsDict $hasDefault $defaultVal $callerFn $false)
+        }
+        function Get-PhpRawInputSourceArray([long]$inputType, [string]$callerFn) {
+            $rawMap = if ($state.ContainsKey('FilterInputRaw')) { $state['FilterInputRaw'] } else { $null }
+            switch ($inputType) {
+                0 { if ($null -ne $rawMap -and $rawMap.ContainsKey('_POST')) { return $rawMap['_POST'] }; return $state.Globals['_POST'] }
+                1 { if ($null -ne $rawMap -and $rawMap.ContainsKey('_GET')) { return $rawMap['_GET'] }; return $state.Globals['_GET'] }
+                2 { if ($null -ne $rawMap -and $rawMap.ContainsKey('_COOKIE')) { return $rawMap['_COOKIE'] }; return $state.Globals['_COOKIE'] }
+                4 { if ($null -ne $rawMap -and $rawMap.ContainsKey('_ENV')) { return $rawMap['_ENV'] }; return $state.Globals['_ENV'] }
+                5 { if ($null -ne $rawMap -and $rawMap.ContainsKey('_SERVER')) { return $rawMap['_SERVER'] }; return $state.Globals['_SERVER'] }
+                default {
+                    $pName = if ($callerFn -ceq 'filter_has_var') { 'input_type' } else { 'type' }
+                    Throw-PhpError 'ValueError' ($callerFn + '(): Argument #1 ($' + $pName + ') must be an INPUT_* constant')
+                }
+            }
+        }
+        function Invoke-PhpFilterArrayCore($srcArr, $optionsArg, [bool]$addEmpty, [string]$callerFn, [bool]$isInput) {
+            $uOpt = if (Is-PhpRefCell $optionsArg) { $optionsArg.Value } else { $optionsArg }
+            if (-not (Is-PhpArray $uOpt)) {
+                if ($uOpt -is [long]) {
+                    $fid = [long]$uOpt
+                } elseif ((Is-PhpStringValue $uOpt) -and ((Get-PhpHostText $uOpt) -match '^\s*[+-]?\d+\s*$')) {
+                    $fid = [long](Get-PhpHostText $uOpt).Trim()
+                } else {
+                    $actualT = Get-PhpFilterDebugScalarType $uOpt
+                    Throw-PhpError 'TypeError' ($callerFn + '(): Argument #2 ($options) must be of type array|int, ' + $actualT + ' given')
+                }
+                if (-not $script:ALLPhpFilterNameById.ContainsKey($fid)) {
+                    Write-PhpDiagnostic 2 ($callerFn + '(): Unknown filter with ID ' + $fid)
+                    return $false
+                }
+                if ($null -eq $srcArr -or $srcArr.Items.Count -eq 0) {
+                    if ($isInput) { return $null }
+                    return (New-PhpArray)
+                }
+                $outArr = New-PhpArray
+                foreach ($sk in @($srcArr.Items.Keys)) {
+                    $el = $srcArr.Items[$sk]
+                    $elRes = Invoke-PhpFilterRecurse $el $fid ([long]0) $null $false $null $callerFn $true
+                    Set-PhpArrayItem $outArr (Get-PhpKeyValue $sk) $elRes $false
+                }
+                return $outArr
+            }
+
+            $isEmptySrc = ($null -eq $srcArr -or $srcArr.Items.Count -eq 0)
+            $outArr = New-PhpArray
+            foreach ($dk in @($uOpt.Items.Keys)) {
+                $dkStr = Get-PhpKeyHostText $dk
+                if ($dkStr.Length -eq 0) {
+                    Throw-PhpError 'ValueError' ($callerFn + '(): Argument #2 ($options) cannot contain empty keys')
+                }
+                $dkKey = Get-PhpKeyValue $dk
+                $spec = $uOpt.Items[$dk]; if (Is-PhpRefCell $spec) { $spec = $spec.Value }
+                $fid = [long]516
+                $flags = [long]0
+                $optsDict = $null
+                $hasDefault = $false
+                $defaultVal = $null
+
+                if (Is-PhpArray $spec) {
+                    $fv = $null
+                    if (Try-PhpFilterArrayField $spec 'filter' ([ref]$fv)) {
+                        if ($fv -is [long] -or $fv -is [double] -or ((Is-PhpStringValue $fv) -and ((Get-PhpHostText $fv) -match '^-?\d+$'))) {
+                            $fid = To-PhpInt $fv
+                        } else {
+                            $fid = [long]516
+                        }
+                    }
+                    $pSpec = Parse-PhpFilterOptionsArg $spec $fid $callerFn 2
+                    $flags = $pSpec.Flags
+                    $optsDict = $pSpec.OptsDict
+                    $hasDefault = $pSpec.HasDefault
+                    $defaultVal = $pSpec.DefaultVal
+                } else {
+                    if ($spec -is [long]) { $fid = $spec }
+                    elseif ($spec -is [double]) { $fid = [long]$spec }
+                    elseif ((Is-PhpStringValue $spec) -and ((Get-PhpHostText $spec) -match '^\s*[+-]?\d+\s*$')) { $fid = [long](Get-PhpHostText $spec).Trim() }
+                    else { $fid = [long]0 }
+                }
+
+                $exists = (-not $isEmptySrc) -and $srcArr.Items.Contains($dk)
+                if (-not $exists) {
+                    if ($hasDefault) {
+                        Set-PhpArrayItem $outArr $dkKey (Copy-PhpValue $defaultVal) $false
+                    } elseif ($addEmpty) {
+                        Set-PhpArrayItem $outArr $dkKey $null $false
+                    }
+                    continue
+                }
+
+                $rawEl = $srcArr.Items[$dk]
+                if (-not $script:ALLPhpFilterNameById.ContainsKey($fid)) {
+                    Write-PhpDiagnostic 2 ($callerFn + '(): Unknown filter with ID ' + $fid)
+                    Set-PhpArrayItem $outArr $dkKey (Copy-PhpValue $rawEl) $false
+                    continue
+                }
+                $elRes = Invoke-PhpFilterRecurse $rawEl $fid $flags $optsDict $hasDefault $defaultVal $callerFn $false
+                Set-PhpArrayItem $outArr $dkKey $elRes $false
+            }
+            if ($isInput -and $isEmptySrc) { return $null }
+            return $outArr
+        }
         function ConvertTo-PhpBuiltinBytes($value, [string]$function, [int]$number, [string]$parameter, [string]$accepted='string') {
             if (Is-PhpRefCell $value) { $value=$value.Value }
             if((Get-PhpBuiltinCallPolicy).ArgumentStrict-and-not(Is-PhpStringValue $value)){Throw-PhpBuiltinStrictTypeError $value $function $number $parameter $accepted}
@@ -1609,6 +2129,9 @@
                             if ($constName -ceq 'MT_RAND_PHP' -and ($isCli -or $PhpDiagnostics)) {
                                 Write-PhpDiagnostic 8192 'Constant MT_RAND_PHP is deprecated since 8.3, as it uses a biased non-standard variant of Mt19937'
                             }
+                            if (($constName -ceq 'FILTER_SANITIZE_STRING' -or $constName -ceq 'FILTER_SANITIZE_STRIPPED') -and ($isCli -or $PhpDiagnostics)) {
+                                Write-PhpDiagnostic 8192 ('Constant ' + $constName + ' is deprecated since 8.1, use htmlspecialchars() instead')
+                            }
                             return (ConvertTo-PhpOwnedValue $phpConstants[$constName])
                         }
                         Throw-PhpError 'Error' ('Undefined constant "' + $constName + '"')
@@ -1717,6 +2240,8 @@
                     Assert-PhpStringBuiltinArity 'ini_get' $callArgs 1 1
                     $iniName = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'ini_get' 1 'option')
                     if ($state.Ini.ContainsKey($iniName)) { return $state.Ini[$iniName] }
+                    if ($iniName -ceq 'filter.default') { return (To-PhpBytes 'unsafe_raw') }
+                    if ($iniName -ceq 'filter.default_flags') { return [AllPhp.ByteValues.PhpBytes]::Empty }
                     return $false
                 }
                 'ini_restore' {
@@ -1936,14 +2461,14 @@
                 'extension_loaded' {
                     if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('extension_loaded() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
                     $extName = (Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'extension_loaded' 1 'extension')).ToLowerInvariant()
-                    return ($extName -in @('core','ctype','date','hash','json','pcre','random','reflection','spl','standard','tokenizer','uri'))
+                    return ($extName -in @('core','ctype','date','filter','hash','json','pcre','random','reflection','spl','standard','tokenizer','uri'))
                 }
                 'get_loaded_extensions' {
                     if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('get_loaded_extensions() expects at most 1 argument, ' + $callArgs.Count + ' given') }
                     $zendExt = if ($callArgs.Count -eq 1) { ConvertTo-PhpBuiltinBoolean $callArgs[0] 'get_loaded_extensions' 1 'zend_extensions' } else { $false }
                     $arr = New-PhpArray
                     if (-not $zendExt) {
-                        foreach ($en in @('Core','ctype','date','hash','json','pcre','random','Reflection','SPL','standard','tokenizer','uri')) {
+                        foreach ($en in @('Core','ctype','date','filter','hash','json','pcre','random','Reflection','SPL','standard','tokenizer','uri')) {
                             Set-PhpArrayItem $arr $null (To-PhpBytes $en) $true
                         }
                     }
@@ -2392,6 +2917,7 @@
                         'core' { @('zend_version','strlen','strcmp','strcasecmp','func_num_args','func_get_arg','func_get_args','get_defined_functions','get_defined_constants','get_defined_vars','get_declared_classes','get_declared_interfaces','get_declared_traits','get_class','get_called_class','error_reporting','define','defined','extension_loaded','get_extension_funcs','get_loaded_extensions','get_resource_type','get_resources') }
                         'ctype' { @('ctype_alnum','ctype_alpha','ctype_cntrl','ctype_digit','ctype_graph','ctype_lower','ctype_print','ctype_punct','ctype_space','ctype_upper','ctype_xdigit') }
                         'date' { @('date','time','mktime','strtotime','gmdate') }
+                        'filter' { @('filter_has_var','filter_input','filter_var','filter_input_array','filter_var_array','filter_list','filter_id') }
                         'hash' { @('hash','hash_file','hash_hmac','hash_hmac_file','hash_init','hash_update','hash_update_stream','hash_update_file','hash_final','hash_copy','hash_algos','hash_hmac_algos','hash_pbkdf2','hash_equals','hash_hkdf') }
                         'json' { @('json_encode','json_decode','json_validate','json_last_error','json_last_error_msg') }
                         'pcre' { @('preg_match','preg_match_all','preg_replace','preg_split') }
@@ -2946,6 +3472,65 @@
                         if (-not $ok) { return $false }
                     }
                     return $true
+                }
+                'filter_list' {
+                    Assert-PhpStringBuiltinArity 'filter_list' $callArgs 0 0
+                    $flArr = New-PhpArray
+                    foreach ($fnm in $script:ALLPhpFilterOrderedNames) {
+                        Set-PhpArrayItem $flArr $null (To-PhpBytes $fnm) $true
+                    }
+                    return $flArr
+                }
+                'filter_id' {
+                    Assert-PhpStringBuiltinArity 'filter_id' $callArgs 1 1
+                    $fnm = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'filter_id' 1 'name')
+                    if ($script:ALLPhpFilterIdByName.ContainsKey($fnm)) {
+                        return [long]$script:ALLPhpFilterIdByName[$fnm]
+                    }
+                    return $false
+                }
+                'filter_has_var' {
+                    Assert-PhpStringBuiltinArity 'filter_has_var' $callArgs 2 2
+                    $inType = ConvertTo-PhpBuiltinInteger $callArgs[0] 'filter_has_var' 1 'input_type'
+                    $vName = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'filter_has_var' 2 'var_name')
+                    $srcArr = Get-PhpRawInputSourceArray $inType 'filter_has_var'
+                    if ($null -eq $srcArr -or -not (Is-PhpArray $srcArr)) { return $false }
+                    $pk = To-PhpKey (To-PhpBytes $vName)
+                    return $srcArr.Items.Contains($pk)
+                }
+                'filter_input' {
+                    Assert-PhpStringBuiltinArity 'filter_input' $callArgs 2 4
+                    $inType = ConvertTo-PhpBuiltinInteger $callArgs[0] 'filter_input' 1 'type'
+                    $vName = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'filter_input' 2 'var_name')
+                    $srcArr = Get-PhpRawInputSourceArray $inType 'filter_input'
+                    $fid = if ($callArgs.Count -ge 3) { ConvertTo-PhpBuiltinInteger $callArgs[2] 'filter_input' 3 'filter' } else { [long]516 }
+                    $opt = if ($callArgs.Count -ge 4) { $callArgs[3] } else { [long]0 }
+                    $pk = To-PhpKey (To-PhpBytes $vName)
+                    $exists = ($null -ne $srcArr -and (Is-PhpArray $srcArr) -and $srcArr.Items.Contains($pk))
+                    $rawVal = if ($exists) { $srcArr.Items[$pk] } else { $null }
+                    return (Invoke-PhpFilterVarCore $rawVal $fid $opt 'filter_input' 4 $true $exists $vName)
+                }
+                'filter_var' {
+                    Assert-PhpStringBuiltinArity 'filter_var' $callArgs 1 3
+                    $val = $callArgs[0]
+                    $fid = if ($callArgs.Count -ge 2) { ConvertTo-PhpBuiltinInteger $callArgs[1] 'filter_var' 2 'filter' } else { [long]516 }
+                    $opt = if ($callArgs.Count -ge 3) { $callArgs[2] } else { [long]0 }
+                    return (Invoke-PhpFilterVarCore $val $fid $opt 'filter_var' 3 $false $true '')
+                }
+                'filter_input_array' {
+                    Assert-PhpStringBuiltinArity 'filter_input_array' $callArgs 1 3
+                    $inType = ConvertTo-PhpBuiltinInteger $callArgs[0] 'filter_input_array' 1 'type'
+                    $srcArr = Get-PhpRawInputSourceArray $inType 'filter_input_array'
+                    $opt = if ($callArgs.Count -ge 2) { $callArgs[1] } else { [long]516 }
+                    $addEmpty = if ($callArgs.Count -ge 3) { ConvertTo-PhpBuiltinBoolean $callArgs[2] 'filter_input_array' 3 'add_empty' } else { $true }
+                    return (Invoke-PhpFilterArrayCore $srcArr $opt $addEmpty 'filter_input_array' $true)
+                }
+                'filter_var_array' {
+                    Assert-PhpStringBuiltinArity 'filter_var_array' $callArgs 1 3
+                    $srcArr = Assert-PhpBuiltinArrayArg $callArgs[0] 'filter_var_array' 1 'array'
+                    $opt = if ($callArgs.Count -ge 2) { $callArgs[1] } else { [long]516 }
+                    $addEmpty = if ($callArgs.Count -ge 3) { ConvertTo-PhpBuiltinBoolean $callArgs[2] 'filter_var_array' 3 'add_empty' } else { $true }
+                    return (Invoke-PhpFilterArrayCore $srcArr $opt $addEmpty 'filter_var_array' $false)
                 }
                 'token_name' {
                     if ($callArgs.Count -ne 1) {
@@ -3836,6 +4421,8 @@
                     $qRaw = if (Is-PhpRefCell $callArgs[0]) { $callArgs[0].Value } else { $callArgs[0] }
                     $qStr = To-PhpText (ConvertTo-PhpBuiltinBytes $qRaw 'parse_str' 1 'string')
                     $resArr = New-PhpArray
+                    $psFiltCfg = Resolve-PhpDefaultFilterSettings
+                    $psApplyDef = ($psFiltCfg.Name -cne 'unsafe_raw' -and $psFiltCfg.Name -cne 'raw')
                     if ($qStr.Length -gt 0) {
                         foreach ($pair in $qStr.Split([char]'&')) {
                             if ($pair.Length -eq 0) { continue }
@@ -3844,6 +4431,12 @@
                             $rawV = if ($eqIdx -ge 0) { $pair.Substring($eqIdx + 1) } else { '' }
                             $decK = [Uri]::UnescapeDataString($rawK.Replace('+', ' ')).TrimStart([char]' ').Replace(' ', '_').Replace('.', '_')
                             $decV = To-PhpBytes ([Uri]::UnescapeDataString($rawV.Replace('+', ' ')))
+                            if ($psApplyDef) {
+                                $fv = Invoke-PhpFilterLeaf $decV $psFiltCfg.Id $psFiltCfg.Flags $null $false $null 'parse_str'
+                                if ($fv -is [bool]) { $decV = To-PhpBytes $(if ($fv) { '1' } else { '' }) }
+                                elseif ($null -eq $fv) { $decV = [AllPhp.ByteValues.PhpBytes]::Empty }
+                                else { $decV = To-PhpBytes $fv }
+                            }
                             if ($decK.Length -gt 0) {
                                 Set-PhpArrayItem $resArr $decK $decV $false
                             }

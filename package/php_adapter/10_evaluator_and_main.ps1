@@ -2211,6 +2211,9 @@
                             if ($constantName -ceq 'MT_RAND_PHP' -and ($isCli -or $PhpDiagnostics)) {
                                 Write-PhpDiagnostic 8192 'Constant MT_RAND_PHP is deprecated since 8.3, as it uses a biased non-standard variant of Mt19937'
                             }
+                            if (($constantName -ceq 'FILTER_SANITIZE_STRING' -or $constantName -ceq 'FILTER_SANITIZE_STRIPPED') -and ($isCli -or $PhpDiagnostics)) {
+                                Write-PhpDiagnostic 8192 ('Constant ' + $constantName + ' is deprecated since 8.1, use htmlspecialchars() instead')
+                            }
                             return (ConvertTo-PhpOwnedValue $phpConstants[$constantName])
                         }
                         if ($isCli -or $PhpDiagnostics) {
@@ -7564,6 +7567,44 @@
             $envInitArr = $state.Globals['_ENV']
             foreach ($evEntry in ([System.Environment]::GetEnvironmentVariables()).GetEnumerator()) {
                 Set-PhpArrayItem $envInitArr ([string]$evEntry.Key) (To-PhpBytes ([string]$evEntry.Value)) $false
+            }
+        }
+        # Preserve raw superglobal snapshots for filter_input / filter_has_var and apply filter.default if configured
+        $state['FilterInputRaw'] = @{
+            '_GET' = (Copy-PhpValue $state.Globals['_GET'])
+            '_POST' = (Copy-PhpValue $state.Globals['_POST'])
+            '_COOKIE' = (Copy-PhpValue $state.Globals['_COOKIE'])
+            '_ENV' = (Copy-PhpValue $state.Globals['_ENV'])
+            '_SERVER' = (Copy-PhpValue $state.Globals['_SERVER'])
+        }
+        $defFiltCfg = Resolve-PhpDefaultFilterSettings
+        if ($defFiltCfg.Name -cne 'unsafe_raw' -and $defFiltCfg.Name -cne 'raw') {
+            $savedDfScript = $state.ScriptName; $savedDfLine = $state.Line
+            try {
+                $state.ScriptName = 'Unknown'; $state.Line = [long]0
+                Write-PhpDiagnostic 8192 'The filter.default ini setting is deprecated'
+            } finally {
+                $state.ScriptName = $savedDfScript; $state.Line = $savedDfLine
+            }
+            $applyDefaultToArr = $null
+            $applyDefaultToArr = {
+                param($arr)
+                foreach ($ak in @($arr.Items.Keys)) {
+                    $v = $arr.Items[$ak]
+                    if (Is-PhpArray $v) {
+                        & $applyDefaultToArr $v
+                    } else {
+                        $fv = Invoke-PhpFilterLeaf $v $defFiltCfg.Id $defFiltCfg.Flags $null $false $null 'filter_input'
+                        if ($fv -is [bool]) { $arr.Items[$ak] = To-PhpBytes $(if ($fv) { '1' } else { '' }) }
+                        elseif ($null -eq $fv) { $arr.Items[$ak] = [AllPhp.ByteValues.PhpBytes]::Empty }
+                        else { $arr.Items[$ak] = To-PhpBytes $fv }
+                    }
+                }
+            }
+            foreach ($sgFiltName in @('_GET','_POST','_COOKIE','_REQUEST')) {
+                if ($state.Globals.ContainsKey($sgFiltName) -and (Is-PhpArray $state.Globals[$sgFiltName])) {
+                    & $applyDefaultToArr $state.Globals[$sgFiltName]
+                }
             }
         }
         if(-not$state.Ini.ContainsKey('include_path')-and[IO.Path]::PathSeparator-ceq';'){$state.Ini['include_path']='.;C:\php\pear'}

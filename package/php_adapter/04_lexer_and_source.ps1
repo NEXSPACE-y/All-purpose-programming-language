@@ -2085,6 +2085,63 @@
             $cachedConstants['STREAM_URL_STAT_QUIET'] = [long]2
             $cachedConstants['MT_RAND_MT19937'] = [long]0
             $cachedConstants['MT_RAND_PHP'] = [long]1
+            # ext/filter constants (PHP 8.5.12)
+            $cachedConstants['INPUT_POST'] = [long]0
+            $cachedConstants['INPUT_GET'] = [long]1
+            $cachedConstants['INPUT_COOKIE'] = [long]2
+            $cachedConstants['INPUT_ENV'] = [long]4
+            $cachedConstants['INPUT_SERVER'] = [long]5
+            $cachedConstants['FILTER_FLAG_NONE'] = [long]0
+            $cachedConstants['FILTER_REQUIRE_SCALAR'] = [long]33554432
+            $cachedConstants['FILTER_REQUIRE_ARRAY'] = [long]16777216
+            $cachedConstants['FILTER_FORCE_ARRAY'] = [long]67108864
+            $cachedConstants['FILTER_NULL_ON_FAILURE'] = [long]134217728
+            $cachedConstants['FILTER_THROW_ON_FAILURE'] = [long]268435456
+            $cachedConstants['FILTER_VALIDATE_INT'] = [long]257
+            $cachedConstants['FILTER_VALIDATE_BOOLEAN'] = [long]258
+            $cachedConstants['FILTER_VALIDATE_BOOL'] = [long]258
+            $cachedConstants['FILTER_VALIDATE_FLOAT'] = [long]259
+            $cachedConstants['FILTER_VALIDATE_REGEXP'] = [long]272
+            $cachedConstants['FILTER_VALIDATE_DOMAIN'] = [long]277
+            $cachedConstants['FILTER_VALIDATE_URL'] = [long]273
+            $cachedConstants['FILTER_VALIDATE_EMAIL'] = [long]274
+            $cachedConstants['FILTER_VALIDATE_IP'] = [long]275
+            $cachedConstants['FILTER_VALIDATE_MAC'] = [long]276
+            $cachedConstants['FILTER_DEFAULT'] = [long]516
+            $cachedConstants['FILTER_UNSAFE_RAW'] = [long]516
+            $cachedConstants['FILTER_SANITIZE_STRING'] = [long]513
+            $cachedConstants['FILTER_SANITIZE_STRIPPED'] = [long]513
+            $cachedConstants['FILTER_SANITIZE_ENCODED'] = [long]514
+            $cachedConstants['FILTER_SANITIZE_SPECIAL_CHARS'] = [long]515
+            $cachedConstants['FILTER_SANITIZE_FULL_SPECIAL_CHARS'] = [long]522
+            $cachedConstants['FILTER_SANITIZE_EMAIL'] = [long]517
+            $cachedConstants['FILTER_SANITIZE_URL'] = [long]518
+            $cachedConstants['FILTER_SANITIZE_NUMBER_INT'] = [long]519
+            $cachedConstants['FILTER_SANITIZE_NUMBER_FLOAT'] = [long]520
+            $cachedConstants['FILTER_SANITIZE_ADD_SLASHES'] = [long]523
+            $cachedConstants['FILTER_CALLBACK'] = [long]1024
+            $cachedConstants['FILTER_FLAG_ALLOW_OCTAL'] = [long]1
+            $cachedConstants['FILTER_FLAG_ALLOW_HEX'] = [long]2
+            $cachedConstants['FILTER_FLAG_STRIP_LOW'] = [long]4
+            $cachedConstants['FILTER_FLAG_STRIP_HIGH'] = [long]8
+            $cachedConstants['FILTER_FLAG_STRIP_BACKTICK'] = [long]512
+            $cachedConstants['FILTER_FLAG_ENCODE_LOW'] = [long]16
+            $cachedConstants['FILTER_FLAG_ENCODE_HIGH'] = [long]32
+            $cachedConstants['FILTER_FLAG_ENCODE_AMP'] = [long]64
+            $cachedConstants['FILTER_FLAG_NO_ENCODE_QUOTES'] = [long]128
+            $cachedConstants['FILTER_FLAG_EMPTY_STRING_NULL'] = [long]256
+            $cachedConstants['FILTER_FLAG_ALLOW_FRACTION'] = [long]4096
+            $cachedConstants['FILTER_FLAG_ALLOW_THOUSAND'] = [long]8192
+            $cachedConstants['FILTER_FLAG_ALLOW_SCIENTIFIC'] = [long]16384
+            $cachedConstants['FILTER_FLAG_PATH_REQUIRED'] = [long]262144
+            $cachedConstants['FILTER_FLAG_QUERY_REQUIRED'] = [long]524288
+            $cachedConstants['FILTER_FLAG_IPV4'] = [long]1048576
+            $cachedConstants['FILTER_FLAG_IPV6'] = [long]2097152
+            $cachedConstants['FILTER_FLAG_NO_RES_RANGE'] = [long]4194304
+            $cachedConstants['FILTER_FLAG_NO_PRIV_RANGE'] = [long]8388608
+            $cachedConstants['FILTER_FLAG_GLOBAL_RANGE'] = [long]536870912
+            $cachedConstants['FILTER_FLAG_HOSTNAME'] = [long]1048576
+            $cachedConstants['FILTER_FLAG_EMAIL_UNICODE'] = [long]1048576
             # The compatibility target (see docs/COMPAT_TARGET.md).
             $cachedConstants['PHP_VERSION'] = '8.5.12'
             $cachedConstants['PHP_BUILD_DATE'] = 'Oct 26 2026 09:50:37'
@@ -2375,6 +2432,7 @@
                 'sizeof','is_scalar','is_object','is_callable','is_iterable','is_countable','get_debug_type','settype',
                 'min','max','round','exp','log','log10','sin','cos','tan','pi','deg2rad','rad2deg','hypot',
                 'rand','mt_rand','random_int','random_bytes','srand','mt_srand','lcg_value','mt_getrandmax','getrandmax','array_rand','pack',
+                'filter_has_var','filter_input','filter_var','filter_input_array','filter_var_array','filter_list','filter_id',
                 'md5','sha1','crc32','hash','hash_file','hash_hmac','hash_hmac_file','hash_init','hash_update','hash_update_stream','hash_update_file','hash_final','hash_copy','hash_algos','hash_hmac_algos','hash_pbkdf2','hash_equals','hash_hkdf','levenshtein','soundex','str_rot13','str_shuffle',
                 'sprintf','printf','vsprintf','vprintf','fprintf','number_format','ord','chr','hex2bin','dechex','nl2br',
                 'urlencode','urldecode','rawurlencode','rawurldecode','parse_str','htmlspecialchars','htmlentities','htmlspecialchars_decode',
