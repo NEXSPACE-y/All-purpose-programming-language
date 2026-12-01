@@ -2183,8 +2183,25 @@
             $cachedConstants['ENT_XML1'] = [long]16
             $cachedConstants['ENT_XHTML'] = [long]32
             $cachedConstants['ENT_HTML5'] = [long]48
+            $cachedConstants['PREG_PATTERN_ORDER'] = [long]1
+            $cachedConstants['PREG_SET_ORDER'] = [long]2
+            $cachedConstants['PREG_OFFSET_CAPTURE'] = [long]256
+            $cachedConstants['PREG_UNMATCHED_AS_NULL'] = [long]512
             $cachedConstants['PREG_SPLIT_NO_EMPTY'] = [long]1
             $cachedConstants['PREG_SPLIT_DELIM_CAPTURE'] = [long]2
+            $cachedConstants['PREG_SPLIT_OFFSET_CAPTURE'] = [long]4
+            $cachedConstants['PREG_GREP_INVERT'] = [long]1
+            $cachedConstants['PREG_NO_ERROR'] = [long]0
+            $cachedConstants['PREG_INTERNAL_ERROR'] = [long]1
+            $cachedConstants['PREG_BACKTRACK_LIMIT_ERROR'] = [long]2
+            $cachedConstants['PREG_RECURSION_LIMIT_ERROR'] = [long]3
+            $cachedConstants['PREG_BAD_UTF8_ERROR'] = [long]4
+            $cachedConstants['PREG_BAD_UTF8_OFFSET_ERROR'] = [long]5
+            $cachedConstants['PREG_JIT_STACKLIMIT_ERROR'] = [long]6
+            $cachedConstants['PCRE_VERSION'] = (To-PhpBytes '10.44 2024-06-07')
+            $cachedConstants['PCRE_VERSION_MAJOR'] = [long]10
+            $cachedConstants['PCRE_VERSION_MINOR'] = [long]44
+            $cachedConstants['PCRE_JIT_SUPPORT'] = $true
             $cachedConstants['PHP_OUTPUT_HANDLER_START'] = [long]1
             $cachedConstants['PHP_OUTPUT_HANDLER_WRITE'] = [long]0
             $cachedConstants['PHP_OUTPUT_HANDLER_CLEAN'] = [long]2
@@ -2455,7 +2472,7 @@
                 'chmod','copy','rename','touch','realpath','tempnam','disk_free_space','diskfreespace','glob','parse_ini_file','error_log','sys_get_temp_dir',
                 'highlight_string','show_source','highlight_file',
                 'compact','extract','iterator_to_array','iterator_count',
-                'preg_match','preg_match_all','preg_replace','preg_replace_callback','preg_split','preg_quote',
+                'preg_match','preg_match_all','preg_replace','preg_filter','preg_replace_callback','preg_replace_callback_array','preg_split','preg_quote','preg_grep','preg_last_error','preg_last_error_msg',
                 'class_exists','interface_exists','trait_exists','enum_exists','class_alias','class_implements','class_parents','method_exists','property_exists',
                 'is_a','is_subclass_of','get_parent_class','get_class_methods','get_class_vars','get_object_vars','get_mangled_object_vars','spl_object_id','spl_object_hash',
                 'spl_autoload_register','spl_autoload_unregister','spl_autoload_functions','spl_autoload_call','spl_autoload','spl_autoload_extensions',

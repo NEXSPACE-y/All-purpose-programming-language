@@ -2157,6 +2157,9 @@
                     $newVal = if ($null -eq $callArgs[1]) { '' } else { To-PhpText $callArgs[1] }
                     $previous = $false
                     if ($state.Ini.ContainsKey($iniName)) { $previous = $state.Ini[$iniName] }
+                    elseif ($iniName -ceq 'pcre.backtrack_limit') { $previous = '1000000' }
+                    elseif ($iniName -ceq 'pcre.recursion_limit') { $previous = '100000' }
+                    elseif ($iniName -ceq 'pcre.jit') { $previous = '1' }
                     if ($iniName -ceq 'zend.assertions') {
                         $initAssert = if ($state.PSObject.Properties['InitialZendAssertions']) { [string]$state.InitialZendAssertions } else { '1' }
                         if ($newVal -cnotin @('-1','0','1')) {
@@ -2242,6 +2245,9 @@
                     if ($state.Ini.ContainsKey($iniName)) { return $state.Ini[$iniName] }
                     if ($iniName -ceq 'filter.default') { return (To-PhpBytes 'unsafe_raw') }
                     if ($iniName -ceq 'filter.default_flags') { return [AllPhp.ByteValues.PhpBytes]::Empty }
+                    if ($iniName -ceq 'pcre.backtrack_limit') { return (To-PhpBytes '1000000') }
+                    if ($iniName -ceq 'pcre.recursion_limit') { return (To-PhpBytes '100000') }
+                    if ($iniName -ceq 'pcre.jit') { return (To-PhpBytes '1') }
                     return $false
                 }
                 'ini_restore' {
@@ -2920,7 +2926,7 @@
                         'filter' { @('filter_has_var','filter_input','filter_var','filter_input_array','filter_var_array','filter_list','filter_id') }
                         'hash' { @('hash','hash_file','hash_hmac','hash_hmac_file','hash_init','hash_update','hash_update_stream','hash_update_file','hash_final','hash_copy','hash_algos','hash_hmac_algos','hash_pbkdf2','hash_equals','hash_hkdf') }
                         'json' { @('json_encode','json_decode','json_validate','json_last_error','json_last_error_msg') }
-                        'pcre' { @('preg_match','preg_match_all','preg_replace','preg_split') }
+                        'pcre' { @('preg_match','preg_match_all','preg_replace','preg_filter','preg_replace_callback','preg_replace_callback_array','preg_split','preg_quote','preg_grep','preg_last_error','preg_last_error_msg') }
                         'random' { @('lcg_value','mt_srand','srand','rand','mt_rand','mt_getrandmax','getrandmax','random_bytes','random_int') }
                         'reflection' { @() }
                         'spl' { @('spl_autoload_register','spl_autoload_unregister','spl_object_id','spl_object_hash') }
@@ -5801,215 +5807,593 @@
                 }
                 'preg_quote' {
                     Assert-PhpStringBuiltinArity 'preg_quote' $callArgs 1 2
-                    $str = To-PhpText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'preg_quote' 1 'str')
-                    $delim = if ($callArgs.Count -eq 2 -and $null -ne $callArgs[1]) { To-PhpText $callArgs[1] } else { '' }
-                    $delimChar = if ($delim.Length -gt 0) { [string]$delim[0] } else { '' }
-                    $special = '.\+*?[^]$(){}=!<>|:-#' + $delimChar
-                    $sb = [Text.StringBuilder]::new()
-                    foreach ($ch in $str.ToCharArray()) {
-                        if ($ch -eq [char]0) { [void]$sb.Append('\000'); continue }
-                        if ($special.IndexOf($ch) -ge 0) { [void]$sb.Append([char]92) }
-                        [void]$sb.Append($ch)
+                    [byte[]]$strBytes = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'preg_quote' 1 'str').ToArray()
+                    [byte[]]$delimBytes = [byte[]]@()
+                    if ($callArgs.Count -ge 2) {
+                        $dArg = $callArgs[1]; if (Is-PhpRefCell $dArg) { $dArg = $dArg.Value }
+                        if ($null -ne $dArg) {
+                            [byte[]]$delimBytes = (ConvertTo-PhpBuiltinBytes $dArg 'preg_quote' 2 'delimiter').ToArray()
+                        }
                     }
-                    return (To-PhpBytes $sb.ToString())
+                    [byte[]]$quoted = [AllPhp.PcreRuntime.PhpPcreOps]::Quote($strBytes, $delimBytes)
+                    return [AllPhp.ByteValues.PhpBytes]::FromBytes($quoted)
                 }
-                { $_ -in @('preg_match','preg_match_all','preg_replace','preg_replace_callback','preg_split') } {
+                'preg_last_error' {
+                    Assert-PhpStringBuiltinArity 'preg_last_error' $callArgs 0 0
+                    if ($state.ContainsKey('PregLastError')) { return [long]$state['PregLastError'] }
+                    return [long]0
+                }
+                'preg_last_error_msg' {
+                    Assert-PhpStringBuiltinArity 'preg_last_error_msg' $callArgs 0 0
+                    $errCode = if ($state.ContainsKey('PregLastError')) { [long]$state['PregLastError'] } else { [long]0 }
+                    return (To-PhpBytes ([AllPhp.PcreRuntime.PhpPcreOps]::GetErrorMessage($errCode)))
+                }
+                { $_ -in @('preg_match','preg_match_all','preg_replace','preg_filter','preg_replace_callback','preg_replace_callback_array','preg_split','preg_grep') } {
                     $pFn = ConvertTo-PhpAsciiLower $name
-                    if ($pFn -ceq 'preg_replace_callback') {
-                        if ($callArgs.Count -lt 3 -or $callArgs.Count -gt 6) {
-                            Throw-PhpError 'ArgumentCountError' ("preg_replace_callback() expects at least 3 arguments, $($callArgs.Count) given")
-                        }
-                        $patArg = $callArgs[0]; if (Is-PhpRefCell $patArg) { $patArg = $patArg.Value }
-                        $cbArg = $callArgs[1]
-                        $subjArg = $callArgs[2]; if (Is-PhpRefCell $subjArg) { $subjArg = $subjArg.Value }
-                        $limitArg = if ($callArgs.Count -ge 4) { ConvertTo-PhpBuiltinInteger $callArgs[3] 'preg_replace_callback' 4 'limit' } else { [long]-1 }
-                        $totalCount = [long]0
-                        $patsList = if (Is-PhpArray $patArg) { @($patArg.Items.Values) } else { @($patArg) }
-                        $runOneSubject = {
-                            param($oneSubj)
-                            $curText = To-PhpText $oneSubj
-                            foreach ($onePat in $patsList) {
-                                $rawPatOne = To-PhpText $onePat
-                                if ($rawPatOne.Length -lt 2) { Throw-PhpError 'ValueError' 'preg_replace_callback(): Empty regular expression' }
-                                $dlm = $rawPatOne[0]
-                                $cDlm = switch ($dlm) { '(' {')'} '[' {']'} '{' {'}'} '<' {'>'} default {$dlm} }
-                                $lIdx = $rawPatOne.LastIndexOf($cDlm)
-                                if ($lIdx -le 0) { Throw-PhpError 'ValueError' "preg_replace_callback(): No ending delimiter '$cDlm' found" }
-                                $inP = $rawPatOne.Substring(1, $lIdx - 1)
-                                $md = $rawPatOne.Substring($lIdx + 1)
-                                $op = [Text.RegularExpressions.RegexOptions]::None
-                                if ($md.Contains('i')) { $op = $op -bor [Text.RegularExpressions.RegexOptions]::IgnoreCase }
-                                if ($md.Contains('m')) { $op = $op -bor [Text.RegularExpressions.RegexOptions]::Multiline }
-                                if ($md.Contains('s')) { $op = $op -bor [Text.RegularExpressions.RegexOptions]::Singleline }
-                                if ($md.Contains('x')) { $op = $op -bor [Text.RegularExpressions.RegexOptions]::IgnorePatternWhitespace }
-                                $rxCB = [regex]::new($inP, $op)
-                                $matchesCB = $rxCB.Matches($curText)
-                                if ($matchesCB.Count -eq 0 -or $limitArg -eq 0) { continue }
-                                $gNamesCB = $rxCB.GetGroupNames()
-                                $sbCB = [System.Text.StringBuilder]::new()
-                                $lastPos = 0
-                                $repDone = [long]0
-                                foreach ($mCB in $matchesCB) {
-                                    if ($limitArg -gt 0 -and $repDone -ge $limitArg) { break }
-                                    if ($mCB.Index -gt $lastPos) {
-                                        [void]$sbCB.Append($curText.Substring($lastPos, $mCB.Index - $lastPos))
-                                    }
-                                    $mArr = New-PhpArray
-                                    for ($gi = 0; $gi -lt $mCB.Groups.Count; $gi++) {
-                                        $gVal = To-PhpBytes $mCB.Groups[$gi].Value
-                                        $gName = $gNamesCB[$gi]
-                                        $numIdx = 0
-                                        if (-not [int]::TryParse($gName, [ref]$numIdx)) {
-                                            Set-PhpArrayItem $mArr $gName $gVal $false
-                                        }
-                                        Set-PhpArrayItem $mArr ([long]$gi) $gVal $false
-                                    }
-                                    $repRes = Invoke-PhpValueCallable $cbArg @($mArr) 'preg_replace_callback' $callPolicy
-                                    if (Is-PhpRefCell $repRes) { $repRes = $repRes.Value }
-                                    [void]$sbCB.Append((To-PhpText $repRes))
-                                    $lastPos = $mCB.Index + $mCB.Length
-                                    $repDone++
-                                    $totalCount++
+
+                    $buildSingleMatchArray = {
+                        param($entries, [long]$flags)
+                        $mArr = New-PhpArray
+                        if ($null -eq $entries -or $entries.Count -eq 0) { return $mArr }
+                        $isOffCap = (($flags -band [long]256) -ne 0)
+                        $isUnmatchedNull = (($flags -band [long]512) -ne 0)
+                        $namedSeen = @{}
+                        for ($ei = 0; $ei -lt $entries.Count; $ei++) {
+                            $ce = $entries[$ei]
+                            if ($ce.IsMatched) {
+                                $valObj = [AllPhp.ByteValues.PhpBytes]::FromBytes($ce.ValueBytes)
+                                $entryVal = if ($isOffCap) {
+                                    $pair = New-PhpArray
+                                    Set-PhpArrayItem $pair $null $valObj $true
+                                    Set-PhpArrayItem $pair $null ([long]$ce.ByteOffset) $true
+                                    $pair
+                                } else {
+                                    $valObj
                                 }
-                                if ($lastPos -lt $curText.Length) {
-                                    [void]$sbCB.Append($curText.Substring($lastPos))
-                                }
-                                $curText = $sbCB.ToString()
-                            }
-                            return (To-PhpBytes $curText)
-                        }
-                        if (Is-PhpArray $subjArg) {
-                            $outArr = New-PhpArray
-                            foreach ($sk in $subjArg.Items.Keys) {
-                                Set-PhpArrayItem $outArr (Get-PhpKeyValue $sk) (& $runOneSubject $subjArg.Items[$sk]) $false
-                            }
-                            if ($callArgs.Count -ge 5 -and (Is-PhpRefCell $callArgs[4])) { $callArgs[4].Value = [long]$totalCount }
-                            return $outArr
-                        }
-                        $finalBytes = & $runOneSubject $subjArg
-                        if ($callArgs.Count -ge 5 -and (Is-PhpRefCell $callArgs[4])) { $callArgs[4].Value = [long]$totalCount }
-                        return $finalBytes
-                    }
-                    $rawPat = To-PhpText $callArgs[0]
-                    $trimmedPat = $rawPat.TrimStart([char[]]@(' ', "`t", "`r", "`n", "`v", "`f"))
-                    if ($trimmedPat.Length -eq 0) { Throw-PhpError 'ValueError' "$pFn(): Empty regular expression" }
-                    $delim = $trimmedPat[0]
-                    if ($delim -cmatch '^[A-Za-z0-9\\]$' -or $delim -eq [char]0) {
-                        Write-PhpDiagnostic 2 ($pFn + '(): Delimiter must not be alphanumeric, backslash, or NUL byte')
-                        return $false
-                    }
-                    if ($trimmedPat.Length -lt 2) {
-                        Throw-PhpError 'ValueError' "$pFn(): No ending delimiter '$delim' found"
-                    }
-                    $closeDelim = switch ($delim) { '(' {')'} '[' {']'} '{' {'}'} '<' {'>'} default {$delim} }
-                    $lastIdx = $trimmedPat.LastIndexOf($closeDelim)
-                    if ($lastIdx -le 0) { Throw-PhpError 'ValueError' "$pFn(): No ending delimiter '$closeDelim' found" }
-                    $innerPat = $trimmedPat.Substring(1, $lastIdx - 1)
-                    $mods = $trimmedPat.Substring($lastIdx + 1)
-                    $opts = [Text.RegularExpressions.RegexOptions]::None
-                    if ($mods.Contains('i')) { $opts = $opts -bor [Text.RegularExpressions.RegexOptions]::IgnoreCase }
-                    if ($mods.Contains('m')) { $opts = $opts -bor [Text.RegularExpressions.RegexOptions]::Multiline }
-                    if ($mods.Contains('s')) { $opts = $opts -bor [Text.RegularExpressions.RegexOptions]::Singleline }
-                    if ($mods.Contains('x')) { $opts = $opts -bor [Text.RegularExpressions.RegexOptions]::IgnorePatternWhitespace }
-                    if (-not $state.ContainsKey('PregRegexCache')) {
-                        $state['PregRegexCache'] = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
-                    }
-                    $rxCache = $state['PregRegexCache']
-                    $rxInner = $innerPat
-                    $rxCacheSuffix = ''
-                    if (-not $mods.Contains('u') -and $innerPat -ceq '\w') {
-                        $pregCurLoc = if ($state.ContainsKey('Locale') -and -not [string]::IsNullOrEmpty([string]$state.Locale)) { [string]$state.Locale } else { 'C' }
-                        if ($pregCurLoc -match '^(C|POSIX)(\.|$)') {
-                            $rxInner = '[A-Za-z0-9_]'
-                            $rxCacheSuffix = '|C_W'
-                        }
-                    }
-                    $rxCacheKey = ([int]$opts).ToString() + '|' + $innerPat + $rxCacheSuffix
-                    $rxObj = $null
-                    if (-not $rxCache.TryGetValue($rxCacheKey, [ref]$rxObj)) {
-                        $rxObj = [regex]::new($rxInner, $opts)
-                        if ($rxCache.Count -ge 256) { $rxCache.Clear() }
-                        $rxCache[$rxCacheKey] = $rxObj
-                    }
-                    if ($pFn -ceq 'preg_match') {
-                        $subj = To-PhpText $callArgs[1]
-                        $m = $rxObj.Match($subj)
-                        if ($callArgs.Count -ge 3 -and (Is-PhpRefCell $callArgs[2])) {
-                            $mArr = New-PhpArray
-                            if ($m.Success) {
-                                $gNames = $rxObj.GetGroupNames()
-                                for ($gi = 0; $gi -lt $m.Groups.Count; $gi++) {
-                                    $gVal = To-PhpBytes $m.Groups[$gi].Value
-                                    $gName = $gNames[$gi]
-                                    $numIdx = 0
-                                    if (-not [int]::TryParse($gName, [ref]$numIdx)) {
-                                        Set-PhpArrayItem $mArr $gName $gVal $false
-                                    }
-                                    Set-PhpArrayItem $mArr ([long]$gi) $gVal $false
+                            } else {
+                                $emptyVal = if ($isUnmatchedNull) { $null } else { [AllPhp.ByteValues.PhpBytes]::Empty }
+                                $entryVal = if ($isOffCap) {
+                                    $pair = New-PhpArray
+                                    Set-PhpArrayItem $pair $null $emptyVal $true
+                                    Set-PhpArrayItem $pair $null ([long]-1) $true
+                                    $pair
+                                } else {
+                                    $emptyVal
                                 }
                             }
-                            $callArgs[2].Value = $mArr
+                            if ($ce.PcreNumber -eq 0) {
+                                Set-PhpArrayItem $mArr ([long]0) $entryVal $false
+                            } else {
+                                if (-not [string]::IsNullOrEmpty($ce.PhpName)) {
+                                    if ((-not $namedSeen.ContainsKey($ce.PhpName)) -or $ce.IsMatched) {
+                                        Set-PhpArrayItem $mArr $ce.PhpName (Copy-PhpValue $entryVal) $false
+                                        $namedSeen[$ce.PhpName] = $true
+                                    }
+                                }
+                                Set-PhpArrayItem $mArr ([long]$ce.PcreNumber) $entryVal $false
+                            }
                         }
-                        if ($m.Success) { return [long]1 }
-                        return [long]0
+                        return $mArr
                     }
-                    if ($pFn -ceq 'preg_match_all') {
-                        $subj = To-PhpText $callArgs[1]
-                        $ms = $rxObj.Matches($subj)
-                        if ($callArgs.Count -ge 3 -and (Is-PhpRefCell $callArgs[2])) {
+
+                    $getMemBudget = {
+                        $lim = if ($state.ContainsKey('MemoryLimitBytes')) { [long]$state['MemoryLimitBytes'] } else { [long]-1 }
+                        $cur = if ($state.ContainsKey('MemoryBytes')) { [long]$state['MemoryBytes'] } else { [long]0 }
+                        return @($lim, $cur)
+                    }
+
+                    $toPcreArrayOrStringBytes = {
+                        param($val, [string]$fnName, [int]$argNum, [string]$paramName)
+                        $v = if (Is-PhpRefCell $val) { $val.Value } else { $val }
+                        if (Is-PhpObject $v) {
+                            $clsName = [string]$v.Class
+                            if (-not ($state.Classes.ContainsKey($clsName) -and $state.Classes[$clsName].Methods.ContainsKey('__tostring'))) {
+                                Throw-PhpError 'TypeError' ($fnName + '(): Argument #' + $argNum + ' ($' + $paramName + ') must be of type array|string, ' + (Get-PhpBuiltinTypeName $v) + ' given')
+                            }
+                        }
+                        return (ConvertTo-PhpBuiltinBytes $v $fnName $argNum $paramName).ToArray()
+                    }
+
+                    if ($pFn -ceq 'preg_match' -or $pFn -ceq 'preg_match_all') {
+                        Assert-PhpStringBuiltinArity $pFn $callArgs 2 5
+                        [byte[]]$patBytes = (ConvertTo-PhpBuiltinBytes $callArgs[0] $pFn 1 'pattern').ToArray()
+                        $subjPhpBytes = ConvertTo-PhpBuiltinBytes $callArgs[1] $pFn 2 'subject'
+                        if ($state.ContainsKey('PcreLastSubjObj') -and [object]::ReferenceEquals($subjPhpBytes, $state['PcreLastSubjObj'])) {
+                            [byte[]]$subjBytes = $state['PcreLastSubjBytes']
+                        } else {
+                            [byte[]]$subjBytes = $subjPhpBytes.ToArray()
+                            $state['PcreLastSubjObj'] = $subjPhpBytes
+                            $state['PcreLastSubjBytes'] = $subjBytes
+                        }
+                        $hasMatchesRef = ($callArgs.Count -ge 3 -and (Is-PhpRefCell $callArgs[2]))
+                        $flags = if ($callArgs.Count -ge 4) { ConvertTo-PhpBuiltinInteger $callArgs[3] $pFn 4 'flags' } else { [long]0 }
+                        $offset = if ($callArgs.Count -ge 5) { ConvertTo-PhpBuiltinInteger $callArgs[4] $pFn 5 'offset' } else { [long]0 }
+
+                        if ($offset -eq [long]::MinValue) {
+                            Throw-PhpError 'ValueError' ($pFn + '(): Argument #5 ($offset) must be greater than -9223372036854775808')
+                        }
+                        [int]$offsetInt = if ($offset -lt [long][int]::MinValue) {
+                            [int]::MinValue + 1
+                        } elseif ($offset -gt [long]$subjBytes.Length) {
+                            [int]::MaxValue
+                        } else {
+                            [int]$offset
+                        }
+
+                        # Compile pattern before mutating $matches or validating flags (PHP/PCRE behavior)
+                        $compPre = [AllPhp.PcreRuntime.PhpPcreOps]::Compile($patBytes)
+                        if ($null -ne $compPre.WarningMessage) {
+                            $state['PregLastError'] = [long]$compPre.ErrorCode
+                            Write-PhpDiagnostic 2 ($pFn + '(): ' + $compPre.WarningMessage)
+                            return $false
+                        }
+
+                        if ($pFn -ceq 'preg_match') {
+                            if (($flags -band (-bnot ([long]256 -bor [long]512))) -ne 0) {
+                                Throw-PhpError 'ValueError' 'preg_match(): Argument #4 ($flags) must be a PREG_* constant'
+                            }
+                            if ($hasMatchesRef) { $callArgs[2].Value = New-PhpArray }
+                            $memInfoOne = & $getMemBudget
+                            $pRes = [AllPhp.PcreRuntime.PhpPcreOps]::MatchSingleWithBudget($patBytes, $subjBytes, $subjPhpBytes, [int]$flags, $offsetInt, $hasMatchesRef, $memInfoOne[0], $memInfoOne[1])
+                            if ($pRes.OomTriggered) {
+                                Throw-PhpRuntimeFatalError ('Allowed memory size of ' + $memInfoOne[0] + ' bytes exhausted (tried to allocate ' + $pRes.OomNeededBytes + ' bytes)')
+                            }
+                            $state['PregLastError'] = [long]$pRes.ErrorCode
+                            if (-not $pRes.Success) {
+                                if (-not [string]::IsNullOrEmpty($pRes.WarningMessage)) {
+                                    Write-PhpDiagnostic 2 ($pFn + '(): ' + $pRes.WarningMessage)
+                                }
+                                return $false
+                            }
+                            if ($pRes.IsOffsetOutOfBounds) { return $false }
+                            if ($hasMatchesRef) {
+                                $callArgs[2].Value = (& $buildSingleMatchArray $pRes.SingleCaptures $flags)
+                            }
+                            if ($pRes.Matched) { return [long]1 }
+                            return [long]0
+                        }
+
+                        # preg_match_all
+                        $allowedAllFlags = ([long]1 -bor [long]2 -bor [long]256 -bor [long]512)
+                        if (($flags -band (-bnot $allowedAllFlags)) -ne 0 -or ((($flags -band [long]1) -ne 0) -and (($flags -band [long]2) -ne 0))) {
+                            Throw-PhpError 'ValueError' 'preg_match_all(): Argument #4 ($flags) must be a PREG_* constant'
+                        }
+                        if ($hasMatchesRef) { $callArgs[2].Value = New-PhpArray }
+                        $memInfoAll = & $getMemBudget
+                        $pRes = [AllPhp.PcreRuntime.PhpPcreOps]::MatchAllWithLimit($patBytes, $subjBytes, [int]$flags, $offsetInt, $hasMatchesRef, -1, $memInfoAll[0], $memInfoAll[1])
+                        if ($pRes.OomTriggered) {
+                            Throw-PhpRuntimeFatalError ('Allowed memory size of ' + $memInfoAll[0] + ' bytes exhausted (tried to allocate ' + $pRes.OomNeededBytes + ' bytes)')
+                        }
+                        $state['PregLastError'] = [long]$pRes.ErrorCode
+                        if (-not $pRes.Success) {
+                            if (-not [string]::IsNullOrEmpty($pRes.WarningMessage)) {
+                                Write-PhpDiagnostic 2 ($pFn + '(): ' + $pRes.WarningMessage)
+                            }
+                            return $false
+                        }
+                        if ($pRes.IsOffsetOutOfBounds) { return $false }
+                        if ($hasMatchesRef) {
+                            $isSetOrder = (($flags -band [long]2) -ne 0)
+                            $isOffCap = (($flags -band [long]256) -ne 0)
+                            $isUnmatchedNull = (($flags -band [long]512) -ne 0)
                             $allArr = New-PhpArray
-                            $gNames = $rxObj.GetGroupNames()
-                            for ($gi = 0; $gi -lt $gNames.Length; $gi++) {
-                                $colArr = New-PhpArray
-                                foreach ($singleM in $ms) {
-                                    Set-PhpArrayItem $colArr $null (To-PhpBytes $singleM.Groups[$gi].Value) $true
+                            if ($isSetOrder) {
+                                for ($mi = 0; $mi -lt $pRes.MatchSets.Count; $mi++) {
+                                    $rowArr = & $buildSingleMatchArray $pRes.MatchSets[$mi].Entries $flags
+                                    Set-PhpArrayItem $allArr $null $rowArr $true
                                 }
-                                $gName = $gNames[$gi]
-                                $numIdx = 0
-                                if (-not [int]::TryParse($gName, [ref]$numIdx)) {
-                                    Set-PhpArrayItem $allArr $gName (Copy-PhpValue $colArr) $false
+                            } else {
+                                $groupCount = $pRes.MaxPcreGroupNumber
+                                $namedCols = @{}
+                                $namedOrder = New-Object System.Collections.Generic.List[string]
+                                for ($gi = 0; $gi -le $groupCount; $gi++) {
+                                    $colArr = New-PhpArray
+                                    $colName = $null
+                                    for ($mi = 0; $mi -lt $pRes.MatchSets.Count; $mi++) {
+                                        $ents = $pRes.MatchSets[$mi].Entries
+                                        if ($gi -lt $ents.Count) {
+                                            $ce = $ents[$gi]
+                                            if ($gi -gt 0 -and -not [string]::IsNullOrEmpty($ce.PhpName)) {
+                                                $colName = $ce.PhpName
+                                            }
+                                            if ($ce.IsMatched) {
+                                                $valObj = [AllPhp.ByteValues.PhpBytes]::FromBytes($ce.ValueBytes)
+                                                $cellVal = if ($isOffCap) {
+                                                    $pair = New-PhpArray
+                                                    Set-PhpArrayItem $pair $null $valObj $true
+                                                    Set-PhpArrayItem $pair $null ([long]$ce.ByteOffset) $true
+                                                    $pair
+                                                } else { $valObj }
+                                            } else {
+                                                $emptyV = if ($isUnmatchedNull) { $null } else { [AllPhp.ByteValues.PhpBytes]::Empty }
+                                                $cellVal = if ($isOffCap) {
+                                                    $pair = New-PhpArray
+                                                    Set-PhpArrayItem $pair $null $emptyV $true
+                                                    Set-PhpArrayItem $pair $null ([long]-1) $true
+                                                    $pair
+                                                } else { $emptyV }
+                                            }
+                                        } else {
+                                            $emptyV = if ($isUnmatchedNull) { $null } else { [AllPhp.ByteValues.PhpBytes]::Empty }
+                                            $cellVal = if ($isOffCap) {
+                                                $pair = New-PhpArray
+                                                Set-PhpArrayItem $pair $null $emptyV $true
+                                                Set-PhpArrayItem $pair $null ([long]-1) $true
+                                                $pair
+                                            } else { $emptyV }
+                                        }
+                                        Set-PhpArrayItem $colArr $null $cellVal $true
+                                    }
+                                    if ($gi -gt 0 -and -not [string]::IsNullOrEmpty($colName)) {
+                                        Set-PhpArrayItem $allArr $colName (Copy-PhpValue $colArr) $false
+                                    }
+                                    Set-PhpArrayItem $allArr ([long]$gi) $colArr $false
                                 }
-                                Set-PhpArrayItem $allArr ([long]$gi) $colArr $false
                             }
                             $callArgs[2].Value = $allArr
                         }
-                        return [long]$ms.Count
+                        return [long]$pRes.MatchCount
                     }
-                    if ($pFn -ceq 'preg_replace') {
-                        if ($mods.Contains('u')) {
-                            $rep = To-PhpText $callArgs[1]
-                            $subj = To-PhpText $callArgs[2]
-                        } else {
-                            $pLatin1 = [Text.Encoding]::GetEncoding(28591)
-                            $rep = $pLatin1.GetString((ConvertTo-PhpBuiltinBytes $callArgs[1] 'preg_replace' 2 'replacement').ToArray())
-                            $subj = $pLatin1.GetString((ConvertTo-PhpBuiltinBytes $callArgs[2] 'preg_replace' 3 'subject').ToArray())
-                        }
-                        $limit = if ($callArgs.Count -ge 4) { [int](ConvertTo-PhpBuiltinInteger $callArgs[3] 'preg_replace' 4 'limit') } else { -1 }
-                        $repCnt = [long]0
-                        if ($limit -eq 0) {
-                            $res = $subj
-                        } else {
-                            if ($callArgs.Count -ge 5 -and (Is-PhpRefCell $callArgs[4])) {
-                                $mTotal = [long]$rxObj.Matches($subj).Count
-                                $repCnt = if ($limit -gt 0 -and $mTotal -gt [long]$limit) { [long]$limit } else { $mTotal }
+
+                    if ($pFn -ceq 'preg_replace' -or $pFn -ceq 'preg_filter') {
+                        Assert-PhpStringBuiltinArity $pFn $callArgs 3 5
+                        $patArg = $callArgs[0]; if (Is-PhpRefCell $patArg) { $patArg = $patArg.Value }
+                        $repArg = $callArgs[1]; if (Is-PhpRefCell $repArg) { $repArg = $repArg.Value }
+                        $subjArg = $callArgs[2]; if (Is-PhpRefCell $subjArg) { $subjArg = $subjArg.Value }
+                        $limitArg = if ($callArgs.Count -ge 4) { ConvertTo-PhpBuiltinInteger $callArgs[3] $pFn 4 'limit' } else { [long]-1 }
+                        $hasCountRef = ($callArgs.Count -ge 5 -and (Is-PhpRefCell $callArgs[4]))
+                        $isFilter = ($pFn -ceq 'preg_filter')
+
+                        $patList = New-Object System.Collections.Generic.List[byte[]]
+                        $repList = New-Object System.Collections.Generic.List[byte[]]
+                        if (-not (Is-PhpArray $patArg)) {
+                            if (Is-PhpArray $repArg) {
+                                Throw-PhpError 'TypeError' ($pFn + '(): Argument #1 ($pattern) must be of type array when argument #2 ($replacement) is an array, ' + (Get-PhpBuiltinTypeName $patArg) + ' given')
                             }
-                            $res = if ($limit -gt 0) { $rxObj.Replace($subj, $rep, $limit) } else { $rxObj.Replace($subj, $rep) }
+                            [byte[]]$pb = (& $toPcreArrayOrStringBytes $patArg $pFn 1 'pattern')
+                            [byte[]]$rb = (& $toPcreArrayOrStringBytes $repArg $pFn 2 'replacement')
+                            $patList.Add($pb)
+                            $repList.Add($rb)
+                        } else {
+                            $repVals = New-Object System.Collections.Generic.List[byte[]]
+                            if (Is-PhpArray $repArg) {
+                                foreach ($rv in $repArg.Items.Values) {
+                                    $repVals.Add((& $toPcreArrayOrStringBytes $rv $pFn 2 'replacement'))
+                                }
+                            } else {
+                                $singleRep = (& $toPcreArrayOrStringBytes $repArg $pFn 2 'replacement')
+                            }
+                            $idxR = 0
+                            foreach ($pv in $patArg.Items.Values) {
+                                if (Is-PhpArray $pv) {
+                                    Write-PhpDiagnostic 2 'Array to string conversion'
+                                    $patList.Add([System.Text.Encoding]::ASCII.GetBytes('Array'))
+                                } else {
+                                    $patList.Add((& $toPcreArrayOrStringBytes $pv $pFn 1 'pattern'))
+                                }
+                                if (Is-PhpArray $repArg) {
+                                    if ($idxR -lt $repVals.Count) { $repList.Add($repVals[$idxR]) }
+                                    else { $repList.Add([byte[]]@()) }
+                                } else {
+                                    $repList.Add($singleRep)
+                                }
+                                $idxR++
+                            }
                         }
-                        if ($callArgs.Count -ge 5 -and (Is-PhpRefCell $callArgs[4])) { $callArgs[4].Value = $repCnt }
-                        if ($mods.Contains('u')) { return (To-PhpBytes $res) }
-                        return [AllPhp.ByteValues.PhpBytes]::FromBytes(([Text.Encoding]::GetEncoding(28591)).GetBytes($res))
+
+                        $memInfo = & $getMemBudget
+                        $totalCount = [long]0
+                        $state['PregLastError'] = [long]0
+
+                        $runReplaceOneSubject = {
+                            param([byte[]]$curBytes)
+                            $subjMatched = $false
+                            $subjError = $false
+                            for ($pi = 0; $pi -lt $patList.Count; $pi++) {
+                                $pRes = [AllPhp.PcreRuntime.PhpPcreOps]::Replace($patList[$pi], $repList[$pi], $curBytes, $limitArg, $memInfo[0], $memInfo[1])
+                                if ($pRes.OomTriggered) {
+                                    Throw-PhpRuntimeFatalError ('Allowed memory size of ' + $memInfo[0] + ' bytes exhausted (tried to allocate ' + $pRes.OomNeededBytes + ' bytes)')
+                                }
+                                $state['PregLastError'] = [long]$pRes.ErrorCode
+                                if (-not $pRes.Success) {
+                                    if (-not [string]::IsNullOrEmpty($pRes.WarningMessage)) {
+                                        Write-PhpDiagnostic 2 ($pFn + '(): ' + $pRes.WarningMessage)
+                                    }
+                                    $subjError = $true
+                                    break
+                                }
+                                if ($pRes.MatchCount -gt 0) {
+                                    $subjMatched = $true
+                                    $script:pcreBatchTotalCount += [long]$pRes.MatchCount
+                                }
+                                $curBytes = $pRes.ResultBytes
+                            }
+                            return ,@($subjError, $subjMatched, $curBytes)
+                        }
+
+                        $script:pcreBatchTotalCount = [long]0
+                        if (Is-PhpArray $subjArg) {
+                            $outArr = New-PhpArray
+                            foreach ($sk in $subjArg.Items.Keys) {
+                                $sEl = $subjArg.Items[$sk]
+                                if (Is-PhpArray $sEl) {
+                                    Write-PhpDiagnostic 2 'Array to string conversion'
+                                    [byte[]]$sBytes = [System.Text.Encoding]::ASCII.GetBytes('Array')
+                                } else {
+                                    [byte[]]$sBytes = (& $toPcreArrayOrStringBytes $sEl $pFn 3 'subject')
+                                }
+                                $oneOut = & $runReplaceOneSubject $sBytes
+                                if ($oneOut[0]) {
+                                    if ($hasCountRef) { $callArgs[4].Value = [long]$script:pcreBatchTotalCount }
+                                    return $null
+                                }
+                                if ($isFilter -and (-not $oneOut[1])) { continue }
+                                Set-PhpArrayItem $outArr (Get-PhpKeyValue $sk) ([AllPhp.ByteValues.PhpBytes]::FromBytes($oneOut[2])) $false
+                            }
+                            if ($hasCountRef) { $callArgs[4].Value = [long]$script:pcreBatchTotalCount }
+                            return $outArr
+                        }
+
+                        [byte[]]$sBytes = (& $toPcreArrayOrStringBytes $subjArg $pFn 3 'subject')
+                        $oneOut = & $runReplaceOneSubject $sBytes
+                        if ($hasCountRef) { $callArgs[4].Value = [long]$script:pcreBatchTotalCount }
+                        if ($oneOut[0]) { return $null }
+                        if ($isFilter -and (-not $oneOut[1])) { return $null }
+                        return [AllPhp.ByteValues.PhpBytes]::FromBytes($oneOut[2])
                     }
+
+                    if ($pFn -ceq 'preg_replace_callback' -or $pFn -ceq 'preg_replace_callback_array') {
+                        $isCbArr = ($pFn -ceq 'preg_replace_callback_array')
+                        if ($isCbArr) {
+                            Assert-PhpStringBuiltinArity $pFn $callArgs 2 5
+                            $patArg = Assert-PhpBuiltinArrayArg $callArgs[0] $pFn 1 'pattern'
+                            $subjArg = $callArgs[1]; if (Is-PhpRefCell $subjArg) { $subjArg = $subjArg.Value }
+                            $limitArg = if ($callArgs.Count -ge 3) { ConvertTo-PhpBuiltinInteger $callArgs[2] $pFn 3 'limit' } else { [long]-1 }
+                            $hasCountRef = ($callArgs.Count -ge 4 -and (Is-PhpRefCell $callArgs[3]))
+                            $countRefIdx = 3
+                            $flagsArg = if ($callArgs.Count -ge 5) { ConvertTo-PhpBuiltinInteger $callArgs[4] $pFn 5 'flags' } else { [long]0 }
+                            $flagsParamNum = 5
+                            $subjParamNum = 2
+                        } else {
+                            Assert-PhpStringBuiltinArity $pFn $callArgs 3 6
+                            $patArg = $callArgs[0]; if (Is-PhpRefCell $patArg) { $patArg = $patArg.Value }
+                            $cbArg = $callArgs[1]
+                            if (-not (Invoke-PhpFunctionCore 'is_callable' @($cbArg))) {
+                                Throw-PhpError 'TypeError' 'preg_replace_callback(): Argument #2 ($callback) must be a valid callback'
+                            }
+                            $subjArg = $callArgs[2]; if (Is-PhpRefCell $subjArg) { $subjArg = $subjArg.Value }
+                            $limitArg = if ($callArgs.Count -ge 4) { ConvertTo-PhpBuiltinInteger $callArgs[3] $pFn 4 'limit' } else { [long]-1 }
+                            $hasCountRef = ($callArgs.Count -ge 5 -and (Is-PhpRefCell $callArgs[4]))
+                            $countRefIdx = 4
+                            $flagsArg = if ($callArgs.Count -ge 6) { ConvertTo-PhpBuiltinInteger $callArgs[5] $pFn 6 'flags' } else { [long]0 }
+                            $flagsParamNum = 6
+                            $subjParamNum = 3
+                        }
+
+                        if (($flagsArg -band (-bnot ([long]256 -bor [long]512))) -ne 0) {
+                            Throw-PhpError 'ValueError' ($pFn + '(): Argument #' + $flagsParamNum + ' ($flags) must be a PREG_* constant')
+                        }
+
+                        $patPairs = New-Object System.Collections.Generic.List[object]
+                        if ($isCbArr) {
+                            foreach ($pk in $patArg.Items.Keys) {
+                                $pkVal = Get-PhpKeyValue $pk
+                                if ($pkVal -is [long]) {
+                                    Throw-PhpError 'TypeError' 'preg_replace_callback_array(): Argument #1 ($pattern) must contain only string patterns as keys'
+                                }
+                                $cbItem = $patArg.Items[$pk]
+                                if (-not (Invoke-PhpFunctionCore 'is_callable' @($cbItem))) {
+                                    Throw-PhpError 'TypeError' 'preg_replace_callback_array(): Argument #1 ($pattern) must contain only valid callbacks'
+                                }
+                                [byte[]]$pBytes = (ConvertTo-PhpBuiltinBytes $pkVal $pFn 1 'pattern').ToArray()
+                                [void]$patPairs.Add(@($pBytes, $cbItem))
+                            }
+                        } elseif (Is-PhpArray $patArg) {
+                            foreach ($pv in $patArg.Items.Values) {
+                                [byte[]]$pBytes = (& $toPcreArrayOrStringBytes $pv $pFn 1 'pattern')
+                                [void]$patPairs.Add(@($pBytes, $cbArg))
+                            }
+                        } else {
+                            [byte[]]$pBytes = (& $toPcreArrayOrStringBytes $patArg $pFn 1 'pattern')
+                            [void]$patPairs.Add(@($pBytes, $cbArg))
+                        }
+
+                        $memInfo = & $getMemBudget
+                        $script:pcreBatchTotalCount = [long]0
+                        $state['PregLastError'] = [long]0
+
+                        $runCbOnePatternOnBytes = {
+                            param([byte[]]$pBytes, $cbItem, [byte[]]$curBytes)
+                            $mRes = [AllPhp.PcreRuntime.PhpPcreOps]::MatchAllWithLimit($pBytes, $curBytes, ([int]$flagsArg -bor 2), 0, $true, $limitArg, $memInfo[0], $memInfo[1])
+                            if ($mRes.OomTriggered) {
+                                Throw-PhpRuntimeFatalError ('Allowed memory size of ' + $memInfo[0] + ' bytes exhausted (tried to allocate ' + $mRes.OomNeededBytes + ' bytes)')
+                            }
+                            $state['PregLastError'] = [long]$mRes.ErrorCode
+                            if (-not $mRes.Success) {
+                                if (-not [string]::IsNullOrEmpty($mRes.WarningMessage)) {
+                                    Write-PhpDiagnostic 2 ($pFn + '(): ' + $mRes.WarningMessage)
+                                }
+                                return [pscustomobject]@{ Err = $true; Bytes = $null }
+                            }
+                            if ($mRes.MatchCount -eq 0) {
+                                return [pscustomobject]@{ Err = $false; Bytes = $curBytes }
+                            }
+
+                            $msOut = New-Object System.IO.MemoryStream
+                            $lastBytePos = 0
+                            for ($mi = 0; $mi -lt $mRes.MatchSets.Count; $mi++) {
+                                $ents = $mRes.MatchSets[$mi].Entries
+                                $e0 = $ents[0]
+                                $mStartB = $e0.ByteOffset
+                                $mEndB = $e0.ByteOffset + $e0.ValueBytes.Length
+                                if ($mStartB -gt $lastBytePos) {
+                                    $msOut.Write($curBytes, $lastBytePos, $mStartB - $lastBytePos)
+                                }
+                                $mArr = & $buildSingleMatchArray $ents $flagsArg
+                                $cbRet = Invoke-PhpValueCallable $cbItem @($mArr) $pFn $callPolicy
+                                if (Is-PhpRefCell $cbRet) { $cbRet = $cbRet.Value }
+                                if ($null -eq $cbRet) {
+                                    [byte[]]$repB = [byte[]]@()
+                                } else {
+                                    [byte[]]$repB = (ConvertTo-PhpBuiltinBytes $cbRet $pFn 0 'callback').ToArray()
+                                }
+                                if ($repB.Length -gt 0) {
+                                    $msOut.Write($repB, 0, $repB.Length)
+                                }
+                                if ($memInfo[0] -gt 0 -and ($memInfo[1] + $msOut.Length) -gt $memInfo[0]) {
+                                    Throw-PhpRuntimeFatalError ('Allowed memory size of ' + $memInfo[0] + ' bytes exhausted (tried to allocate ' + ($memInfo[1] + $msOut.Length) + ' bytes)')
+                                }
+                                $lastBytePos = $mEndB
+                                $script:pcreBatchTotalCount++
+                            }
+                            if ($lastBytePos -lt $curBytes.Length) {
+                                $msOut.Write($curBytes, $lastBytePos, $curBytes.Length - $lastBytePos)
+                            }
+                            return [pscustomobject]@{ Err = $false; Bytes = $msOut.ToArray() }
+                        }
+
+                        if (Is-PhpArray $subjArg) {
+                            $subjKeys = New-Object System.Collections.Generic.List[object]
+                            $subjBufs = New-Object System.Collections.Generic.List[byte[]]
+                            $initDone = $false
+                            foreach ($sk in $subjArg.Items.Keys) {
+                                $subjKeys.Add($sk)
+                                $subjBufs.Add($null)
+                            }
+                            for ($pi = 0; $pi -lt $patPairs.Count; $pi++) {
+                                [byte[]]$pBytes = $patPairs[$pi][0]
+                                $cbItem = $patPairs[$pi][1]
+                                for ($si = 0; $si -lt $subjKeys.Count; $si++) {
+                                    if (-not $initDone) {
+                                        $sEl = $subjArg.Items[$subjKeys[$si]]
+                                        if (Is-PhpArray $sEl) {
+                                            Write-PhpDiagnostic 2 'Array to string conversion'
+                                            [byte[]]$curSubjB = [System.Text.Encoding]::ASCII.GetBytes('Array')
+                                        } else {
+                                            [byte[]]$curSubjB = (& $toPcreArrayOrStringBytes $sEl $pFn $subjParamNum 'subject')
+                                        }
+                                    } else {
+                                        [byte[]]$curSubjB = $subjBufs[$si]
+                                    }
+                                    $stepRes = & $runCbOnePatternOnBytes $pBytes $cbItem $curSubjB
+                                    if ($stepRes.Err) {
+                                        if ($hasCountRef) { $callArgs[$countRefIdx].Value = [long]$script:pcreBatchTotalCount }
+                                        return $null
+                                    }
+                                    $subjBufs[$si] = $stepRes.Bytes
+                                }
+                                $initDone = $true
+                            }
+                            $outArr = New-PhpArray
+                            for ($si = 0; $si -lt $subjKeys.Count; $si++) {
+                                $sk = $subjKeys[$si]
+                                if ($initDone) {
+                                    $finB = if ($null -eq $subjBufs[$si]) { [byte[]]@() } else { [byte[]]$subjBufs[$si] }
+                                    $finVal = [AllPhp.ByteValues.PhpBytes]::FromBytes($finB)
+                                } else {
+                                    $sEl = $subjArg.Items[$sk]
+                                    if (Is-PhpArray $sEl) {
+                                        Write-PhpDiagnostic 2 'Array to string conversion'
+                                        $finVal = [AllPhp.ByteValues.PhpBytes]::FromBytes([System.Text.Encoding]::ASCII.GetBytes('Array'))
+                                    } else {
+                                        $finVal = [AllPhp.ByteValues.PhpBytes]::FromBytes((& $toPcreArrayOrStringBytes $sEl $pFn $subjParamNum 'subject'))
+                                    }
+                                }
+                                Set-PhpArrayItem $outArr (Get-PhpKeyValue $sk) $finVal $false
+                            }
+                            if ($hasCountRef) { $callArgs[$countRefIdx].Value = [long]$script:pcreBatchTotalCount }
+                            return $outArr
+                        }
+
+                        [byte[]]$curSubjSingle = (& $toPcreArrayOrStringBytes $subjArg $pFn $subjParamNum 'subject')
+                        for ($pi = 0; $pi -lt $patPairs.Count; $pi++) {
+                            $stepRes = & $runCbOnePatternOnBytes $patPairs[$pi][0] $patPairs[$pi][1] $curSubjSingle
+                            if ($stepRes.Err) {
+                                if ($hasCountRef) { $callArgs[$countRefIdx].Value = [long]$script:pcreBatchTotalCount }
+                                return $null
+                            }
+                            $curSubjSingle = $stepRes.Bytes
+                        }
+                        if ($hasCountRef) { $callArgs[$countRefIdx].Value = [long]$script:pcreBatchTotalCount }
+                        if ($null -eq $curSubjSingle) { [byte[]]$curSubjSingle = [byte[]]@() }
+                        return [AllPhp.ByteValues.PhpBytes]::FromBytes($curSubjSingle)
+                    }
+
                     if ($pFn -ceq 'preg_split') {
-                        $subj = To-PhpText $callArgs[1]
+                        Assert-PhpStringBuiltinArity 'preg_split' $callArgs 2 4
+                        [byte[]]$patBytes = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'preg_split' 1 'pattern').ToArray()
+                        [byte[]]$subjBytes = (ConvertTo-PhpBuiltinBytes $callArgs[1] 'preg_split' 2 'subject').ToArray()
                         $limit = if ($callArgs.Count -ge 3) { ConvertTo-PhpBuiltinInteger $callArgs[2] 'preg_split' 3 'limit' } else { [long]-1 }
                         $flags = if ($callArgs.Count -ge 4) { ConvertTo-PhpBuiltinInteger $callArgs[3] 'preg_split' 4 'flags' } else { [long]0 }
-                        $parts = if ($limit -gt 0) { $rxObj.Split($subj, [int]$limit) } else { $rxObj.Split($subj) }
+                        if (($flags -band (-bnot ([long]1 -bor [long]2 -bor [long]4))) -ne 0) {
+                            Throw-PhpError 'ValueError' 'preg_split(): Argument #4 ($flags) must be a PREG_* constant'
+                        }
+                        $memInfo = & $getMemBudget
+                        $sRes = [AllPhp.PcreRuntime.PhpPcreOps]::Split($patBytes, $subjBytes, $limit, [int]$flags, $memInfo[0], $memInfo[1])
+                        if ($sRes.OomTriggered) {
+                            Throw-PhpRuntimeFatalError ('Allowed memory size of ' + $memInfo[0] + ' bytes exhausted (tried to allocate ' + $sRes.OomNeededBytes + ' bytes)')
+                        }
+                        $state['PregLastError'] = [long]$sRes.ErrorCode
+                        if (-not $sRes.Success) {
+                            if (-not [string]::IsNullOrEmpty($sRes.WarningMessage)) {
+                                Write-PhpDiagnostic 2 ('preg_split(): ' + $sRes.WarningMessage)
+                            }
+                            return $false
+                        }
                         $out = New-PhpArray
-                        foreach ($p in $parts) {
-                            if (($flags -band 1) -ne 0 -and $p.Length -eq 0) { continue }
-                            Set-PhpArrayItem $out $null (To-PhpBytes $p) $true
+                        $isOffCap = (($flags -band [long]4) -ne 0)
+                        for ($si = 0; $si -lt $sRes.SplitParts.Count; $si++) {
+                            $partVal = [AllPhp.ByteValues.PhpBytes]::FromBytes($sRes.SplitParts[$si])
+                            if ($isOffCap) {
+                                $pair = New-PhpArray
+                                Set-PhpArrayItem $pair $null $partVal $true
+                                Set-PhpArrayItem $pair $null ([long]$sRes.SplitOffsets[$si]) $true
+                                Set-PhpArrayItem $out $null $pair $true
+                            } else {
+                                Set-PhpArrayItem $out $null $partVal $true
+                            }
                         }
                         return $out
+                    }
+
+                    if ($pFn -ceq 'preg_grep') {
+                        Assert-PhpStringBuiltinArity 'preg_grep' $callArgs 2 3
+                        [byte[]]$patBytes = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'preg_grep' 1 'pattern').ToArray()
+                        $arrArg = Assert-PhpBuiltinArrayArg $callArgs[1] 'preg_grep' 2 'array'
+                        $flags = if ($callArgs.Count -ge 3) { ConvertTo-PhpBuiltinInteger $callArgs[2] 'preg_grep' 3 'flags' } else { [long]0 }
+                        if (($flags -band (-bnot [long]1)) -ne 0) {
+                            Throw-PhpError 'ValueError' 'preg_grep(): Argument #3 ($flags) must be a PREG_* constant'
+                        }
+                        $invert = (($flags -band [long]1) -ne 0)
+                        $compCheck = [AllPhp.PcreRuntime.PhpPcreOps]::Compile($patBytes)
+                        if ($null -ne $compCheck.WarningMessage) {
+                            $state['PregLastError'] = [long]$compCheck.ErrorCode
+                            Write-PhpDiagnostic 2 ('preg_grep(): ' + $compCheck.WarningMessage)
+                            return $false
+                        }
+                        $state['PregLastError'] = [long]0
+                        $outArr = New-PhpArray
+                        foreach ($gk in $arrArg.Items.Keys) {
+                            $gRaw = $arrArg.Items[$gk]
+                            $gVal = if (Is-PhpRefCell $gRaw) { $gRaw.Value } else { $gRaw }
+                            if ($null -eq $gVal) {
+                                [byte[]]$elemBytes = [byte[]]@()
+                            } elseif (Is-PhpArray $gVal) {
+                                Write-PhpDiagnostic 2 'Array to string conversion'
+                                [byte[]]$elemBytes = [System.Text.Encoding]::ASCII.GetBytes('Array')
+                            } else {
+                                [byte[]]$elemBytes = (ConvertTo-PhpBuiltinBytes $gVal 'preg_grep' 2 'array').ToArray()
+                            }
+                            $gRes = [AllPhp.PcreRuntime.PhpPcreOps]::MatchSingle($patBytes, $elemBytes, 0, 0, $false)
+                            $state['PregLastError'] = [long]$gRes.ErrorCode
+                            if (-not $gRes.Success) {
+                                return $false
+                            }
+                            if (($gRes.Matched -and (-not $invert)) -or ((-not $gRes.Matched) -and $invert)) {
+                                Set-PhpArrayItem $outArr (Get-PhpKeyValue $gk) (Copy-PhpValue $gVal) $false
+                            }
+                        }
+                        return $outArr
                     }
                 }
                 'register_tick_function' {
