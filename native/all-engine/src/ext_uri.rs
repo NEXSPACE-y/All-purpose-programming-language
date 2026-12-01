@@ -9,8 +9,10 @@ pub struct Rfc3986Parts {
     pub scheme: Option<String>,
     pub raw_username: Option<String>,
     pub raw_password: Option<String>,
+    pub has_password_colon: bool,
     pub raw_host: Option<String>,
-    pub port: Option<u16>,
+    pub port: Option<u64>,
+    pub has_empty_port: bool,
     pub raw_path: String,
     pub raw_query: Option<String>,
     pub raw_fragment: Option<String>,
@@ -282,6 +284,10 @@ pub fn parse_and_format_ipv6(bracketed: &str) -> Result<String, &'static str> {
         let segs: Vec<&str> = s.split(':').collect();
         for (i, seg) in segs.iter().enumerate() {
             if i + 1 == segs.len() && seg.contains('.') {
+                let first_part = seg.split('.').next().unwrap_or("");
+                if first_part.is_empty() || !first_part.bytes().all(|b| b.is_ascii_digit()) {
+                    return Err("Ipv6InvalidCodePoint");
+                }
                 let v4: Vec<&str> = seg.split('.').collect();
                 if v4.len() < 4 {
                     return Err("Ipv4InIpv6TooFewParts");
@@ -643,8 +649,10 @@ pub fn parse_rfc3986(uri: &str, base: Option<&Rfc3986Parts>) -> Result<Rfc3986Pa
     // Authority `//...`
     let mut raw_username = None;
     let mut raw_password = None;
+    let mut has_password_colon = false;
     let mut raw_host = None;
     let mut port = None;
+    let mut has_empty_port = false;
 
     let raw_path = if let Some(after_slashes) = rest.strip_prefix("//") {
         let (auth, path_part) = match after_slashes.find('/') {
@@ -664,6 +672,9 @@ pub fn parse_rfc3986(uri: &str, base: Option<&Rfc3986Parts>) -> Result<Rfc3986Pa
                     return Err("Invalid password in authority".into());
                 }
                 raw_password = Some(p.to_string());
+                has_password_colon = true;
+            } else {
+                raw_password = Some(String::new());
             }
             raw_username = Some(u.to_string());
             hp
@@ -713,15 +724,14 @@ pub fn parse_rfc3986(uri: &str, base: Option<&Rfc3986Parts>) -> Result<Rfc3986Pa
         raw_host = Some(h_str.to_string());
 
         if let Some(ps) = port_opt {
-            if !ps.is_empty() {
+            if ps.is_empty() {
+                has_empty_port = true;
+            } else {
                 if !ps.bytes().all(|b| b.is_ascii_digit()) {
                     return Err("Invalid port".into());
                 }
-                let pv: u32 = ps.parse().map_err(|_| "Port out of range".to_string())?;
-                if pv > 65535 {
-                    return Err("Port out of range".into());
-                }
-                port = Some(pv as u16);
+                let pv: i64 = ps.parse().map_err(|_| "The port is out of range".to_string())?;
+                port = Some(pv as u64);
             }
         }
 
@@ -745,8 +755,10 @@ pub fn parse_rfc3986(uri: &str, base: Option<&Rfc3986Parts>) -> Result<Rfc3986Pa
         scheme,
         raw_username,
         raw_password,
+        has_password_colon,
         raw_host,
         port,
+        has_empty_port,
         raw_path,
         raw_query,
         raw_fragment,
@@ -768,23 +780,27 @@ pub fn resolve_rfc3986_against_base(
             scheme: r.scheme.clone(),
             raw_username: r.raw_username.clone(),
             raw_password: r.raw_password.clone(),
+            has_password_colon: r.has_password_colon,
             raw_host: r.raw_host.clone(),
             port: r.port,
+            has_empty_port: r.has_empty_port,
             raw_path: remove_dot_segments(&r.raw_path),
             raw_query: r.raw_query.clone(),
             raw_fragment: r.raw_fragment.clone(),
         });
     }
     if base.scheme.is_none() {
-        return Err("Base URI must have a scheme for relative resolution".into());
+        return Err("The specified base URI must be absolute".into());
     }
     if r.raw_host.is_some() {
         return Ok(Rfc3986Parts {
             scheme: base.scheme.clone(),
             raw_username: r.raw_username.clone(),
             raw_password: r.raw_password.clone(),
+            has_password_colon: r.has_password_colon,
             raw_host: r.raw_host.clone(),
             port: r.port,
+            has_empty_port: r.has_empty_port,
             raw_path: remove_dot_segments(&r.raw_path),
             raw_query: r.raw_query.clone(),
             raw_fragment: r.raw_fragment.clone(),
@@ -812,8 +828,10 @@ pub fn resolve_rfc3986_against_base(
         scheme: base.scheme.clone(),
         raw_username: base.raw_username.clone(),
         raw_password: base.raw_password.clone(),
+        has_password_colon: base.has_password_colon,
         raw_host: base.raw_host.clone(),
         port: base.port,
+        has_empty_port: base.has_empty_port,
         raw_path: target_path,
         raw_query: target_query,
         raw_fragment: r.raw_fragment.clone(),
@@ -826,7 +844,28 @@ impl Rfc3986Parts {
     }
 
     pub fn normalized_host(&self) -> Option<String> {
-        self.raw_host.as_ref().map(|h| normalize_rfc3986_pct(h, true))
+        self.raw_host.as_ref().map(|h| {
+            if h.starts_with('[') && h.ends_with(']') {
+                h.to_ascii_lowercase()
+            } else {
+                normalize_rfc3986_pct(h, true)
+            }
+        })
+    }
+
+    pub fn eq_host(&self) -> Option<String> {
+        self.raw_host.as_ref().map(|h| {
+            if h.starts_with('[') && h.ends_with(']') {
+                let inner = &h[1..h.len() - 1];
+                if inner.starts_with('v') || inner.starts_with('V') {
+                    h.to_ascii_lowercase()
+                } else {
+                    parse_and_format_ipv6(h).unwrap_or_else(|_| h.to_ascii_lowercase())
+                }
+            } else {
+                normalize_rfc3986_pct(h, true)
+            }
+        })
     }
 
     pub fn normalized_path(&self) -> String {
@@ -857,19 +896,19 @@ impl Rfc3986Parts {
             if let Some(ref u) = self.raw_username {
                 s.push_str(u);
                 if let Some(ref p) = self.raw_password {
-                    s.push(':');
-                    s.push_str(p);
+                    if !p.is_empty() || self.has_password_colon {
+                        s.push(':');
+                        s.push_str(p);
+                    }
                 }
                 s.push('@');
             }
-            if h.starts_with('[') {
-                s.push_str(&h.to_ascii_lowercase());
-            } else {
-                s.push_str(h);
-            }
+            s.push_str(h);
             if let Some(pt) = self.port {
                 s.push(':');
                 s.push_str(&pt.to_string());
+            } else if self.has_empty_port {
+                s.push(':');
             }
         }
         s.push_str(&self.raw_path);
@@ -885,18 +924,28 @@ impl Rfc3986Parts {
     }
 
     pub fn to_normalized_string(&self) -> String {
+        self.format_normalized_with_host(self.normalized_host())
+    }
+
+    pub fn to_equals_string(&self) -> String {
+        self.format_normalized_with_host(self.eq_host())
+    }
+
+    fn format_normalized_with_host(&self, host_opt: Option<String>) -> String {
         let mut s = String::new();
         if let Some(sc) = self.normalized_scheme() {
             s.push_str(&sc);
             s.push(':');
         }
-        if let Some(h) = self.normalized_host() {
+        if let Some(h) = host_opt {
             s.push_str("//");
             if let Some(ref u) = self.raw_username {
                 s.push_str(&normalize_rfc3986_pct(u, false));
                 if let Some(ref p) = self.raw_password {
-                    s.push(':');
-                    s.push_str(&normalize_rfc3986_pct(p, false));
+                    if !p.is_empty() || self.has_password_colon {
+                        s.push(':');
+                        s.push_str(&normalize_rfc3986_pct(p, false));
+                    }
                 }
                 s.push('@');
             }
@@ -904,6 +953,8 @@ impl Rfc3986Parts {
             if let Some(pt) = self.port {
                 s.push(':');
                 s.push_str(&pt.to_string());
+            } else if self.has_empty_port {
+                s.push(':');
             }
         }
         s.push_str(&self.normalized_path());
@@ -958,7 +1009,11 @@ fn encode_userinfo_byte(b: u8) -> bool {
 }
 
 fn encode_path_byte(b: u8) -> bool {
-    is_c0_or_non_ascii(b) || matches!(b, b' ' | b'"' | b'#' | b'<' | b'>' | b'?' | b'`' | b'{' | b'}')
+    is_c0_or_non_ascii(b) || matches!(b, b' ' | b'"' | b'#' | b'<' | b'>' | b'?' | b'^' | b'`' | b'{' | b'}')
+}
+
+fn encode_opaque_path_byte(b: u8) -> bool {
+    is_c0_or_non_ascii(b)
 }
 
 fn encode_query_special_byte(b: u8) -> bool {
@@ -977,14 +1032,46 @@ pub fn parse_whatwg(
     raw_input: &str,
     base: Option<&WhatWgUrlParts>,
 ) -> Result<WhatWgUrlParts, Vec<WhatWgValidationError>> {
+    match parse_whatwg_inner(raw_input, base) {
+        Ok(mut w) => {
+            w.soft_errors.reverse();
+            Ok(w)
+        }
+        Err(mut errs) => {
+            errs.reverse();
+            Err(errs)
+        }
+    }
+}
+
+fn parse_whatwg_inner(
+    raw_input: &str,
+    base: Option<&WhatWgUrlParts>,
+) -> Result<WhatWgUrlParts, Vec<WhatWgValidationError>> {
     let mut errors = Vec::new();
     // Trim leading/trailing C0 controls + space, and strip ASCII tab/newline
-    let trimmed = raw_input.trim_matches(|c: char| c <= ' ');
+    let trim_start = raw_input.trim_start_matches(|c: char| c <= ' ');
+    if trim_start.len() < raw_input.len() {
+        errors.push(WhatWgValidationError {
+            context: raw_input.to_string(),
+            error_type: "InvalidUrlUnit",
+            failure: false,
+        });
+    }
+    let trimmed = trim_start.trim_end_matches(|c: char| c <= ' ');
+    if trimmed.len() < trim_start.len() {
+        let trail_pos = raw_input.len() - (trim_start.len() - trimmed.len());
+        errors.push(WhatWgValidationError {
+            context: raw_input[trail_pos..].to_string(),
+            error_type: "InvalidUrlUnit",
+            failure: false,
+        });
+    }
     let mut cleaned = String::with_capacity(trimmed.len());
-    for ch in trimmed.chars() {
+    for (idx, ch) in trimmed.char_indices() {
         if matches!(ch, '\t' | '\r' | '\n') {
             errors.push(WhatWgValidationError {
-                context: String::new(),
+                context: trimmed[idx..].to_string(),
                 error_type: "InvalidUrlUnit",
                 failure: false,
             });
@@ -1003,8 +1090,10 @@ pub fn parse_whatwg(
     }
 
     let mut rest = cleaned.as_str();
+    let mut raw_frag: Option<&str> = None;
     let fragment = if let Some((before, frag)) = rest.split_once('#') {
         rest = before;
+        raw_frag = Some(frag);
         Some(whatwg_pct_encode(frag, encode_fragment_byte))
     } else {
         None
@@ -1056,7 +1145,50 @@ pub fn parse_whatwg(
             };
             let rel_rest = normalized_slashes.as_str();
             if rel_rest.starts_with("//") {
-                return parse_whatwg(&format!("{}:{}", b.scheme, rel_rest), None);
+                let mut sub = parse_whatwg_inner(&format!("{}:{}", b.scheme, rel_rest), None)?;
+                errors.extend(sub.soft_errors);
+                sub.soft_errors = errors;
+                return Ok(sub);
+            }
+            // Handle Windows drive letter in `file:` relative state (e.g. `c|/x`, `c:/x`)
+            if b.scheme == "file" {
+                let rb = rel_rest.as_bytes();
+                if rb.len() >= 2
+                    && rb[0].is_ascii_alphabetic()
+                    && (rb[1] == b':' || rb[1] == b'|')
+                    && (rb.len() == 2 || matches!(rb[2], b'/' | b'\\' | b'?' | b'#'))
+                {
+                    if rb[1] == b'|' {
+                        errors.push(WhatWgValidationError {
+                            context: rel_rest.to_string(),
+                            error_type: "FileInvalidWindowsDriveLetter",
+                            failure: false,
+                        });
+                        errors.push(WhatWgValidationError {
+                            context: rel_rest[1..].to_string(),
+                            error_type: "InvalidUrlUnit",
+                            failure: false,
+                        });
+                    }
+                    let (rel_path_raw, rel_query) = match rel_rest.split_once('?') {
+                        Some((p, q)) => (p, Some(whatwg_pct_encode(q, query_enc))),
+                        None => (rel_rest, None),
+                    };
+                    let mut normalized_drive = format!("/{}:{}", rel_path_raw.as_bytes()[0] as char, &rel_path_raw[2..]);
+                    normalized_drive = remove_dot_segments(&whatwg_pct_encode(&normalized_drive, encode_path_byte));
+                    return Ok(WhatWgUrlParts {
+                        scheme: b.scheme.clone(),
+                        username: b.username.clone(),
+                        password: b.password.clone(),
+                        ascii_host: b.ascii_host.clone(),
+                        unicode_host: b.unicode_host.clone(),
+                        port: b.port,
+                        path: normalized_drive,
+                        query: rel_query,
+                        fragment,
+                        soft_errors: errors,
+                    });
+                }
             }
             let (rel_path_raw, rel_query) = match rel_rest.split_once('?') {
                 Some((p, q)) => (p, Some(whatwg_pct_encode(q, query_enc))),
@@ -1135,15 +1267,25 @@ pub fn parse_whatwg(
                 failure: false,
             });
         }
-        let (auth, raw_p) = match stripped.find('/') {
-            Some(pos) => (&stripped[..pos], &stripped[pos..]),
-            None => (stripped, "/"),
+        let (auth, raw_p_slice, raw_p) = match stripped.find('/') {
+            Some(pos) => (&stripped[..pos], &stripped[pos..], &stripped[pos..]),
+            None => (stripped, "", "/"),
         };
         let mut username = String::new();
         let mut password = String::new();
         let hostport = if let Some((uinfo, hp)) = auth.rsplit_once('@') {
+            let mut cred_ctx = format!("@{}", hp);
+            cred_ctx.push_str(raw_p_slice);
+            if let Some(q_orig) = raw_q {
+                cred_ctx.push('?');
+                cred_ctx.push_str(q_orig);
+            }
+            if let Some(f_orig) = raw_frag {
+                cred_ctx.push('#');
+                cred_ctx.push_str(f_orig);
+            }
             errors.push(WhatWgValidationError {
-                context: auth.to_string(),
+                context: cred_ctx,
                 error_type: "InvalidCredentials",
                 failure: false,
             });
@@ -1231,14 +1373,14 @@ pub fn parse_whatwg(
             if !ps.is_empty() {
                 if !ps.bytes().all(|b| b.is_ascii_digit()) {
                     let mut p_ctx = ps.to_string();
-                    p_ctx.push_str(raw_p);
-                    if let Some(ref q_orig) = raw_q {
+                    p_ctx.push_str(raw_p_slice);
+                    if let Some(q_orig) = raw_q {
                         p_ctx.push('?');
                         p_ctx.push_str(q_orig);
                     }
-                    if let Some((_, orig_f)) = cleaned.split_once('#') {
+                    if let Some(f_orig) = raw_frag {
                         p_ctx.push('#');
-                        p_ctx.push_str(orig_f);
+                        p_ctx.push_str(f_orig);
                     }
                     errors.push(WhatWgValidationError {
                         context: p_ctx,
@@ -1361,11 +1503,15 @@ pub fn parse_whatwg(
             soft_errors: errors,
         })
     } else {
-        let norm_path = if work_str.starts_with('/') {
+        let mut norm_path = if work_str.starts_with('/') {
             remove_dot_segments(&whatwg_pct_encode(&work_str, encode_path_byte))
         } else {
-            whatwg_pct_encode(&work_str, encode_path_byte)
+            whatwg_pct_encode(&work_str, encode_opaque_path_byte)
         };
+        if !work_str.starts_with('/') && (raw_q.is_some() || fragment.is_some()) && norm_path.ends_with(' ') {
+            norm_path.pop();
+            norm_path.push_str("%20");
+        }
         Ok(WhatWgUrlParts {
             scheme,
             username: String::new(),

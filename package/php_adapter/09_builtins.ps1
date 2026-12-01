@@ -7752,10 +7752,15 @@
                             $script:unserPos++
                             if ($phpPreludeTriggers.Contains($cName)) { Ensure-PhpPrelude }
                             if ($cName -in @('Uri\Rfc3986\Uri','Uri\WhatWg\Url')) {
-                                $sub0 = Get-PhpArrayItem $pArr ([long]0)
-                                $uriBytesVal = Get-PhpArrayItem $sub0 'uri'
-                                $uObj = Invoke-PhpExpr ([pscustomobject]@{ Kind='new'; Name=$cName; Args=@([pscustomobject]@{ Kind='literal'; Value=$uriBytesVal }) })
+                                $uObj = [pscustomobject]@{
+                                    PhpType = 'object'; Id = (New-PhpObjectId); Class = $cName
+                                    Props = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                                    PrivateProps = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                                    UnsetProps = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+                                }
+                                if (-not $state.ParsingInternalPrelude) { [void]$state.TrackedObjects.Add($uObj) }
                                 if ($preSlotIdx -ge 0) { $unserRefs[$preSlotIdx] = $uObj }
+                                Restore-PhpUriFromSerializedData $uObj $cName $pArr
                                 return $uObj
                             }
                             if ($cName -ieq 'stdClass') {

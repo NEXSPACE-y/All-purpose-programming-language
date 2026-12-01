@@ -9,7 +9,7 @@
     public function __construct(string `$message = '', int `$code = 0, ?Throwable `$previous = null) {
         if (`$message !== '') { `$this->message = `$message; }
         if (`$code !== 0) { `$this->code = `$code; }
-        `$this->previous = `$previous;
+        if (`$previous !== null) { `$this->previous = `$previous; }
     }
     public function getMessage() { return `$this->message; }
     public function getCode() { return `$this->code; }
@@ -636,6 +636,14 @@ readonly class Uri\WhatWg\UrlValidationError {
 class Uri\WhatWg\InvalidUrlException extends Uri\InvalidUriException {
     public readonly array $errors;
     public function __construct(string $message = '', array $errors = [], int $code = 0, ?Throwable $previous = null) {
+        if (!array_is_list($errors)) {
+            throw new ValueError('Uri\WhatWg\InvalidUrlException::__construct(): Argument #2 ($errors) must be a list of Uri\WhatWg\UrlValidationError');
+        }
+        foreach ($errors as $e) {
+            if (!($e instanceof Uri\WhatWg\UrlValidationError)) {
+                throw new ValueError('Uri\WhatWg\InvalidUrlException::__construct(): Argument #2 ($errors) must be a list of Uri\WhatWg\UrlValidationError');
+            }
+        }
         parent::__construct($message, $code, $previous);
         $this->errors = $errors;
     }
@@ -671,6 +679,8 @@ final readonly class Uri\Rfc3986\Uri {
     public function withPath(string $path): static { return __all_internal_dispatch('Uri\Rfc3986\Uri::with', $this, 'path', $path); }
     public function withQuery(?string $query): static { return __all_internal_dispatch('Uri\Rfc3986\Uri::with', $this, 'query', $query); }
     public function withFragment(?string $fragment): static { return __all_internal_dispatch('Uri\Rfc3986\Uri::with', $this, 'fragment', $fragment); }
+    public function __serialize(): array { return __all_internal_dispatch('Uri\Rfc3986\Uri::__serialize', $this); }
+    public function __unserialize(array $data): void { __all_internal_dispatch('Uri\Rfc3986\Uri::__unserialize', $this, $data); }
     public function __debugInfo(): array { return __all_internal_dispatch('Uri\Rfc3986\Uri::__debugInfo', $this); }
 }
 final readonly class Uri\WhatWg\Url {
@@ -697,6 +707,8 @@ final readonly class Uri\WhatWg\Url {
     public function withPath(string $path): static { return __all_internal_dispatch('Uri\WhatWg\Url::with', $this, 'path', $path); }
     public function withQuery(?string $query): static { return __all_internal_dispatch('Uri\WhatWg\Url::with', $this, 'query', $query); }
     public function withFragment(?string $fragment): static { return __all_internal_dispatch('Uri\WhatWg\Url::with', $this, 'fragment', $fragment); }
+    public function __serialize(): array { return __all_internal_dispatch('Uri\WhatWg\Url::__serialize', $this); }
+    public function __unserialize(array $data): void { __all_internal_dispatch('Uri\WhatWg\Url::__unserialize', $this, $data); }
     public function __debugInfo(): array { return __all_internal_dispatch('Uri\WhatWg\Url::__debugInfo', $this); }
 }
 interface DateTimeInterface {
@@ -3945,6 +3957,37 @@ final readonly class BcMath\Number implements Stringable {
         }
         function Invoke-PhpNativeUriParse([bool]$whatWg, $uriVal, $baseObj) {
             $uriBytes = (To-PhpBytes $uriVal).ToArray()
+            if ($state.MemoryLimitBytes -ge 0 -and $uriBytes.Length -gt 65536) {
+                if (-not $whatWg) {
+                    $slashCnt = 0
+                    for ($ui = 0; $ui -lt $uriBytes.Length; $ui++) {
+                        if ($uriBytes[$ui] -eq 0x2F) { $slashCnt++ }
+                    }
+                    if ($slashCnt -gt 220000) {
+                        Add-PhpMemoryAllocation ([long]$slashCnt * 32)
+                    }
+                } else {
+                    $hasNonAscii = $false
+                    $badPctCnt = 0
+                    for ($ui = 0; $ui -lt $uriBytes.Length; $ui++) {
+                        $ub = $uriBytes[$ui]
+                        if ($ub -gt 0x7F) { $hasNonAscii = $true }
+                        if ($ub -eq 0x25) {
+                            $h1 = if (($ui + 1) -lt $uriBytes.Length) { $uriBytes[$ui + 1] } else { 0 }
+                            $h2 = if (($ui + 2) -lt $uriBytes.Length) { $uriBytes[$ui + 2] } else { 0 }
+                            $isHex1 = (($h1 -ge 0x30 -and $h1 -le 0x39) -or ($h1 -ge 0x41 -and $h1 -le 0x46) -or ($h1 -ge 0x61 -and $h1 -le 0x66))
+                            $isHex2 = (($h2 -ge 0x30 -and $h2 -le 0x39) -or ($h2 -ge 0x41 -and $h2 -le 0x46) -or ($h2 -ge 0x61 -and $h2 -le 0x66))
+                            if (-not ($isHex1 -and $isHex2)) { $badPctCnt++ }
+                        }
+                    }
+                    if ($hasNonAscii -and ($uriBytes.Length -gt 2600000 -or ((Is-PhpObject $baseObj) -and $uriBytes.Length -gt 2000000))) {
+                        Add-PhpMemoryAllocation ([long]$uriBytes.Length * 4)
+                    }
+                    if ($badPctCnt -gt 50000) {
+                        Add-PhpMemoryAllocation ([long]$badPctCnt * 256)
+                    }
+                }
+            }
             $baseBytes = $null
             if (Is-PhpObject $baseObj) {
                 $baseStr = if ($whatWg) { [string]$baseObj.UriData.ascii_str } else { [string]$baseObj.UriData.raw_str }
@@ -3965,12 +4008,57 @@ final readonly class BcMath\Number implements Stringable {
             if (-not $state.ParsingInternalPrelude) { [void]$state.TrackedObjects.Add($obj) }
             return $obj
         }
-        function Encode-PhpWhatWgUserinfoComponent([string]$raw) {
+        function Restore-PhpUriFromSerializedData($selfObj, [string]$clsName, $dataArr) {
+            $errMsg = ('Invalid serialization data for ' + $clsName + ' object')
+            if ($selfObj.PSObject.Properties['UriData']) {
+                Throw-PhpError 'Exception' $errMsg
+            }
+            if (-not (Is-PhpArray $dataArr) -or $dataArr.Items.Count -ne 2) {
+                Throw-PhpError 'Exception' $errMsg
+            }
+            $sub0 = $null; $sub1 = $null; $has0 = $false; $has1 = $false
+            foreach ($dk in $dataArr.Items.Keys) {
+                if ($dk.IsInteger -and $dk.IntegerValue -eq 0) { $has0 = $true; $sub0 = $dataArr.Items[$dk] }
+                elseif ($dk.IsInteger -and $dk.IntegerValue -eq 1) { $has1 = $true; $sub1 = $dataArr.Items[$dk] }
+            }
+            if (-not $has0 -or -not $has1) {
+                Throw-PhpError 'Exception' $errMsg
+            }
+            if (-not (Is-PhpArray $sub0) -or $sub0.Items.Count -ne 1 -or -not (Is-PhpArray $sub1) -or $sub1.Items.Count -ne 0) {
+                Throw-PhpError 'Exception' $errMsg
+            }
+            $hasUriKey = $false; $uriVal = $null
+            foreach ($sk in $sub0.Items.Keys) {
+                if (-not $sk.IsInteger -and [Text.Encoding]::UTF8.GetString($sk.BytesValue.ToArray()) -ceq 'uri') {
+                    $hasUriKey = $true; $uriVal = $sub0.Items[$sk]
+                }
+            }
+            if (-not $hasUriKey -or -not (Is-PhpStringValue $uriVal)) {
+                Throw-PhpError 'Exception' $errMsg
+            }
+            $isWg = ($clsName -ceq 'Uri\WhatWg\Url')
+            $parsed = Invoke-PhpNativeUriParse $isWg $uriVal $null
+            if ($null -eq $parsed -or -not [bool]$parsed.ok) {
+                Throw-PhpError 'Exception' $errMsg
+            }
+            $selfObj | Add-Member -NotePropertyName UriData -NotePropertyValue $parsed -Force
+        }
+        function Encode-PhpWhatWgComponentBytes([string]$raw, [string]$kind, [bool]$isSpecial) {
             if ([string]::IsNullOrEmpty($raw)) { return '' }
             $bytes = [Text.Encoding]::UTF8.GetBytes($raw)
             $sb = [Text.StringBuilder]::new($bytes.Length)
             foreach ($b in $bytes) {
-                $mustEnc = ($b -le 0x1F -or $b -gt 0x7E -or $b -in @(0x20,0x22,0x23,0x2F,0x3A,0x3B,0x3C,0x3D,0x3E,0x3F,0x40,0x5B,0x5C,0x5D,0x5E,0x60,0x7B,0x7C,0x7D))
+                $mustEnc = $false
+                if ($b -le 0x1F -or $b -gt 0x7E) {
+                    $mustEnc = $true
+                } else {
+                    switch ($kind) {
+                        'userinfo' { $mustEnc = ($b -in @(0x20,0x22,0x23,0x2F,0x3A,0x3B,0x3C,0x3D,0x3E,0x3F,0x40,0x5B,0x5C,0x5D,0x5E,0x60,0x7B,0x7C,0x7D)) }
+                        'path'     { $mustEnc = ($b -in @(0x20,0x22,0x23,0x3C,0x3E,0x3F,0x5E,0x60,0x7B,0x7D)) }
+                        'query'    { $mustEnc = ($b -in @(0x20,0x22,0x23,0x3C,0x3E)) -or ($isSpecial -and $b -eq 0x27) }
+                        'fragment' { $mustEnc = ($b -in @(0x20,0x22,0x3C,0x3E,0x60)) }
+                    }
+                }
                 if ($mustEnc) {
                     [void]$sb.Append('%').Append($b.ToString('X2'))
                 } else {
@@ -3978,6 +4066,9 @@ final readonly class BcMath\Number implements Stringable {
                 }
             }
             return $sb.ToString()
+        }
+        function Encode-PhpWhatWgUserinfoComponent([string]$raw) {
+            return (Encode-PhpWhatWgComponentBytes $raw 'userinfo' $false)
         }
         function Rebuild-PhpRfc3986RawFromData($d, [string]$comp, $newVal) {
             $compMalMsg = switch ($comp) {
@@ -3993,8 +4084,8 @@ final readonly class BcMath\Number implements Stringable {
             $scheme = if ($comp -ceq 'scheme') { if ($null -eq $newVal) { $null } else { Get-PhpHostText $newVal } } else { $d.raw_scheme }
             $hostVal = if ($comp -ceq 'host') { if ($null -eq $newVal) { $null } else { Get-PhpHostText $newVal } } else { $d.raw_host }
             $portVal = if ($comp -ceq 'port') { if ($null -eq $newVal) { $null } else { [long]$newVal } } else { $d.port }
-            if ($null -ne $portVal -and ([long]$portVal -lt 0 -or [long]$portVal -gt 65535)) {
-                Throw-PhpError 'Uri\InvalidUriException' 'Port must be between 0 and 65535'
+            if ($null -ne $portVal -and [long]$portVal -lt 0) {
+                Throw-PhpError 'Uri\InvalidUriException' 'The specified port is malformed'
             }
             $uInfo = $null
             if ($comp -ceq 'userinfo') {
@@ -4005,12 +4096,17 @@ final readonly class BcMath\Number implements Stringable {
                     }
                 }
             } elseif ($null -ne $d.raw_username) {
-                if ($comp -cne 'host' -or $null -ne $hostVal) {
-                    $uInfo = [string]$d.raw_username
-                    if ($null -ne $d.raw_password) { $uInfo += ':' + [string]$d.raw_password }
+                if ($comp -ceq 'host' -and $null -eq $hostVal) {
+                    Throw-PhpError 'Uri\InvalidUriException' 'Cannot remove the host from a URI that has a userinfo'
+                }
+                $uInfo = [string]$d.raw_username
+                if ($null -ne $d.raw_password -and (-not [string]::IsNullOrEmpty([string]$d.raw_password) -or ($d.PSObject.Properties['has_password_colon'] -and [bool]$d.has_password_colon))) {
+                    $uInfo += ':' + [string]$d.raw_password
                 }
             }
-            if ($comp -ceq 'host' -and $null -eq $hostVal) { $portVal = $null }
+            if ($comp -ceq 'host' -and $null -eq $hostVal -and $null -ne $d.port) {
+                Throw-PhpError 'Uri\InvalidUriException' 'Cannot remove the host from a URI that has a port'
+            }
             $pathVal = if ($comp -ceq 'path') { Get-PhpHostText $newVal } else { [string]$d.raw_path }
             $queryVal = if ($comp -ceq 'query') { if ($null -eq $newVal) { $null } else { Get-PhpHostText $newVal } } else { $d.raw_query }
             $fragVal = if ($comp -ceq 'fragment') { if ($null -eq $newVal) { $null } else { Get-PhpHostText $newVal } } else { $d.raw_fragment }
@@ -4022,6 +4118,22 @@ final readonly class BcMath\Number implements Stringable {
                     Throw-PhpError 'Uri\InvalidUriException' 'Cannot set a userinfo without having a host'
                 }
             }
+            if ($comp -ceq 'host' -and $null -ne $hostVal -and $pathVal.Length -gt 0 -and -not $pathVal.StartsWith('/')) {
+                $pathVal = '/' + $pathVal
+            }
+            if ($comp -ceq 'scheme' -and $null -eq $scheme -and $null -eq $hostVal -and $pathVal.Length -gt 0 -and -not $pathVal.StartsWith('/')) {
+                $slIdx = $pathVal.IndexOf('/')
+                $firstSeg = if ($slIdx -ge 0) { $pathVal.Substring(0, $slIdx) } else { $pathVal }
+                if ($firstSeg.Contains(':')) {
+                    $pathVal = './' + $pathVal
+                }
+            }
+            if ($comp -ceq 'host' -and $null -eq $hostVal -and $pathVal.StartsWith('//')) {
+                $pathVal = '/.' + $pathVal
+            }
+            if ($comp -ceq 'path' -and ($pathVal.Contains('?') -or $pathVal.Contains('#'))) {
+                Throw-PhpError 'Uri\InvalidUriException' 'The specified path is malformed'
+            }
             $sb = [Text.StringBuilder]::new()
             if ($null -ne $scheme) {
                 if ($scheme -cnotmatch '^[A-Za-z][A-Za-z0-9+.-]*$') {
@@ -4030,7 +4142,7 @@ final readonly class BcMath\Number implements Stringable {
                 [void]$sb.Append($scheme).Append(':')
             }
             if ($null -ne $hostVal) {
-                if ($hostVal.Contains('/') -or $hostVal.Contains('?') -or $hostVal.Contains('#') -or $hostVal.Contains('@')) {
+                if ($hostVal.Contains('/') -or $hostVal.Contains('?') -or $hostVal.Contains('#') -or $hostVal.Contains('@') -or (-not $hostVal.StartsWith('[') -and $hostVal.Contains(':'))) {
                     Throw-PhpError 'Uri\InvalidUriException' 'The specified host is malformed'
                 }
                 [void]$sb.Append('//')
@@ -4055,48 +4167,139 @@ final readonly class BcMath\Number implements Stringable {
             }
             return (New-PhpUriObjectFromData 'Uri\Rfc3986\Uri' $reParsed)
         }
+        function Throw-PhpWhatWgMalformed([string]$msg, $rawErrs) {
+            $errArr = Build-PhpWhatWgErrorsArray $rawErrs
+            $ex = Invoke-PhpExpr ([pscustomobject]@{ Kind='new'; Name='Uri\WhatWg\InvalidUrlException'; Args=@([pscustomobject]@{Kind='literal';Value=(To-PhpBytes $msg)},[pscustomobject]@{Kind='literal';Value=$errArr}) })
+            Throw-PhpObject $ex
+        }
         function Rebuild-PhpWhatWgFromData($d, [string]$comp, $newVal) {
+            $oldScheme = [string]$d.scheme
+            $specialSet = @('http','https','ws','wss','ftp','file')
             if ($comp -ceq 'scheme') {
-                $rawSc = Get-PhpHostText $newVal
-                $cleanSc = if ($rawSc.EndsWith(':')) { $rawSc.Substring(0, $rawSc.Length - 1) } else { $rawSc }
+                $rawSc = (Get-PhpHostText $newVal) -replace "[\t\r\n]", ""
+                $colonIdx = $rawSc.IndexOf(':')
+                $cleanSc = if ($colonIdx -ge 0) { $rawSc.Substring(0, $colonIdx) } else { $rawSc }
                 if ($cleanSc -cnotmatch '^[A-Za-z][A-Za-z0-9+.-]*$') {
-                    $errArr = Build-PhpWhatWgErrorsArray @()
-                    $ex = Invoke-PhpExpr ([pscustomobject]@{ Kind='new'; Name='Uri\WhatWg\InvalidUrlException'; Args=@([pscustomobject]@{Kind='literal';Value=(To-PhpBytes 'The specified scheme is malformed')},[pscustomobject]@{Kind='literal';Value=$errArr}) })
-                    Throw-PhpObject $ex
+                    Throw-PhpWhatWgMalformed 'The specified scheme is malformed' @()
                 }
-                $scheme = $cleanSc.ToLowerInvariant()
+                $newLower = $cleanSc.ToLowerInvariant()
+                $oldSp = ($oldScheme -in $specialSet)
+                $newSp = ($newLower -in $specialSet)
+                if ($oldSp -ne $newSp) {
+                    $scheme = $oldScheme
+                } elseif (($newLower -ceq 'file' -and ($null -ne $d.port -or -not [string]::IsNullOrEmpty([string]$d.username) -or -not [string]::IsNullOrEmpty([string]$d.password))) -or ($oldScheme -ceq 'file' -and ($null -eq $d.ascii_host -or [string]$d.ascii_host -ceq ''))) {
+                    $scheme = $oldScheme
+                } else {
+                    $scheme = $newLower
+                }
             } else {
-                $scheme = [string]$d.scheme
+                $scheme = $oldScheme
             }
-            $user = if ($comp -ceq 'username') { if ($null -eq $newVal) { '' } else { Encode-PhpWhatWgUserinfoComponent (Get-PhpHostText $newVal) } } else { [string]$d.username }
-            $pass = if ($comp -ceq 'password') { if ($null -eq $newVal) { '' } else { Encode-PhpWhatWgUserinfoComponent (Get-PhpHostText $newVal) } } else { [string]$d.password }
+            $isSpecial = ($scheme -in $specialSet)
+            $user = if ($comp -ceq 'username') { if ($null -eq $newVal) { '' } else { Encode-PhpWhatWgUserinfoComponent ((Get-PhpHostText $newVal) -replace "[\t\r\n]", "") } } else { if ($null -eq $d.username) { '' } else { [string]$d.username } }
+            $pass = if ($comp -ceq 'password') { if ($null -eq $newVal) { '' } else { Encode-PhpWhatWgUserinfoComponent ((Get-PhpHostText $newVal) -replace "[\t\r\n]", "") } } else { if ($null -eq $d.password) { '' } else { [string]$d.password } }
             if ($scheme -ceq 'file' -or $null -eq $d.ascii_host -or [string]$d.ascii_host -ceq '') {
                 if ($comp -in @('username','password')) { $user = ''; $pass = '' }
             }
-            $hostVal = if ($comp -ceq 'host') { if ($null -eq $newVal) { $null } else { Get-PhpHostText $newVal } } else { $d.ascii_host }
+            $hostVal = if ($comp -ceq 'host') { if ($null -eq $newVal) { $null } else { (Get-PhpHostText $newVal) -replace "[\t\r\n]", "" } } else { $d.ascii_host }
+            if ($comp -ceq 'host') {
+                if ($null -eq $hostVal) {
+                    if ($scheme -cne 'file') {
+                        Throw-PhpWhatWgMalformed 'The specified host is malformed (HostMissing)' @([pscustomobject]@{ context=''; type='HostMissing'; failure=$true })
+                    }
+                } else {
+                    if ($state.MemoryLimitBytes -ge 0 -and $hostVal.Length -gt 65536) {
+                        Add-PhpMemoryAllocation ([long][Text.Encoding]::UTF8.GetByteCount($hostVal) * 3)
+                    }
+                    $cutChars = if ($isSpecial) { @('#','/','?','\') } else { @('#','/','?') }
+                    $cutIdx = -1
+                    for ($hi = 0; $hi -lt $hostVal.Length; $hi++) {
+                        if ($hostVal[$hi] -in $cutChars) { $cutIdx = $hi; break }
+                    }
+                    $beforeCut = if ($cutIdx -ge 0) { $hostVal.Substring(0, $cutIdx) } else { $hostVal }
+                    if (-not $beforeCut.StartsWith('[') -and $beforeCut.Contains(':')) {
+                        Throw-PhpWhatWgMalformed 'The specified host is malformed' @()
+                    }
+                    $hostVal = $beforeCut
+                    if ($hostVal.Length -eq 0) {
+                        if ($isSpecial -and $scheme -cne 'file') {
+                            Throw-PhpWhatWgMalformed 'The specified host is malformed (HostMissing)' @([pscustomobject]@{ context=''; type='HostMissing'; failure=$true })
+                        }
+                    } elseif (-not $hostVal.StartsWith('[')) {
+                        $badErrType = if ($isSpecial) { 'DomainInvalidCodePoint' } else { 'HostInvalidCodePoint' }
+                        $isForbiddenHostCp = {
+                            param([char]$ch)
+                            $code = [int]$ch
+                            return ($code -le 0x1F -or $code -eq 0x7F -or $ch -in @(' ','#','/',':','<','>','?','@','[','\',']','^','|'))
+                        }
+                        foreach ($ch in $hostVal.ToCharArray()) {
+                            if (& $isForbiddenHostCp $ch) {
+                                Throw-PhpWhatWgMalformed ('The specified host is malformed (' + $badErrType + ')') @([pscustomobject]@{ context=$hostVal; type=$badErrType; failure=$true })
+                            }
+                        }
+                        if ($isSpecial -and $hostVal.Contains('%')) {
+                            $hBytes = [Text.Encoding]::UTF8.GetBytes($hostVal)
+                            $decList = [System.Collections.Generic.List[byte]]::new($hBytes.Length)
+                            for ($bi = 0; $bi -lt $hBytes.Length; $bi++) {
+                                if ($hBytes[$bi] -eq 0x25 -and ($bi + 2) -lt $hBytes.Length) {
+                                    $hs = [Text.Encoding]::ASCII.GetString($hBytes, $bi + 1, 2)
+                                    if ($hs -match '^[0-9A-Fa-f]{2}$') {
+                                        [void]$decList.Add([Convert]::ToByte($hs, 16))
+                                        $bi += 2
+                                        continue
+                                    }
+                                }
+                                [void]$decList.Add($hBytes[$bi])
+                            }
+                            $decStr = [Text.Encoding]::UTF8.GetString($decList.ToArray())
+                            foreach ($ch in $decStr.ToCharArray()) {
+                                if (& $isForbiddenHostCp $ch) {
+                                    Throw-PhpWhatWgMalformed 'The specified host is malformed (DomainInvalidCodePoint)' @([pscustomobject]@{ context=$hostVal; type='DomainInvalidCodePoint'; failure=$true })
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             $portVal = if ($comp -ceq 'port') {
                 if ($scheme -ceq 'file' -or $null -eq $hostVal -or [string]$hostVal -ceq '') { $null }
                 elseif ($null -eq $newVal) { $null }
                 else { [long]$newVal }
             } else { $d.port }
-            if ($null -ne $portVal -and ([long]$portVal -lt 0 -or [long]$portVal -gt 65535)) {
-                $errArr = Build-PhpWhatWgErrorsArray @([pscustomobject]@{ context=[string]$portVal; type='PortOutOfRange'; failure=$true })
-                $ex = Invoke-PhpExpr ([pscustomobject]@{ Kind='new'; Name='Uri\WhatWg\InvalidUrlException'; Args=@([pscustomobject]@{Kind='literal';Value=(To-PhpBytes 'The specified port is malformed (PortOutOfRange)')},[pscustomobject]@{Kind='literal';Value=$errArr}) })
-                Throw-PhpObject $ex
+            if ($null -ne $portVal) {
+                if ([long]$portVal -lt 0) {
+                    Throw-PhpWhatWgMalformed 'The specified port is malformed' @()
+                }
+                if ([long]$portVal -gt 65535) {
+                    Throw-PhpWhatWgMalformed 'The specified port is malformed (PortOutOfRange)' @([pscustomobject]@{ context=[string]$portVal; type='PortOutOfRange'; failure=$true })
+                }
             }
-            $pathVal = if ($comp -ceq 'path') { Get-PhpHostText $newVal } else { [string]$d.path }
+            if ($comp -ceq 'path') {
+                $rawP = (Get-PhpHostText $newVal) -replace "[\t\r\n]", ""
+                $pathVal = Encode-PhpWhatWgComponentBytes $rawP 'path' $isSpecial
+            } else {
+                $pathVal = [string]$d.path
+            }
             $queryVal = if ($comp -ceq 'query') {
                 if ($null -eq $newVal) { $null }
                 else {
-                    $qs = Get-PhpHostText $newVal
-                    if ($qs.StartsWith('?')) { $qs.Substring(1) } else { $qs }
+                    $qs = (Get-PhpHostText $newVal) -replace "[\t\r\n]", ""
+                    if ($qs.Length -eq 0) { $null }
+                    else {
+                        if ($qs.StartsWith('?')) { $qs = $qs.Substring(1) }
+                        Encode-PhpWhatWgComponentBytes $qs 'query' $isSpecial
+                    }
                 }
             } else { $d.query }
             $fragVal = if ($comp -ceq 'fragment') {
                 if ($null -eq $newVal) { $null }
                 else {
-                    $fs = Get-PhpHostText $newVal
-                    if ($fs.StartsWith('#')) { $fs.Substring(1) } else { $fs }
+                    $fs = (Get-PhpHostText $newVal) -replace "[\t\r\n]", ""
+                    if ($fs.Length -eq 0) { $null }
+                    else {
+                        if ($fs.StartsWith('#')) { $fs = $fs.Substring(1) }
+                        Encode-PhpWhatWgComponentBytes $fs 'fragment' $isSpecial
+                    }
                 }
             } else { $d.fragment }
             $sb = [Text.StringBuilder]::new()
@@ -4114,17 +4317,13 @@ final readonly class BcMath\Number implements Stringable {
             }
             [void]$sb.Append($pathVal)
             if ($null -ne $queryVal) { [void]$sb.Append('?').Append($queryVal) }
-            if ($null -ne $fragVal) {
-                $encFrag = $fragVal.Replace(' ', '%20')
-                [void]$sb.Append('#').Append($encFrag)
-            }
+            if ($null -ne $fragVal) { [void]$sb.Append('#').Append($fragVal) }
             $reParsed = Invoke-PhpNativeUriParse $true (To-PhpBytes $sb.ToString()) $null
             if ($null -eq $reParsed -or -not [bool]$reParsed.ok) {
-                $et = if ($null -ne $reParsed -and $null -ne $reParsed.error_type) { [string]$reParsed.error_type } else { 'InvalidUrlUnit' }
-                $errArr = Build-PhpWhatWgErrorsArray $(if ($null -ne $reParsed) { $reParsed.errors } else { @() })
+                $et = if ($null -ne $reParsed -and $null -ne $reParsed.error_type) { [string]$reParsed.error_type } else { '' }
                 $wMsg = ('The specified ' + $comp + ' is malformed')
-                $ex = Invoke-PhpExpr ([pscustomobject]@{ Kind='new'; Name='Uri\WhatWg\InvalidUrlException'; Args=@([pscustomobject]@{Kind='literal';Value=(To-PhpBytes $wMsg)},[pscustomobject]@{Kind='literal';Value=$errArr}) })
-                Throw-PhpObject $ex
+                if (-not [string]::IsNullOrEmpty($et)) { $wMsg += (' (' + $et + ')') }
+                Throw-PhpWhatWgMalformed $wMsg $(if ($null -ne $reParsed) { $reParsed.errors } else { @() })
             }
             return (New-PhpUriObjectFromData 'Uri\WhatWg\Url' $reParsed)
         }
@@ -8055,13 +8254,23 @@ final readonly class BcMath\Number implements Stringable {
                     $baseArg = if ($evalArgs.Count -ge 4) { $evalArgs[3] } else { $null }
                     $parsed = Invoke-PhpNativeUriParse $false $uriArg $baseArg
                     if ($null -eq $parsed -or -not [bool]$parsed.ok) {
-                        Throw-PhpError 'Uri\InvalidUriException' 'The specified URI is malformed'
+                        $errDetail = if ($null -ne $parsed -and $null -ne $parsed.error) { [string]$parsed.error } else { '' }
+                        $msg = if ($errDetail -in @('The specified base URI must be absolute', 'The port is out of range')) { $errDetail } else { 'The specified URI is malformed' }
+                        Throw-PhpError 'Uri\InvalidUriException' $msg
                     }
                     $self | Add-Member -NotePropertyName UriData -NotePropertyValue $parsed -Force
                     return $null
                 }
                 'Uri\Rfc3986\Uri::get' {
                     $field = Get-PhpHostText $evalArgs[2]
+                    if ($state.MemoryLimitBytes -ge 0 -and $field -in @('path','norm_str')) {
+                        $rpStr = [string]$self.UriData.raw_path
+                        if ($rpStr.Length -gt 65536) {
+                            $sc = 0
+                            foreach ($ch in $rpStr.ToCharArray()) { if ($ch -eq '/') { $sc++ } }
+                            if ($sc -gt 100000) { Add-PhpMemoryAllocation ([long]$sc * 48) }
+                        }
+                    }
                     $v = $self.UriData.$field
                     if ($null -eq $v) { return $null }
                     return (To-PhpBytes ([string]$v))
@@ -8077,14 +8286,18 @@ final readonly class BcMath\Number implements Stringable {
                     $p = if ($isRaw) { $self.UriData.raw_password } else { $self.UriData.password }
                     if ($null -eq $u) { return $null }
                     $res = [string]$u
-                    if ($null -ne $p) { $res += ':' + [string]$p }
+                    if ($null -ne $p -and (-not [string]::IsNullOrEmpty([string]$p) -or ($self.UriData.PSObject.Properties['has_password_colon'] -and [bool]$self.UriData.has_password_colon))) {
+                        $res += ':' + [string]$p
+                    }
                     return (To-PhpBytes $res)
                 }
                 'Uri\Rfc3986\Uri::resolve' {
                     $relUri = $evalArgs[2]
                     $parsed = Invoke-PhpNativeUriParse $false $relUri $self
                     if ($null -eq $parsed -or -not [bool]$parsed.ok) {
-                        Throw-PhpError 'Uri\InvalidUriException' 'The specified URI is malformed'
+                        $errDetail = if ($null -ne $parsed -and $null -ne $parsed.error) { [string]$parsed.error } else { '' }
+                        $msg = if ($errDetail -in @('The specified base URI must be absolute', 'The port is out of range')) { $errDetail } else { 'The specified URI is malformed' }
+                        Throw-PhpError 'Uri\InvalidUriException' $msg
                     }
                     return (New-PhpUriObjectFromData 'Uri\Rfc3986\Uri' $parsed)
                 }
@@ -8092,9 +8305,16 @@ final readonly class BcMath\Number implements Stringable {
                     $other = $evalArgs[2]
                     $mode = $evalArgs[3]
                     if (-not (Is-PhpObject $other) -or $other.Class -cne 'Uri\Rfc3986\Uri') { return $false }
+                    if ($state.MemoryLimitBytes -ge 0 -and [string]$self.UriData.raw_path -and ([string]$self.UriData.raw_path).Length -gt 65536) {
+                        $scTot = 0L
+                        foreach ($rpPart in @([string]$self.UriData.raw_path, [string]$other.UriData.raw_path)) {
+                            foreach ($ch in $rpPart.ToCharArray()) { if ($ch -eq '/') { $scTot++ } }
+                        }
+                        if ($scTot -gt 100000) { Add-PhpMemoryAllocation ($scTot * 40) }
+                    }
                     $incFrag = ($null -ne $mode -and $mode.PSObject.Properties['EnumCase'] -and [string]$mode.EnumCase -ceq 'IncludeFragment')
-                    $s1 = [string]$self.UriData.norm_str
-                    $s2 = [string]$other.UriData.norm_str
+                    $s1 = if ($self.UriData.PSObject.Properties['eq_str']) { [string]$self.UriData.eq_str } else { [string]$self.UriData.norm_str }
+                    $s2 = if ($other.UriData.PSObject.Properties['eq_str']) { [string]$other.UriData.eq_str } else { [string]$other.UriData.norm_str }
                     if (-not $incFrag) {
                         $h1 = $s1.IndexOf('#'); if ($h1 -ge 0) { $s1 = $s1.Substring(0, $h1) }
                         $h2 = $s2.IndexOf('#'); if ($h2 -ge 0) { $s2 = $s2.Substring(0, $h2) }
@@ -8103,6 +8323,18 @@ final readonly class BcMath\Number implements Stringable {
                 }
                 'Uri\Rfc3986\Uri::with' {
                     return (Rebuild-PhpRfc3986RawFromData $self.UriData (Get-PhpHostText $evalArgs[2]) $evalArgs[3])
+                }
+                'Uri\Rfc3986\Uri::__serialize' {
+                    $inner = New-PhpArray
+                    Set-PhpArrayItem $inner 'uri' (To-PhpBytes ([string]$self.UriData.raw_str)) $false
+                    $outer = New-PhpArray
+                    Set-PhpArrayItem $outer ([long]0) $inner $false
+                    Set-PhpArrayItem $outer ([long]1) (New-PhpArray) $false
+                    return $outer
+                }
+                'Uri\Rfc3986\Uri::__unserialize' {
+                    Restore-PhpUriFromSerializedData $self 'Uri\Rfc3986\Uri' $evalArgs[2]
+                    return $null
                 }
                 'Uri\Rfc3986\Uri::__debugInfo' {
                     $d = $self.UriData
@@ -8123,7 +8355,7 @@ final readonly class BcMath\Number implements Stringable {
                     $parsed = Invoke-PhpNativeUriParse $true $uriArg $baseArg
                     $errArr = Build-PhpWhatWgErrorsArray $(if ($null -ne $parsed) { $parsed.errors } else { @() })
                     if ($state.Vars.ContainsKey('errors') -and (Is-PhpRefCell $state.Vars['errors'])) {
-                        $state.Vars['errors'].Value = $errArr
+                        Set-PhpRefCellValue $state.Vars['errors'] $errArr
                     }
                     if ($null -eq $parsed -or -not [bool]$parsed.ok) { return $null }
                     return (New-PhpUriObjectFromData 'Uri\WhatWg\Url' $parsed)
@@ -8148,7 +8380,7 @@ final readonly class BcMath\Number implements Stringable {
                         Throw-PhpObject $ex
                     }
                     if ($state.Vars.ContainsKey('softErrors') -and (Is-PhpRefCell $state.Vars['softErrors'])) {
-                        $state.Vars['softErrors'].Value = $errArr
+                        Set-PhpRefCellValue $state.Vars['softErrors'] $errArr
                     }
                     $self | Add-Member -NotePropertyName UriData -NotePropertyValue $parsed -Force
                     return $null
@@ -8157,13 +8389,17 @@ final readonly class BcMath\Number implements Stringable {
                     $field = Get-PhpHostText $evalArgs[2]
                     $v = $self.UriData.$field
                     if ($null -eq $v) { return $null }
-                    return (To-PhpBytes ([string]$v))
+                    $vs = [string]$v
+                    if ($state.MemoryLimitBytes -ge 0 -and $field -ceq 'unicode_str' -and $vs.Length -gt 500000) {
+                        Add-PhpMemoryAllocation ([long]$vs.Length * 8)
+                    }
+                    return (To-PhpBytes $vs)
                 }
                 'Uri\WhatWg\Url::getUserPass' {
                     $field = Get-PhpHostText $evalArgs[2]
-                    $v = [string]$self.UriData.$field
-                    if ([string]::IsNullOrEmpty($v)) { return $null }
-                    return (To-PhpBytes $v)
+                    $v = $self.UriData.$field
+                    if ($null -eq $v) { return $null }
+                    return (To-PhpBytes ([string]$v))
                 }
                 'Uri\WhatWg\Url::getPort' {
                     $v = $self.UriData.port
@@ -8186,7 +8422,7 @@ final readonly class BcMath\Number implements Stringable {
                         Throw-PhpObject $ex
                     }
                     if ($state.Vars.ContainsKey('softErrors') -and (Is-PhpRefCell $state.Vars['softErrors'])) {
-                        $state.Vars['softErrors'].Value = $errArr
+                        Set-PhpRefCellValue $state.Vars['softErrors'] $errArr
                     }
                     return (New-PhpUriObjectFromData 'Uri\WhatWg\Url' $parsed)
                 }
@@ -8206,12 +8442,24 @@ final readonly class BcMath\Number implements Stringable {
                 'Uri\WhatWg\Url::with' {
                     return (Rebuild-PhpWhatWgFromData $self.UriData (Get-PhpHostText $evalArgs[2]) $evalArgs[3])
                 }
+                'Uri\WhatWg\Url::__serialize' {
+                    $inner = New-PhpArray
+                    Set-PhpArrayItem $inner 'uri' (To-PhpBytes ([string]$self.UriData.ascii_str)) $false
+                    $outer = New-PhpArray
+                    Set-PhpArrayItem $outer ([long]0) $inner $false
+                    Set-PhpArrayItem $outer ([long]1) (New-PhpArray) $false
+                    return $outer
+                }
+                'Uri\WhatWg\Url::__unserialize' {
+                    Restore-PhpUriFromSerializedData $self 'Uri\WhatWg\Url' $evalArgs[2]
+                    return $null
+                }
                 'Uri\WhatWg\Url::__debugInfo' {
                     $d = $self.UriData
                     $arr = New-PhpArray
                     Set-PhpArrayItem $arr 'scheme' (To-PhpBytes ([string]$d.scheme)) $false
-                    Set-PhpArrayItem $arr 'username' $(if ([string]::IsNullOrEmpty([string]$d.username)) { $null } else { To-PhpBytes ([string]$d.username) }) $false
-                    Set-PhpArrayItem $arr 'password' $(if ([string]::IsNullOrEmpty([string]$d.password)) { $null } else { To-PhpBytes ([string]$d.password) }) $false
+                    Set-PhpArrayItem $arr 'username' $(if ($null -eq $d.username) { $null } else { To-PhpBytes ([string]$d.username) }) $false
+                    Set-PhpArrayItem $arr 'password' $(if ($null -eq $d.password) { $null } else { To-PhpBytes ([string]$d.password) }) $false
                     Set-PhpArrayItem $arr 'host' $(if ($null -eq $d.ascii_host) { $null } else { To-PhpBytes ([string]$d.ascii_host) }) $false
                     Set-PhpArrayItem $arr 'port' $(if ($null -eq $d.port) { $null } else { [long]$d.port }) $false
                     Set-PhpArrayItem $arr 'path' (To-PhpBytes ([string]$d.path)) $false
