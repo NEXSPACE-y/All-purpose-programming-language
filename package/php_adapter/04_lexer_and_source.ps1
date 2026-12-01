@@ -2083,6 +2083,8 @@
             $cachedConstants['PSFS_ERR_FATAL'] = [long]0
             $cachedConstants['STREAM_URL_STAT_LINK'] = [long]1
             $cachedConstants['STREAM_URL_STAT_QUIET'] = [long]2
+            $cachedConstants['MT_RAND_MT19937'] = [long]0
+            $cachedConstants['MT_RAND_PHP'] = [long]1
             # The compatibility target (see docs/COMPAT_TARGET.md).
             $cachedConstants['PHP_VERSION'] = '8.5.12'
             $cachedConstants['PHP_BUILD_DATE'] = 'Oct 26 2026 09:50:37'
@@ -2372,7 +2374,7 @@
                 'pow','sqrt','floor','ceil','is_nan','is_infinite','is_finite','strval',
                 'sizeof','is_scalar','is_object','is_callable','is_iterable','is_countable','get_debug_type','settype',
                 'min','max','round','exp','log','log10','sin','cos','tan','pi','deg2rad','rad2deg','hypot',
-                'rand','mt_rand','random_int','random_bytes','srand','mt_srand',
+                'rand','mt_rand','random_int','random_bytes','srand','mt_srand','lcg_value','mt_getrandmax','getrandmax','array_rand','pack',
                 'md5','sha1','crc32','hash','hash_file','hash_hmac','hash_hmac_file','hash_init','hash_update','hash_update_stream','hash_update_file','hash_final','hash_copy','hash_algos','hash_hmac_algos','hash_pbkdf2','hash_equals','hash_hkdf','levenshtein','soundex','str_rot13','str_shuffle',
                 'sprintf','printf','vsprintf','vprintf','fprintf','number_format','ord','chr','hex2bin','dechex','nl2br',
                 'urlencode','urldecode','rawurlencode','rawurldecode','parse_str','htmlspecialchars','htmlentities','htmlspecialchars_decode',

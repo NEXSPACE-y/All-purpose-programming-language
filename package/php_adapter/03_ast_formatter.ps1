@@ -1330,8 +1330,17 @@
                 'stream_bucket_append' { @((New-PhpBuiltinSigParam 'brigade'), (New-PhpBuiltinSigParam 'bucket')) }
                 'stream_bucket_new' { @((New-PhpBuiltinSigParam 'stream'), (New-PhpBuiltinSigParam 'buffer')) }
                 'readfile' { @((New-PhpBuiltinSigParam 'filename'), (New-PhpBuiltinSigParam 'use_include_path' $true $false $false $true $false), (New-PhpBuiltinSigParam 'context' $true $false $false $true $null)) }
-                'random_int' { @((New-PhpBuiltinSigParam 'min'), (New-PhpBuiltinSigParam 'max')) }
-                'random_bytes' { @((New-PhpBuiltinSigParam 'length')) }
+                'lcg_value' { @() }
+                'mt_srand' { @((New-PhpBuiltinSigParam 'seed' $true $false $false $true $null '?int'), (New-PhpBuiltinSigParam 'mode' $true $false $false $true ([long]0) 'int')) }
+                'srand' { @((New-PhpBuiltinSigParam 'seed' $true $false $false $true $null '?int'), (New-PhpBuiltinSigParam 'mode' $true $false $false $true ([long]0) 'int')) }
+                'mt_rand' { @((New-PhpBuiltinSigParam 'min' $true $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'max' $true $false $false $true $null 'int')) }
+                'rand' { @((New-PhpBuiltinSigParam 'min' $true $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'max' $true $false $false $true $null 'int')) }
+                'mt_getrandmax' { @() }
+                'getrandmax' { @() }
+                'random_int' { @((New-PhpBuiltinSigParam 'min' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'max' $false $false $false $true $null 'int')) }
+                'random_bytes' { @((New-PhpBuiltinSigParam 'length' $false $false $false $true $null 'int')) }
+                'array_rand' { @((New-PhpBuiltinSigParam 'array' $false $false $false $true $null 'array'), (New-PhpBuiltinSigParam 'num' $true $false $false $true ([long]1) 'int')) }
+                'pack' { $acceptsNamedVariadic = $false; @((New-PhpBuiltinSigParam 'format' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'values' $true $false $true)) }
                 'array_map' { @((New-PhpBuiltinSigParam 'callback'), (New-PhpBuiltinSigParam 'array'), (New-PhpBuiltinSigParam 'arrays' $true $false $true)) }
                 'array_filter' { @((New-PhpBuiltinSigParam 'array'), (New-PhpBuiltinSigParam 'callback' $true $false $false $true $null), (New-PhpBuiltinSigParam 'mode' $true $false $false $true ([long]0))) }
                 'array_slice' { @((New-PhpBuiltinSigParam 'array'), (New-PhpBuiltinSigParam 'offset'), (New-PhpBuiltinSigParam 'length' $true $false $false $true $null), (New-PhpBuiltinSigParam 'preserve_keys' $true $false $false $true $false)) }

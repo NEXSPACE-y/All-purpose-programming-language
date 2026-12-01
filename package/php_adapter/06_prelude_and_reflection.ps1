@@ -465,18 +465,123 @@ final class WeakMap implements ArrayAccess, Countable, IteratorAggregate {
 interface Random\Engine {
     public function generate(): string;
 }
-final class Random\Engine\Secure implements Random\Engine {
-    public function generate(): string { return "\x00\x00\x00\x00\x00\x00\x00\x00"; }
+interface Random\CryptoSafeEngine extends Random\Engine {
+}
+class Random\RandomError extends Error {
+}
+class Random\BrokenRandomEngineError extends Random\RandomError {
+}
+class Random\RandomException extends Exception {
+}
+final class Random\Engine\Mt19937 implements Random\Engine {
+    public function __construct(?int $seed = null, int $mode = 0) {
+        __all_internal_dispatch('Random\Engine\Mt19937::__construct', $this, $seed, $mode);
+    }
+    public function generate(): string {
+        return __all_internal_dispatch('Random\Engine\Mt19937::generate', $this);
+    }
+    public function __serialize(): array {
+        return __all_internal_dispatch('Random\Engine\Mt19937::__serialize', $this);
+    }
+    public function __unserialize(array $data): void {
+        __all_internal_dispatch('Random\Engine\Mt19937::__unserialize', $this, $data);
+    }
+    public function __debugInfo(): array {
+        return __all_internal_dispatch('Random\Engine\Mt19937::__debugInfo', $this);
+    }
+}
+final class Random\Engine\PcgOneseq128XslRr64 implements Random\Engine {
+    public function __construct(string|int|null $seed = null) {
+        __all_internal_dispatch('Random\Engine\PcgOneseq128XslRr64::__construct', $this, $seed);
+    }
+    public function generate(): string {
+        return __all_internal_dispatch('Random\Engine\PcgOneseq128XslRr64::generate', $this);
+    }
+    public function jump(int $advance): void {
+        __all_internal_dispatch('Random\Engine\PcgOneseq128XslRr64::jump', $this, $advance);
+    }
+    public function __serialize(): array {
+        return __all_internal_dispatch('Random\Engine\PcgOneseq128XslRr64::__serialize', $this);
+    }
+    public function __unserialize(array $data): void {
+        __all_internal_dispatch('Random\Engine\PcgOneseq128XslRr64::__unserialize', $this, $data);
+    }
+    public function __debugInfo(): array {
+        return __all_internal_dispatch('Random\Engine\PcgOneseq128XslRr64::__debugInfo', $this);
+    }
 }
 final class Random\Engine\Xoshiro256StarStar implements Random\Engine {
-    public function __construct(int|string|null $seed = null) {}
-    public function generate(): string { return "\x01\x02\x03\x04\x05\x06\x07\x08"; }
+    public function __construct(string|int|null $seed = null) {
+        __all_internal_dispatch('Random\Engine\Xoshiro256StarStar::__construct', $this, $seed);
+    }
+    public function generate(): string {
+        return __all_internal_dispatch('Random\Engine\Xoshiro256StarStar::generate', $this);
+    }
+    public function jump(): void {
+        __all_internal_dispatch('Random\Engine\Xoshiro256StarStar::jump', $this);
+    }
+    public function jumpLong(): void {
+        __all_internal_dispatch('Random\Engine\Xoshiro256StarStar::jumpLong', $this);
+    }
+    public function __serialize(): array {
+        return __all_internal_dispatch('Random\Engine\Xoshiro256StarStar::__serialize', $this);
+    }
+    public function __unserialize(array $data): void {
+        __all_internal_dispatch('Random\Engine\Xoshiro256StarStar::__unserialize', $this, $data);
+    }
+    public function __debugInfo(): array {
+        return __all_internal_dispatch('Random\Engine\Xoshiro256StarStar::__debugInfo', $this);
+    }
+}
+final class Random\Engine\Secure implements Random\CryptoSafeEngine {
+    public function generate(): string {
+        return __all_internal_dispatch('Random\Engine\Secure::generate', $this);
+    }
 }
 enum Random\IntervalBoundary {
     case ClosedOpen;
     case ClosedClosed;
     case OpenClosed;
     case OpenOpen;
+}
+final class Random\Randomizer {
+    public readonly Random\Engine $engine;
+    public function __construct(?Random\Engine $engine = null) {
+        $this->engine = $engine ?? new Random\Engine\Secure();
+    }
+    public function nextInt(): int {
+        return __all_internal_dispatch('Random\Randomizer::nextInt', $this);
+    }
+    public function nextFloat(): float {
+        return __all_internal_dispatch('Random\Randomizer::nextFloat', $this);
+    }
+    public function getFloat(float $min, float $max, Random\IntervalBoundary $boundary = Random\IntervalBoundary::ClosedOpen): float {
+        return __all_internal_dispatch('Random\Randomizer::getFloat', $this, $min, $max, $boundary);
+    }
+    public function getInt(int $min, int $max): int {
+        return __all_internal_dispatch('Random\Randomizer::getInt', $this, $min, $max);
+    }
+    public function getBytes(int $length): string {
+        return __all_internal_dispatch('Random\Randomizer::getBytes', $this, $length);
+    }
+    public function getBytesFromString(string $string, int $length): string {
+        return __all_internal_dispatch('Random\Randomizer::getBytesFromString', $this, $string, $length);
+    }
+    public function shuffleArray(array $array): array {
+        return __all_internal_dispatch('Random\Randomizer::shuffleArray', $this, $array);
+    }
+    public function shuffleBytes(string $bytes): string {
+        return __all_internal_dispatch('Random\Randomizer::shuffleBytes', $this, $bytes);
+    }
+    public function pickArrayKeys(array $array, int $num): array {
+        return __all_internal_dispatch('Random\Randomizer::pickArrayKeys', $this, $array, $num);
+    }
+    public function __serialize(): array {
+        return __all_internal_dispatch('Random\Randomizer::__serialize', $this);
+    }
+    public function __unserialize(array $data): void {
+        __all_internal_dispatch('Random\Randomizer::__unserialize', $this, $data);
+    }
 }
 enum Uri\UriComparisonMode {
     case IncludeFragment;
@@ -1164,7 +1269,7 @@ final class HashContext {
                 'DomainException','InvalidArgumentException','LengthException','OutOfRangeException',
                 'OutOfBoundsException','OverflowException','RangeException','UnderflowException',
                 'UnexpectedValueException','JsonException','TypeError','ArgumentCountError','ValueError',
-                'ArithmeticError','DivisionByZeroError','AssertionError','UnhandledMatchError','Traversable','Iterator','EmptyIterator','OuterIterator','RecursiveIterator','IteratorAggregate','Countable','JsonSerializable','ArrayAccess','Serializable','__PHP_Incomplete_Class','Attribute','AllowDynamicProperties','Deprecated','NoDiscard','Override','DelayedTargetValidation','ReturnTypeWillChange','SensitiveParameter','SensitiveParameterValue','WeakReference','WeakMap','WeakMapIterator','MultipleIterator','Random\Engine','Random\Engine\Secure','Random\Engine\Xoshiro256StarStar','Random\IntervalBoundary','Generator','ClosedGeneratorException','Fiber','FiberError','ReflectionException','ReflectionType','ReflectionNamedType','ReflectionUnionType','ReflectionIntersectionType','ReflectionAttribute','ReflectionParameter','ReflectionProperty','ReflectionFunction','ReflectionMethod','ReflectionClass','ReflectionObject','ReflectionConstant','ReflectionClassConstant','UnitEnum','BackedEnum','PropertyHookType','RoundingMode','ReflectionEnum','ReflectionEnumUnitCase','ReflectionEnumBackedCase','SplObjectStorage','ArrayIterator','ArrayObject','IteratorIterator','InfiniteIterator','LimitIterator','SplFileInfo','RecursiveDirectoryIterator','FilterIterator','CallbackFilterIterator','RegexIterator','RecursiveArrayIterator','RecursiveIteratorIterator','SplDoublyLinkedList','SplStack','SplFixedArray','SplObserver','SplSubject','ReflectionReference','php_user_filter','Closure','DateTimeInterface','DateInterval','DateTimeZone','DateTime','DateTimeImmutable','Uri\UriComparisonMode','Uri\UriError','Uri\UriException','Uri\InvalidUriException','Uri\Rfc3986\Uri','Uri\WhatWg\UrlValidationErrorType','Uri\WhatWg\UrlValidationError','Uri\WhatWg\InvalidUrlException','Uri\WhatWg\Url','Directory','PhpToken','HashContext','dir','yield')) {
+                'ArithmeticError','DivisionByZeroError','AssertionError','UnhandledMatchError','Traversable','Iterator','EmptyIterator','OuterIterator','RecursiveIterator','IteratorAggregate','Countable','JsonSerializable','ArrayAccess','Serializable','__PHP_Incomplete_Class','Attribute','AllowDynamicProperties','Deprecated','NoDiscard','Override','DelayedTargetValidation','ReturnTypeWillChange','SensitiveParameter','SensitiveParameterValue','WeakReference','WeakMap','WeakMapIterator','MultipleIterator','Random\Engine','Random\CryptoSafeEngine','Random\RandomError','Random\BrokenRandomEngineError','Random\RandomException','Random\Engine\Mt19937','Random\Engine\PcgOneseq128XslRr64','Random\Engine\Xoshiro256StarStar','Random\Engine\Secure','Random\IntervalBoundary','Random\Randomizer','Generator','ClosedGeneratorException','Fiber','FiberError','ReflectionException','ReflectionType','ReflectionNamedType','ReflectionUnionType','ReflectionIntersectionType','ReflectionAttribute','ReflectionParameter','ReflectionProperty','ReflectionFunction','ReflectionMethod','ReflectionClass','ReflectionObject','ReflectionConstant','ReflectionClassConstant','UnitEnum','BackedEnum','PropertyHookType','RoundingMode','ReflectionEnum','ReflectionEnumUnitCase','ReflectionEnumBackedCase','SplObjectStorage','ArrayIterator','ArrayObject','IteratorIterator','InfiniteIterator','LimitIterator','SplFileInfo','RecursiveDirectoryIterator','FilterIterator','CallbackFilterIterator','RegexIterator','RecursiveArrayIterator','RecursiveIteratorIterator','SplDoublyLinkedList','SplStack','SplFixedArray','SplObserver','SplSubject','ReflectionReference','php_user_filter','Closure','DateTimeInterface','DateInterval','DateTimeZone','DateTime','DateTimeImmutable','Uri\UriComparisonMode','Uri\UriError','Uri\UriException','Uri\InvalidUriException','Uri\Rfc3986\Uri','Uri\WhatWg\UrlValidationErrorType','Uri\WhatWg\UrlValidationError','Uri\WhatWg\InvalidUrlException','Uri\WhatWg\Url','Directory','PhpToken','HashContext','dir','yield')) {
                 [void]$triggers.Add($word)
             }
             $script:ALLPhpPreludeTriggersV18 = $triggers
@@ -4473,6 +4578,128 @@ final class HashContext {
                 $afs.Callback = $null
                 $afs.FiberContext = $null
             }
+        }
+        function Invoke-PhpWithRandomExceptionBridge([scriptblock]$action) {
+            try {
+                return (& $action)
+            } catch {
+                $curEx = $_.Exception
+                while ($null -ne $curEx) {
+                    if ($curEx -is [AllPhp.RandomRuntime.PhpBrokenEngineException]) {
+                        Throw-PhpError 'Random\BrokenRandomEngineError' $curEx.Message
+                    }
+                    if ($curEx -is [AllPhp.RandomRuntime.PhpRandomValueException]) {
+                        Throw-PhpError 'ValueError' $curEx.Message
+                    }
+                    if ($curEx -is [AllPhp.RandomRuntime.PhpRandomSerializeException]) {
+                        Throw-PhpError 'Exception' $curEx.Message
+                    }
+                    $curEx = $curEx.InnerException
+                }
+                throw
+            }
+        }
+        function Read-PhpUserRandomRawBytes($engObj) {
+            $prevIntCb = [bool]$state.NextCallbackInternalFrame
+            $state.NextCallbackInternalFrame = $true
+            try {
+                $rawRet = Invoke-PhpMethod $engObj 'generate' @()
+            } finally {
+                $state.NextCallbackInternalFrame = $prevIntCb
+            }
+            if (Is-PhpRefCell $rawRet) { $rawRet = $rawRet.Value }
+            $bytes = (To-PhpBytes $rawRet).ToArray()
+            if ($bytes.Length -eq 0) {
+                Throw-PhpError 'Random\BrokenRandomEngineError' 'A random engine must return a non-empty string'
+            }
+            return ,$bytes
+        }
+        function Read-PhpUserRandomExactBytes($engObj, [int]$needed) {
+            [byte[]]$c = Read-PhpUserRandomRawBytes $engObj
+            if ($c.Length -ge $needed) { return ,$c }
+            $buf = [byte[]]::new($needed)
+            [System.Buffer]::BlockCopy($c, 0, $buf, 0, $c.Length)
+            $pos = $c.Length
+            while ($pos -lt $needed) {
+                [byte[]]$more = Read-PhpUserRandomRawBytes $engObj
+                $take = [Math]::Min($more.Length, $needed - $pos)
+                [System.Buffer]::BlockCopy($more, 0, $buf, $pos, $take)
+                $pos += $take
+            }
+            return ,$buf
+        }
+        function Invoke-PhpUserRandomU32($engObj) {
+            $b = Read-PhpUserRandomExactBytes $engObj 4
+            return [AllPhp.RandomRuntime.ByteHelpers]::ReadUInt32LE($b, 0)
+        }
+        function Invoke-PhpUserRandomU64($engObj) {
+            $b = Read-PhpUserRandomExactBytes $engObj 8
+            return [AllPhp.RandomRuntime.ByteHelpers]::ReadUInt64LE($b, 0)
+        }
+        function Invoke-PhpUserRange32($engObj, [uint32]$umax) {
+            [uint32]$r = Invoke-PhpUserRandomU32 $engObj
+            if ($umax -eq [uint32]::MaxValue) { return $r }
+            [uint32]$span = $umax + [uint32]1
+            if (($span -band ($span - [uint32]1)) -eq [uint32]0) { return ($r -band $umax) }
+            [uint64]$limit = ([uint64]0x100000000 - ([uint64]0x100000000 % [uint64]$span)) - [uint64]1
+            $attempts = 0
+            while ([uint64]$r -gt $limit) {
+                $attempts++
+                if ($attempts -gt 50) {
+                    Throw-PhpError 'Random\BrokenRandomEngineError' 'Failed to generate an acceptable random number in 50 attempts'
+                }
+                $r = Invoke-PhpUserRandomU32 $engObj
+            }
+            return ($r % $span)
+        }
+        function Invoke-PhpUserRange64($engObj, [uint64]$umax) {
+            [uint64]$r = Invoke-PhpUserRandomU64 $engObj
+            if ($umax -eq [uint64]::MaxValue) { return $r }
+            [uint64]$span = $umax + [uint64]1
+            if (($span -band ($span - [uint64]1)) -eq [uint64]0) { return ($r -band $umax) }
+            [uint64]$rem = ([uint64]::MaxValue % $span) + [uint64]1
+            [uint64]$limit = if ($rem -eq $span) { [uint64]::MaxValue } else { [uint64]::MaxValue - $rem }
+            $attempts = 0
+            while ($r -gt $limit) {
+                $attempts++
+                if ($attempts -gt 50) {
+                    Throw-PhpError 'Random\BrokenRandomEngineError' 'Failed to generate an acceptable random number in 50 attempts'
+                }
+                $r = Invoke-PhpUserRandomU64 $engObj
+            }
+            return ($r % $span)
+        }
+        function Invoke-PhpUserRangeInt($engObj, [long]$minVal, [long]$maxVal) {
+            [uint64]$umax = ([decimal]$maxVal - [decimal]$minVal)
+            if ($umax -le [uint64][uint32]::MaxValue) {
+                [uint64]$off = [uint64](Invoke-PhpUserRange32 $engObj ([uint32]$umax))
+            } else {
+                [uint64]$off = Invoke-PhpUserRange64 $engObj $umax
+            }
+            return [long]([decimal]$minVal + [decimal]$off)
+        }
+        function Get-PhpNativeRandomEngine($engObj) {
+            if ($null -eq $engObj) { return $null }
+            if ($engObj.PSObject.Properties['RandomEngineState'] -and $null -ne $engObj.RandomEngineState) {
+                return $engObj.RandomEngineState
+            }
+            if ($engObj.Class -ceq 'Random\Engine\Secure') {
+                $sec = [AllPhp.RandomRuntime.PhpSecureEngine]::new()
+                $engObj | Add-Member -NotePropertyName RandomEngineState -NotePropertyValue $sec -Force
+                return $sec
+            }
+            return $null
+        }
+        function ConvertTo-PhpHexStatesArray($hexArr, [bool]$withCountMode, [int]$countVal, [int]$modeVal) {
+            $arr = New-PhpArray
+            foreach ($h in $hexArr) {
+                Set-PhpArrayItem $arr $null (To-PhpBytes ([string]$h)) $true
+            }
+            if ($withCountMode) {
+                Set-PhpArrayItem $arr $null ([long]$countVal) $true
+                Set-PhpArrayItem $arr $null ([long]$modeVal) $true
+            }
+            return $arr
         }
         function Invoke-PhpInternalDispatch($argExprs) {
             $evalArgs = [System.Collections.Generic.List[object]]::new()
@@ -8334,6 +8561,499 @@ final class HashContext {
                     }
                     $self | Add-Member -NotePropertyName HashContextState -NotePropertyValue $ctxState -Force
                     return $null
+                }
+                'Random\Engine\Mt19937::__construct' {
+                    $seedArg = if ($evalArgs.Count -ge 3) { $evalArgs[2] } else { $null }
+                    $modeArg = if ($evalArgs.Count -ge 4 -and $null -ne $evalArgs[3]) { [long]$evalArgs[3] } else { [long]0 }
+                    if ($modeArg -ne 0 -and $modeArg -ne 1) {
+                        Throw-PhpError 'ValueError' 'Random\Engine\Mt19937::__construct(): Argument #2 ($mode) must be either MT_RAND_MT19937 or MT_RAND_PHP'
+                    }
+                    if ($modeArg -eq 1 -and ($isCli -or $PhpDiagnostics)) {
+                        Write-PhpDiagnostic 8192 'The MT_RAND_PHP variant of Mt19937 is deprecated'
+                    }
+                    $mtEng = if ($null -eq $seedArg) {
+                        [AllPhp.RandomRuntime.PhpMt19937Engine]::new([AllPhp.RandomRuntime.ByteHelpers]::GenerateCryptoSeed32(), [int]$modeArg)
+                    } else {
+                        [uint32]$uSeed = ([long]$seedArg -band 0xffffffffL)
+                        [AllPhp.RandomRuntime.PhpMt19937Engine]::new($uSeed, [int]$modeArg)
+                    }
+                    $self | Add-Member -NotePropertyName RandomEngineState -NotePropertyValue $mtEng -Force
+                    return $null
+                }
+                'Random\Engine\Mt19937::generate' {
+                    $mtEng = $self.RandomEngineState
+                    return [AllPhp.ByteValues.PhpBytes]::FromBytes($mtEng.Generate())
+                }
+                'Random\Engine\Mt19937::__serialize' {
+                    $mtEng = $self.RandomEngineState
+                    $stArr = ConvertTo-PhpHexStatesArray ($mtEng.SerializeHexStates()) $true $mtEng.Count $mtEng.Mode
+                    $out = New-PhpArray
+                    Set-PhpArrayItem $out $null (New-PhpArray) $true
+                    Set-PhpArrayItem $out $null $stArr $true
+                    return $out
+                }
+                'Random\Engine\Mt19937::__debugInfo' {
+                    $mtEng = $self.RandomEngineState
+                    $stArr = ConvertTo-PhpHexStatesArray ($mtEng.SerializeHexStates()) $true $mtEng.Count $mtEng.Mode
+                    $out = New-PhpArray
+                    Set-PhpArrayItem $out '__states' $stArr $false
+                    return $out
+                }
+                'Random\Engine\Mt19937::__unserialize' {
+                    $dataArr = if ($evalArgs.Count -ge 3) { $evalArgs[2] } else { $null }
+                    $k0 = New-PhpIntegerKey 0; $k1 = New-PhpIntegerKey 1
+                    $okMt = $false
+                    $parsedMt = $null
+                    if ((Is-PhpArray $dataArr) -and $dataArr.Items.Count -eq 2 -and $dataArr.Items.Contains($k0) -and $dataArr.Items.Contains($k1)) {
+                        $d0 = $dataArr.Items[$k0]
+                        $d1 = $dataArr.Items[$k1]
+                        if ((Is-PhpArray $d0) -and $d0.Items.Count -eq 0 -and (Is-PhpArray $d1) -and $d1.Items.Count -eq 626) {
+                            $hexArr = [string[]]::new(624)
+                            $allStr = $true
+                            for ($mi = 0; $mi -lt 624; $mi++) {
+                                $mk = New-PhpIntegerKey ([long]$mi)
+                                if (-not $d1.Items.Contains($mk)) { $allStr = $false; break }
+                                $mv = $d1.Items[$mk]
+                                if (-not (Is-PhpStringValue $mv)) { $allStr = $false; break }
+                                $hexArr[$mi] = Get-PhpHostText (To-PhpBytes $mv)
+                            }
+                            $mkC = New-PhpIntegerKey 624; $mkM = New-PhpIntegerKey 625
+                            if ($allStr -and $d1.Items.Contains($mkC) -and $d1.Items.Contains($mkM)) {
+                                $cv = $d1.Items[$mkC]; $mv2 = $d1.Items[$mkM]
+                                if (($cv -is [long] -or $cv -is [int]) -and ($mv2 -is [long] -or $mv2 -is [int])) {
+                                    $cInt = [long]$cv; $mInt = [long]$mv2
+                                    if ($cInt -ge 0 -and $cInt -le 624 -and ($mInt -eq 0 -or $mInt -eq 1)) {
+                                        $okMt = [AllPhp.RandomRuntime.PhpMt19937Engine]::TryUnserialize($hexArr, [int]$cInt, [int]$mInt, [ref]$parsedMt)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (-not $okMt -or $null -eq $parsedMt) {
+                        Throw-PhpError 'Exception' 'Invalid serialization data for Random\Engine\Mt19937 object'
+                    }
+                    $self | Add-Member -NotePropertyName RandomEngineState -NotePropertyValue $parsedMt -Force
+                    return $null
+                }
+                'Random\Engine\PcgOneseq128XslRr64::__construct' {
+                    $seedArg = if ($evalArgs.Count -ge 3) { $evalArgs[2] } else { $null }
+                    $pcgEng = Invoke-PhpWithRandomExceptionBridge {
+                        if ($null -eq $seedArg) {
+                            return [AllPhp.RandomRuntime.PhpPcg128Engine]::new()
+                        } elseif ($seedArg -is [long] -or $seedArg -is [int]) {
+                            return [AllPhp.RandomRuntime.PhpPcg128Engine]::new([long]$seedArg)
+                        } else {
+                            $sb = (To-PhpBytes $seedArg).ToArray()
+                            return [AllPhp.RandomRuntime.PhpPcg128Engine]::new([byte[]]$sb)
+                        }
+                    }
+                    $self | Add-Member -NotePropertyName RandomEngineState -NotePropertyValue $pcgEng -Force
+                    return $null
+                }
+                'Random\Engine\PcgOneseq128XslRr64::generate' {
+                    $pcgEng = $self.RandomEngineState
+                    return [AllPhp.ByteValues.PhpBytes]::FromBytes($pcgEng.Generate())
+                }
+                'Random\Engine\PcgOneseq128XslRr64::jump' {
+                    $adv = [long]$evalArgs[2]
+                    if ($adv -lt 0) {
+                        Throw-PhpError 'ValueError' 'Random\Engine\PcgOneseq128XslRr64::jump(): Argument #1 ($advance) must be greater than or equal to 0'
+                    }
+                    $self.RandomEngineState.Jump([uint64]$adv)
+                    return $null
+                }
+                'Random\Engine\PcgOneseq128XslRr64::__serialize' {
+                    $pcgEng = $self.RandomEngineState
+                    $stArr = ConvertTo-PhpHexStatesArray ($pcgEng.SerializeHexStates()) $false 0 0
+                    $out = New-PhpArray
+                    Set-PhpArrayItem $out $null (New-PhpArray) $true
+                    Set-PhpArrayItem $out $null $stArr $true
+                    return $out
+                }
+                'Random\Engine\PcgOneseq128XslRr64::__debugInfo' {
+                    $pcgEng = $self.RandomEngineState
+                    $stArr = ConvertTo-PhpHexStatesArray ($pcgEng.SerializeHexStates()) $false 0 0
+                    $out = New-PhpArray
+                    Set-PhpArrayItem $out '__states' $stArr $false
+                    return $out
+                }
+                'Random\Engine\PcgOneseq128XslRr64::__unserialize' {
+                    $dataArr = if ($evalArgs.Count -ge 3) { $evalArgs[2] } else { $null }
+                    $k0 = New-PhpIntegerKey 0; $k1 = New-PhpIntegerKey 1
+                    $okPcg = $false
+                    $parsedPcg = $null
+                    if ((Is-PhpArray $dataArr) -and $dataArr.Items.Count -eq 2 -and $dataArr.Items.Contains($k0) -and $dataArr.Items.Contains($k1)) {
+                        $d0 = $dataArr.Items[$k0]
+                        $d1 = $dataArr.Items[$k1]
+                        if ((Is-PhpArray $d0) -and $d0.Items.Count -eq 0 -and (Is-PhpArray $d1) -and $d1.Items.Count -eq 2 -and $d1.Items.Contains($k0) -and $d1.Items.Contains($k1)) {
+                            $v0 = $d1.Items[$k0]; $v1 = $d1.Items[$k1]
+                            if ((Is-PhpStringValue $v0) -and (Is-PhpStringValue $v1)) {
+                                $okPcg = [AllPhp.RandomRuntime.PhpPcg128Engine]::TryUnserialize((Get-PhpHostText (To-PhpBytes $v0)), (Get-PhpHostText (To-PhpBytes $v1)), [ref]$parsedPcg)
+                            }
+                        }
+                    }
+                    if (-not $okPcg -or $null -eq $parsedPcg) {
+                        Throw-PhpError 'Exception' 'Invalid serialization data for Random\Engine\PcgOneseq128XslRr64 object'
+                    }
+                    $self | Add-Member -NotePropertyName RandomEngineState -NotePropertyValue $parsedPcg -Force
+                    return $null
+                }
+                'Random\Engine\Xoshiro256StarStar::__construct' {
+                    $seedArg = if ($evalArgs.Count -ge 3) { $evalArgs[2] } else { $null }
+                    $xoEng = Invoke-PhpWithRandomExceptionBridge {
+                        if ($null -eq $seedArg) {
+                            return [AllPhp.RandomRuntime.PhpXoshiro256Engine]::new()
+                        } elseif ($seedArg -is [long] -or $seedArg -is [int]) {
+                            return [AllPhp.RandomRuntime.PhpXoshiro256Engine]::new([long]$seedArg)
+                        } else {
+                            $sb = (To-PhpBytes $seedArg).ToArray()
+                            return [AllPhp.RandomRuntime.PhpXoshiro256Engine]::new([byte[]]$sb)
+                        }
+                    }
+                    $self | Add-Member -NotePropertyName RandomEngineState -NotePropertyValue $xoEng -Force
+                    return $null
+                }
+                'Random\Engine\Xoshiro256StarStar::generate' {
+                    return [AllPhp.ByteValues.PhpBytes]::FromBytes($self.RandomEngineState.Generate())
+                }
+                'Random\Engine\Xoshiro256StarStar::jump' {
+                    $self.RandomEngineState.Jump()
+                    return $null
+                }
+                'Random\Engine\Xoshiro256StarStar::jumpLong' {
+                    $self.RandomEngineState.JumpLong()
+                    return $null
+                }
+                'Random\Engine\Xoshiro256StarStar::__serialize' {
+                    $xoEng = $self.RandomEngineState
+                    $stArr = ConvertTo-PhpHexStatesArray ($xoEng.SerializeHexStates()) $false 0 0
+                    $out = New-PhpArray
+                    Set-PhpArrayItem $out $null (New-PhpArray) $true
+                    Set-PhpArrayItem $out $null $stArr $true
+                    return $out
+                }
+                'Random\Engine\Xoshiro256StarStar::__debugInfo' {
+                    $xoEng = $self.RandomEngineState
+                    $stArr = ConvertTo-PhpHexStatesArray ($xoEng.SerializeHexStates()) $false 0 0
+                    $out = New-PhpArray
+                    Set-PhpArrayItem $out '__states' $stArr $false
+                    return $out
+                }
+                'Random\Engine\Xoshiro256StarStar::__unserialize' {
+                    $dataArr = if ($evalArgs.Count -ge 3) { $evalArgs[2] } else { $null }
+                    $k0 = New-PhpIntegerKey 0; $k1 = New-PhpIntegerKey 1
+                    $okXo = $false
+                    $parsedXo = $null
+                    if ((Is-PhpArray $dataArr) -and $dataArr.Items.Count -eq 2 -and $dataArr.Items.Contains($k0) -and $dataArr.Items.Contains($k1)) {
+                        $d0 = $dataArr.Items[$k0]
+                        $d1 = $dataArr.Items[$k1]
+                        if ((Is-PhpArray $d0) -and $d0.Items.Count -eq 0 -and (Is-PhpArray $d1) -and $d1.Items.Count -eq 4) {
+                            $hex4 = [string[]]::new(4)
+                            $allStr = $true
+                            for ($xi = 0; $xi -lt 4; $xi++) {
+                                $xk = New-PhpIntegerKey ([long]$xi)
+                                if (-not $d1.Items.Contains($xk)) { $allStr = $false; break }
+                                $xv = $d1.Items[$xk]
+                                if (-not (Is-PhpStringValue $xv)) { $allStr = $false; break }
+                                $hex4[$xi] = Get-PhpHostText (To-PhpBytes $xv)
+                            }
+                            if ($allStr) {
+                                $okXo = [AllPhp.RandomRuntime.PhpXoshiro256Engine]::TryUnserialize($hex4, [ref]$parsedXo)
+                            }
+                        }
+                    }
+                    if (-not $okXo -or $null -eq $parsedXo) {
+                        Throw-PhpError 'Exception' 'Invalid serialization data for Random\Engine\Xoshiro256StarStar object'
+                    }
+                    $self | Add-Member -NotePropertyName RandomEngineState -NotePropertyValue $parsedXo -Force
+                    return $null
+                }
+                'Random\Engine\Secure::generate' {
+                    $secEng = Get-PhpNativeRandomEngine $self
+                    return [AllPhp.ByteValues.PhpBytes]::FromBytes($secEng.Generate())
+                }
+                'Random\Randomizer::__serialize' {
+                    $engVal = $self.Props['engine']
+                    $inner = New-PhpArray
+                    Set-PhpArrayItem $inner 'engine' $engVal $false
+                    $out = New-PhpArray
+                    Set-PhpArrayItem $out $null $inner $true
+                    return $out
+                }
+                'Random\Randomizer::__unserialize' {
+                    if ($self.Props.ContainsKey('engine')) {
+                        Throw-PhpError 'Exception' 'Invalid serialization data for Random\Randomizer object'
+                    }
+                    $dataArr = if ($evalArgs.Count -ge 3) { $evalArgs[2] } else { $null }
+                    $k0 = New-PhpIntegerKey 0
+                    $kEng = To-PhpKey (To-PhpBytes 'engine') $false
+                    $engCandidate = $null
+                    $validRnd = $false
+                    if ((Is-PhpArray $dataArr) -and $dataArr.Items.Count -eq 1 -and $dataArr.Items.Contains($k0)) {
+                        $d0 = $dataArr.Items[$k0]
+                        if ((Is-PhpArray $d0) -and $d0.Items.Count -eq 1 -and $d0.Items.Contains($kEng)) {
+                            $engCandidate = $d0.Items[$kEng]
+                            if (Is-PhpRefCell $engCandidate) { $engCandidate = $engCandidate.Value }
+                            if ((Is-PhpObject $engCandidate) -and (Test-PhpInstanceOf $engCandidate.Class 'Random\Engine')) {
+                                $validRnd = $true
+                            }
+                        }
+                    }
+                    if (-not $validRnd) {
+                        Throw-PhpError 'Exception' 'Invalid serialization data for Random\Randomizer object'
+                    }
+                    $self.Props['engine'] = $engCandidate
+                    if ($self.PSObject.Properties['UnsetProps'] -and $null -ne $self.UnsetProps) {
+                        [void]$self.UnsetProps.Remove('engine')
+                    }
+                    return $null
+                }
+                'Random\Randomizer::nextInt' {
+                    $engObj = $self.Props['engine']
+                    $nat = Get-PhpNativeRandomEngine $engObj
+                    if ($null -ne $nat) {
+                        return [long]([AllPhp.RandomRuntime.PhpRandomOps]::NextInt($nat))
+                    }
+                    $chunk = Read-PhpUserRandomRawBytes $engObj
+                    $len = [Math]::Min($chunk.Length, 8)
+                    $buf8 = [byte[]]::new(8)
+                    [System.Buffer]::BlockCopy($chunk, 0, $buf8, 0, $len)
+                    [uint64]$raw = [AllPhp.RandomRuntime.ByteHelpers]::ReadUInt64LE($buf8, 0)
+                    return [long]($raw -shr 1)
+                }
+                'Random\Randomizer::nextFloat' {
+                    $engObj = $self.Props['engine']
+                    $nat = Get-PhpNativeRandomEngine $engObj
+                    if ($null -ne $nat) {
+                        return [double]([AllPhp.RandomRuntime.PhpRandomOps]::NextFloat($nat))
+                    }
+                    [uint64]$u64 = Invoke-PhpUserRandomU64 $engObj
+                    return [double]([double]($u64 -shr 11) * (1.0 / 9007199254740992.0))
+                }
+                'Random\Randomizer::getFloat' {
+                    $engObj = $self.Props['engine']
+                    $minV = [double]$evalArgs[2]
+                    $maxV = [double]$evalArgs[3]
+                    $bdObj = $evalArgs[4]
+                    $bdInt = switch ($bdObj.EnumCase) {
+                        'ClosedOpen' { 0 }
+                        'ClosedClosed' { 1 }
+                        'OpenClosed' { 2 }
+                        'OpenOpen' { 3 }
+                        default { 0 }
+                    }
+                    $nat = Get-PhpNativeRandomEngine $engObj
+                    if ($null -ne $nat) {
+                        return (Invoke-PhpWithRandomExceptionBridge {
+                            return [double]([AllPhp.RandomRuntime.PhpRandomOps]::GetFloat($nat, $minV, $maxV, $bdInt))
+                        })
+                    }
+                    $gParams = Invoke-PhpWithRandomExceptionBridge {
+                        return [AllPhp.RandomRuntime.PhpRandomOps]::ComputeGammaSectionParams($minV, $maxV, $bdInt)
+                    }
+                    [uint64]$k = Invoke-PhpUserRange64 $engObj $gParams.Umax
+                    return [double]([AllPhp.RandomRuntime.PhpRandomOps]::FinishGammaSection($gParams, $k))
+                }
+                'Random\Randomizer::getInt' {
+                    $engObj = $self.Props['engine']
+                    $minV = [long]$evalArgs[2]
+                    $maxV = [long]$evalArgs[3]
+                    if ($maxV -lt $minV) {
+                        Throw-PhpError 'ValueError' 'Random\Randomizer::getInt(): Argument #2 ($max) must be greater than or equal to argument #1 ($min)'
+                    }
+                    $nat = Get-PhpNativeRandomEngine $engObj
+                    if ($null -ne $nat) {
+                        return (Invoke-PhpWithRandomExceptionBridge {
+                            return [long]([AllPhp.RandomRuntime.PhpRandomOps]::RangeInt($nat, $minV, $maxV, $true))
+                        })
+                    }
+                    return (Invoke-PhpUserRangeInt $engObj $minV $maxV)
+                }
+                'Random\Randomizer::getBytes' {
+                    $engObj = $self.Props['engine']
+                    $lenArg = [long]$evalArgs[2]
+                    if ($lenArg -lt 1) {
+                        Throw-PhpError 'ValueError' 'Random\Randomizer::getBytes(): Argument #1 ($length) must be greater than 0'
+                    }
+                    if ($lenArg -gt [int]::MaxValue) {
+                        Throw-PhpError 'ValueError' 'Random\Randomizer::getBytes(): Argument #1 ($length) is too large'
+                    }
+                    $nat = Get-PhpNativeRandomEngine $engObj
+                    if ($null -ne $nat) {
+                        $outB = Invoke-PhpWithRandomExceptionBridge {
+                            return [AllPhp.RandomRuntime.PhpRandomOps]::GetBytes($nat, [int]$lenArg)
+                        }
+                        return [AllPhp.ByteValues.PhpBytes]::FromBytes($outB)
+                    }
+                    $needLen = [int]$lenArg
+                    $resBuf = [byte[]]::new($needLen)
+                    $pos = 0
+                    while ($pos -lt $needLen) {
+                        $chunk = Read-PhpUserRandomRawBytes $engObj
+                        $take = [Math]::Min([Math]::Min($chunk.Length, 8), $needLen - $pos)
+                        [System.Buffer]::BlockCopy($chunk, 0, $resBuf, $pos, $take)
+                        $pos += $take
+                    }
+                    return [AllPhp.ByteValues.PhpBytes]::FromBytes($resBuf)
+                }
+                'Random\Randomizer::getBytesFromString' {
+                    $engObj = $self.Props['engine']
+                    $alphaBytes = (To-PhpBytes $evalArgs[2]).ToArray()
+                    $lenArg = [long]$evalArgs[3]
+                    if ($alphaBytes.Length -eq 0) {
+                        Throw-PhpError 'ValueError' 'Random\Randomizer::getBytesFromString(): Argument #1 ($string) must not be empty'
+                    }
+                    if ($lenArg -lt 1) {
+                        Throw-PhpError 'ValueError' 'Random\Randomizer::getBytesFromString(): Argument #2 ($length) must be greater than 0'
+                    }
+                    $nat = Get-PhpNativeRandomEngine $engObj
+                    if ($null -ne $nat) {
+                        $outB = Invoke-PhpWithRandomExceptionBridge {
+                            return [AllPhp.RandomRuntime.PhpRandomOps]::GetBytesFromString($nat, $alphaBytes, [int]$lenArg)
+                        }
+                        return [AllPhp.ByteValues.PhpBytes]::FromBytes($outB)
+                    }
+                    $needLen = [int]$lenArg
+                    $resBuf = [byte[]]::new($needLen)
+                    if ($alphaBytes.Length -le 256) {
+                        $maxOff = $alphaBytes.Length - 1
+                        $mask = $maxOff
+                        $mask = $mask -bor ($mask -shr 1)
+                        $mask = $mask -bor ($mask -shr 2)
+                        $mask = $mask -bor ($mask -shr 4)
+                        $pos = 0
+                        $failures = 0
+                        while ($pos -lt $needLen) {
+                            $chunk = Read-PhpUserRandomRawBytes $engObj
+                            $take = [Math]::Min($chunk.Length, 8)
+                            for ($ci = 0; $ci -lt $take -and $pos -lt $needLen; $ci++) {
+                                $off = [int]$chunk[$ci] -band $mask
+                                if ($off -le $maxOff) {
+                                    $resBuf[$pos++] = $alphaBytes[$off]
+                                    $failures = 0
+                                } else {
+                                    $failures++
+                                    if ($failures -gt 50) {
+                                        Throw-PhpError 'Random\BrokenRandomEngineError' 'Failed to generate an acceptable random number in 50 attempts'
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        [long]$maxIdx = [long]($alphaBytes.Length - 1)
+                        for ($pos = 0; $pos -lt $needLen; $pos++) {
+                            $off = [int](Invoke-PhpUserRangeInt $engObj ([long]0) $maxIdx)
+                            $resBuf[$pos] = $alphaBytes[$off]
+                        }
+                    }
+                    return [AllPhp.ByteValues.PhpBytes]::FromBytes($resBuf)
+                }
+                'Random\Randomizer::shuffleBytes' {
+                    $engObj = $self.Props['engine']
+                    $inBytes = (To-PhpBytes $evalArgs[2]).ToArray()
+                    $nat = Get-PhpNativeRandomEngine $engObj
+                    if ($null -ne $nat) {
+                        $outB = Invoke-PhpWithRandomExceptionBridge {
+                            return [AllPhp.RandomRuntime.PhpRandomOps]::ShuffleBytes($nat, $inBytes)
+                        }
+                        return [AllPhp.ByteValues.PhpBytes]::FromBytes($outB)
+                    }
+                    $buf = [byte[]]::new($inBytes.Length)
+                    if ($inBytes.Length -gt 0) { [System.Buffer]::BlockCopy($inBytes, 0, $buf, 0, $inBytes.Length) }
+                    for ($si = $buf.Length - 1; $si -gt 0; $si--) {
+                        $sj = [int](Invoke-PhpUserRangeInt $engObj ([long]0) ([long]$si))
+                        $tmp = $buf[$si]; $buf[$si] = $buf[$sj]; $buf[$sj] = $tmp
+                    }
+                    return [AllPhp.ByteValues.PhpBytes]::FromBytes($buf)
+                }
+                'Random\Randomizer::shuffleArray' {
+                    $engObj = $self.Props['engine']
+                    $arr = $evalArgs[2]
+                    $cnt = $arr.Items.Count
+                    $outArr = New-PhpArray
+                    if ($cnt -eq 0) { return $outArr }
+                    $nat = Get-PhpNativeRandomEngine $engObj
+                    if ($null -ne $nat) {
+                        $idxs = Invoke-PhpWithRandomExceptionBridge {
+                            return [AllPhp.RandomRuntime.PhpRandomOps]::ShuffleIndices($nat, $cnt)
+                        }
+                    } else {
+                        $idxs = [int[]]::new($cnt)
+                        for ($si = 0; $si -lt $cnt; $si++) { $idxs[$si] = $si }
+                        for ($si = $cnt - 1; $si -gt 0; $si--) {
+                            $sj = [int](Invoke-PhpUserRangeInt $engObj ([long]0) ([long]$si))
+                            $tmp = $idxs[$si]; $idxs[$si] = $idxs[$sj]; $idxs[$sj] = $tmp
+                        }
+                    }
+                    $vals = [object[]]::new($cnt)
+                    $vi = 0
+                    foreach ($ak in $arr.Items.Keys) {
+                        $v = $arr.Items[$ak]
+                        if (Is-PhpRefCell $v) { $v = $v.Value }
+                        $vals[$vi++] = $v
+                    }
+                    for ($si = 0; $si -lt $cnt; $si++) {
+                        Set-PhpArrayItem $outArr $null (Copy-PhpValue $vals[$idxs[$si]]) $true
+                    }
+                    return $outArr
+                }
+                'Random\Randomizer::pickArrayKeys' {
+                    $engObj = $self.Props['engine']
+                    $arr = $evalArgs[2]
+                    $numArg = [long]$evalArgs[3]
+                    $cnt = $arr.Items.Count
+                    if ($cnt -eq 0) {
+                        Throw-PhpError 'ValueError' 'Random\Randomizer::pickArrayKeys(): Argument #1 ($array) must not be empty'
+                    }
+                    if ($numArg -lt 1 -or $numArg -gt $cnt) {
+                        Throw-PhpError 'ValueError' 'Random\Randomizer::pickArrayKeys(): Argument #2 ($num) must be between 1 and the number of elements in argument #1 ($array)'
+                    }
+                    $pickN = [int]$numArg
+                    $nat = Get-PhpNativeRandomEngine $engObj
+                    if ($null -ne $nat) {
+                        $pickedIdxs = Invoke-PhpWithRandomExceptionBridge {
+                            return [AllPhp.RandomRuntime.PhpRandomOps]::PickArrayIndices($nat, $cnt, $pickN)
+                        }
+                    } else {
+                        if ($pickN -eq $cnt) {
+                            $pickedIdxs = [int[]]::new($cnt)
+                            for ($pi = 0; $pi -lt $cnt; $pi++) { $pickedIdxs[$pi] = $pi }
+                        } elseif ($pickN -eq 1) {
+                            $pickedIdxs = [int[]]@( [int](Invoke-PhpUserRangeInt $engObj ([long]0) ([long]($cnt - 1))) )
+                        } else {
+                            $complement = ($pickN -gt [int]($cnt / 2))
+                            $target = if ($complement) { $cnt - $pickN } else { $pickN }
+                            $pickedFlags = [bool[]]::new($cnt)
+                            [long]$maxIdx = [long]($cnt - 1)
+                            for ($pi = 0; $pi -lt $target; $pi++) {
+                                $ri = [int](Invoke-PhpUserRangeInt $engObj ([long]0) $maxIdx)
+                                $attempts = 0
+                                while ($pickedFlags[$ri]) {
+                                    $attempts++
+                                    if ($attempts -gt 50) {
+                                        Throw-PhpError 'Random\BrokenRandomEngineError' 'Failed to generate an acceptable random number in 50 attempts'
+                                    }
+                                    $ri = [int](Invoke-PhpUserRangeInt $engObj ([long]0) $maxIdx)
+                                }
+                                $pickedFlags[$ri] = $true
+                            }
+                            $pickedIdxs = [int[]]::new($pickN)
+                            $rp = 0
+                            for ($pi = 0; $pi -lt $cnt; $pi++) {
+                                if ($pickedFlags[$pi] -ne $complement) { $pickedIdxs[$rp++] = $pi }
+                            }
+                        }
+                    }
+                    $keysList = [object[]]::new($cnt)
+                    $ki = 0
+                    foreach ($ak in $arr.Items.Keys) { $keysList[$ki++] = $ak }
+                    $outArr = New-PhpArray
+                    foreach ($pi in $pickedIdxs) {
+                        $kObj = $keysList[$pi]
+                        $phpKeyVal = if ($kObj.IsInteger) { [long]$kObj.IntegerValue } else { $kObj.BytesValue }
+                        Set-PhpArrayItem $outArr $null $phpKeyVal $true
+                    }
+                    return $outArr
                 }
             }
             throw "ALL PHP: Unknown internal dispatch '$op'"

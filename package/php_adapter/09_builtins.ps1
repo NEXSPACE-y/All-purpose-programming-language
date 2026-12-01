@@ -13,6 +13,22 @@
             }
             return $v
         }
+        function Get-PhpGlobalMt19937 {
+            $mt = $state['GlobalMt19937']
+            if ($null -eq $mt) {
+                $mt = [AllPhp.RandomRuntime.PhpMt19937Engine]::new()
+                $state['GlobalMt19937'] = $mt
+            }
+            return $mt
+        }
+        function Get-PhpGlobalLcg {
+            $lcg = $state['GlobalLcg']
+            if ($null -eq $lcg) {
+                $lcg = [AllPhp.RandomRuntime.PhpLcgState]::new()
+                $state['GlobalLcg'] = $lcg
+            }
+            return $lcg
+        }
         function ConvertTo-PhpBuiltinBytes($value, [string]$function, [int]$number, [string]$parameter, [string]$accepted='string') {
             if (Is-PhpRefCell $value) { $value=$value.Value }
             if((Get-PhpBuiltinCallPolicy).ArgumentStrict-and-not(Is-PhpStringValue $value)){Throw-PhpBuiltinStrictTypeError $value $function $number $parameter $accepted}
@@ -1590,6 +1606,9 @@
                             if ($constName -ceq 'E_STRICT' -and ($isCli -or $PhpDiagnostics)) {
                                 Write-PhpDiagnostic 8192 'Constant E_STRICT is deprecated since 8.4, the error level was removed'
                             }
+                            if ($constName -ceq 'MT_RAND_PHP' -and ($isCli -or $PhpDiagnostics)) {
+                                Write-PhpDiagnostic 8192 'Constant MT_RAND_PHP is deprecated since 8.3, as it uses a biased non-standard variant of Mt19937'
+                            }
                             return (ConvertTo-PhpOwnedValue $phpConstants[$constName])
                         }
                         Throw-PhpError 'Error' ('Undefined constant "' + $constName + '"')
@@ -2376,7 +2395,7 @@
                         'hash' { @('hash','hash_file','hash_hmac','hash_hmac_file','hash_init','hash_update','hash_update_stream','hash_update_file','hash_final','hash_copy','hash_algos','hash_hmac_algos','hash_pbkdf2','hash_equals','hash_hkdf') }
                         'json' { @('json_encode','json_decode','json_validate','json_last_error','json_last_error_msg') }
                         'pcre' { @('preg_match','preg_match_all','preg_replace','preg_split') }
-                        'random' { @('random_int','random_bytes') }
+                        'random' { @('lcg_value','mt_srand','srand','rand','mt_rand','mt_getrandmax','getrandmax','random_bytes','random_int') }
                         'reflection' { @() }
                         'spl' { @('spl_autoload_register','spl_autoload_unregister','spl_object_id','spl_object_hash') }
                         'tokenizer' { @('token_get_all','token_name') }
@@ -2724,17 +2743,34 @@
                     return [double][Math]::Sqrt($x * $x + $y * $y)
                 }
                 { $_ -in @('srand','mt_srand') } {
-                    $seed = if ($callArgs.Count -ge 1 -and $null -ne $callArgs[0]) {
-                        [int]((ConvertTo-PhpBuiltinInteger $callArgs[0] $_ 1 'seed') -band 0x7fffffff)
-                    } else { [Environment]::TickCount }
-                    $state.Prng = [System.Random]::new($seed)
+                    $fnLow = ConvertTo-PhpAsciiLower $_
+                    Assert-PhpStringBuiltinArity $fnLow $callArgs 0 2
+                    $mode = 0
+                    if ($callArgs.Count -ge 2) {
+                        $mLong = ConvertTo-PhpBuiltinInteger $callArgs[1] $fnLow 2 'mode'
+                        if ($mLong -eq 1) {
+                            $mode = 1
+                            if ($isCli -or $PhpDiagnostics) {
+                                Write-PhpDiagnostic 8192 'The MT_RAND_PHP variant of Mt19937 is deprecated'
+                            }
+                        }
+                    }
+                    $mt = Get-PhpGlobalMt19937
+                    if ($callArgs.Count -ge 1 -and $null -ne $callArgs[0]) {
+                        [long]$sLong = ConvertTo-PhpBuiltinInteger $callArgs[0] $fnLow 1 'seed' $true
+                        [uint32]$uSeed = ($sLong -band 0xffffffffL)
+                        $mt.Seed($uSeed, $mode)
+                    } else {
+                        [uint32]$uSeed = [AllPhp.RandomRuntime.ByteHelpers]::GenerateCryptoSeed32()
+                        $mt.Seed($uSeed, $mode)
+                    }
                     return $null
                 }
                 { $_ -in @('rand','mt_rand') } {
                     $fnLow = ConvertTo-PhpAsciiLower $_
-                    if ($null -eq $state.Prng) { $state.Prng = [System.Random]::new() }
+                    $mt = Get-PhpGlobalMt19937
                     if ($callArgs.Count -eq 0) {
-                        return [long]$state.Prng.Next(0, [int]::MaxValue)
+                        return [long]($mt.NextU32() -shr 1)
                     }
                     if ($callArgs.Count -ne 2) {
                         Throw-PhpError 'ArgumentCountError' ($fnLow + '() expects either 0 or 2 arguments, ' + $callArgs.Count + ' given')
@@ -2747,9 +2783,77 @@
                         }
                         $tmp = $min; $min = $max; $max = $tmp
                     }
-                    if ($min -eq $max) { return $min }
-                    $span = [double]$max - [double]$min + 1.0
-                    return [long]($min + [long][Math]::Floor($state.Prng.NextDouble() * $span))
+                    return [long]([AllPhp.RandomRuntime.PhpRandomOps]::RangeInt($mt, $min, $max, $true))
+                }
+                { $_ -in @('mt_getrandmax','getrandmax') } {
+                    Assert-PhpStringBuiltinArity (ConvertTo-PhpAsciiLower $_) $callArgs 0 0
+                    return [long]2147483647
+                }
+                'lcg_value' {
+                    Assert-PhpStringBuiltinArity 'lcg_value' $callArgs 0 0
+                    if ($isCli -or $PhpDiagnostics) {
+                        Write-PhpDiagnostic 8192 'Function lcg_value() is deprecated since 8.4, use \Random\Randomizer::getFloat() instead'
+                    }
+                    $lcg = Get-PhpGlobalLcg
+                    return [double]$lcg.Next()
+                }
+                'array_rand' {
+                    Assert-PhpStringBuiltinArity 'array_rand' $callArgs 1 2
+                    $arr = Assert-PhpBuiltinArrayArg $callArgs[0] 'array_rand' 1 'array'
+                    $num = if ($callArgs.Count -ge 2) { ConvertTo-PhpBuiltinInteger $callArgs[1] 'array_rand' 2 'num' } else { [long]1 }
+                    $cnt = $arr.Items.Count
+                    if ($cnt -eq 0) {
+                        Throw-PhpError 'ValueError' 'array_rand(): Argument #1 ($array) must not be empty'
+                    }
+                    if ($num -lt 1 -or $num -gt $cnt) {
+                        Throw-PhpError 'ValueError' 'array_rand(): Argument #2 ($num) must be between 1 and the number of elements in argument #1 ($array)'
+                    }
+                    $mt = Get-PhpGlobalMt19937
+                    $pickedIdxs = [AllPhp.RandomRuntime.PhpRandomOps]::PickArrayIndices($mt, $cnt, [int]$num)
+                    $keysList = [object[]]::new($cnt)
+                    $ki = 0
+                    foreach ($ak in $arr.Items.Keys) { $keysList[$ki++] = $ak }
+                    if ($num -eq 1) {
+                        $kObj = $keysList[$pickedIdxs[0]]
+                        if ($kObj.IsInteger) { return [long]$kObj.IntegerValue }
+                        return $kObj.BytesValue
+                    }
+                    $outArr = New-PhpArray
+                    foreach ($pi in $pickedIdxs) {
+                        $kObj = $keysList[$pi]
+                        $kv = if ($kObj.IsInteger) { [long]$kObj.IntegerValue } else { $kObj.BytesValue }
+                        Set-PhpArrayItem $outArr $null $kv $true
+                    }
+                    return $outArr
+                }
+                'pack' {
+                    if ($callArgs.Count -lt 1) {
+                        Throw-PhpError 'ArgumentCountError' ('pack() expects at least 1 argument, ' + $callArgs.Count + ' given')
+                    }
+                    $fmtStr = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'pack' 1 'format')
+                    $restCnt = $callArgs.Count - 1
+                    $restArr = [object[]]::new($restCnt)
+                    for ($ri = 0; $ri -lt $restCnt; $ri++) {
+                        $rv = $callArgs[$ri + 1]
+                        if (Is-PhpRefCell $rv) { $rv = $rv.Value }
+                        $restArr[$ri] = $rv
+                    }
+                    $toLongDel = [Func[object, long]]{ param($x) [long](To-PhpInt $x) }
+                    $toDblDel = [Func[object, double]]{ param($x) [double](To-PhpDouble $x) }
+                    $toBytDel = [Func[object, byte[]]]{ param($x) (To-PhpBytes $x).ToArray() }
+                    try {
+                        $packed = [AllPhp.RandomRuntime.PhpRandomOps]::PackBoxed($fmtStr, $restArr, $toLongDel, $toDblDel, $toBytDel)
+                        return [AllPhp.ByteValues.PhpBytes]::FromBytes($packed)
+                    } catch {
+                        $curEx = $_.Exception
+                        while ($null -ne $curEx) {
+                            if ($curEx -is [AllPhp.RandomRuntime.PhpRandomValueException]) {
+                                Throw-PhpError 'ValueError' $curEx.Message
+                            }
+                            $curEx = $curEx.InnerException
+                        }
+                        throw
+                    }
                 }
                 'random_int' {
                     if ($callArgs.Count -ne 2) {
@@ -4081,6 +4185,10 @@
                                         }
                                     }
                                 }
+                                if ($res -cne 'NAN' -and -not $res.StartsWith('-')) {
+                                    if ($flags.Contains('+')) { $res = '+' + $res }
+                                    elseif ($flags.Contains(' ')) { $res = ' ' + $res }
+                                }
                             }
                             { $_ -in @('e','E') } {
                                 $fv = [double](To-Number $val)
@@ -4091,6 +4199,10 @@
                                     $p = if ($prec -ge 0) { $prec } else { 6 }
                                     $res = $fv.ToString(($spec + $p), [Globalization.CultureInfo]::InvariantCulture)
                                 }
+                                if ($res -cne 'NAN' -and -not $res.StartsWith('-')) {
+                                    if ($flags.Contains('+')) { $res = '+' + $res }
+                                    elseif ($flags.Contains(' ')) { $res = ' ' + $res }
+                                }
                             }
                             { $_ -in @('g','G') } {
                                 $fv = [double](To-Number $val)
@@ -4100,6 +4212,10 @@
                                 else {
                                     $p = if ($prec -ge 0) { $prec } else { 6 }
                                     $res = $fv.ToString(($spec + $p), [Globalization.CultureInfo]::InvariantCulture)
+                                }
+                                if ($res -cne 'NAN' -and -not $res.StartsWith('-')) {
+                                    if ($flags.Contains('+')) { $res = '+' + $res }
+                                    elseif ($flags.Contains(' ')) { $res = ' ' + $res }
                                 }
                             }
                             default { $res = $spLatin1.GetString((To-PhpBytes $val).ToArray()) }
@@ -5267,8 +5383,14 @@
                         return [long]$ms.Count
                     }
                     if ($pFn -ceq 'preg_replace') {
-                        $rep = To-PhpText $callArgs[1]
-                        $subj = To-PhpText $callArgs[2]
+                        if ($mods.Contains('u')) {
+                            $rep = To-PhpText $callArgs[1]
+                            $subj = To-PhpText $callArgs[2]
+                        } else {
+                            $pLatin1 = [Text.Encoding]::GetEncoding(28591)
+                            $rep = $pLatin1.GetString((ConvertTo-PhpBuiltinBytes $callArgs[1] 'preg_replace' 2 'replacement').ToArray())
+                            $subj = $pLatin1.GetString((ConvertTo-PhpBuiltinBytes $callArgs[2] 'preg_replace' 3 'subject').ToArray())
+                        }
                         $limit = if ($callArgs.Count -ge 4) { [int](ConvertTo-PhpBuiltinInteger $callArgs[3] 'preg_replace' 4 'limit') } else { -1 }
                         $repCnt = [long]0
                         if ($limit -eq 0) {
@@ -5281,7 +5403,8 @@
                             $res = if ($limit -gt 0) { $rxObj.Replace($subj, $rep, $limit) } else { $rxObj.Replace($subj, $rep) }
                         }
                         if ($callArgs.Count -ge 5 -and (Is-PhpRefCell $callArgs[4])) { $callArgs[4].Value = $repCnt }
-                        return (To-PhpBytes $res)
+                        if ($mods.Contains('u')) { return (To-PhpBytes $res) }
+                        return [AllPhp.ByteValues.PhpBytes]::FromBytes(([Text.Encoding]::GetEncoding(28591)).GetBytes($res))
                     }
                     if ($pFn -ceq 'preg_split') {
                         $subj = To-PhpText $callArgs[1]
@@ -6032,7 +6155,7 @@
                             if ($v.Class -ceq 'SensitiveParameterValue') {
                                 Throw-PhpError 'Exception' "Serialization of 'SensitiveParameterValue' is not allowed"
                             }
-                            if ($v.Class -in @('Fiber','WeakReference','WeakMap','WeakMapIterator','Generator','ReflectionClass','ReflectionObject','ReflectionMethod','ReflectionFunction','ReflectionProperty','ReflectionParameter','ReflectionNamedType','ReflectionUnionType','ReflectionIntersectionType','ReflectionClassConstant','ReflectionConstant','ReflectionAttribute')) {
+                            if ($v.Class -in @('Fiber','WeakReference','WeakMap','WeakMapIterator','Generator','Random\Engine\Secure','ReflectionClass','ReflectionObject','ReflectionMethod','ReflectionFunction','ReflectionProperty','ReflectionParameter','ReflectionNamedType','ReflectionUnionType','ReflectionIntersectionType','ReflectionClassConstant','ReflectionConstant','ReflectionAttribute')) {
                                 Throw-PhpError 'Exception' ("Serialization of '" + $v.Class + "' is not allowed")
                             }
                             if ($v.Class -like '*@anonymous*') {
@@ -6637,6 +6760,7 @@
                                 & $unserFail $(if ($script:unserPos -ge $rawLen) { $rawLen } else { $script:unserPos })
                             }
                             $script:unserPos++
+                            if ($phpPreludeTriggers.Contains($cName)) { Ensure-PhpPrelude }
                             if ($cName -in @('Uri\Rfc3986\Uri','Uri\WhatWg\Url')) {
                                 $sub0 = Get-PhpArrayItem $pArr ([long]0)
                                 $uriBytesVal = Get-PhpArrayItem $sub0 'uri'
@@ -10315,6 +10439,9 @@
                     Throw-PhpError 'Error' 'Cannot clone a finalized HashContext'
                 }
                 $copy.PSObject.Properties.Add([System.Management.Automation.PSNoteProperty]::new('HashContextState', $hcState.Clone()))
+            }
+            if ($original.PSObject.Properties['RandomEngineState'] -and $null -ne $original.RandomEngineState) {
+                $copy.PSObject.Properties.Add([System.Management.Automation.PSNoteProperty]::new('RandomEngineState', $original.RandomEngineState.CloneEngine()))
             }
             if (-not $state.ParsingInternalPrelude) { [void]$state.TrackedObjects.Add($copy) }
             $cloneRoot = $state.ReferenceTemporaryRoots.Count

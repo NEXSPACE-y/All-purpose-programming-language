@@ -1504,6 +1504,65 @@
                             }
                         } else {
                             $cLow = [AllPhp.ValidTextSymbols.Comparers]::LowerAscii($cn)
+                            if ($cLow -ceq 'mt_rand' -or $cLow -ceq 'rand') {
+                                $nRArgs = $rawArgList.Count
+                                if ($nRArgs -eq 0) {
+                                    $state['DiscardPendingCall'] = $false
+                                    $rMt = $state['GlobalMt19937']
+                                    if ($null -eq $rMt) { $rMt = [AllPhp.RandomRuntime.PhpMt19937Engine]::new(); $state['GlobalMt19937'] = $rMt }
+                                    return [long]($rMt.NextU32() -shr 1)
+                                }
+                                if ($nRArgs -eq 2) {
+                                    $rA0 = Invoke-PhpExpr $rawArgList[0]
+                                    $rA1 = Invoke-PhpExpr $rawArgList[1]
+                                    if (($rA0 -is [long]) -and ($rA1 -is [long])) {
+                                        $mn = [long]$rA0; $mx = [long]$rA1
+                                        if ($mx -lt $mn -and $cLow -ceq 'rand') { $tmpR = $mn; $mn = $mx; $mx = $tmpR }
+                                        if ($mx -ge $mn) {
+                                            $state['DiscardPendingCall'] = $false
+                                            $rMt = $state['GlobalMt19937']
+                                            if ($null -eq $rMt) { $rMt = [AllPhp.RandomRuntime.PhpMt19937Engine]::new(); $state['GlobalMt19937'] = $rMt }
+                                            return [long]([AllPhp.RandomRuntime.PhpRandomOps]::RangeInt($rMt, $mn, $mx, $true))
+                                        }
+                                    }
+                                    $state['DiscardPendingCall'] = [object]::ReferenceEquals($node, $state['DiscardReturnTarget'])
+                                    if ($state['DiscardPendingCall']) { $state['DiscardReturnTarget'] = $null }
+                                    try { return (Invoke-PhpFunction $cn @($rA0, $rA1)) }
+                                    finally { $state['DiscardPendingCall'] = $false }
+                                }
+                            }
+                            if ($cLow -ceq 'sha1' -and $rawArgList.Count -eq 2) {
+                                $sa0 = Invoke-PhpExpr $rawArgList[0]
+                                $sa1 = Invoke-PhpExpr $rawArgList[1]
+                                if (($sa0 -is [AllPhp.ByteValues.PhpBytes]) -and ($sa1 -is [bool])) {
+                                    if ([object]::ReferenceEquals($node, $state['DiscardReturnTarget'])) { $state['DiscardReturnTarget'] = $null }
+                                    $state['DiscardPendingCall'] = $false
+                                    return [AllPhp.ByteValues.PhpBytes]::FromBytes([AllPhp.HashRuntime.HashEngine]::ComputeOnce('sha1', $sa0.ToArray(), $sa1, $false, [uint64]0, $null))
+                                }
+                                $state['DiscardPendingCall'] = [object]::ReferenceEquals($node, $state['DiscardReturnTarget'])
+                                if ($state['DiscardPendingCall']) { $state['DiscardReturnTarget'] = $null }
+                                $oldSL = $state.Line; if ($node.PSObject.Properties['Line'] -and $null -ne $node.Line -and [long]$node.Line -gt 0) { $state.Line = [long]$node.Line }
+                                try { return (Invoke-PhpFunction $cn @($sa0, $sa1)) }
+                                finally { $state['DiscardPendingCall'] = $false; $state.Line = $oldSL }
+                            }
+                            if ($cLow -ceq 'substr' -and $rawArgList.Count -eq 3) {
+                                $ba0 = Invoke-PhpExpr $rawArgList[0]
+                                $ba1 = Invoke-PhpExpr $rawArgList[1]
+                                $ba2 = Invoke-PhpExpr $rawArgList[2]
+                                if (($ba0 -is [AllPhp.ByteValues.PhpBytes]) -and ($ba1 -is [long]) -and ($ba2 -is [long]) -and $ba1 -ge 0 -and $ba2 -ge 0) {
+                                    if ([object]::ReferenceEquals($node, $state['DiscardReturnTarget'])) { $state['DiscardReturnTarget'] = $null }
+                                    $state['DiscardPendingCall'] = $false
+                                    $bLen = [long]$ba0.Length
+                                    if ($ba1 -ge $bLen -or $ba2 -eq 0) { return [AllPhp.ByteValues.PhpBytes]::Empty }
+                                    $takeL = [Math]::Min($ba2, $bLen - $ba1)
+                                    return $ba0.Slice($ba1, $takeL)
+                                }
+                                $state['DiscardPendingCall'] = [object]::ReferenceEquals($node, $state['DiscardReturnTarget'])
+                                if ($state['DiscardPendingCall']) { $state['DiscardReturnTarget'] = $null }
+                                $oldSubL = $state.Line; if ($node.PSObject.Properties['Line'] -and $null -ne $node.Line -and [long]$node.Line -gt 0) { $state.Line = [long]$node.Line }
+                                try { return (Invoke-PhpFunction $cn @($ba0, $ba1, $ba2)) }
+                                finally { $state['DiscardPendingCall'] = $false; $state.Line = $oldSubL }
+                            }
                             if ($cLow -ceq 'ob_start' -or $cLow -ceq 'ob_get_clean' -or $cLow -ceq 'var_dump' -or ($cLow -ceq 'str_replace' -and $rawArgList.Count -eq 3) -or $cLow -ceq 'count' -or $cLow -ceq 'strlen') {
                                 $isDiscardedCall = [object]::ReferenceEquals($node, $state['DiscardReturnTarget'])
                                 if ($isDiscardedCall) { $state['DiscardReturnTarget'] = $null }
@@ -1541,6 +1600,236 @@
                                     }
                                     finally { $state['DiscardPendingCall'] = $false }
                                 } finally { $state.Line = $oldCallLine }
+                            }
+                        }
+                    }
+                }
+            }
+            if ($exprKind -ceq 'method' -and -not [bool]$node.NullSafe -and -not ($node.PSObject.Properties['NameExpr'] -and $null -ne $node.NameExpr)) {
+                $fMethodName = [string]$node.Name
+                $fastRndRawArgs = $node.Args
+                $nFArgs = $fastRndRawArgs.Count
+                if ($nFArgs -le 2) {
+                    $fastBaseObj = $null
+                    $nbk = $node.Base.Kind
+                    if ($nbk -ceq 'variable') {
+                        $cand = $null
+                        if ($state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0 -and $state.Vars.TryGetValue([string]$node.Base.Name, [ref]$cand)) {
+                            if ($cand -is [pscustomobject] -and $cand.PSObject.Properties['PhpType']) {
+                                if ($cand.PhpType -ceq 'refcell') { $cand = $cand.Value }
+                                if ($cand -is [pscustomobject] -and $cand.PSObject.Properties['PhpType'] -and $cand.PhpType -ceq 'object') {
+                                    $fastBaseObj = $cand
+                                }
+                            }
+                        }
+                    } elseif ($nbk -ceq 'property' -and -not ($node.Base.PSObject.Properties['NullSafe'] -and [bool]$node.Base.NullSafe) -and
+                        -not ($node.Base.PSObject.Properties['NameExpr'] -and $null -ne $node.Base.NameExpr) -and
+                        $node.Base.Base.Kind -ceq 'variable' -and $node.Base.Base.Name -ceq 'this') {
+                        $thisCand = $null
+                        if ($state.Vars.TryGetValue('this', [ref]$thisCand) -and $thisCand -is [pscustomobject] -and $thisCand.PSObject.Properties['PhpType'] -and $thisCand.PhpType -ceq 'object') {
+                            $pn = [string]$node.Base.Name
+                            $pv = $null
+                            if (-not [string]::IsNullOrEmpty($state.ClassContext) -and $thisCand.PrivateProps.TryGetValue(($state.ClassContext + '::' + $pn), [ref]$pv)) {
+                            } elseif ($thisCand.Props.TryGetValue($pn, [ref]$pv)) {
+                            } else { $pv = $null }
+                            if ($pv -is [pscustomobject] -and $pv.PSObject.Properties['PhpType']) {
+                                if ($pv.PhpType -ceq 'refcell') { $pv = $pv.Value }
+                                if ($pv -is [pscustomobject] -and $pv.PSObject.Properties['PhpType'] -and $pv.PhpType -ceq 'object') {
+                                    $fastBaseObj = $pv
+                                }
+                            }
+                        }
+                    }
+                    if ($null -ne $fastBaseObj) {
+                        $fastRndSafeArgs = ($nFArgs -eq 0) -or (
+                            ($fastRndRawArgs[0].Kind -cne 'named_argument' -and $fastRndRawArgs[0].Kind -cne 'spread_argument') -and
+                            ($nFArgs -eq 1 -or ($fastRndRawArgs[1].Kind -cne 'named_argument' -and $fastRndRawArgs[1].Kind -cne 'spread_argument'))
+                        )
+                        if ($fastRndSafeArgs) {
+                            if ($nFArgs -eq 0 -and $fastBaseObj.PSObject.Properties['RandomEngineState'] -and $null -ne $fastBaseObj.RandomEngineState -and $fMethodName -ieq 'generate') {
+                                if ([object]::ReferenceEquals($node, $state['DiscardReturnTarget'])) { $state['DiscardReturnTarget'] = $null }
+                                $state['DiscardPendingCall'] = $false
+                                return [AllPhp.ByteValues.PhpBytes]::FromBytes($fastBaseObj.RandomEngineState.Generate())
+                            }
+                            if ($fastBaseObj.Class -ceq 'Random\Randomizer' -and $fastBaseObj.Props.ContainsKey('engine')) {
+                                $rEngObj = $fastBaseObj.Props['engine']
+                                $rNat = if ($rEngObj.PSObject.Properties['RandomEngineState'] -and $null -ne $rEngObj.RandomEngineState) {
+                                    $rEngObj.RandomEngineState
+                                } elseif ($rEngObj.Class -ceq 'Random\Engine\Secure') {
+                                    $sNat = [AllPhp.RandomRuntime.PhpSecureEngine]::new()
+                                    $rEngObj | Add-Member -NotePropertyName RandomEngineState -NotePropertyValue $sNat -Force
+                                    $sNat
+                                } else { $null }
+                                if ($null -ne $rNat) {
+                                    $mLow = [AllPhp.ValidTextSymbols.Comparers]::LowerAscii($fMethodName)
+                                    if ($mLow -ceq 'nextint' -and $nFArgs -eq 0) {
+                                        if ([object]::ReferenceEquals($node, $state['DiscardReturnTarget'])) { $state['DiscardReturnTarget'] = $null }
+                                        $state['DiscardPendingCall'] = $false
+                                        return [long]([AllPhp.RandomRuntime.PhpRandomOps]::NextInt($rNat))
+                                    }
+                                    if ($mLow -ceq 'nextfloat' -and $nFArgs -eq 0) {
+                                        if ([object]::ReferenceEquals($node, $state['DiscardReturnTarget'])) { $state['DiscardReturnTarget'] = $null }
+                                        $state['DiscardPendingCall'] = $false
+                                        return [double]([AllPhp.RandomRuntime.PhpRandomOps]::NextFloat($rNat))
+                                    }
+                                    if ($mLow -ceq 'getint' -and $nFArgs -eq 2) {
+                                        $fa0 = Invoke-PhpExpr $fastRndRawArgs[0]; $fa1 = Invoke-PhpExpr $fastRndRawArgs[1]
+                                        if (($fa0 -is [long]) -and ($fa1 -is [long]) -and $fa1 -ge $fa0) {
+                                            if ([object]::ReferenceEquals($node, $state['DiscardReturnTarget'])) { $state['DiscardReturnTarget'] = $null }
+                                            $state['DiscardPendingCall'] = $false
+                                            return [long]([AllPhp.RandomRuntime.PhpRandomOps]::RangeInt($rNat, $fa0, $fa1, $true))
+                                        }
+                                        $isDiscM = [object]::ReferenceEquals($node, $state['DiscardReturnTarget'])
+                                        if ($isDiscM) { $state['DiscardReturnTarget'] = $null }
+                                        $oldML = $state.Line; if ($node.PSObject.Properties['Line'] -and $null -ne $node.Line -and [long]$node.Line -gt 0) { $state.Line = [long]$node.Line }
+                                        $state['DiscardPendingCall'] = $isDiscM
+                                        try { return (Invoke-PhpMethod $fastBaseObj $fMethodName @($fa0, $fa1)) }
+                                        finally { $state['DiscardPendingCall'] = $false; $state.Line = $oldML }
+                                    }
+                                    if ($mLow -ceq 'getbytes' -and $nFArgs -eq 1) {
+                                        $fa0 = Invoke-PhpExpr $fastRndRawArgs[0]
+                                        if (($fa0 -is [long]) -and $fa0 -ge 1 -and $fa0 -le [int]::MaxValue) {
+                                            if ([object]::ReferenceEquals($node, $state['DiscardReturnTarget'])) { $state['DiscardReturnTarget'] = $null }
+                                            $state['DiscardPendingCall'] = $false
+                                            return [AllPhp.ByteValues.PhpBytes]::FromBytes([AllPhp.RandomRuntime.PhpRandomOps]::GetBytes($rNat, [int]$fa0))
+                                        }
+                                        $isDiscM = [object]::ReferenceEquals($node, $state['DiscardReturnTarget'])
+                                        if ($isDiscM) { $state['DiscardReturnTarget'] = $null }
+                                        $oldML = $state.Line; if ($node.PSObject.Properties['Line'] -and $null -ne $node.Line -and [long]$node.Line -gt 0) { $state.Line = [long]$node.Line }
+                                        $state['DiscardPendingCall'] = $isDiscM
+                                        try { return (Invoke-PhpMethod $fastBaseObj $fMethodName @($fa0)) }
+                                        finally { $state['DiscardPendingCall'] = $false; $state.Line = $oldML }
+                                    }
+                                    if ($mLow -ceq 'getfloat' -and $nFArgs -eq 2) {
+                                        $fa0 = Invoke-PhpExpr $fastRndRawArgs[0]; $fa1 = Invoke-PhpExpr $fastRndRawArgs[1]
+                                        if (($fa0 -is [double] -or $fa0 -is [long]) -and ($fa1 -is [double] -or $fa1 -is [long])) {
+                                            $d0 = [double]$fa0; $d1 = [double]$fa1
+                                            if (-not [double]::IsNaN($d0) -and -not [double]::IsInfinity($d0) -and
+                                                -not [double]::IsNaN($d1) -and -not [double]::IsInfinity($d1) -and $d1 -gt $d0) {
+                                                if ([object]::ReferenceEquals($node, $state['DiscardReturnTarget'])) { $state['DiscardReturnTarget'] = $null }
+                                                $state['DiscardPendingCall'] = $false
+                                                return [double]([AllPhp.RandomRuntime.PhpRandomOps]::GetFloat($rNat, $d0, $d1, 0))
+                                            }
+                                        }
+                                        $isDiscM = [object]::ReferenceEquals($node, $state['DiscardReturnTarget'])
+                                        if ($isDiscM) { $state['DiscardReturnTarget'] = $null }
+                                        $oldML = $state.Line; if ($node.PSObject.Properties['Line'] -and $null -ne $node.Line -and [long]$node.Line -gt 0) { $state.Line = [long]$node.Line }
+                                        $state['DiscardPendingCall'] = $isDiscM
+                                        try { return (Invoke-PhpMethod $fastBaseObj $fMethodName @($fa0, $fa1)) }
+                                        finally { $state['DiscardPendingCall'] = $false; $state.Line = $oldML }
+                                    }
+                                    if ($mLow -ceq 'shufflebytes' -and $nFArgs -eq 1) {
+                                        $fa0 = Invoke-PhpExpr $fastRndRawArgs[0]
+                                        if ($fa0 -is [AllPhp.ByteValues.PhpBytes]) {
+                                            if ([object]::ReferenceEquals($node, $state['DiscardReturnTarget'])) { $state['DiscardReturnTarget'] = $null }
+                                            $state['DiscardPendingCall'] = $false
+                                            return [AllPhp.ByteValues.PhpBytes]::FromBytes([AllPhp.RandomRuntime.PhpRandomOps]::ShuffleBytes($rNat, $fa0.ToArray()))
+                                        }
+                                        $isDiscM = [object]::ReferenceEquals($node, $state['DiscardReturnTarget'])
+                                        if ($isDiscM) { $state['DiscardReturnTarget'] = $null }
+                                        $oldML = $state.Line; if ($node.PSObject.Properties['Line'] -and $null -ne $node.Line -and [long]$node.Line -gt 0) { $state.Line = [long]$node.Line }
+                                        $state['DiscardPendingCall'] = $isDiscM
+                                        try { return (Invoke-PhpMethod $fastBaseObj $fMethodName @($fa0)) }
+                                        finally { $state['DiscardPendingCall'] = $false; $state.Line = $oldML }
+                                    }
+                                } else {
+                                    $mLow = [AllPhp.ValidTextSymbols.Comparers]::LowerAscii($fMethodName)
+                                    if (($mLow -ceq 'nextint' -and $nFArgs -eq 0) -or ($mLow -ceq 'nextfloat' -and $nFArgs -eq 0)) {
+                                        if ([object]::ReferenceEquals($node, $state['DiscardReturnTarget'])) { $state['DiscardReturnTarget'] = $null }
+                                        $state['DiscardPendingCall'] = $false
+                                        $oldUL = $state.Line
+                                        $callLine = if ($node.PSObject.Properties['Line'] -and $null -ne $node.Line -and [long]$node.Line -gt 0) { [long]$node.Line } else { $oldUL }
+                                        $state.Line = $callLine
+                                        $uFrame = [pscustomobject]@{
+                                            Name=('Random\Randomizer->' + $fMethodName); Line=$callLine; SourcePath=$state.ScriptName; Args=@()
+                                            IsUserFrame=$true; IsInternalCallback=$false; PassedArgs=@(); ParamNames=@(); ParamDefs=@()
+                                            Object=$fastBaseObj; LocalVars=$state.Vars
+                                        }
+                                        $uIdx = $state.CallStack.Count
+                                        [void]$state.CallStack.Add($uFrame)
+                                        try {
+                                            if ($mLow -ceq 'nextint') {
+                                                [byte[]]$chunk = Read-PhpUserRandomRawBytes $rEngObj
+                                                $len = [Math]::Min($chunk.Length, 8)
+                                                $buf8 = [byte[]]::new(8)
+                                                [System.Buffer]::BlockCopy($chunk, 0, $buf8, 0, $len)
+                                                [uint64]$raw = [AllPhp.RandomRuntime.ByteHelpers]::ReadUInt64LE($buf8, 0)
+                                                return [long]($raw -shr 1)
+                                            }
+                                            [uint64]$u64 = Invoke-PhpUserRandomU64 $rEngObj
+                                            return [double]([double]($u64 -shr 11) * (1.0 / 9007199254740992.0))
+                                        } finally {
+                                            if ($state.CallStack.Count -gt $uIdx) { $state.CallStack.RemoveAt($uIdx) }
+                                            $state.Line = $oldUL
+                                        }
+                                    }
+                                    if ($mLow -ceq 'getint' -and $nFArgs -eq 2) {
+                                        $fa0 = Invoke-PhpExpr $fastRndRawArgs[0]; $fa1 = Invoke-PhpExpr $fastRndRawArgs[1]
+                                        if (($fa0 -is [long]) -and ($fa1 -is [long]) -and $fa1 -ge $fa0) {
+                                            if ([object]::ReferenceEquals($node, $state['DiscardReturnTarget'])) { $state['DiscardReturnTarget'] = $null }
+                                            $state['DiscardPendingCall'] = $false
+                                            $oldUL = $state.Line
+                                            $callLine = if ($node.PSObject.Properties['Line'] -and $null -ne $node.Line -and [long]$node.Line -gt 0) { [long]$node.Line } else { $oldUL }
+                                            $state.Line = $callLine
+                                            $uFrame = [pscustomobject]@{
+                                                Name=('Random\Randomizer->' + $fMethodName); Line=$callLine; SourcePath=$state.ScriptName; Args=@($fa0, $fa1)
+                                                IsUserFrame=$true; IsInternalCallback=$false; PassedArgs=@(); ParamNames=@(); ParamDefs=@()
+                                                Object=$fastBaseObj; LocalVars=$state.Vars
+                                            }
+                                            $uIdx = $state.CallStack.Count
+                                            [void]$state.CallStack.Add($uFrame)
+                                            try { return (Invoke-PhpUserRangeInt $rEngObj $fa0 $fa1) }
+                                            finally {
+                                                if ($state.CallStack.Count -gt $uIdx) { $state.CallStack.RemoveAt($uIdx) }
+                                                $state.Line = $oldUL
+                                            }
+                                        }
+                                        $isDiscM = [object]::ReferenceEquals($node, $state['DiscardReturnTarget'])
+                                        if ($isDiscM) { $state['DiscardReturnTarget'] = $null }
+                                        $oldML = $state.Line; if ($node.PSObject.Properties['Line'] -and $null -ne $node.Line -and [long]$node.Line -gt 0) { $state.Line = [long]$node.Line }
+                                        $state['DiscardPendingCall'] = $isDiscM
+                                        try { return (Invoke-PhpMethod $fastBaseObj $fMethodName @($fa0, $fa1)) }
+                                        finally { $state['DiscardPendingCall'] = $false; $state.Line = $oldML }
+                                    }
+                                    if ($mLow -ceq 'getbytes' -and $nFArgs -eq 1) {
+                                        $fa0 = Invoke-PhpExpr $fastRndRawArgs[0]
+                                        if (($fa0 -is [long]) -and $fa0 -ge 1 -and $fa0 -le [int]::MaxValue) {
+                                            if ([object]::ReferenceEquals($node, $state['DiscardReturnTarget'])) { $state['DiscardReturnTarget'] = $null }
+                                            $state['DiscardPendingCall'] = $false
+                                            $oldUL = $state.Line
+                                            $callLine = if ($node.PSObject.Properties['Line'] -and $null -ne $node.Line -and [long]$node.Line -gt 0) { [long]$node.Line } else { $oldUL }
+                                            $state.Line = $callLine
+                                            $uFrame = [pscustomobject]@{
+                                                Name=('Random\Randomizer->' + $fMethodName); Line=$callLine; SourcePath=$state.ScriptName; Args=@($fa0)
+                                                IsUserFrame=$true; IsInternalCallback=$false; PassedArgs=@(); ParamNames=@(); ParamDefs=@()
+                                                Object=$fastBaseObj; LocalVars=$state.Vars
+                                            }
+                                            $uIdx = $state.CallStack.Count
+                                            [void]$state.CallStack.Add($uFrame)
+                                            try {
+                                                $needLen = [int]$fa0
+                                                $resBuf = [byte[]]::new($needLen)
+                                                $pos = 0
+                                                while ($pos -lt $needLen) {
+                                                    [byte[]]$chunk = Read-PhpUserRandomRawBytes $rEngObj
+                                                    $take = [Math]::Min([Math]::Min($chunk.Length, 8), $needLen - $pos)
+                                                    [System.Buffer]::BlockCopy($chunk, 0, $resBuf, $pos, $take)
+                                                    $pos += $take
+                                                }
+                                                return [AllPhp.ByteValues.PhpBytes]::FromBytes($resBuf)
+                                            } finally {
+                                                if ($state.CallStack.Count -gt $uIdx) { $state.CallStack.RemoveAt($uIdx) }
+                                                $state.Line = $oldUL
+                                            }
+                                        }
+                                        $isDiscM = [object]::ReferenceEquals($node, $state['DiscardReturnTarget'])
+                                        if ($isDiscM) { $state['DiscardReturnTarget'] = $null }
+                                        $oldML = $state.Line; if ($node.PSObject.Properties['Line'] -and $null -ne $node.Line -and [long]$node.Line -gt 0) { $state.Line = [long]$node.Line }
+                                        $state['DiscardPendingCall'] = $isDiscM
+                                        try { return (Invoke-PhpMethod $fastBaseObj $fMethodName @($fa0)) }
+                                        finally { $state['DiscardPendingCall'] = $false; $state.Line = $oldML }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1918,6 +2207,9 @@
                         if ($phpConstants.ContainsKey($constantName)) {
                             if ($constantName -ceq 'E_STRICT' -and ($isCli -or $PhpDiagnostics)) {
                                 Write-PhpDiagnostic 8192 'Constant E_STRICT is deprecated since 8.4, the error level was removed'
+                            }
+                            if ($constantName -ceq 'MT_RAND_PHP' -and ($isCli -or $PhpDiagnostics)) {
+                                Write-PhpDiagnostic 8192 'Constant MT_RAND_PHP is deprecated since 8.3, as it uses a biased non-standard variant of Mt19937'
                             }
                             return (ConvertTo-PhpOwnedValue $phpConstants[$constantName])
                         }
@@ -6415,21 +6707,36 @@
                     if ([long]$state['TickInterval'] -eq 0 -and
                         (-not $node.PSObject.Properties['TestPre'] -or $null -eq $node.TestPre -or @($node.TestPre).Count -eq 0) -and
                         $null -ne $node.Test -and $node.Test.Kind -ceq 'binary' -and ($node.Test.Op -ceq '<' -or $node.Test.Op -ceq '<=') -and
-                        $node.Test.Left.Kind -ceq 'variable' -and $node.Test.Right.Kind -ceq 'literal' -and ($node.Test.Right.Value -is [long])) {
+                        $node.Test.Left.Kind -ceq 'variable' -and
+                        (($node.Test.Right.Kind -ceq 'literal' -and ($node.Test.Right.Value -is [long])) -or ($node.Test.Right.Kind -ceq 'variable'))) {
                         $forUpdArr = if ($null -ne $node.Update) { @($node.Update) } else { @() }
                         $forIName = [string]$node.Test.Left.Name
+                        $forRightIsVar = ($node.Test.Right.Kind -ceq 'variable')
+                        $forLimVarName = if ($forRightIsVar) { [string]$node.Test.Right.Name } else { '' }
                         if ($forIName -cne 'this' -and $forIName -cnotin @('GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and
+                            (-not $forRightIsVar -or ($forLimVarName -cne $forIName -and $forLimVarName -cne 'this' -and $forLimVarName -cnotin @('GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST'))) -and
                             $forUpdArr.Count -eq 1 -and $forUpdArr[0].Kind -ceq 'exprstmt' -and $forUpdArr[0].Expr.Kind -ceq 'update' -and
                             $forUpdArr[0].Expr.Op -ceq '++' -and $forUpdArr[0].Expr.Target.Kind -ceq 'variable' -and $forUpdArr[0].Expr.Target.Name -ceq $forIName -and
                             $state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0 -and
                             $state.Vars.ContainsKey($forIName) -and ($state.Vars[$forIName] -is [long])) {
-                            $forLim = [long]$node.Test.Right.Value
+                            $forLimOk = $true
+                            $forLim = [long]0
+                            if ($forRightIsVar) {
+                                if ($state.Vars.ContainsKey($forLimVarName) -and ($state.Vars[$forLimVarName] -is [long])) {
+                                    $forLim = [long]$state.Vars[$forLimVarName]
+                                } else {
+                                    $forLimOk = $false
+                                }
+                            } else {
+                                $forLim = [long]$node.Test.Right.Value
+                            }
+                            if ($forLimOk) {
                             $forLe = ($node.Test.Op -ceq '<=')
                             $forBody = $node.Body
                             $forStart = [long]$state.Vars[$forIName]
                             $forEndExcl = if ($forLe) { $forLim + 1 } else { $forLim }
                             $forIters = $forEndExcl - $forStart
-                            if ($forIters -ge 1000 -and $state.OutputBuffers.Count -eq 0 -and
+                            if (-not $forRightIsVar -and $forIters -ge 1000 -and $state.OutputBuffers.Count -eq 0 -and
                                 -not [bool]$state['HasDestructibleTracked'] -and $state.ActiveWeakMaps.Count -eq 0 -and
                                 $state.WeakRefSingletons.Count -eq 0 -and $state.MaxSteps -eq [long]::MaxValue) {
                                 $preLoopVars = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
@@ -6571,6 +6878,12 @@
                                     if ($state.GlobalBindings.Count -ne 0 -or $state.StaticBindings.Count -ne 0 -or -not $state.Vars.ContainsKey($forIName)) {
                                         $forNeedFallback = $true; break
                                     }
+                                    if ($forRightIsVar) {
+                                        if (-not $state.Vars.ContainsKey($forLimVarName) -or ($state.Vars[$forLimVarName] -isnot [long])) {
+                                            $forNeedFallback = $true; break
+                                        }
+                                        $forLim = [long]$state.Vars[$forLimVarName]
+                                    }
                                     $curIV = $state.Vars[$forIName]
                                     if ($curIV -isnot [long]) {
                                         $forNeedFallback = $true; break
@@ -6603,6 +6916,7 @@
                                 }
                             } finally { $state.Flow.LoopDepth-- }
                             if (-not $forNeedFallback) { return }
+                            }
                         }
                     }
                     $state.Flow.LoopDepth++
