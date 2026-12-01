@@ -4164,8 +4164,14 @@
                     $value = Invoke-PhpExpr $node.Arg
                     switch ($node.Op) {
                         '!' { return (-not (Is-Truthy $value)) }
-                        '+' { return (Convert-PhpUnaryNumericOperand $value '+') }
-                        '-' { return (Php-Neg (Convert-PhpUnaryNumericOperand $value '-')) }
+                        '+' {
+                            if (Test-PhpBcMathNumber $value) { return (Invoke-PhpBcMathUnaryOp $value '+') }
+                            return (Convert-PhpUnaryNumericOperand $value '+')
+                        }
+                        '-' {
+                            if (Test-PhpBcMathNumber $value) { return (Invoke-PhpBcMathUnaryOp $value '-') }
+                            return (Php-Neg (Convert-PhpUnaryNumericOperand $value '-'))
+                        }
                         '~' { if (Is-PhpStringValue $value) { return (To-PhpBytes $value).BitwiseNot() };return [long](-bnot (ConvertTo-PhpModOperandInt (Convert-PhpUnaryNumericOperand $value '~'))) }
                     }
                 }
@@ -4292,7 +4298,10 @@
                         }
                         $stepRes = switch ($curOp) {
                             'xor' { ([bool](Is-Truthy $a) -ne [bool](Is-Truthy $b)) }
-                            '**' { $nums = Convert-PhpBinaryNumericOperands $a $b '**'; (Php-Pow $nums[0] $nums[1]) }
+                            '**' {
+                                if ((Test-PhpBcMathNumber $a) -or (Test-PhpBcMathNumber $b)) { Invoke-PhpBcMathBinaryOp $a $b '**' }
+                                else { $nums = Convert-PhpBinaryNumericOperands $a $b '**'; (Php-Pow $nums[0] $nums[1]) }
+                            }
                             '.' {
                                 $ba = To-PhpBytes $a
                                 $bb = To-PhpBytes $b
@@ -4317,15 +4326,29 @@
                                         }
                                     }
                                     $union
+                                } elseif ((Test-PhpBcMathNumber $a) -or (Test-PhpBcMathNumber $b)) {
+                                    Invoke-PhpBcMathBinaryOp $a $b '+'
                                 } else {
                                     $nums = Convert-PhpBinaryNumericOperands $a $b '+'
                                     (Php-Add $nums[0] $nums[1])
                                 }
                             }
-                            '-' { $nums = Convert-PhpBinaryNumericOperands $a $b '-'; (Php-Sub $nums[0] $nums[1]) }
-                            '*' { $nums = Convert-PhpBinaryNumericOperands $a $b '*'; (Php-Mul $nums[0] $nums[1]) }
-                            '/' { $nums = Convert-PhpBinaryNumericOperands $a $b '/'; (Php-Div $nums[0] $nums[1]) }
-                            '%' { Assert-PhpBinaryNumericOperands $a $b '%'; (Php-Mod $a $b) }
+                            '-' {
+                                if ((Test-PhpBcMathNumber $a) -or (Test-PhpBcMathNumber $b)) { Invoke-PhpBcMathBinaryOp $a $b '-' }
+                                else { $nums = Convert-PhpBinaryNumericOperands $a $b '-'; (Php-Sub $nums[0] $nums[1]) }
+                            }
+                            '*' {
+                                if ((Test-PhpBcMathNumber $a) -or (Test-PhpBcMathNumber $b)) { Invoke-PhpBcMathBinaryOp $a $b '*' }
+                                else { $nums = Convert-PhpBinaryNumericOperands $a $b '*'; (Php-Mul $nums[0] $nums[1]) }
+                            }
+                            '/' {
+                                if ((Test-PhpBcMathNumber $a) -or (Test-PhpBcMathNumber $b)) { Invoke-PhpBcMathBinaryOp $a $b '/' }
+                                else { $nums = Convert-PhpBinaryNumericOperands $a $b '/'; (Php-Div $nums[0] $nums[1]) }
+                            }
+                            '%' {
+                                if ((Test-PhpBcMathNumber $a) -or (Test-PhpBcMathNumber $b)) { Invoke-PhpBcMathBinaryOp $a $b '%' }
+                                else { Assert-PhpBinaryNumericOperands $a $b '%'; (Php-Mod $a $b) }
+                            }
                             '==' { (Php-Equal $a $b $false) }
                             '!=' { (-not (Php-Equal $a $b $false)) }
                             '<>' { (-not (Php-Equal $a $b $false)) }
@@ -4443,7 +4466,7 @@
                     [void](Reclaim-PhpUnreachableObjects $null $null $false $true)
                 } elseif (([bool]$state['HasDestructibleTracked'] -or $state.TrackedObjects.Count -le 64) -and
                     ([bool]$state['HasDestructibleTracked'] -or $state.ActiveWeakMaps.Count -gt 0 -or $state.WeakRefSingletons.Count -gt 0 -or $hadCompoundOld -or [long]$state['ObjAllocCount'] -ne [long]$state['LastAutoReclaimAlloc'] -or [long]$state['LastGcCollected'] -ne 0) -and
-                    $state.ReferenceTemporaryRoots.Count -eq 0 -and ($hadCompoundOld -or [long]$state['ObjAllocCount'] -ne $prevAlloc)) {
+                    $state.ReferenceTemporaryRoots.Count -le [int]$state['ForeachTempRootCount'] -and ($hadCompoundOld -or [long]$state['ObjAllocCount'] -ne $prevAlloc)) {
                     [void](Reclaim-PhpUnreachableObjects $null $null $false (-not ($hadCompoundOld -and $state.TrackedObjects.Count -le 64)))
                 }
             }
@@ -4476,7 +4499,7 @@
                                 [void](Reclaim-PhpUnreachableObjects $null $null $false $true)
                             } elseif ([long]$state['ObjAllocCount'] -ne $prevA -and ([bool]$state['HasDestructibleTracked'] -or $state.TrackedObjects.Count -le 64) -and
                                 ([bool]$state['HasDestructibleTracked'] -or $state.ActiveWeakMaps.Count -gt 0 -or $state.WeakRefSingletons.Count -gt 0 -or [long]$state['ObjAllocCount'] -ne [long]$state['LastAutoReclaimAlloc'] -or [long]$state['LastGcCollected'] -ne 0) -and
-                                $state.ReferenceTemporaryRoots.Count -eq 0) {
+                                $state.ReferenceTemporaryRoots.Count -le [int]$state['ForeachTempRootCount']) {
                                 [void](Reclaim-PhpUnreachableObjects $null $null $false $true)
                             }
                         }
@@ -4520,7 +4543,7 @@
                                 [void](Reclaim-PhpUnreachableObjects $null $null $false $true)
                             } elseif (([bool]$state['HasDestructibleTracked'] -or $state.TrackedObjects.Count -le 64) -and
                                 ([bool]$state['HasDestructibleTracked'] -or $state.ActiveWeakMaps.Count -gt 0 -or $state.WeakRefSingletons.Count -gt 0 -or [long]$state['ObjAllocCount'] -ne [long]$state['LastAutoReclaimAlloc'] -or [long]$state['LastGcCollected'] -ne 0) -and
-                                $state.ReferenceTemporaryRoots.Count -eq 0) {
+                                $state.ReferenceTemporaryRoots.Count -le [int]$state['ForeachTempRootCount']) {
                                 [void](Reclaim-PhpUnreachableObjects $null $null $false $true)
                             }
                         }
@@ -5487,7 +5510,7 @@
                         if ($null -ne $current) { return }
                         $replacement = Invoke-PhpExpr $node.Value
                         Set-LValue $preTarget $replacement '='
-                        if ($state.TrackedObjects.Count -gt 0 -and $state.ReferenceTemporaryRoots.Count -eq 0) {
+                        if ($state.TrackedObjects.Count -gt 0 -and $state.ReferenceTemporaryRoots.Count -le [int]$state['ForeachTempRootCount']) {
                             Reclaim-PhpUnreachableObjects $null $null $false $true
                         }
                         return
@@ -5560,7 +5583,7 @@
                             [void](Reclaim-PhpUnreachableObjects $null $null $false $true)
                         } elseif (([bool]$state['HasDestructibleTracked'] -or $state.TrackedObjects.Count -le 64) -and
                             ([bool]$state['HasDestructibleTracked'] -or $state.ActiveWeakMaps.Count -gt 0 -or $state.WeakRefSingletons.Count -gt 0 -or $hadCompoundOld -or [long]$state['ObjAllocCount'] -ne [long]$state['LastAutoReclaimAlloc'] -or [long]$state['LastGcCollected'] -ne 0) -and
-                            $state.ReferenceTemporaryRoots.Count -eq 0 -and ($hadCompoundOld -or [long]$state['ObjAllocCount'] -ne $prevAlloc)) {
+                            $state.ReferenceTemporaryRoots.Count -le [int]$state['ForeachTempRootCount'] -and ($hadCompoundOld -or [long]$state['ObjAllocCount'] -ne $prevAlloc)) {
                             [void](Reclaim-PhpUnreachableObjects $null $null $false (-not ($hadCompoundOld -and $state.TrackedObjects.Count -le 64)))
                         }
                     }
@@ -5597,7 +5620,7 @@
                             [void](Reclaim-PhpUnreachableObjects $null $null $false $true)
                         } elseif (([bool]$state['HasDestructibleTracked'] -or $state.TrackedObjects.Count -le 64) -and
                             ([bool]$state['HasDestructibleTracked'] -or $state.ActiveWeakMaps.Count -gt 0 -or $state.WeakRefSingletons.Count -gt 0 -or $reclaimNonDestr -or [long]$state['ObjAllocCount'] -ne [long]$state['LastAutoReclaimAlloc'] -or [long]$state['LastGcCollected'] -ne 0) -and
-                            $state.ReferenceTemporaryRoots.Count -eq 0 -and ([long]$state['ObjAllocCount'] -ne $prevExprAlloc -or $node.Expr.Kind -in @('new','call','method','static_method','invoke','assign_expr','assign_ref','update'))) {
+                            $state.ReferenceTemporaryRoots.Count -le [int]$state['ForeachTempRootCount'] -and ([long]$state['ObjAllocCount'] -ne $prevExprAlloc -or $node.Expr.Kind -in @('new','call','method','static_method','invoke','assign_expr','assign_ref','update'))) {
                             [void](Reclaim-PhpUnreachableObjects $null $null $false (-not $reclaimNonDestr))
                         }
                     }
@@ -7039,6 +7062,7 @@
                                 $foreachObjRoot = $state.ReferenceTemporaryRoots.Count
                                 [void]$state.ReferenceTemporaryRoots.Add($iterVal)
                                 [void]$state.ReferenceTemporaryRoots.Add($objIter)
+                                $state['ForeachTempRootCount'] = [int]$state['ForeachTempRootCount'] + 2
                                 $feGenIterId = New-PhpObjectId
                                 $state.Flow.LoopDepth++
                                 try {
@@ -7111,6 +7135,7 @@
                                 } finally {
                                     $state.FreeObjectIds.Push([long]$feGenIterId)
                                     Remove-PhpReferenceTemporaryRoots $foreachObjRoot
+                                    $state['ForeachTempRootCount'] = [Math]::Max(0, [int]$state['ForeachTempRootCount'] - 2)
                                     $state.Flow.LoopDepth--
                                     if ($state.TrackedObjects.Count -gt 0) {
                                         Reclaim-PhpUnreachableObjects $null $null $false $true
@@ -7131,6 +7156,7 @@
                             $foreachObjRoot = $state.ReferenceTemporaryRoots.Count
                             [void]$state.ReferenceTemporaryRoots.Add($iterVal)
                             [void]$state.ReferenceTemporaryRoots.Add($objIter)
+                            $state['ForeachTempRootCount'] = [int]$state['ForeachTempRootCount'] + 2
                             $feGenIterId = New-PhpObjectId
                             $state.Flow.LoopDepth++
                             try {
@@ -7173,6 +7199,7 @@
                             } finally {
                                 $state.FreeObjectIds.Push([long]$feGenIterId)
                                 Remove-PhpReferenceTemporaryRoots $foreachObjRoot
+                                $state['ForeachTempRootCount'] = [Math]::Max(0, [int]$state['ForeachTempRootCount'] - 2)
                                 $state.Flow.LoopDepth--
                                 if ($state.TrackedObjects.Count -gt 0) {
                                     Reclaim-PhpUnreachableObjects $null $null $false $true
@@ -7191,6 +7218,7 @@
                             $foreachObjRoot = $state.ReferenceTemporaryRoots.Count
                             [void]$state.ReferenceTemporaryRoots.Add($iterVal)
                             [void]$state.ReferenceTemporaryRoots.Add($objIter)
+                            $state['ForeachTempRootCount'] = [int]$state['ForeachTempRootCount'] + 2
                             $state.Flow.LoopDepth++
                             try {
                                 [void](Invoke-PhpMethod $objIter 'rewind' @())
@@ -7253,6 +7281,7 @@
                                 }
                             } finally {
                                 Remove-PhpReferenceTemporaryRoots $foreachObjRoot
+                                $state['ForeachTempRootCount'] = [Math]::Max(0, [int]$state['ForeachTempRootCount'] - 2)
                                 $state.Flow.LoopDepth--
                                 if ($state.TrackedObjects.Count -gt 0) {
                                     Reclaim-PhpUnreachableObjects $null $null $false ($state.TrackedObjects.Count -gt 64)
@@ -7267,6 +7296,7 @@
                         $foreachPlainRoot = $state.ReferenceTemporaryRoots.Count
                         [void]$state.ReferenceTemporaryRoots.Add($iterVal)
                         [void]$state.ReferenceTemporaryRoots.Add($objIter)
+                        $state['ForeachTempRootCount'] = [int]$state['ForeachTempRootCount'] + 2
                         $state.Flow.LoopDepth++
                         try {
                             while (-not $state.Flow.Returned -and $null -eq $state.Flow['GotoLabel']) {
@@ -7404,6 +7434,7 @@
                             }
                         } finally {
                             Remove-PhpReferenceTemporaryRoots $foreachPlainRoot
+                            $state['ForeachTempRootCount'] = [Math]::Max(0, [int]$state['ForeachTempRootCount'] - 2)
                             $state.Flow.LoopDepth--
                             if ($state.TrackedObjects.Count -gt 0) {
                                 Reclaim-PhpUnreachableObjects $null $null $false ($state.TrackedObjects.Count -gt 64)
@@ -7450,6 +7481,7 @@
                     $referenceWalkRoot=$state.ReferenceTemporaryRoots.Count
                     if($node.ByReference -or $foreachDestructByRef){[void]$state.ReferenceTemporaryRoots.Add($walkCell)}
                     else{[void]$state.ReferenceTemporaryRoots.Add($walk)}
+                    $state['ForeachTempRootCount'] = [int]$state['ForeachTempRootCount'] + 1
                     $keys=$null;$position=0
                     if(-not$node.ByReference -and -not $foreachDestructByRef){$keys=@($walk.Items.Keys)}
                     $state.Flow.LoopDepth++
@@ -7502,6 +7534,7 @@
                     } finally {
                         if($null-ne$cursor){Remove-PhpLiveIterator $cursor}
                         Remove-PhpReferenceTemporaryRoots $referenceWalkRoot
+                        $state['ForeachTempRootCount'] = [Math]::Max(0, [int]$state['ForeachTempRootCount'] - 1)
                         $state.Flow.LoopDepth--
                         $walk=$null; $arr=$null; $iterVal=$null; $value=$null; $walkCell=$null; $cursor=$null; $entry=$null
                         $feYieldOrExit = ($null -ne $feCaughtErr) -and (((Test-PhpGeneratorYield $feCaughtErr) -or (Test-PhpGeneratorYieldFrom $feCaughtErr)) -or ($isCli -and (Test-PhpCliExit $feCaughtErr)) -or (Test-PhpFiberForceClose $feCaughtErr) -or (Test-PhpGeneratorForceClose $feCaughtErr))

@@ -1605,7 +1605,11 @@
                     $argDispName = Format-PhpClassDisplayName ([string]$context.Definition.Owner)
                 }
                 $parameterLabel=if([string]::IsNullOrEmpty([string]$context.Parameter)){''}else{' ($'+$context.Parameter+')'}
-                $message=$argDispName+'(): Argument #'+$context.Number+$parameterLabel+' must be of type '+$typeName+', '+$actual+' given'
+                $dispTypeName = $typeName
+                if ($argDispName -like 'BcMath\Number::*' -and $dispTypeName -ceq 'BcMath\Number|string|int') {
+                    $dispTypeName = 'int, string, or BcMath\Number'
+                }
+                $message=$argDispName+'(): Argument #'+$context.Number+$parameterLabel+' must be of type '+$dispTypeName+', '+$actual+' given'
                 $defUnit = if ($null -ne $context.Definition) { Get-PhpDefinitionUnit $context.Definition } else { $null }
                 $isInternalDef = ($null -ne $defUnit -and [object]::ReferenceEquals($defUnit, $state.InternalSourceUnit))
                 if(-not $isInternalDef -and $null-ne$context.Policy-and$context.Policy.Kind-cne'InternalCallback'){$message+=', called in '+$context.Policy.CallerPath+' on line '+$context.Policy.CallerLine}
@@ -1643,6 +1647,7 @@
                 ForeachIterators=[Collections.Generic.List[object]]::new()
                 ReferenceOwnerFrames=[Collections.Generic.List[object]]::new()
                 ReferenceTemporaryRoots=[Collections.Generic.List[object]]::new()
+                ForeachTempRootCount=0
             Tokens = [System.Collections.Generic.List[string]]::new()
             Pos = 0
             Vars = [System.Collections.Generic.Dictionary[string,object]]::new(
@@ -1769,7 +1774,7 @@
                 OpenBasedirDisplay = ''
                 OpenBasedirDynamicDot = $false
                 ResourceSeq = [long]4
-                Ini = @{ 'zend.assertions' = '1'; 'assert.exception' = '1'; 'assert.warning' = '1'; 'assert.bail' = '0'; 'assert.active' = '1'; 'memory_limit' = '128M'; 'max_execution_time' = '0'; 'zend.enable_gc' = '1'; 'zend.exception_string_param_max_len' = '15'; 'include_path' = '.;C:\php\pear'; 'error_log' = '' }
+                Ini = @{ 'zend.assertions' = '1'; 'assert.exception' = '1'; 'assert.warning' = '1'; 'assert.bail' = '0'; 'assert.active' = '1'; 'memory_limit' = '128M'; 'max_execution_time' = '0'; 'zend.enable_gc' = '1'; 'zend.exception_string_param_max_len' = '15'; 'include_path' = '.;C:\php\pear'; 'error_log' = ''; 'bcmath.scale' = '0' }
                 Timezone = 'UTC'
                 Locale = 'C'
                 LocaleNumeric = 'C'
@@ -2503,6 +2508,7 @@
                 'get_extension_funcs','sscanf','stream_filter_register','stream_bucket_make_writeable','stream_bucket_append','stream_bucket_new','readfile','getimagesize',
                 'ctype_alnum','ctype_alpha','ctype_cntrl','ctype_digit','ctype_graph','ctype_lower','ctype_print','ctype_punct','ctype_space','ctype_upper','ctype_xdigit',
                 'token_get_all','token_name','__all_php_tokenize',
+                'bcadd','bcsub','bcmul','bcdiv','bcmod','bcdivmod','bcpowmod','bcpow','bcsqrt','bccomp','bcscale','bcfloor','bcceil','bcround',
                 'cal_days_in_month','cal_from_jd','cal_info','cal_to_jd','easter_date','easter_days','frenchtojd','gregoriantojd','jddayofweek','jdmonthname','jdtofrench','jdtogregorian','jdtojewish','jdtojulian','jdtounix','jewishtojd','juliantojd','unixtojd',
                 'all_eval','all_call','__all_inline_exec'
             )) { [void]$builtNames.Add($builtinName) }

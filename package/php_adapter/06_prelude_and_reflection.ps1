@@ -1262,6 +1262,61 @@ final class HashContext {
         return __all_internal_dispatch('HashContext::__debugInfo', $this);
     }
 }
+final readonly class BcMath\Number implements Stringable {
+    public string $value;
+    public int $scale;
+    public function __construct(string|int $num) {
+        __all_internal_dispatch('BcMath\Number::__construct', $this, $num);
+    }
+    public function add(BcMath\Number|string|int $num, ?int $scale = null): BcMath\Number {
+        return __all_internal_dispatch('BcMath\Number::add', $this, $num, $scale);
+    }
+    public function sub(BcMath\Number|string|int $num, ?int $scale = null): BcMath\Number {
+        return __all_internal_dispatch('BcMath\Number::sub', $this, $num, $scale);
+    }
+    public function mul(BcMath\Number|string|int $num, ?int $scale = null): BcMath\Number {
+        return __all_internal_dispatch('BcMath\Number::mul', $this, $num, $scale);
+    }
+    public function div(BcMath\Number|string|int $num, ?int $scale = null): BcMath\Number {
+        return __all_internal_dispatch('BcMath\Number::div', $this, $num, $scale);
+    }
+    public function mod(BcMath\Number|string|int $num, ?int $scale = null): BcMath\Number {
+        return __all_internal_dispatch('BcMath\Number::mod', $this, $num, $scale);
+    }
+    public function divmod(BcMath\Number|string|int $num, ?int $scale = null): array {
+        return __all_internal_dispatch('BcMath\Number::divmod', $this, $num, $scale);
+    }
+    public function powmod(BcMath\Number|string|int $exponent, BcMath\Number|string|int $modulus, ?int $scale = null): BcMath\Number {
+        return __all_internal_dispatch('BcMath\Number::powmod', $this, $exponent, $modulus, $scale);
+    }
+    public function pow(BcMath\Number|string|int $exponent, ?int $scale = null): BcMath\Number {
+        return __all_internal_dispatch('BcMath\Number::pow', $this, $exponent, $scale);
+    }
+    public function sqrt(?int $scale = null): BcMath\Number {
+        return __all_internal_dispatch('BcMath\Number::sqrt', $this, $scale);
+    }
+    public function floor(): BcMath\Number {
+        return __all_internal_dispatch('BcMath\Number::floor', $this);
+    }
+    public function ceil(): BcMath\Number {
+        return __all_internal_dispatch('BcMath\Number::ceil', $this);
+    }
+    public function round(int $precision = 0, RoundingMode $mode = RoundingMode::HalfAwayFromZero): BcMath\Number {
+        return __all_internal_dispatch('BcMath\Number::round', $this, $precision, $mode);
+    }
+    public function compare(BcMath\Number|string|int $num, ?int $scale = null): int {
+        return __all_internal_dispatch('BcMath\Number::compare', $this, $num, $scale);
+    }
+    public function __toString(): string {
+        return __all_internal_dispatch('BcMath\Number::__toString', $this);
+    }
+    public function __serialize(): array {
+        return __all_internal_dispatch('BcMath\Number::__serialize', $this);
+    }
+    public function __unserialize(array $data): void {
+        __all_internal_dispatch('BcMath\Number::__unserialize', $this, $data);
+    }
+}
 '@
         if ($null -eq $script:ALLPhpPreludeTriggersV18) {
             $triggers = [System.Collections.Generic.HashSet[string]]::new(
@@ -1271,7 +1326,7 @@ final class HashContext {
                 'DomainException','InvalidArgumentException','LengthException','OutOfRangeException',
                 'OutOfBoundsException','OverflowException','RangeException','UnderflowException',
                 'UnexpectedValueException','JsonException','TypeError','ArgumentCountError','ValueError',
-                'ArithmeticError','DivisionByZeroError','AssertionError','UnhandledMatchError','Traversable','Iterator','EmptyIterator','OuterIterator','RecursiveIterator','IteratorAggregate','Countable','JsonSerializable','ArrayAccess','Serializable','__PHP_Incomplete_Class','Attribute','AllowDynamicProperties','Deprecated','NoDiscard','Override','DelayedTargetValidation','ReturnTypeWillChange','SensitiveParameter','SensitiveParameterValue','WeakReference','WeakMap','WeakMapIterator','MultipleIterator','Random\Engine','Random\CryptoSafeEngine','Random\RandomError','Random\BrokenRandomEngineError','Random\RandomException','Random\Engine\Mt19937','Random\Engine\PcgOneseq128XslRr64','Random\Engine\Xoshiro256StarStar','Random\Engine\Secure','Random\IntervalBoundary','Random\Randomizer','Filter\FilterException','Filter\FilterFailedException','FilterException','FilterFailedException','Generator','ClosedGeneratorException','Fiber','FiberError','ReflectionException','ReflectionType','ReflectionNamedType','ReflectionUnionType','ReflectionIntersectionType','ReflectionAttribute','ReflectionParameter','ReflectionProperty','ReflectionFunction','ReflectionMethod','ReflectionClass','ReflectionObject','ReflectionConstant','ReflectionClassConstant','UnitEnum','BackedEnum','PropertyHookType','RoundingMode','ReflectionEnum','ReflectionEnumUnitCase','ReflectionEnumBackedCase','SplObjectStorage','ArrayIterator','ArrayObject','IteratorIterator','InfiniteIterator','LimitIterator','SplFileInfo','RecursiveDirectoryIterator','FilterIterator','CallbackFilterIterator','RegexIterator','RecursiveArrayIterator','RecursiveIteratorIterator','SplDoublyLinkedList','SplStack','SplFixedArray','SplObserver','SplSubject','ReflectionReference','php_user_filter','Closure','DateTimeInterface','DateInterval','DateTimeZone','DateTime','DateTimeImmutable','Uri\UriComparisonMode','Uri\UriError','Uri\UriException','Uri\InvalidUriException','Uri\Rfc3986\Uri','Uri\WhatWg\UrlValidationErrorType','Uri\WhatWg\UrlValidationError','Uri\WhatWg\InvalidUrlException','Uri\WhatWg\Url','Directory','PhpToken','HashContext','dir','yield')) {
+                'ArithmeticError','DivisionByZeroError','AssertionError','UnhandledMatchError','Traversable','Iterator','EmptyIterator','OuterIterator','RecursiveIterator','IteratorAggregate','Countable','JsonSerializable','ArrayAccess','Serializable','__PHP_Incomplete_Class','Attribute','AllowDynamicProperties','Deprecated','NoDiscard','Override','DelayedTargetValidation','ReturnTypeWillChange','SensitiveParameter','SensitiveParameterValue','WeakReference','WeakMap','WeakMapIterator','MultipleIterator','Random\Engine','Random\CryptoSafeEngine','Random\RandomError','Random\BrokenRandomEngineError','Random\RandomException','Random\Engine\Mt19937','Random\Engine\PcgOneseq128XslRr64','Random\Engine\Xoshiro256StarStar','Random\Engine\Secure','Random\IntervalBoundary','Random\Randomizer','Filter\FilterException','Filter\FilterFailedException','FilterException','FilterFailedException','Generator','ClosedGeneratorException','Fiber','FiberError','ReflectionException','ReflectionType','ReflectionNamedType','ReflectionUnionType','ReflectionIntersectionType','ReflectionAttribute','ReflectionParameter','ReflectionProperty','ReflectionFunction','ReflectionMethod','ReflectionClass','ReflectionObject','ReflectionConstant','ReflectionClassConstant','UnitEnum','BackedEnum','PropertyHookType','RoundingMode','ReflectionEnum','ReflectionEnumUnitCase','ReflectionEnumBackedCase','SplObjectStorage','ArrayIterator','ArrayObject','IteratorIterator','InfiniteIterator','LimitIterator','SplFileInfo','RecursiveDirectoryIterator','FilterIterator','CallbackFilterIterator','RegexIterator','RecursiveArrayIterator','RecursiveIteratorIterator','SplDoublyLinkedList','SplStack','SplFixedArray','SplObserver','SplSubject','ReflectionReference','php_user_filter','Closure','DateTimeInterface','DateInterval','DateTimeZone','DateTime','DateTimeImmutable','Uri\UriComparisonMode','Uri\UriError','Uri\UriException','Uri\InvalidUriException','Uri\Rfc3986\Uri','Uri\WhatWg\UrlValidationErrorType','Uri\WhatWg\UrlValidationError','Uri\WhatWg\InvalidUrlException','Uri\WhatWg\Url','Directory','PhpToken','HashContext','BcMath\Number','BcMath','Number','dir','yield')) {
                 [void]$triggers.Add($word)
             }
             $script:ALLPhpPreludeTriggersV18 = $triggers
@@ -4086,6 +4141,7 @@ final class HashContext {
                 StaticBindings = $state.StaticBindings
                 ReferenceOwnerFrames = $state.ReferenceOwnerFrames
                 ReferenceTemporaryRoots = $state.ReferenceTemporaryRoots
+                ForeachTempRootCount = [int]$state['ForeachTempRootCount']
                 CallStack = $csCopy
                 CallDepth = [long]$state.CallDepth
                 ActiveBuiltinFrame = $state.ActiveBuiltinFrame
@@ -4126,6 +4182,7 @@ final class HashContext {
             $state.StaticBindings = $ctx.StaticBindings
             $state.ReferenceOwnerFrames = $ctx.ReferenceOwnerFrames
             $state.ReferenceTemporaryRoots = $ctx.ReferenceTemporaryRoots
+            $state['ForeachTempRootCount'] = [int]$ctx.ForeachTempRootCount
             if ($null -ne $ctx.CallStack) { $state.CallStack = $ctx.CallStack }
             $state.CallDepth = [long]$ctx.CallDepth
             $state.ActiveBuiltinFrame = $ctx.ActiveBuiltinFrame
@@ -4166,6 +4223,7 @@ final class HashContext {
                 StaticBindings = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
                 ReferenceOwnerFrames = [System.Collections.Generic.List[object]]::new()
                 ReferenceTemporaryRoots = [System.Collections.Generic.List[object]]::new()
+                ForeachTempRootCount = 0
                 CallStack = $null
                 CallDepth = [long]0
                 ActiveBuiltinFrame = $null
@@ -4702,6 +4760,72 @@ final class HashContext {
                 Set-PhpArrayItem $arr $null ([long]$modeVal) $true
             }
             return $arr
+        }
+        function Test-PhpBcMathNumber($v) {
+            if (Is-PhpRefCell $v) { $v = $v.Value }
+            return ((Is-PhpObject $v) -and (Test-PhpNameEqual ([string]$v.Class) 'BcMath\Number'))
+        }
+        function New-PhpBcMathNumberObject([string]$valText, [long]$scaleVal) {
+            Ensure-PhpPrelude
+            $obj = [pscustomobject]@{
+                PhpType = 'object'; Id = (New-PhpObjectId); Class = 'BcMath\Number'
+                Props = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                PrivateProps = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                UnsetProps = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+            }
+            $obj.Props['value'] = To-PhpBytes $valText
+            $obj.Props['scale'] = [long]$scaleVal
+            if (-not $state.ParsingInternalPrelude) { [void]$state.TrackedObjects.Add($obj) }
+            return $obj
+        }
+        function Get-PhpBcMathObjectText($numObj) {
+            if ($numObj.Props.ContainsKey('value') -and -not $numObj.UnsetProps.Contains('value')) {
+                return (Get-PhpHostText $numObj.Props['value'])
+            }
+            return '0'
+        }
+        function Resolve-PhpBcMathText($val) {
+            if (Is-PhpRefCell $val) { $val = $val.Value }
+            if (Test-PhpBcMathNumber $val) { return (Get-PhpBcMathObjectText $val) }
+            if ($val -is [long] -or $val -is [int]) { return ([long]$val).ToString([Globalization.CultureInfo]::InvariantCulture) }
+            return (Get-PhpHostText $val)
+        }
+        function Resolve-PhpBcMathRoundingModeInt($modeVal) {
+            if (Is-PhpRefCell $modeVal) { $modeVal = $modeVal.Value }
+            if ($null -eq $modeVal) { return [AllPhp.BcMathRuntime.PhpBcMathOps]::ROUND_HALF_AWAY_FROM_ZERO }
+            if ((Is-PhpObject $modeVal) -and $modeVal.PSObject.Properties['EnumCase']) {
+                switch ([string]$modeVal.EnumCase) {
+                    'HalfAwayFromZero' { return [AllPhp.BcMathRuntime.PhpBcMathOps]::ROUND_HALF_AWAY_FROM_ZERO }
+                    'HalfTowardsZero'  { return [AllPhp.BcMathRuntime.PhpBcMathOps]::ROUND_HALF_TOWARDS_ZERO }
+                    'HalfEven'         { return [AllPhp.BcMathRuntime.PhpBcMathOps]::ROUND_HALF_EVEN }
+                    'HalfOdd'          { return [AllPhp.BcMathRuntime.PhpBcMathOps]::ROUND_HALF_ODD }
+                    'TowardsZero'      { return [AllPhp.BcMathRuntime.PhpBcMathOps]::ROUND_TOWARDS_ZERO }
+                    'AwayFromZero'     { return [AllPhp.BcMathRuntime.PhpBcMathOps]::ROUND_AWAY_FROM_ZERO }
+                    'NegativeInfinity' { return [AllPhp.BcMathRuntime.PhpBcMathOps]::ROUND_NEGATIVE_INFINITY }
+                    'PositiveInfinity' { return [AllPhp.BcMathRuntime.PhpBcMathOps]::ROUND_POSITIVE_INFINITY }
+                }
+            }
+            return [AllPhp.BcMathRuntime.PhpBcMathOps]::ROUND_HALF_AWAY_FROM_ZERO
+        }
+        function Get-PhpBcMathDefaultScaleInt {
+            if ($null -ne $state -and $state.Ini -and $state.Ini.ContainsKey('bcmath.scale')) {
+                [long]$sc = 0
+                if ([long]::TryParse(([string]$state.Ini['bcmath.scale']).Trim(), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$sc)) {
+                    if ($sc -lt 0) { return 0 }
+                    if ($sc -gt 2147483647) { return 2147483647 }
+                    return [int]$sc
+                }
+            }
+            return 0
+        }
+        function Complete-PhpBcMathResult($res, [bool]$returnObject) {
+            if ($null -ne $res.ErrorType) {
+                Throw-PhpError $res.ErrorType $res.ErrorMessage
+            }
+            if ($returnObject) {
+                return (New-PhpBcMathNumberObject $res.Value ([long]$res.Scale))
+            }
+            return (To-PhpBytes $res.Value)
         }
         function Invoke-PhpInternalDispatch($argExprs) {
             $evalArgs = [System.Collections.Generic.List[object]]::new()
@@ -8094,6 +8218,188 @@ final class HashContext {
                     Set-PhpArrayItem $arr 'query' $(if ($null -eq $d.query) { $null } else { To-PhpBytes ([string]$d.query) }) $false
                     Set-PhpArrayItem $arr 'fragment' $(if ($null -eq $d.fragment) { $null } else { To-PhpBytes ([string]$d.fragment) }) $false
                     return $arr
+                }
+                'BcMath\Number::__construct' {
+                    if ($self.Props.ContainsKey('value') -and -not $self.UnsetProps.Contains('value')) {
+                        Throw-PhpError 'Error' 'Cannot modify readonly property BcMath\Number::$value'
+                    }
+                    $rawTxt = Resolve-PhpBcMathText $evalArgs[2]
+                    $bcRes = [AllPhp.BcMathRuntime.PhpBcMathOps]::NormalizeForNumber($rawTxt, 'BcMath\Number::__construct', 1, 'num')
+                    if ($null -ne $bcRes.ErrorType) { Throw-PhpError $bcRes.ErrorType $bcRes.ErrorMessage }
+                    $self.Props['value'] = To-PhpBytes $bcRes.Value
+                    $self.Props['scale'] = [long]$bcRes.Scale
+                    [void]$self.UnsetProps.Remove('value')
+                    [void]$self.UnsetProps.Remove('scale')
+                    return $null
+                }
+                'BcMath\Number::add' {
+                    $s1 = Get-PhpBcMathObjectText $self
+                    $s2 = Resolve-PhpBcMathText $evalArgs[2]
+                    $hasSc = ($evalArgs.Count -ge 4 -and $null -ne $evalArgs[3])
+                    $scL = if ($hasSc) { [long]$evalArgs[3] } else { [long]0 }
+                    if ($hasSc -and ($scL -lt 0 -or $scL -gt 2147483647)) {
+                        Throw-PhpError 'ValueError' 'BcMath\Number::add(): Argument #2 ($scale) must be between 0 and 2147483647'
+                    }
+                    $bcRes = [AllPhp.BcMathRuntime.PhpBcMathOps]::Add($s1, $s2, $hasSc, [int]$scL, 'BcMath\Number::add', 'num', 'num', $null, 'BcMath\Number::add(): Argument #1 ($num) is not well-formed')
+                    return (Complete-PhpBcMathResult $bcRes $true)
+                }
+                'BcMath\Number::sub' {
+                    $s1 = Get-PhpBcMathObjectText $self
+                    $s2 = Resolve-PhpBcMathText $evalArgs[2]
+                    $hasSc = ($evalArgs.Count -ge 4 -and $null -ne $evalArgs[3])
+                    $scL = if ($hasSc) { [long]$evalArgs[3] } else { [long]0 }
+                    if ($hasSc -and ($scL -lt 0 -or $scL -gt 2147483647)) {
+                        Throw-PhpError 'ValueError' 'BcMath\Number::sub(): Argument #2 ($scale) must be between 0 and 2147483647'
+                    }
+                    $bcRes = [AllPhp.BcMathRuntime.PhpBcMathOps]::Sub($s1, $s2, $hasSc, [int]$scL, 'BcMath\Number::sub', 'num', 'num', $null, 'BcMath\Number::sub(): Argument #1 ($num) is not well-formed')
+                    return (Complete-PhpBcMathResult $bcRes $true)
+                }
+                'BcMath\Number::mul' {
+                    $s1 = Get-PhpBcMathObjectText $self
+                    $s2 = Resolve-PhpBcMathText $evalArgs[2]
+                    $hasSc = ($evalArgs.Count -ge 4 -and $null -ne $evalArgs[3])
+                    $scL = if ($hasSc) { [long]$evalArgs[3] } else { [long]0 }
+                    if ($hasSc -and ($scL -lt 0 -or $scL -gt 2147483647)) {
+                        Throw-PhpError 'ValueError' 'BcMath\Number::mul(): Argument #2 ($scale) must be between 0 and 2147483647'
+                    }
+                    $bcRes = [AllPhp.BcMathRuntime.PhpBcMathOps]::Mul($s1, $s2, $hasSc, [int]$scL, 'BcMath\Number::mul', 'num', 'num', $null, 'BcMath\Number::mul(): Argument #1 ($num) is not well-formed')
+                    return (Complete-PhpBcMathResult $bcRes $true)
+                }
+                'BcMath\Number::div' {
+                    $s1 = Get-PhpBcMathObjectText $self
+                    $s2 = Resolve-PhpBcMathText $evalArgs[2]
+                    $hasSc = ($evalArgs.Count -ge 4 -and $null -ne $evalArgs[3])
+                    $scL = if ($hasSc) { [long]$evalArgs[3] } else { [long]0 }
+                    if ($hasSc -and ($scL -lt 0 -or $scL -gt 2147483647)) {
+                        Throw-PhpError 'ValueError' 'BcMath\Number::div(): Argument #2 ($scale) must be between 0 and 2147483647'
+                    }
+                    $bcRes = [AllPhp.BcMathRuntime.PhpBcMathOps]::Div($s1, $s2, $hasSc, [int]$scL, (-not $hasSc), 'BcMath\Number::div', 'num', 'num', $null, 'BcMath\Number::div(): Argument #1 ($num) is not well-formed')
+                    return (Complete-PhpBcMathResult $bcRes $true)
+                }
+                'BcMath\Number::mod' {
+                    $s1 = Get-PhpBcMathObjectText $self
+                    $s2 = Resolve-PhpBcMathText $evalArgs[2]
+                    $hasSc = ($evalArgs.Count -ge 4 -and $null -ne $evalArgs[3])
+                    $scL = if ($hasSc) { [long]$evalArgs[3] } else { [long]0 }
+                    if ($hasSc -and ($scL -lt 0 -or $scL -gt 2147483647)) {
+                        Throw-PhpError 'ValueError' 'BcMath\Number::mod(): Argument #2 ($scale) must be between 0 and 2147483647'
+                    }
+                    $bcRes = [AllPhp.BcMathRuntime.PhpBcMathOps]::Mod($s1, $s2, $hasSc, [int]$scL, (-not $hasSc), 'BcMath\Number::mod', 'num', 'num', $null, 'BcMath\Number::mod(): Argument #1 ($num) is not well-formed')
+                    return (Complete-PhpBcMathResult $bcRes $true)
+                }
+                'BcMath\Number::divmod' {
+                    $s1 = Get-PhpBcMathObjectText $self
+                    $s2 = Resolve-PhpBcMathText $evalArgs[2]
+                    $hasSc = ($evalArgs.Count -ge 4 -and $null -ne $evalArgs[3])
+                    $scL = if ($hasSc) { [long]$evalArgs[3] } else { [long]0 }
+                    if ($hasSc -and ($scL -lt 0 -or $scL -gt 2147483647)) {
+                        Throw-PhpError 'ValueError' 'BcMath\Number::divmod(): Argument #2 ($scale) must be between 0 and 2147483647'
+                    }
+                    $bcRes = [AllPhp.BcMathRuntime.PhpBcMathOps]::DivMod($s1, $s2, $hasSc, [int]$scL, (-not $hasSc), 'BcMath\Number::divmod', 'num', 'num', 'BcMath\Number::divmod(): Argument #1 ($num) is not well-formed')
+                    if ($null -ne $bcRes.ErrorType) { Throw-PhpError $bcRes.ErrorType $bcRes.ErrorMessage }
+                    $outArr = New-PhpArray
+                    Set-PhpArrayItem $outArr $null (New-PhpBcMathNumberObject $bcRes.Quotient ([long]$bcRes.QuotientScale)) $true
+                    Set-PhpArrayItem $outArr $null (New-PhpBcMathNumberObject $bcRes.Remainder ([long]$bcRes.RemainderScale)) $true
+                    return $outArr
+                }
+                'BcMath\Number::powmod' {
+                    $s1 = Get-PhpBcMathObjectText $self
+                    $s2 = Resolve-PhpBcMathText $evalArgs[2]
+                    $s3 = Resolve-PhpBcMathText $evalArgs[3]
+                    $hasSc = ($evalArgs.Count -ge 5 -and $null -ne $evalArgs[4])
+                    $scL = if ($hasSc) { [long]$evalArgs[4] } else { [long]0 }
+                    if ($hasSc -and ($scL -lt 0 -or $scL -gt 2147483647)) {
+                        Throw-PhpError 'ValueError' 'BcMath\Number::powmod(): Argument #3 ($scale) must be between 0 and 2147483647'
+                    }
+                    $bcRes = [AllPhp.BcMathRuntime.PhpBcMathOps]::PowMod($s1, $s2, $s3, $hasSc, [int]$scL, 'BcMath\Number::powmod', 'num', 'exponent', 'modulus')
+                    return (Complete-PhpBcMathResult $bcRes $true)
+                }
+                'BcMath\Number::pow' {
+                    $s1 = Get-PhpBcMathObjectText $self
+                    $s2 = Resolve-PhpBcMathText $evalArgs[2]
+                    $hasSc = ($evalArgs.Count -ge 4 -and $null -ne $evalArgs[3])
+                    $scL = if ($hasSc) { [long]$evalArgs[3] } else { [long]0 }
+                    if ($hasSc -and ($scL -lt 0 -or $scL -gt 2147483647)) {
+                        Throw-PhpError 'ValueError' 'BcMath\Number::pow(): Argument #2 ($scale) must be between 0 and 2147483647'
+                    }
+                    $bcRes = [AllPhp.BcMathRuntime.PhpBcMathOps]::Pow($s1, $s2, $hasSc, [int]$scL, (-not $hasSc), $false, 'BcMath\Number::pow', 'exponent', 'exponent', $null, 'BcMath\Number::pow(): Argument #1 ($exponent) is not well-formed')
+                    return (Complete-PhpBcMathResult $bcRes $true)
+                }
+                'BcMath\Number::sqrt' {
+                    $s1 = Get-PhpBcMathObjectText $self
+                    $hasSc = ($evalArgs.Count -ge 3 -and $null -ne $evalArgs[2])
+                    $scL = if ($hasSc) { [long]$evalArgs[2] } else { [long]0 }
+                    if ($hasSc -and ($scL -lt 0 -or $scL -gt 2147483647)) {
+                        Throw-PhpError 'ValueError' 'BcMath\Number::sqrt(): Argument #1 ($scale) must be between 0 and 2147483647'
+                    }
+                    $bcRes = [AllPhp.BcMathRuntime.PhpBcMathOps]::Sqrt($s1, $hasSc, [int]$scL, (-not $hasSc), 'BcMath\Number::sqrt', 'num')
+                    return (Complete-PhpBcMathResult $bcRes $true)
+                }
+                'BcMath\Number::floor' {
+                    $s1 = Get-PhpBcMathObjectText $self
+                    $bcRes = [AllPhp.BcMathRuntime.PhpBcMathOps]::Floor($s1, 'BcMath\Number::floor')
+                    return (Complete-PhpBcMathResult $bcRes $true)
+                }
+                'BcMath\Number::ceil' {
+                    $s1 = Get-PhpBcMathObjectText $self
+                    $bcRes = [AllPhp.BcMathRuntime.PhpBcMathOps]::Ceil($s1, 'BcMath\Number::ceil')
+                    return (Complete-PhpBcMathResult $bcRes $true)
+                }
+                'BcMath\Number::round' {
+                    $s1 = Get-PhpBcMathObjectText $self
+                    $prec = if ($evalArgs.Count -ge 3) { [long]$evalArgs[2] } else { [long]0 }
+                    $modeInt = if ($evalArgs.Count -ge 4) { Resolve-PhpBcMathRoundingModeInt $evalArgs[3] } else { 0 }
+                    $bcRes = [AllPhp.BcMathRuntime.PhpBcMathOps]::Round($s1, $prec, $modeInt, 'BcMath\Number::round')
+                    return (Complete-PhpBcMathResult $bcRes $true)
+                }
+                'BcMath\Number::compare' {
+                    $s1 = Get-PhpBcMathObjectText $self
+                    $s2 = Resolve-PhpBcMathText $evalArgs[2]
+                    $hasSc = ($evalArgs.Count -ge 4 -and $null -ne $evalArgs[3])
+                    $scL = if ($hasSc) { [long]$evalArgs[3] } else { [long]0 }
+                    if ($hasSc -and ($scL -lt 0 -or $scL -gt 2147483647)) {
+                        Throw-PhpError 'ValueError' 'BcMath\Number::compare(): Argument #2 ($scale) must be between 0 and 2147483647'
+                    }
+                    $bcRes = [AllPhp.BcMathRuntime.PhpBcMathOps]::Comp($s1, $s2, $hasSc, [int]$scL, 'BcMath\Number::compare', 'num', 'num', 'BcMath\Number::compare(): Argument #1 ($num) is not well-formed')
+                    if ($null -ne $bcRes.ErrorType) { Throw-PhpError $bcRes.ErrorType $bcRes.ErrorMessage }
+                    return [long]$bcRes.Compare
+                }
+                'BcMath\Number::__toString' {
+                    return (To-PhpBytes (Get-PhpBcMathObjectText $self))
+                }
+                'BcMath\Number::__serialize' {
+                    $arr = New-PhpArray
+                    Set-PhpArrayItem $arr 'value' (To-PhpBytes (Get-PhpBcMathObjectText $self)) $false
+                    return $arr
+                }
+                'BcMath\Number::__unserialize' {
+                    if ($self.Props.ContainsKey('value') -and -not $self.UnsetProps.Contains('value')) {
+                        Throw-PhpError 'Error' 'Cannot modify readonly property BcMath\Number::$value'
+                    }
+                    $dataArr = $evalArgs[2]
+                    $valKey = [AllPhp.ByteValues.PhpKey]::FromString((To-PhpBytes 'value'))
+                    if (-not (Is-PhpArray $dataArr) -or $dataArr.Items.Count -ne 1 -or -not $dataArr.Items.Contains($valKey)) {
+                        Throw-PhpError 'Exception' 'Invalid serialization data for BcMath\Number object'
+                    }
+                    $rawValItem = $dataArr.Items[$valKey]
+                    if (Is-PhpRefCell $rawValItem) { $rawValItem = $rawValItem.Value }
+                    if (-not (Is-PhpStringValue $rawValItem)) {
+                        Throw-PhpError 'Exception' 'Invalid serialization data for BcMath\Number object'
+                    }
+                    $rawTxt = Get-PhpHostText $rawValItem
+                    $parsed = [AllPhp.BcMathRuntime.PhpBcMathOps]::ParseNumber($rawTxt)
+                    if ($rawTxt.Length -eq 0 -or -not $parsed.IsValid) {
+                        Throw-PhpError 'Exception' 'Invalid serialization data for BcMath\Number object'
+                    }
+                    $norm = [AllPhp.BcMathRuntime.PhpBcMathOps]::NormalizeForNumber($rawTxt, 'BcMath\Number::__unserialize', 1, 'data')
+                    if ($null -ne $norm.ErrorType) {
+                        Throw-PhpError 'Exception' 'Invalid serialization data for BcMath\Number object'
+                    }
+                    $self.Props['value'] = To-PhpBytes $norm.Value
+                    $self.Props['scale'] = [long]$norm.Scale
+                    [void]$self.UnsetProps.Remove('value')
+                    [void]$self.UnsetProps.Remove('scale')
+                    return $null
                 }
                 'Fiber::__construct' {
                     if ($self.PSObject.Properties['FiberState'] -and $null -ne $self.FiberState) {

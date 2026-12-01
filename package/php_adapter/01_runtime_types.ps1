@@ -1,8 +1,13 @@
-        function Import-AllPhpCachedTypeBlock([string]$tag, [string]$csharpSrc) {
+        function Import-AllPhpCachedTypeBlock([string]$tag, [string]$csharpSrc, [string[]]$referencedAssemblies = $null) {
             $rtTag = if ($PSVersionTable.PSEdition -eq 'Core') { 'core_' + [Environment]::Version.Major + '_' + [Environment]::Version.Minor } else { 'netfx_' + [Environment]::Version.Major + '_' + [Environment]::Version.Minor }
+            $hashInput = $csharpSrc
+            $hasRefs = ($null -ne $referencedAssemblies -and $referencedAssemblies.Length -gt 0)
+            if ($hasRefs) {
+                $hashInput = $csharpSrc + "`n//REFS:" + ($referencedAssemblies -join '|')
+            }
             $sha = [System.Security.Cryptography.SHA256]::Create()
             try {
-                $hashBytes = $sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($csharpSrc))
+                $hashBytes = $sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($hashInput))
             } finally {
                 $sha.Dispose()
             }
@@ -14,7 +19,11 @@
                     return
                 }
                 $tmpDll = $dllPath + '.' + $PID + '.' + [Guid]::NewGuid().ToString('N') + '.tmp.dll'
-                Add-Type -TypeDefinition $csharpSrc -OutputAssembly $tmpDll
+                if ($hasRefs) {
+                    Add-Type -TypeDefinition $csharpSrc -OutputAssembly $tmpDll -ReferencedAssemblies $referencedAssemblies
+                } else {
+                    Add-Type -TypeDefinition $csharpSrc -OutputAssembly $tmpDll
+                }
                 try {
                     if (-not [System.IO.File]::Exists($dllPath)) {
                         [System.IO.File]::Move($tmpDll, $dllPath)
@@ -27,7 +36,11 @@
                     [void][System.Reflection.Assembly]::LoadFrom($tmpDll)
                 }
             } catch {
-                Add-Type -TypeDefinition $csharpSrc
+                if ($hasRefs) {
+                    Add-Type -TypeDefinition $csharpSrc -ReferencedAssemblies $referencedAssemblies
+                } else {
+                    Add-Type -TypeDefinition $csharpSrc
+                }
             }
         }
         if (-not ('AllPhp.ValidTextSymbols.Comparers' -as [type])) {

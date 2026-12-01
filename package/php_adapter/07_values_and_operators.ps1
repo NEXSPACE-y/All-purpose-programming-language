@@ -2479,6 +2479,9 @@
                             if ($present -and -not (Test-PhpTypedCellUninitialized $storageInfo.Store[$storageInfo.Key] $storageInfo.Store $storageInfo.Key)) {
                                 $curRoVal = $storageInfo.Store[$storageInfo.Key]
                                 if (Is-PhpRefCell $curRoVal) { $curRoVal = $curRoVal.Value }
+                                if (-not $forWriteRef -and (Test-PhpBcMathNumber $object)) {
+                                    return [pscustomobject]@{ Store=@{ v = $curRoVal }; Key='v' }
+                                }
                                 if (Is-PhpObject $curRoVal -and $state.ContainsKey('InNestedDimRef') -and [bool]$state['InNestedDimRef']) {
                                     return [pscustomobject]@{ Store=@{ v = $curRoVal }; Key='v' }
                                 }
@@ -4369,6 +4372,99 @@
             }
             return $false
         }
+        function Resolve-PhpBcMathOperandTextForOp($val, [string]$op, $leftOrig, $rightOrig, [bool]$isLeft) {
+            if (Is-PhpRefCell $val) { $val = $val.Value }
+            if (Test-PhpBcMathNumber $val) { return (Get-PhpBcMathObjectText $val) }
+            if ($val -is [long] -or $val -is [int]) {
+                return ([long]$val).ToString([Globalization.CultureInfo]::InvariantCulture)
+            }
+            if ($val -is [double]) {
+                if ([double]::IsNaN($val) -or [double]::IsInfinity($val) -or $val -ge 9223372036854775808.0 -or $val -lt -9223372036854775808.0) {
+                    Throw-PhpError 'TypeError' ('Unsupported operand types: ' + (Get-PhpBuiltinTypeName $leftOrig) + ' ' + $op + ' ' + (Get-PhpBuiltinTypeName $rightOrig)) 'ALL PHP: Unsupported numeric operand'
+                }
+                if (($isCli -or $PhpDiagnostics) -and -not $state.ParsingInternalPrelude -and [Math]::Truncate($val) -ne $val) {
+                    Write-PhpDiagnostic 8192 ('Implicit conversion from float ' + (Format-PhpFloat $val 0) + ' to int loses precision')
+                }
+                return ([long][Math]::Truncate($val)).ToString([Globalization.CultureInfo]::InvariantCulture)
+            }
+            if (Is-PhpStringValue $val) {
+                $txt = Get-PhpHostText $val
+                $parsed = [AllPhp.BcMathRuntime.PhpBcMathOps]::ParseNumber($txt)
+                if (-not $parsed.IsValid) {
+                    $sideName = if ($isLeft) { 'Left' } else { 'Right' }
+                    Throw-PhpError 'ValueError' ($sideName + ' string operand cannot be converted to BcMath\Number')
+                }
+                return $txt
+            }
+            Throw-PhpError 'TypeError' ('Unsupported operand types: ' + (Get-PhpBuiltinTypeName $leftOrig) + ' ' + $op + ' ' + (Get-PhpBuiltinTypeName $rightOrig)) 'ALL PHP: Unsupported numeric operand'
+        }
+        function Invoke-PhpBcMathBinaryOp($a, $b, [string]$op) {
+            if (Is-PhpRefCell $a) { $a = $a.Value }
+            if (Is-PhpRefCell $b) { $b = $b.Value }
+            $sa = Resolve-PhpBcMathOperandTextForOp $a $op $a $b $true
+            $sb = Resolve-PhpBcMathOperandTextForOp $b $op $a $b $false
+            $bcRes = switch ($op) {
+                '+'  { [AllPhp.BcMathRuntime.PhpBcMathOps]::Add($sa, $sb, $false, 0, 'BcMath\Number::add', 'num', 'num', $null, $null) }
+                '-'  { [AllPhp.BcMathRuntime.PhpBcMathOps]::Sub($sa, $sb, $false, 0, 'BcMath\Number::sub', 'num', 'num', $null, $null) }
+                '*'  { [AllPhp.BcMathRuntime.PhpBcMathOps]::Mul($sa, $sb, $false, 0, 'BcMath\Number::mul', 'num', 'num', $null, $null) }
+                '/'  { [AllPhp.BcMathRuntime.PhpBcMathOps]::Div($sa, $sb, $false, 0, $true, 'BcMath\Number::div', 'num', 'num', $null, $null) }
+                '%'  { [AllPhp.BcMathRuntime.PhpBcMathOps]::Mod($sa, $sb, $false, 0, $true, 'BcMath\Number::mod', 'num', 'num', $null, $null) }
+                '**' { [AllPhp.BcMathRuntime.PhpBcMathOps]::Pow($sa, $sb, $false, 0, $true, $true, 'BcMath\Number::pow', 'exponent', 'exponent', $null, $null) }
+            }
+            return (Complete-PhpBcMathResult $bcRes $true)
+        }
+        function Invoke-PhpBcMathUnaryOp($v, [string]$op) {
+            if (Is-PhpRefCell $v) { $v = $v.Value }
+            $sv = Get-PhpBcMathObjectText $v
+            if ($op -ceq '-') {
+                $bcRes = [AllPhp.BcMathRuntime.PhpBcMathOps]::Negate($sv)
+                return (Complete-PhpBcMathResult $bcRes $true)
+            }
+            $scaleV = if ($v.Props.ContainsKey('scale')) { [long]$v.Props['scale'] } else { [long]0 }
+            return (New-PhpBcMathNumberObject $sv $scaleV)
+        }
+        function Invoke-PhpBcMathCompare($a, $b) {
+            if (Is-PhpRefCell $a) { $a = $a.Value }
+            if (Is-PhpRefCell $b) { $b = $b.Value }
+            $aIsBc = Test-PhpBcMathNumber $a
+            $bIsBc = Test-PhpBcMathNumber $b
+            if ($aIsBc -and $bIsBc) {
+                $sa = Get-PhpBcMathObjectText $a
+                $sb = Get-PhpBcMathObjectText $b
+                $bcRes = [AllPhp.BcMathRuntime.PhpBcMathOps]::Comp($sa, $sb, $false, 0, 'BcMath\Number::compare', 'num', 'num', $null)
+                return [int]$bcRes.Compare
+            }
+            $bcObj = if ($aIsBc) { $a } else { $b }
+            $other = if ($aIsBc) { $b } else { $a }
+            if ($null -eq $other -or ($other -is [bool])) {
+                $tBc = if (Is-Truthy $bcObj) { 1 } else { 0 }
+                $tOt = if (Is-Truthy $other) { 1 } else { 0 }
+                return $(if ($aIsBc) { $tBc.CompareTo($tOt) } else { $tOt.CompareTo($tBc) })
+            }
+            $sBc = Get-PhpBcMathObjectText $bcObj
+            $sOt = $null
+            if ($other -is [long] -or $other -is [int]) {
+                $sOt = ([long]$other).ToString([Globalization.CultureInfo]::InvariantCulture)
+            } elseif ($other -is [double]) {
+                if ([double]::IsNaN($other) -or [double]::IsInfinity($other) -or $other -ge 9223372036854775808.0 -or $other -lt -9223372036854775808.0) {
+                    return [int]::MaxValue
+                }
+                if (($isCli -or $PhpDiagnostics) -and -not $state.ParsingInternalPrelude -and [Math]::Truncate($other) -ne $other) {
+                    Write-PhpDiagnostic 8192 ('Implicit conversion from float ' + (Format-PhpFloat $other 0) + ' to int loses precision')
+                }
+                $sOt = ([long][Math]::Truncate($other)).ToString([Globalization.CultureInfo]::InvariantCulture)
+            } elseif (Is-PhpStringValue $other) {
+                $cand = Get-PhpHostText $other
+                $pCand = [AllPhp.BcMathRuntime.PhpBcMathOps]::ParseNumber($cand)
+                if (-not $pCand.IsValid) { return [int]::MaxValue }
+                $sOt = $cand
+            } else {
+                return [int]::MaxValue
+            }
+            $bcCmp = [AllPhp.BcMathRuntime.PhpBcMathOps]::Comp($sBc, $sOt, $false, 0, 'BcMath\Number::compare', 'num', 'num', $null)
+            $cVal = [int]$bcCmp.Compare
+            return $(if ($aIsBc) { $cVal } else { -$cVal })
+        }
         function Assert-PhpBinaryNumericOperands($left, $right, [string]$op) {
             if (Is-PhpRefCell $left) { $left = $left.Value }
             if (Is-PhpRefCell $right) { $right = $right.Value }
@@ -4396,6 +4492,10 @@
         }
         function Step-PhpIncrementDecrement($value, [string]$op) {
             if (Is-PhpRefCell $value) { $value = $value.Value }
+            if (Test-PhpBcMathNumber $value) {
+                if ($op -ceq '++') { return (Invoke-PhpBcMathBinaryOp $value ([long]1) '+') }
+                return (Invoke-PhpBcMathBinaryOp $value ([long]1) '-')
+            }
             if ($value -is [long]) {
                 if ($op -ceq '++') { return (Php-Add $value ([long]1)) }
                 return (Php-Sub $value ([long]1))
@@ -4492,6 +4592,9 @@
             if ($value -is [long] -or $value -is [double]) { return ($value -ne 0) }
             if (Is-PhpStringValue $value) { return (To-PhpBytes $value).Truthy }
             if (Is-PhpArray $value) { return ($value.Items.Count -gt 0) }
+            if (Test-PhpBcMathNumber $value) {
+                return (-not [AllPhp.BcMathRuntime.PhpBcMathOps]::IsZeroString((Get-PhpBcMathObjectText $value)))
+            }
             return $true
         }
         function To-PhpKey($value, [bool]$ForUnset=$false, [string]$ContainerType='array', [bool]$SuppressDiag=$false) {
@@ -4720,6 +4823,13 @@
                     return $false
                 }
                 if (($aPs -and (Is-PhpObject $a)) -or ($bPs -and (Is-PhpObject $b))) {
+                    if ($strict) {
+                        if (-not ($aPs -and (Is-PhpObject $a)) -or -not ($bPs -and (Is-PhpObject $b))) { return $false }
+                        return [object]::ReferenceEquals($a, $b)
+                    }
+                    if ((Test-PhpBcMathNumber $a) -or (Test-PhpBcMathNumber $b)) {
+                        return ((Invoke-PhpBcMathCompare $a $b) -eq 0)
+                    }
                     if (-not ($aPs -and (Is-PhpObject $a)) -or -not ($bPs -and (Is-PhpObject $b))) {
                         if (-not $strict) {
                             $other = if ($aPs -and (Is-PhpObject $a)) { $b } else { $a }
@@ -4775,6 +4885,9 @@
             }
             if ($a -is [pscustomobject] -and (Is-PhpRefCell $a)) { $a=$a.Value }
             if ($b -is [pscustomobject] -and (Is-PhpRefCell $b)) { $b=$b.Value }
+            if ((Test-PhpBcMathNumber $a) -or (Test-PhpBcMathNumber $b)) {
+                return (Invoke-PhpBcMathCompare $a $b)
+            }
             if ($a -is [long] -and $b -is [long]) {
                 if ($a -lt $b) { return -1 }
                 if ($a -gt $b) { return 1 }
@@ -5102,6 +5215,18 @@
             }
             if($strict){Throw-PhpDeclaredTypeError $value $declaredTypeName $location $typeContext}
             # Weak-mode coercion into a union: PHP prefers int, then float, then string, then bool.
+            if ($null -eq $value -and $union.Count -gt 1 -and $null -ne $typeContext -and
+                $typeContext.Role -in @('argument','parameter') -and
+                $typeContext.Display -like 'BcMath\Number::*') {
+                foreach ($variant in $union) {
+                    if ($variant.Trim() -ieq 'string') {
+                        if ($isCli -or $PhpDiagnostics) {
+                            Write-PhpTypedArgumentDeprecation ($typeContext.Display + '(): Passing null to parameter #' + $typeContext.Number + ' ($' + $typeContext.Parameter + ') of type ' + (Get-PhpDeclaredTypeDisplay $declaredTypeName) + ' is deprecated') $typeContext
+                        }
+                        return [AllPhp.ByteValues.PhpBytes]::Empty
+                    }
+                }
+            }
             if ($union.Count -gt 1 -and $null -ne $value) {
                 $hasInt = $false; $hasFloat = $false; $hasString = $false; $hasBool = $false
                 foreach ($variant in $union) {

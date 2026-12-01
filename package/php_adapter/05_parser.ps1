@@ -6573,6 +6573,16 @@
                 $state.GcEnabled = $gcOn
                 $state.Ini['zend.enable_gc'] = if ($gcOn) { '1' } else { '0' }
             }
+            if ($state.Ini.ContainsKey('bcmath.scale')) {
+                [long]$bcInitSc = 0
+                if (-not [long]::TryParse(([string]$state.Ini['bcmath.scale']).Trim(), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$bcInitSc) -or $bcInitSc -lt 0) {
+                    $state.Ini['bcmath.scale'] = '0'
+                } elseif ($bcInitSc -gt 2147483647) {
+                    $state.Ini['bcmath.scale'] = '2147483647'
+                } else {
+                    $state.Ini['bcmath.scale'] = [string]$bcInitSc
+                }
+            }
         }
         if (-not $state.Ini.ContainsKey('default_charset')) { $state.Ini['default_charset'] = 'UTF-8' }
         if (-not $state.Ini.ContainsKey('input_encoding')) { $state.Ini['input_encoding'] = '' }

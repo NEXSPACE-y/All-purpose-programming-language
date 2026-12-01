@@ -1359,6 +1359,20 @@
                 'preg_grep' { @((New-PhpBuiltinSigParam 'pattern' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'array' $false $false $false $true $null 'array'), (New-PhpBuiltinSigParam 'flags' $true $false $false $true ([long]0) 'int')) }
                 'preg_last_error' { @() }
                 'preg_last_error_msg' { @() }
+                'bcadd' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'scale' $true $false $false $true $null '?int')) }
+                'bcsub' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'scale' $true $false $false $true $null '?int')) }
+                'bcmul' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'scale' $true $false $false $true $null '?int')) }
+                'bcdiv' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'scale' $true $false $false $true $null '?int')) }
+                'bcmod' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'scale' $true $false $false $true $null '?int')) }
+                'bcdivmod' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'scale' $true $false $false $true $null '?int')) }
+                'bcpowmod' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'exponent' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'modulus' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'scale' $true $false $false $true $null '?int')) }
+                'bcpow' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'exponent' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'scale' $true $false $false $true $null '?int')) }
+                'bcsqrt' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'scale' $true $false $false $true $null '?int')) }
+                'bccomp' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'scale' $true $false $false $true $null '?int')) }
+                'bcscale' { @((New-PhpBuiltinSigParam 'scale' $true $false $false $true $null '?int')) }
+                'bcfloor' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'string')) }
+                'bcceil' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'string')) }
+                'bcround' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'precision' $true $false $false $true ([long]0) 'int'), (New-PhpBuiltinSigParam 'mode' $true $false $false $false $null 'RoundingMode')) }
                 'cal_days_in_month' { @((New-PhpBuiltinSigParam 'calendar' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'month' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'year' $false $false $false $true $null 'int')) }
                 'cal_from_jd' { @((New-PhpBuiltinSigParam 'julian_day' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'calendar' $false $false $false $true $null 'int')) }
                 'cal_info' { @((New-PhpBuiltinSigParam 'calendar' $true $false $false $true ([long]-1) 'int')) }

@@ -2224,6 +2224,14 @@
                     if ($iniName -ceq 'arg_separator.output' -and $newVal.Length -eq 0) {
                         return $false
                     }
+                    if ($iniName -ceq 'bcmath.scale') {
+                        [long]$bcSc = 0
+                        if (-not [long]::TryParse($newVal.Trim(), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$bcSc) -or $bcSc -lt 0 -or $bcSc -gt 2147483647) {
+                            return $false
+                        }
+                        $state.Ini['bcmath.scale'] = [string]$bcSc
+                        return $previous
+                    }
                     $state.Ini[$iniName] = $newVal
                     if ($iniName -ceq 'error_reporting') { $state.ErrorReporting = To-PhpInt (To-Number $callArgs[1]) }
                     elseif ($iniName -ceq 'max_execution_time') {
@@ -2467,14 +2475,14 @@
                 'extension_loaded' {
                     if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('extension_loaded() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
                     $extName = (Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'extension_loaded' 1 'extension')).ToLowerInvariant()
-                    return ($extName -in @('calendar','core','ctype','date','filter','hash','json','pcre','random','reflection','spl','standard','tokenizer','uri'))
+                    return ($extName -in @('bcmath','calendar','core','ctype','date','filter','hash','json','pcre','random','reflection','spl','standard','tokenizer','uri'))
                 }
                 'get_loaded_extensions' {
                     if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('get_loaded_extensions() expects at most 1 argument, ' + $callArgs.Count + ' given') }
                     $zendExt = if ($callArgs.Count -eq 1) { ConvertTo-PhpBuiltinBoolean $callArgs[0] 'get_loaded_extensions' 1 'zend_extensions' } else { $false }
                     $arr = New-PhpArray
                     if (-not $zendExt) {
-                        foreach ($en in @('Core','calendar','ctype','date','filter','hash','json','pcre','random','Reflection','SPL','standard','tokenizer','uri')) {
+                        foreach ($en in @('Core','bcmath','calendar','ctype','date','filter','hash','json','pcre','random','Reflection','SPL','standard','tokenizer','uri')) {
                             Set-PhpArrayItem $arr $null (To-PhpBytes $en) $true
                         }
                     }
@@ -2791,6 +2799,9 @@
                 }
                 'pow' {
                     Assert-PhpStringBuiltinArity 'pow' $callArgs 2 2
+                    if ((Test-PhpBcMathNumber $callArgs[0]) -or (Test-PhpBcMathNumber $callArgs[1])) {
+                        return (Invoke-PhpBcMathBinaryOp $callArgs[0] $callArgs[1] '**')
+                    }
                     return (Php-Pow (To-Number $callArgs[0]) (To-Number $callArgs[1]))
                 }
                 'sqrt' {
@@ -2921,6 +2932,7 @@
                         'standard' { @('fopen','fclose','fread','fwrite','fgets','feof','file_get_contents','file_put_contents','strlen','strpos','substr','str_replace','sprintf','sscanf','gettype','var_dump','print_r','count','is_array','array_merge','constant','define','defined','extension_loaded','get_extension_funcs','get_loaded_extensions','get_resource_type','get_resources','stream_filter_register','stream_filter_append') }
                         'zend' { @('zend_version','func_num_args','func_get_arg','func_get_args','get_defined_functions','get_defined_constants','get_defined_vars','get_declared_classes','get_declared_interfaces','get_declared_traits','get_class','get_called_class','debug_backtrace','debug_print_backtrace','error_reporting') }
                         'core' { @('zend_version','strlen','strcmp','strcasecmp','func_num_args','func_get_arg','func_get_args','get_defined_functions','get_defined_constants','get_defined_vars','get_declared_classes','get_declared_interfaces','get_declared_traits','get_class','get_called_class','error_reporting','define','defined','extension_loaded','get_extension_funcs','get_loaded_extensions','get_resource_type','get_resources') }
+                        'bcmath' { @('bcadd','bcsub','bcmul','bcdiv','bcmod','bcdivmod','bcpowmod','bcpow','bcsqrt','bccomp','bcscale','bcfloor','bcceil','bcround') }
                         'ctype' { @('ctype_alnum','ctype_alpha','ctype_cntrl','ctype_digit','ctype_graph','ctype_lower','ctype_print','ctype_punct','ctype_space','ctype_upper','ctype_xdigit') }
                         'calendar' { @('cal_days_in_month','cal_from_jd','cal_info','cal_to_jd','easter_date','easter_days','frenchtojd','gregoriantojd','jddayofweek','jdmonthname','jdtofrench','jdtogregorian','jdtojewish','jdtojulian','jdtounix','jewishtojd','juliantojd','unixtojd') }
                         'date' { @('date','time','mktime','strtotime','gmdate') }
@@ -9266,6 +9278,129 @@
                     $y = ConvertTo-PhpBuiltinInteger $callArgs[2] 'checkdate' 3 'year'
                     if ($y -lt 1 -or $y -gt 32767 -or $m -lt 1 -or $m -gt 12 -or $d -lt 1) { return $false }
                     return ($d -le [DateTime]::DaysInMonth([int]$y, [int]$m))
+                }
+                { $_ -in @('bcadd','bcsub','bcmul','bcdiv','bcmod','bcdivmod','bcpowmod','bcpow','bcsqrt','bccomp','bcscale','bcfloor','bcceil','bcround') } {
+                    $bcFn = ConvertTo-PhpAsciiLower $name
+                    $parseBcScaleOpt = {
+                        param([int]$argIdx, [int]$argPos)
+                        if ($callArgs.Count -gt $argIdx -and $null -ne $callArgs[$argIdx]) {
+                            $scL = ConvertTo-PhpBuiltinInteger $callArgs[$argIdx] $bcFn $argPos 'scale'
+                            if ($scL -lt 0 -or $scL -gt 2147483647) {
+                                Throw-PhpError 'ValueError' ($bcFn + '(): Argument #' + $argPos + ' ($scale) must be between 0 and 2147483647')
+                            }
+                            if ($scL -gt 1048576) {
+                                Add-PhpMemoryAllocation ([long]$scL + 64) $false
+                            }
+                            return [int]$scL
+                        }
+                        $defScL = [long](Get-PhpBcMathDefaultScaleInt)
+                        if ($defScL -gt 1048576) {
+                            Add-PhpMemoryAllocation ($defScL + 64) $false
+                        }
+                        return [int]$defScL
+                    }
+                    switch ($bcFn) {
+                        'bcscale' {
+                            Assert-PhpStringBuiltinArity 'bcscale' $callArgs 0 1
+                            $prevSc = Get-PhpBcMathDefaultScaleInt
+                            if ($callArgs.Count -ge 1 -and $null -ne $callArgs[0]) {
+                                $newScL = ConvertTo-PhpBuiltinInteger $callArgs[0] 'bcscale' 1 'scale'
+                                if ($newScL -lt 0 -or $newScL -gt 2147483647) {
+                                    Throw-PhpError 'ValueError' 'bcscale(): Argument #1 ($scale) must be between 0 and 2147483647'
+                                }
+                                $state.Ini['bcmath.scale'] = [string]$newScL
+                            }
+                            return [long]$prevSc
+                        }
+                        { $_ -in @('bcadd','bcsub','bcmul','bcdiv','bcmod') } {
+                            Assert-PhpStringBuiltinArity $bcFn $callArgs 2 3
+                            $s1 = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] $bcFn 1 'num1')
+                            $s2 = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] $bcFn 2 'num2')
+                            $sc = & $parseBcScaleOpt 2 3
+                            $bcRes = switch ($bcFn) {
+                                'bcadd' { [AllPhp.BcMathRuntime.PhpBcMathOps]::Add($s1, $s2, $true, $sc, 'bcadd', 'num1', 'num2', $null, $null) }
+                                'bcsub' { [AllPhp.BcMathRuntime.PhpBcMathOps]::Sub($s1, $s2, $true, $sc, 'bcsub', 'num1', 'num2', $null, $null) }
+                                'bcmul' { [AllPhp.BcMathRuntime.PhpBcMathOps]::Mul($s1, $s2, $true, $sc, 'bcmul', 'num1', 'num2', $null, $null) }
+                                'bcdiv' { [AllPhp.BcMathRuntime.PhpBcMathOps]::Div($s1, $s2, $true, $sc, $false, 'bcdiv', 'num1', 'num2', $null, $null) }
+                                'bcmod' { [AllPhp.BcMathRuntime.PhpBcMathOps]::Mod($s1, $s2, $true, $sc, $false, 'bcmod', 'num1', 'num2', $null, $null) }
+                            }
+                            return (Complete-PhpBcMathResult $bcRes $false)
+                        }
+                        'bcdivmod' {
+                            Assert-PhpStringBuiltinArity 'bcdivmod' $callArgs 2 3
+                            $s1 = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'bcdivmod' 1 'num1')
+                            $s2 = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'bcdivmod' 2 'num2')
+                            $sc = & $parseBcScaleOpt 2 3
+                            $bcRes = [AllPhp.BcMathRuntime.PhpBcMathOps]::DivMod($s1, $s2, $true, $sc, $false, 'bcdivmod', 'num1', 'num2', $null)
+                            if ($null -ne $bcRes.ErrorType) { Throw-PhpError $bcRes.ErrorType $bcRes.ErrorMessage }
+                            $outArr = New-PhpArray
+                            Set-PhpArrayItem $outArr $null (To-PhpBytes $bcRes.Quotient) $true
+                            Set-PhpArrayItem $outArr $null (To-PhpBytes $bcRes.Remainder) $true
+                            return $outArr
+                        }
+                        'bcpow' {
+                            Assert-PhpStringBuiltinArity 'bcpow' $callArgs 2 3
+                            $s1 = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'bcpow' 1 'num')
+                            $s2 = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'bcpow' 2 'exponent')
+                            $sc = & $parseBcScaleOpt 2 3
+                            $bcRes = [AllPhp.BcMathRuntime.PhpBcMathOps]::Pow($s1, $s2, $true, $sc, $false, $false, 'bcpow', 'num', 'exponent', $null, $null)
+                            return (Complete-PhpBcMathResult $bcRes $false)
+                        }
+                        'bcpowmod' {
+                            Assert-PhpStringBuiltinArity 'bcpowmod' $callArgs 3 4
+                            $s1 = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'bcpowmod' 1 'num')
+                            $s2 = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'bcpowmod' 2 'exponent')
+                            $s3 = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[2] 'bcpowmod' 3 'modulus')
+                            $sc = & $parseBcScaleOpt 3 4
+                            $bcRes = [AllPhp.BcMathRuntime.PhpBcMathOps]::PowMod($s1, $s2, $s3, $true, $sc, 'bcpowmod', 'num', 'exponent', 'modulus')
+                            return (Complete-PhpBcMathResult $bcRes $false)
+                        }
+                        'bcsqrt' {
+                            Assert-PhpStringBuiltinArity 'bcsqrt' $callArgs 1 2
+                            $s1 = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'bcsqrt' 1 'num')
+                            $sc = & $parseBcScaleOpt 1 2
+                            $bcRes = [AllPhp.BcMathRuntime.PhpBcMathOps]::Sqrt($s1, $true, $sc, $false, 'bcsqrt', 'num')
+                            return (Complete-PhpBcMathResult $bcRes $false)
+                        }
+                        'bccomp' {
+                            Assert-PhpStringBuiltinArity 'bccomp' $callArgs 2 3
+                            $s1 = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'bccomp' 1 'num1')
+                            $s2 = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'bccomp' 2 'num2')
+                            $sc = & $parseBcScaleOpt 2 3
+                            $bcRes = [AllPhp.BcMathRuntime.PhpBcMathOps]::Comp($s1, $s2, $true, $sc, 'bccomp', 'num1', 'num2', $null)
+                            if ($null -ne $bcRes.ErrorType) { Throw-PhpError $bcRes.ErrorType $bcRes.ErrorMessage }
+                            return [long]$bcRes.Compare
+                        }
+                        'bcfloor' {
+                            Assert-PhpStringBuiltinArity 'bcfloor' $callArgs 1 1
+                            $s1 = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'bcfloor' 1 'num')
+                            $bcRes = [AllPhp.BcMathRuntime.PhpBcMathOps]::Floor($s1, 'bcfloor')
+                            return (Complete-PhpBcMathResult $bcRes $false)
+                        }
+                        'bcceil' {
+                            Assert-PhpStringBuiltinArity 'bcceil' $callArgs 1 1
+                            $s1 = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'bcceil' 1 'num')
+                            $bcRes = [AllPhp.BcMathRuntime.PhpBcMathOps]::Ceil($s1, 'bcceil')
+                            return (Complete-PhpBcMathResult $bcRes $false)
+                        }
+                        'bcround' {
+                            Assert-PhpStringBuiltinArity 'bcround' $callArgs 1 3
+                            $s1 = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'bcround' 1 'num')
+                            $prec = if ($callArgs.Count -ge 2) { ConvertTo-PhpBuiltinInteger $callArgs[1] 'bcround' 2 'precision' } else { [long]0 }
+                            $modeInt = 0
+                            if ($callArgs.Count -ge 3) {
+                                $mArg = $callArgs[2]
+                                if (Is-PhpRefCell $mArg) { $mArg = $mArg.Value }
+                                if (-not ((Is-PhpObject $mArg) -and $mArg.PSObject.Properties['EnumCase'] -and (Test-PhpNameEqual ([string]$mArg.Class) 'RoundingMode'))) {
+                                    $tActual = Get-PhpStrictUnionActualType $mArg
+                                    Throw-PhpError 'TypeError' ('bcround(): Argument #3 ($mode) must be of type RoundingMode, ' + $tActual + ' given')
+                                }
+                                $modeInt = Resolve-PhpBcMathRoundingModeInt $mArg
+                            }
+                            $bcRes = [AllPhp.BcMathRuntime.PhpBcMathOps]::Round($s1, $prec, $modeInt, 'bcround')
+                            return (Complete-PhpBcMathResult $bcRes $false)
+                        }
+                    }
                 }
                 { $_ -in @('cal_days_in_month','cal_from_jd','cal_info','cal_to_jd','easter_date','easter_days','frenchtojd','gregoriantojd','jddayofweek','jdmonthname','jdtofrench','jdtogregorian','jdtojewish','jdtojulian','jdtounix','jewishtojd','juliantojd','unixtojd') } {
                     $calFn = ConvertTo-PhpAsciiLower $name

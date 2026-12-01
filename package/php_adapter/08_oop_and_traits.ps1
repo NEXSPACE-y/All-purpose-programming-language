@@ -2475,7 +2475,7 @@
             }
             if ($state.Classes[$storageBase.Class].PSObject.Properties['IsInternalPrelude'] -and [bool]$state.Classes[$storageBase.Class].IsInternalPrelude -and
                 ($storageBase.Class -in @('Closure','Generator','Fiber','WeakReference','WeakMap','WeakMapIterator','SensitiveParameterValue') -or
-                 $storageBase.Class -like 'Reflection*' -or $storageBase.Class -like 'Random\*' -or $storageBase.Class -like 'Uri\*')) {
+                 $storageBase.Class -like 'Reflection*' -or $storageBase.Class -like 'Random\*' -or $storageBase.Class -like 'Uri\*' -or $storageBase.Class -like 'BcMath\*')) {
                 Throw-PhpError 'Error' ('Cannot create dynamic property ' + (Format-PhpClassDisplayName $storageBase.Class) + '::$' + $propName) 'ALL PHP: Cannot create dynamic property on internal class'
             }
             if (-not $isCli -or (Test-PhpInstanceOf $storageBase.Class 'stdClass')) { return }
@@ -3240,12 +3240,17 @@
                                 }
                             }
                             $value = $union
+                        } elseif ((Test-PhpBcMathNumber $previous) -or (Test-PhpBcMathNumber $value)) {
+                            $value = Invoke-PhpBcMathBinaryOp $previous $value '+'
                         } else {
                             $nums = Convert-PhpBinaryNumericOperands $previous $value '+'
                             $value = Php-Add $nums[0] $nums[1]
                         }
                     }
-                    '-=' { $nums = Convert-PhpBinaryNumericOperands $previous $value '-'; $value = Php-Sub $nums[0] $nums[1] }
+                    '-=' {
+                        if ((Test-PhpBcMathNumber $previous) -or (Test-PhpBcMathNumber $value)) { $value = Invoke-PhpBcMathBinaryOp $previous $value '-' }
+                        else { $nums = Convert-PhpBinaryNumericOperands $previous $value '-'; $value = Php-Sub $nums[0] $nums[1] }
+                    }
                     '.=' {
                         $prevB = To-PhpBytes $previous
                         $addB = To-PhpBytes $value
@@ -3254,9 +3259,18 @@
                             Add-PhpMemoryAllocation $addB.Length
                         }
                     }
-                    '*=' { $nums = Convert-PhpBinaryNumericOperands $previous $value '*'; $value = Php-Mul $nums[0] $nums[1] }
-                    '/=' { $nums = Convert-PhpBinaryNumericOperands $previous $value '/'; $value = Php-Div $nums[0] $nums[1] }
-                    '%=' { Assert-PhpBinaryNumericOperands $previous $value '%'; $value = Php-Mod $previous $value }
+                    '*=' {
+                        if ((Test-PhpBcMathNumber $previous) -or (Test-PhpBcMathNumber $value)) { $value = Invoke-PhpBcMathBinaryOp $previous $value '*' }
+                        else { $nums = Convert-PhpBinaryNumericOperands $previous $value '*'; $value = Php-Mul $nums[0] $nums[1] }
+                    }
+                    '/=' {
+                        if ((Test-PhpBcMathNumber $previous) -or (Test-PhpBcMathNumber $value)) { $value = Invoke-PhpBcMathBinaryOp $previous $value '/' }
+                        else { $nums = Convert-PhpBinaryNumericOperands $previous $value '/'; $value = Php-Div $nums[0] $nums[1] }
+                    }
+                    '%=' {
+                        if ((Test-PhpBcMathNumber $previous) -or (Test-PhpBcMathNumber $value)) { $value = Invoke-PhpBcMathBinaryOp $previous $value '%' }
+                        else { Assert-PhpBinaryNumericOperands $previous $value '%'; $value = Php-Mod $previous $value }
+                    }
                     '&=' {
                         if ((Is-PhpStringValue $previous) -and (Is-PhpStringValue $value)) { $value=(To-PhpBytes $previous).Bitwise((To-PhpBytes $value),[char]'&') }
                         else { Assert-PhpBinaryNumericOperands $previous $value '&'; $value = [long]((ConvertTo-PhpModOperandInt $previous) -band (ConvertTo-PhpModOperandInt $value)) }
@@ -3271,7 +3285,10 @@
                     }
                     '<<=' { Assert-PhpBinaryNumericOperands $previous $value '<<'; $value = Php-Shift $previous $value $true }
                     '>>=' { Assert-PhpBinaryNumericOperands $previous $value '>>'; $value = Php-Shift $previous $value $false }
-                    '**=' { $nums = Convert-PhpBinaryNumericOperands $previous $value '**'; $value = Php-Pow $nums[0] $nums[1] }
+                    '**=' {
+                        if ((Test-PhpBcMathNumber $previous) -or (Test-PhpBcMathNumber $value)) { $value = Invoke-PhpBcMathBinaryOp $previous $value '**' }
+                        else { $nums = Convert-PhpBinaryNumericOperands $previous $value '**'; $value = Php-Pow $nums[0] $nums[1] }
+                    }
                 }
                 if ($null -ne $AssignmentResult) {
                     $AssignmentResult | Add-Member -NotePropertyName HasValue -NotePropertyValue $true -Force
@@ -3610,7 +3627,7 @@
                     }
                     if ($state.Classes[$storageBase.Class].PSObject.Properties['IsInternalPrelude'] -and [bool]$state.Classes[$storageBase.Class].IsInternalPrelude -and
                         ($storageBase.Class -in @('Closure','Generator','Fiber','WeakReference','WeakMap','WeakMapIterator','SensitiveParameterValue') -or
-                         $storageBase.Class -like 'Reflection*' -or $storageBase.Class -like 'Random\*' -or $storageBase.Class -like 'Uri\*')) {
+                         $storageBase.Class -like 'Reflection*' -or $storageBase.Class -like 'Random\*' -or $storageBase.Class -like 'Uri\*' -or $storageBase.Class -like 'BcMath\*')) {
                         Throw-PhpError 'Error' ('Cannot create dynamic property ' + (Format-PhpClassDisplayName $storageBase.Class) + '::$' + $propName) 'ALL PHP: Cannot create dynamic property on internal class'
                     }
                     $staticShadowWrite = Find-PhpPropertyForScope $storageBase.Class $propName $true
