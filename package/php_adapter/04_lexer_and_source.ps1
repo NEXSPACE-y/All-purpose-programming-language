@@ -2147,6 +2147,10 @@
             $cachedConstants['FILTER_FLAG_GLOBAL_RANGE'] = [long]536870912
             $cachedConstants['FILTER_FLAG_HOSTNAME'] = [long]1048576
             $cachedConstants['FILTER_FLAG_EMAIL_UNICODE'] = [long]1048576
+            $cachedConstants['ICONV_IMPL'] = '"libiconv"'
+            $cachedConstants['ICONV_VERSION'] = '1.19'
+            $cachedConstants['ICONV_MIME_DECODE_STRICT'] = [long]1
+            $cachedConstants['ICONV_MIME_DECODE_CONTINUE_ON_ERROR'] = [long]2
             # The compatibility target (see docs/COMPAT_TARGET.md).
             $cachedConstants['PHP_VERSION'] = '8.5.12'
             $cachedConstants['PHP_BUILD_DATE'] = 'Oct 26 2026 09:50:37'
@@ -2511,6 +2515,7 @@
                 'bcadd','bcsub','bcmul','bcdiv','bcmod','bcdivmod','bcpowmod','bcpow','bcsqrt','bccomp','bcscale','bcfloor','bcceil','bcround',
                 'cal_days_in_month','cal_from_jd','cal_info','cal_to_jd','easter_date','easter_days','frenchtojd','gregoriantojd','jddayofweek','jdmonthname','jdtofrench','jdtogregorian','jdtojewish','jdtojulian','jdtounix','jewishtojd','juliantojd','unixtojd',
                 'xmlwriter_open_uri','xmlwriter_open_memory','xmlwriter_set_indent','xmlwriter_set_indent_string','xmlwriter_start_comment','xmlwriter_end_comment','xmlwriter_start_attribute','xmlwriter_end_attribute','xmlwriter_write_attribute','xmlwriter_start_attribute_ns','xmlwriter_write_attribute_ns','xmlwriter_start_element','xmlwriter_end_element','xmlwriter_full_end_element','xmlwriter_start_element_ns','xmlwriter_write_element','xmlwriter_write_element_ns','xmlwriter_start_pi','xmlwriter_end_pi','xmlwriter_write_pi','xmlwriter_start_cdata','xmlwriter_end_cdata','xmlwriter_write_cdata','xmlwriter_text','xmlwriter_write_raw','xmlwriter_start_document','xmlwriter_end_document','xmlwriter_write_comment','xmlwriter_start_dtd','xmlwriter_end_dtd','xmlwriter_write_dtd','xmlwriter_start_dtd_element','xmlwriter_end_dtd_element','xmlwriter_write_dtd_element','xmlwriter_start_dtd_attlist','xmlwriter_end_dtd_attlist','xmlwriter_write_dtd_attlist','xmlwriter_start_dtd_entity','xmlwriter_end_dtd_entity','xmlwriter_write_dtd_entity','xmlwriter_output_memory','xmlwriter_flush',
+                'iconv','iconv_strlen','iconv_substr','iconv_strpos','iconv_strrpos','iconv_mime_encode','iconv_mime_decode','iconv_mime_decode_headers','iconv_set_encoding','iconv_get_encoding','ob_iconv_handler',
                 'all_eval','all_call','__all_inline_exec'
             )) { [void]$builtNames.Add($builtinName) }
             if ($isCli) {

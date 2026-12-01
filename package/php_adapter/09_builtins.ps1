@@ -2160,6 +2160,8 @@
                     elseif ($iniName -ceq 'pcre.backtrack_limit') { $previous = '1000000' }
                     elseif ($iniName -ceq 'pcre.recursion_limit') { $previous = '100000' }
                     elseif ($iniName -ceq 'pcre.jit') { $previous = '1' }
+                    elseif ($iniName -in @('iconv.input_encoding','iconv.output_encoding','iconv.internal_encoding','input_encoding','output_encoding','internal_encoding')) { $previous = '' }
+                    elseif ($iniName -ceq 'default_charset') { $previous = 'UTF-8' }
                     if ($iniName -ceq 'zend.assertions') {
                         $initAssert = if ($state.PSObject.Properties['InitialZendAssertions']) { [string]$state.InitialZendAssertions } else { '1' }
                         if ($newVal -cnotin @('-1','0','1')) {
@@ -2256,6 +2258,8 @@
                     if ($iniName -ceq 'pcre.backtrack_limit') { return (To-PhpBytes '1000000') }
                     if ($iniName -ceq 'pcre.recursion_limit') { return (To-PhpBytes '100000') }
                     if ($iniName -ceq 'pcre.jit') { return (To-PhpBytes '1') }
+                    if ($iniName -ceq 'default_charset') { return (To-PhpBytes 'UTF-8') }
+                    if ($iniName -in @('iconv.input_encoding','iconv.internal_encoding','iconv.output_encoding','input_encoding','internal_encoding','output_encoding')) { return [AllPhp.ByteValues.PhpBytes]::Empty }
                     return $false
                 }
                 'ini_restore' {
@@ -2475,14 +2479,14 @@
                 'extension_loaded' {
                     if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('extension_loaded() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
                     $extName = (Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'extension_loaded' 1 'extension')).ToLowerInvariant()
-                    return ($extName -in @('bcmath','calendar','core','ctype','date','filter','hash','json','pcre','random','reflection','spl','standard','tokenizer','uri','xmlwriter'))
+                    return ($extName -in @('bcmath','calendar','core','ctype','date','filter','hash','iconv','json','pcre','random','reflection','spl','standard','tokenizer','uri','xmlwriter'))
                 }
                 'get_loaded_extensions' {
                     if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('get_loaded_extensions() expects at most 1 argument, ' + $callArgs.Count + ' given') }
                     $zendExt = if ($callArgs.Count -eq 1) { ConvertTo-PhpBuiltinBoolean $callArgs[0] 'get_loaded_extensions' 1 'zend_extensions' } else { $false }
                     $arr = New-PhpArray
                     if (-not $zendExt) {
-                        foreach ($en in @('Core','bcmath','calendar','ctype','date','filter','hash','json','pcre','random','Reflection','SPL','standard','tokenizer','uri','xmlwriter')) {
+                        foreach ($en in @('Core','bcmath','calendar','ctype','date','filter','hash','iconv','json','pcre','random','Reflection','SPL','standard','tokenizer','uri','xmlwriter')) {
                             Set-PhpArrayItem $arr $null (To-PhpBytes $en) $true
                         }
                     }
@@ -2938,6 +2942,7 @@
                         'date' { @('date','time','mktime','strtotime','gmdate') }
                         'filter' { @('filter_has_var','filter_input','filter_var','filter_input_array','filter_var_array','filter_list','filter_id') }
                         'hash' { @('hash','hash_file','hash_hmac','hash_hmac_file','hash_init','hash_update','hash_update_stream','hash_update_file','hash_final','hash_copy','hash_algos','hash_hmac_algos','hash_pbkdf2','hash_equals','hash_hkdf') }
+                        'iconv' { @('iconv_strlen','iconv_substr','iconv_strpos','iconv_strrpos','iconv_mime_encode','iconv_mime_decode','iconv_mime_decode_headers','iconv','iconv_set_encoding','iconv_get_encoding') }
                         'json' { @('json_encode','json_decode','json_validate','json_last_error','json_last_error_msg') }
                         'pcre' { @('preg_match','preg_match_all','preg_replace','preg_filter','preg_replace_callback','preg_replace_callback_array','preg_split','preg_quote','preg_grep','preg_last_error','preg_last_error_msg') }
                         'random' { @('lcg_value','mt_srand','srand','rand','mt_rand','mt_getrandmax','getrandmax','random_bytes','random_int') }
@@ -9502,6 +9507,225 @@
                         'xmlwriter_write_dtd_entity'  { Assert-PhpStringBuiltinArity $xwFn $callArgs 3 7; return (Invoke-PhpXmlWriterOp 'XMLWriter::writeDtdEntity' $xwInst @((& $strReq 1 'name'), (& $strReq 2 'content'), (& $boolArg 3 'isParam' $false), (& $strOpt 4 'publicId'), (& $strOpt 5 'systemId'), (& $strOpt 6 'notationData'))) }
                         'xmlwriter_output_memory'     { Assert-PhpStringBuiltinArity $xwFn $callArgs 1 2; return (Invoke-PhpXmlWriterOp 'XMLWriter::outputMemory' $xwInst @((& $boolArg 1 'flush' $true))) }
                         'xmlwriter_flush'             { Assert-PhpStringBuiltinArity $xwFn $callArgs 1 2; return (Invoke-PhpXmlWriterOp 'XMLWriter::flush' $xwInst @((& $boolArg 1 'empty' $true))) }
+                    }
+                }
+                { $_ -in @('iconv','iconv_strlen','iconv_substr','iconv_strpos','iconv_strrpos','iconv_mime_encode','iconv_mime_decode','iconv_mime_decode_headers','iconv_set_encoding','iconv_get_encoding','ob_iconv_handler') } {
+                    $icFn = ConvertTo-PhpAsciiLower $name
+                    $resolveIconvEffEnc = {
+                        param([string]$kind)
+                        $k1 = 'iconv.' + $kind + '_encoding'
+                        if ($state.Ini.ContainsKey($k1) -and -not [string]::IsNullOrEmpty([string]$state.Ini[$k1])) { return [string]$state.Ini[$k1] }
+                        $k2 = $kind + '_encoding'
+                        if ($state.Ini.ContainsKey($k2) -and -not [string]::IsNullOrEmpty([string]$state.Ini[$k2])) { return [string]$state.Ini[$k2] }
+                        if ($state.Ini.ContainsKey('default_charset') -and -not [string]::IsNullOrEmpty([string]$state.Ini['default_charset'])) { return [string]$state.Ini['default_charset'] }
+                        return 'UTF-8'
+                    }
+                    $checkEncLen = {
+                        param([string]$fnDisp, [string]$encTxt)
+                        if ($encTxt.Length -gt 64) {
+                            Write-PhpDiagnostic 2 ($fnDisp + '(): Encoding parameter exceeds the maximum allowed length of 64 characters')
+                            return $false
+                        }
+                        return $true
+                    }
+                    $handleIconvErr = {
+                        param($icRes)
+                        if ($null -ne $icRes.ErrorMessage) {
+                            $lvl = if ($icRes.ErrorKind -in @('illegal','incomplete')) { 8 } else { 2 }
+                            Write-PhpDiagnostic $lvl $icRes.ErrorMessage
+                        }
+                        return $false
+                    }
+                    switch ($icFn) {
+                        'iconv_get_encoding' {
+                            Assert-PhpStringBuiltinArity 'iconv_get_encoding' $callArgs 0 1
+                            $tStr = if ($callArgs.Count -ge 1) { Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'iconv_get_encoding' 1 'type') } else { 'all' }
+                            if ($tStr -ceq 'all') {
+                                $arr = New-PhpArray
+                                Set-PhpArrayItem $arr 'input_encoding' (To-PhpBytes (& $resolveIconvEffEnc 'input')) $false
+                                Set-PhpArrayItem $arr 'output_encoding' (To-PhpBytes (& $resolveIconvEffEnc 'output')) $false
+                                Set-PhpArrayItem $arr 'internal_encoding' (To-PhpBytes (& $resolveIconvEffEnc 'internal')) $false
+                                return $arr
+                            }
+                            if ($tStr -in @('input_encoding','output_encoding','internal_encoding')) {
+                                $kind = $tStr.Substring(0, $tStr.IndexOf('_'))
+                                return (To-PhpBytes (& $resolveIconvEffEnc $kind))
+                            }
+                            return $false
+                        }
+                        'iconv_set_encoding' {
+                            Assert-PhpStringBuiltinArity 'iconv_set_encoding' $callArgs 2 2
+                            $tStr = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'iconv_set_encoding' 1 'type')
+                            $encStr = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'iconv_set_encoding' 2 'encoding')
+                            if (-not (& $checkEncLen 'iconv_set_encoding' $encStr)) { return $false }
+                            if (-not [AllPhp.IconvRuntime.PhpIconvOps]::IsValidEncoding($encStr)) { return $false }
+                            switch ($tStr) {
+                                'all' {
+                                    $state.Ini['iconv.input_encoding'] = $encStr
+                                    $state.Ini['iconv.output_encoding'] = $encStr
+                                    $state.Ini['iconv.internal_encoding'] = $encStr
+                                    return $true
+                                }
+                                'input_encoding' { $state.Ini['iconv.input_encoding'] = $encStr; return $true }
+                                'output_encoding' { $state.Ini['iconv.output_encoding'] = $encStr; return $true }
+                                'internal_encoding' { $state.Ini['iconv.internal_encoding'] = $encStr; return $true }
+                                default { return $false }
+                            }
+                        }
+                        'iconv' {
+                            Assert-PhpStringBuiltinArity 'iconv' $callArgs 3 3
+                            $fromEnc = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'iconv' 1 'from_encoding')
+                            $toEnc = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'iconv' 2 'to_encoding')
+                            $inBytes = (ConvertTo-PhpBuiltinBytes $callArgs[2] 'iconv' 3 'string').ToArray()
+                            if (-not (& $checkEncLen 'iconv' $fromEnc)) { return $false }
+                            if (-not (& $checkEncLen 'iconv' $toEnc)) { return $false }
+                            if ($state.MemoryLimitBytes -ge 0 -and $inBytes.Length -gt 65536) { Add-PhpMemoryAllocation ([long]$inBytes.Length * 4) }
+                            $icRes = [AllPhp.IconvRuntime.PhpIconvOps]::Convert('iconv', $fromEnc, $toEnc, $inBytes)
+                            if (-not $icRes.Ok) { return (& $handleIconvErr $icRes) }
+                            return ([AllPhp.ByteValues.PhpBytes]::FromBytes($icRes.Bytes))
+                        }
+                        'iconv_strlen' {
+                            Assert-PhpStringBuiltinArity 'iconv_strlen' $callArgs 1 2
+                            $inBytes = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'iconv_strlen' 1 'string').ToArray()
+                            $hasExplicitEnc = ($callArgs.Count -ge 2 -and $null -ne $callArgs[1])
+                            $enc = if ($hasExplicitEnc) { Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'iconv_strlen' 2 'encoding') } else { & $resolveIconvEffEnc 'internal' }
+                            if ($hasExplicitEnc -and -not (& $checkEncLen 'iconv_strlen' $enc)) { return $false }
+                            $icRes = [AllPhp.IconvRuntime.PhpIconvOps]::StrLen('iconv_strlen', $inBytes, $enc)
+                            if (-not $icRes.Ok) { return (& $handleIconvErr $icRes) }
+                            return [long]$icRes.IntValue
+                        }
+                        'iconv_substr' {
+                            Assert-PhpStringBuiltinArity 'iconv_substr' $callArgs 2 4
+                            $inBytes = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'iconv_substr' 1 'string').ToArray()
+                            $off = ConvertTo-PhpBuiltinInteger $callArgs[1] 'iconv_substr' 2 'offset'
+                            $hasLen = ($callArgs.Count -ge 3 -and $null -ne $callArgs[2])
+                            $len = if ($hasLen) { ConvertTo-PhpBuiltinInteger $callArgs[2] 'iconv_substr' 3 'length' $true } else { [long]0 }
+                            $hasExplicitEnc = ($callArgs.Count -ge 4 -and $null -ne $callArgs[3])
+                            $enc = if ($hasExplicitEnc) { Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[3] 'iconv_substr' 4 'encoding') } else { & $resolveIconvEffEnc 'internal' }
+                            if ($hasExplicitEnc -and -not (& $checkEncLen 'iconv_substr' $enc)) { return $false }
+                            if ($state.MemoryLimitBytes -ge 0 -and $inBytes.Length -gt 65536) { Add-PhpMemoryAllocation ([long]$inBytes.Length * 4) }
+                            $icRes = [AllPhp.IconvRuntime.PhpIconvOps]::Substr('iconv_substr', $inBytes, $off, $hasLen, $len, $enc)
+                            if (-not $icRes.Ok) { return (& $handleIconvErr $icRes) }
+                            return ([AllPhp.ByteValues.PhpBytes]::FromBytes($icRes.Bytes))
+                        }
+                        'iconv_strpos' {
+                            Assert-PhpStringBuiltinArity 'iconv_strpos' $callArgs 2 4
+                            $hay = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'iconv_strpos' 1 'haystack').ToArray()
+                            $ndl = (ConvertTo-PhpBuiltinBytes $callArgs[1] 'iconv_strpos' 2 'needle').ToArray()
+                            $off = if ($callArgs.Count -ge 3 -and $null -ne $callArgs[2]) { ConvertTo-PhpBuiltinInteger $callArgs[2] 'iconv_strpos' 3 'offset' } else { [long]0 }
+                            $hasExplicitEnc = ($callArgs.Count -ge 4 -and $null -ne $callArgs[3])
+                            $enc = if ($hasExplicitEnc) { Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[3] 'iconv_strpos' 4 'encoding') } else { & $resolveIconvEffEnc 'internal' }
+                            if ($hasExplicitEnc -and -not (& $checkEncLen 'iconv_strpos' $enc)) { return $false }
+                            $icRes = [AllPhp.IconvRuntime.PhpIconvOps]::StrPos('iconv_strpos', $hay, $ndl, $off, $false, $enc)
+                            if (-not $icRes.Ok) {
+                                if ($icRes.ErrorKind -ceq 'value_error') { Throw-PhpError 'ValueError' $icRes.ErrorMessage }
+                                return (& $handleIconvErr $icRes)
+                            }
+                            if ([long]$icRes.IntValue -lt 0) { return $false }
+                            return [long]$icRes.IntValue
+                        }
+                        'iconv_strrpos' {
+                            Assert-PhpStringBuiltinArity 'iconv_strrpos' $callArgs 2 3
+                            $hay = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'iconv_strrpos' 1 'haystack').ToArray()
+                            $ndl = (ConvertTo-PhpBuiltinBytes $callArgs[1] 'iconv_strrpos' 2 'needle').ToArray()
+                            $hasExplicitEnc = ($callArgs.Count -ge 3 -and $null -ne $callArgs[2])
+                            $enc = if ($hasExplicitEnc) { Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[2] 'iconv_strrpos' 3 'encoding') } else { & $resolveIconvEffEnc 'internal' }
+                            if ($hasExplicitEnc -and -not (& $checkEncLen 'iconv_strrpos' $enc)) { return $false }
+                            $icRes = [AllPhp.IconvRuntime.PhpIconvOps]::StrPos('iconv_strrpos', $hay, $ndl, [long]0, $true, $enc)
+                            if (-not $icRes.Ok) { return (& $handleIconvErr $icRes) }
+                            if ([long]$icRes.IntValue -lt 0) { return $false }
+                            return [long]$icRes.IntValue
+                        }
+                        'iconv_mime_decode' {
+                            Assert-PhpStringBuiltinArity 'iconv_mime_decode' $callArgs 1 3
+                            $inBytes = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'iconv_mime_decode' 1 'string').ToArray()
+                            $mode = if ($callArgs.Count -ge 2 -and $null -ne $callArgs[1]) { [int](ConvertTo-PhpBuiltinInteger $callArgs[1] 'iconv_mime_decode' 2 'mode') } else { 0 }
+                            $hasExplicitEnc = ($callArgs.Count -ge 3 -and $null -ne $callArgs[2])
+                            $enc = if ($hasExplicitEnc) { Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[2] 'iconv_mime_decode' 3 'encoding') } else { & $resolveIconvEffEnc 'internal' }
+                            if ($hasExplicitEnc -and -not (& $checkEncLen 'iconv_mime_decode' $enc)) { return $false }
+                            if ($state.MemoryLimitBytes -ge 0 -and $inBytes.Length -gt 65536) { Add-PhpMemoryAllocation ([long]$inBytes.Length * 4) }
+                            $icRes = [AllPhp.IconvRuntime.PhpIconvOps]::MimeDecode('iconv_mime_decode', $inBytes, $mode, $enc)
+                            if (-not $icRes.Ok) { return (& $handleIconvErr $icRes) }
+                            return ([AllPhp.ByteValues.PhpBytes]::FromBytes($icRes.Bytes))
+                        }
+                        'iconv_mime_decode_headers' {
+                            Assert-PhpStringBuiltinArity 'iconv_mime_decode_headers' $callArgs 1 3
+                            $inBytes = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'iconv_mime_decode_headers' 1 'headers').ToArray()
+                            $mode = if ($callArgs.Count -ge 2 -and $null -ne $callArgs[1]) { [int](ConvertTo-PhpBuiltinInteger $callArgs[1] 'iconv_mime_decode_headers' 2 'mode') } else { 0 }
+                            $hasExplicitEnc = ($callArgs.Count -ge 3 -and $null -ne $callArgs[2])
+                            $enc = if ($hasExplicitEnc) { Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[2] 'iconv_mime_decode_headers' 3 'encoding') } else { & $resolveIconvEffEnc 'internal' }
+                            if ($hasExplicitEnc -and -not (& $checkEncLen 'iconv_mime_decode_headers' $enc)) { return $false }
+                            if ($state.MemoryLimitBytes -ge 0 -and $inBytes.Length -gt 65536) { Add-PhpMemoryAllocation ([long]$inBytes.Length * 4) }
+                            $icRes = [AllPhp.IconvRuntime.PhpIconvOps]::MimeDecodeHeaders('iconv_mime_decode_headers', $inBytes, $mode, $enc)
+                            if (-not $icRes.Ok) { return (& $handleIconvErr $icRes) }
+                            $outArr = New-PhpArray
+                            foreach ($kv in $icRes.Headers) {
+                                $valBytes = [AllPhp.ByteValues.PhpBytes]::FromBytes($kv.Value)
+                                $kObj = To-PhpKey (To-PhpBytes $kv.Key) $false $kv.Key
+                                if ($outArr.Items.Contains($kObj)) {
+                                    $existing = $outArr.Items[$kObj]
+                                    if (Is-PhpArray $existing) {
+                                        Set-PhpArrayItem $existing $null $valBytes $true
+                                    } else {
+                                        $sub = New-PhpArray
+                                        Set-PhpArrayItem $sub $null $existing $true
+                                        Set-PhpArrayItem $sub $null $valBytes $true
+                                        Set-PhpArrayItem $outArr $kv.Key $sub $false
+                                    }
+                                } else {
+                                    Set-PhpArrayItem $outArr $kv.Key $valBytes $false
+                                }
+                            }
+                            return $outArr
+                        }
+                        'iconv_mime_encode' {
+                            Assert-PhpStringBuiltinArity 'iconv_mime_encode' $callArgs 2 3
+                            $fName = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'iconv_mime_encode' 1 'field_name')
+                            $fVal = (ConvertTo-PhpBuiltinBytes $callArgs[1] 'iconv_mime_encode' 2 'field_value').ToArray()
+                            $opts = if ($callArgs.Count -ge 3) { Assert-PhpBuiltinArrayArg $callArgs[2] 'iconv_mime_encode' 3 'options' } else { New-PhpArray }
+                            $scheme = 'B'
+                            $inCs = & $resolveIconvEffEnc 'internal'
+                            $outCs = $inCs
+                            $lineLen = [long]76
+                            $lineBrk = "`r`n"
+                            foreach ($ok in $opts.Items.Keys) {
+                                if (-not $ok.IsInteger) {
+                                    $ks = Get-PhpHostText $ok.BytesValue
+                                    $ov = $opts.Items[$ok]
+                                    switch ($ks) {
+                                        'scheme'           { $scheme = Get-PhpHostText (To-PhpBytes $ov) }
+                                        'input-charset'    { $inCs = Get-PhpHostText (To-PhpBytes $ov) }
+                                        'output-charset'   { $outCs = Get-PhpHostText (To-PhpBytes $ov) }
+                                        'line-length'      { $lineLen = To-PhpInt (To-Number $ov) }
+                                        'line-break-chars' { $lineBrk = Get-PhpHostText (To-PhpBytes $ov) }
+                                    }
+                                }
+                            }
+                            if (-not (& $checkEncLen 'iconv_mime_encode' $inCs)) { return $false }
+                            if (-not (& $checkEncLen 'iconv_mime_encode' $outCs)) { return $false }
+                            if ($state.MemoryLimitBytes -ge 0) {
+                                if ($fVal.Length -gt 65536) { Add-PhpMemoryAllocation ([long]$fVal.Length * 4) }
+                                if ($lineLen -gt 65536) {
+                                    $allocLine = if ($lineLen -gt 2147483647L) { [long]2147483647L } else { [long]$lineLen * 2L }
+                                    Add-PhpMemoryAllocation $allocLine
+                                }
+                            }
+                            $effLineLen = if ($lineLen -gt 2147483647) { 2147483647 } elseif ($lineLen -lt 0) { 0 } else { [int]$lineLen }
+                            $icRes = [AllPhp.IconvRuntime.PhpIconvOps]::MimeEncode('iconv_mime_encode', $fName, $fVal, $scheme, $inCs, $outCs, $effLineLen, $lineBrk)
+                            if (-not $icRes.Ok) { return (& $handleIconvErr $icRes) }
+                            return ([AllPhp.ByteValues.PhpBytes]::FromBytes($icRes.Bytes))
+                        }
+                        'ob_iconv_handler' {
+                            Assert-PhpStringBuiltinArity 'ob_iconv_handler' $callArgs 2 2
+                            $inBytes = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'ob_iconv_handler' 1 'contents').ToArray()
+                            $fromCs = & $resolveIconvEffEnc 'internal'
+                            $toCs = & $resolveIconvEffEnc 'output'
+                            if (-not (& $checkEncLen 'ob_iconv_handler' $fromCs)) { return $false }
+                            if (-not (& $checkEncLen 'ob_iconv_handler' $toCs)) { return $false }
+                            $icRes = [AllPhp.IconvRuntime.PhpIconvOps]::Convert('ob_iconv_handler', $fromCs, $toCs, $inBytes)
+                            if (-not $icRes.Ok) { return (& $handleIconvErr $icRes) }
+                            return ([AllPhp.ByteValues.PhpBytes]::FromBytes($icRes.Bytes))
+                        }
                     }
                 }
                 { $_ -in @('cal_days_in_month','cal_from_jd','cal_info','cal_to_jd','easter_date','easter_days','frenchtojd','gregoriantojd','jddayofweek','jdmonthname','jdtofrench','jdtogregorian','jdtojewish','jdtojulian','jdtounix','jewishtojd','juliantojd','unixtojd') } {

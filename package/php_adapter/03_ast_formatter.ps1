@@ -1438,6 +1438,17 @@
                 'xmlwriter_end_document' { @((New-PhpBuiltinSigParam 'writer' $false $false $false $true $null 'XMLWriter')) }
                 'xmlwriter_output_memory' { @((New-PhpBuiltinSigParam 'writer' $false $false $false $true $null 'XMLWriter'), (New-PhpBuiltinSigParam 'flush' $true $false $false $true $true 'bool')) }
                 'xmlwriter_flush' { @((New-PhpBuiltinSigParam 'writer' $false $false $false $true $null 'XMLWriter'), (New-PhpBuiltinSigParam 'empty' $true $false $false $true $true 'bool')) }
+                'iconv' { @((New-PhpBuiltinSigParam 'from_encoding' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'to_encoding' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string')) }
+                'iconv_strlen' { @((New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string')) }
+                'iconv_substr' { @((New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'offset' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'length' $true $false $false $true $null '?int'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string')) }
+                'iconv_strpos' { @((New-PhpBuiltinSigParam 'haystack' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'needle' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'offset' $true $false $false $true ([long]0) 'int'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string')) }
+                'iconv_strrpos' { @((New-PhpBuiltinSigParam 'haystack' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'needle' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string')) }
+                'iconv_mime_encode' { @((New-PhpBuiltinSigParam 'field_name' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'field_value' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'options' $true $false $false $true (New-PhpArray) 'array')) }
+                'iconv_mime_decode' { @((New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'mode' $true $false $false $true ([long]0) 'int'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string')) }
+                'iconv_mime_decode_headers' { @((New-PhpBuiltinSigParam 'headers' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'mode' $true $false $false $true ([long]0) 'int'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string')) }
+                'iconv_set_encoding' { @((New-PhpBuiltinSigParam 'type' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'encoding' $false $false $false $true $null 'string')) }
+                'iconv_get_encoding' { @((New-PhpBuiltinSigParam 'type' $true $false $false $true (To-PhpBytes 'all') 'string')) }
+                'ob_iconv_handler' { @((New-PhpBuiltinSigParam 'contents' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'status' $false $false $false $true $null 'int')) }
                 default { $null }
             }
             if ($null -eq $ps) { return $null }
