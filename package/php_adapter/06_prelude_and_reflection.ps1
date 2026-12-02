@@ -1480,6 +1480,17 @@ final readonly class BcMath\Number implements Stringable {
         __all_internal_dispatch('BcMath\Number::__unserialize', $this, $data);
     }
 }
+final class GMP {
+    public function __construct(string|int $num = 0, int $base = 0) {
+        __all_internal_dispatch('GMP::__construct', $this, $num, $base);
+    }
+    public function __serialize(): array {
+        return __all_internal_dispatch('GMP::__serialize', $this);
+    }
+    public function __unserialize(array $data): void {
+        __all_internal_dispatch('GMP::__unserialize', $this, $data);
+    }
+}
 '@
         if ($null -eq $script:ALLPhpPreludeTriggersV18) {
             $triggers = [System.Collections.Generic.HashSet[string]]::new(
@@ -1489,7 +1500,7 @@ final readonly class BcMath\Number implements Stringable {
                 'DomainException','InvalidArgumentException','LengthException','OutOfRangeException',
                 'OutOfBoundsException','OverflowException','RangeException','UnderflowException',
                 'UnexpectedValueException','JsonException','TypeError','ArgumentCountError','ValueError',
-                'ArithmeticError','DivisionByZeroError','AssertionError','UnhandledMatchError','Traversable','Iterator','EmptyIterator','OuterIterator','RecursiveIterator','IteratorAggregate','Countable','JsonSerializable','ArrayAccess','Serializable','__PHP_Incomplete_Class','Attribute','AllowDynamicProperties','Deprecated','NoDiscard','Override','DelayedTargetValidation','ReturnTypeWillChange','SensitiveParameter','SensitiveParameterValue','WeakReference','WeakMap','WeakMapIterator','MultipleIterator','Random\Engine','Random\CryptoSafeEngine','Random\RandomError','Random\BrokenRandomEngineError','Random\RandomException','Random\Engine\Mt19937','Random\Engine\PcgOneseq128XslRr64','Random\Engine\Xoshiro256StarStar','Random\Engine\Secure','Random\IntervalBoundary','Random\Randomizer','Filter\FilterException','Filter\FilterFailedException','FilterException','FilterFailedException','Generator','ClosedGeneratorException','Fiber','FiberError','ReflectionException','ReflectionType','ReflectionNamedType','ReflectionUnionType','ReflectionIntersectionType','ReflectionAttribute','ReflectionParameter','ReflectionProperty','ReflectionFunction','ReflectionMethod','ReflectionClass','ReflectionObject','ReflectionConstant','ReflectionClassConstant','UnitEnum','BackedEnum','PropertyHookType','RoundingMode','ReflectionEnum','ReflectionEnumUnitCase','ReflectionEnumBackedCase','SplObjectStorage','ArrayIterator','ArrayObject','IteratorIterator','InfiniteIterator','LimitIterator','SplFileInfo','RecursiveDirectoryIterator','FilterIterator','CallbackFilterIterator','RegexIterator','RecursiveArrayIterator','RecursiveIteratorIterator','SplDoublyLinkedList','SplStack','SplFixedArray','SplObserver','SplSubject','ReflectionReference','php_user_filter','Closure','DateTimeInterface','DateInterval','DateTimeZone','DateTime','DateTimeImmutable','Uri\UriComparisonMode','Uri\UriError','Uri\UriException','Uri\InvalidUriException','Uri\Rfc3986\Uri','Uri\WhatWg\UrlValidationErrorType','Uri\WhatWg\UrlValidationError','Uri\WhatWg\InvalidUrlException','Uri\WhatWg\Url','Directory','PhpToken','HashContext','BcMath\Number','BcMath','Number','XMLWriter','XmlWriter','XMLReader','XmlReader','XMLParser','XmlParser','DeflateContext','InflateContext','LibXMLError','libxml_get_errors','libxml_get_last_error','xml_parser_create','xml_parser_create_ns','deflate_init','inflate_init','xmlwriter_open_uri','xmlwriter_open_memory','dir','yield')) {
+                'ArithmeticError','DivisionByZeroError','AssertionError','UnhandledMatchError','Traversable','Iterator','EmptyIterator','OuterIterator','RecursiveIterator','IteratorAggregate','Countable','JsonSerializable','ArrayAccess','Serializable','__PHP_Incomplete_Class','Attribute','AllowDynamicProperties','Deprecated','NoDiscard','Override','DelayedTargetValidation','ReturnTypeWillChange','SensitiveParameter','SensitiveParameterValue','WeakReference','WeakMap','WeakMapIterator','MultipleIterator','Random\Engine','Random\CryptoSafeEngine','Random\RandomError','Random\BrokenRandomEngineError','Random\RandomException','Random\Engine\Mt19937','Random\Engine\PcgOneseq128XslRr64','Random\Engine\Xoshiro256StarStar','Random\Engine\Secure','Random\IntervalBoundary','Random\Randomizer','Filter\FilterException','Filter\FilterFailedException','FilterException','FilterFailedException','Generator','ClosedGeneratorException','Fiber','FiberError','ReflectionException','ReflectionType','ReflectionNamedType','ReflectionUnionType','ReflectionIntersectionType','ReflectionAttribute','ReflectionParameter','ReflectionProperty','ReflectionFunction','ReflectionMethod','ReflectionClass','ReflectionObject','ReflectionConstant','ReflectionClassConstant','UnitEnum','BackedEnum','PropertyHookType','RoundingMode','ReflectionEnum','ReflectionEnumUnitCase','ReflectionEnumBackedCase','SplObjectStorage','ArrayIterator','ArrayObject','IteratorIterator','InfiniteIterator','LimitIterator','SplFileInfo','RecursiveDirectoryIterator','FilterIterator','CallbackFilterIterator','RegexIterator','RecursiveArrayIterator','RecursiveIteratorIterator','SplDoublyLinkedList','SplStack','SplFixedArray','SplObserver','SplSubject','ReflectionReference','php_user_filter','Closure','DateTimeInterface','DateInterval','DateTimeZone','DateTime','DateTimeImmutable','Uri\UriComparisonMode','Uri\UriError','Uri\UriException','Uri\InvalidUriException','Uri\Rfc3986\Uri','Uri\WhatWg\UrlValidationErrorType','Uri\WhatWg\UrlValidationError','Uri\WhatWg\InvalidUrlException','Uri\WhatWg\Url','Directory','PhpToken','HashContext','BcMath\Number','BcMath','Number','XMLWriter','XmlWriter','XMLReader','XmlReader','XMLParser','XmlParser','DeflateContext','InflateContext','LibXMLError','libxml_get_errors','libxml_get_last_error','xml_parser_create','xml_parser_create_ns','deflate_init','inflate_init','xmlwriter_open_uri','xmlwriter_open_memory','GMP','gmp_init','gmp_import','gmp_export','gmp_intval','gmp_strval','gmp_add','gmp_sub','gmp_mul','gmp_div','gmp_div_q','gmp_div_r','gmp_div_qr','gmp_mod','gmp_divexact','gmp_pow','gmp_powm','gmp_sqrt','gmp_sqrtrem','gmp_root','gmp_rootrem','gmp_gcd','gmp_gcdext','gmp_lcm','gmp_invert','gmp_random_bits','gmp_random_range','dir','yield')) {
                 [void]$triggers.Add($word)
             }
             $script:ALLPhpPreludeTriggersV18 = $triggers
@@ -5139,6 +5150,92 @@ final readonly class BcMath\Number implements Stringable {
             if (Test-PhpBcMathNumber $val) { return (Get-PhpBcMathObjectText $val) }
             if ($val -is [long] -or $val -is [int]) { return ([long]$val).ToString([Globalization.CultureInfo]::InvariantCulture) }
             return (Get-PhpHostText $val)
+        }
+        function Test-PhpGmpObject($v) {
+            if (Is-PhpRefCell $v) { $v = $v.Value }
+            return ((Is-PhpObject $v) -and (Test-PhpNameEqual ([string]$v.Class) 'GMP'))
+        }
+        function New-PhpGmpObject([System.Numerics.BigInteger]$bi) {
+            Ensure-PhpPrelude
+            $obj = [pscustomobject]@{
+                PhpType = 'object'; Id = (New-PhpObjectId); Class = 'GMP'
+                Props = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                PrivateProps = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                UnsetProps = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+            }
+            $obj | Add-Member -NotePropertyName GmpValue -NotePropertyValue ([AllPhp.GmpRuntime.PhpGmpValue]::new($bi)) -Force
+            if (-not $state.ParsingInternalPrelude) { [void]$state.TrackedObjects.Add($obj) }
+            return $obj
+        }
+        function Get-PhpGmpBigInt($gmpObj) {
+            if ($null -ne $gmpObj -and $gmpObj.PSObject.Properties['GmpValue'] -and $null -ne $gmpObj.GmpValue) {
+                return [System.Numerics.BigInteger]$gmpObj.GmpValue.Value
+            }
+            return [System.Numerics.BigInteger]::Zero
+        }
+        function Resolve-PhpGmpOperand($val, [string]$fnName, [int]$argNum, [string]$paramName, [bool]$allowGmp = $true, [int]$strBase = 0) {
+            if (Is-PhpRefCell $val) { $val = $val.Value }
+            if ((Get-PhpBuiltinCallPolicy).ArgumentStrict) {
+                $okStrict = ($allowGmp -and (Test-PhpGmpObject $val)) -or ($val -is [long]) -or ($val -is [int]) -or (Is-PhpStringValue $val)
+                if (-not $okStrict) {
+                    $reqTStrict = if ($allowGmp) { 'GMP|string|int' } else { 'string|int' }
+                    $actTStrict = if ($val -is [bool]) { if ($val) { 'true' } else { 'false' } } else { Get-PhpBuiltinTypeName $val }
+                    Throw-PhpError 'TypeError' ($fnName + '(): Argument #' + $argNum + ' ($' + $paramName + ') must be of type ' + $reqTStrict + ', ' + $actTStrict + ' given')
+                }
+            }
+            if ($allowGmp -and (Test-PhpGmpObject $val)) {
+                return (Get-PhpGmpBigInt $val)
+            }
+            if ($val -is [long] -or $val -is [int]) {
+                return [System.Numerics.BigInteger]::new([long]$val)
+            }
+            if ($val -is [bool]) {
+                return $(if ($val) { [System.Numerics.BigInteger]::One } else { [System.Numerics.BigInteger]::Zero })
+            }
+            if ($val -is [double]) {
+                if ([double]::IsNaN($val) -or [double]::IsInfinity($val) -or $val -ge 9223372036854775808.0 -or $val -lt -9223372036854775808.0) {
+                    $reqT = if ($allowGmp) { 'GMP|string|int' } else { 'string|int' }
+                    Throw-PhpError 'TypeError' ($fnName + '(): Argument #' + $argNum + ' ($' + $paramName + ') must be of type ' + $reqT + ', float given')
+                }
+                if (($isCli -or $PhpDiagnostics) -and -not $state.ParsingInternalPrelude -and [Math]::Truncate($val) -ne $val) {
+                    Write-PhpDiagnostic 8192 ('Implicit conversion from float ' + (Format-PhpFloat $val 0) + ' to int loses precision')
+                }
+                return [System.Numerics.BigInteger]::new([long][Math]::Truncate($val))
+            }
+            if (Is-PhpStringValue $val) {
+                $txt = Get-PhpHostText $val
+                [System.Numerics.BigInteger]$parsedBi = [System.Numerics.BigInteger]::Zero
+                if (-not [AllPhp.GmpRuntime.PhpGmpOps]::TryParseString($txt, $strBase, [ref]$parsedBi)) {
+                    Throw-PhpError 'ValueError' ($fnName + '(): Argument #' + $argNum + ' ($' + $paramName + ') is not an integer string')
+                }
+                return $parsedBi
+            }
+            $reqType = if ($allowGmp) { 'GMP|string|int' } else { 'string|int' }
+            Throw-PhpError 'TypeError' ($fnName + '(): Argument #' + $argNum + ' ($' + $paramName + ') must be of type ' + $reqType + ', ' + (Get-PhpBuiltinTypeName $val) + ' given')
+        }
+        function Invoke-PhpGmpUnserializeState($inst, $numItem, $propsItem, [int]$parseBase = 16, [bool]$emitDynamicDeprecation = $true) {
+            if ($null -eq $numItem -or -not (Is-PhpStringValue $numItem)) {
+                Throw-PhpError 'Exception' 'Could not unserialize number'
+            }
+            $numTxt = Get-PhpHostText $numItem
+            [System.Numerics.BigInteger]$parsedBi = [System.Numerics.BigInteger]::Zero
+            if (-not [AllPhp.GmpRuntime.PhpGmpOps]::TryParseString($numTxt, $parseBase, [ref]$parsedBi)) {
+                Throw-PhpError 'Exception' 'Could not unserialize number'
+            }
+            if ($null -ne $propsItem) {
+                if (-not (Is-PhpArray $propsItem)) {
+                    Throw-PhpError 'Exception' 'Could not unserialize properties'
+                }
+                foreach ($pk in $propsItem.Items.Keys) {
+                    $pKeyStr = Get-PhpKeyHostText $pk
+                    if ($emitDynamicDeprecation -and $pKeyStr -cne 'num') {
+                        Write-PhpDiagnostic 8192 ('Creation of dynamic property GMP::$' + $pKeyStr + ' is deprecated')
+                    }
+                    $pv = $propsItem.Items[$pk]
+                    $inst.Props[$pKeyStr] = if (Is-PhpRefCell $pv) { $pv } else { $pv }
+                }
+            }
+            $inst | Add-Member -NotePropertyName GmpValue -NotePropertyValue ([AllPhp.GmpRuntime.PhpGmpValue]::new($parsedBi)) -Force
         }
         function Resolve-PhpBcMathRoundingModeInt($modeVal) {
             if (Is-PhpRefCell $modeVal) { $modeVal = $modeVal.Value }
@@ -9518,6 +9615,53 @@ final readonly class BcMath\Number implements Stringable {
                     $self.Props['scale'] = [long]$norm.Scale
                     [void]$self.UnsetProps.Remove('value')
                     [void]$self.UnsetProps.Remove('scale')
+                    return $null
+                }
+                'GMP::__construct' {
+                    $numArg = if ($evalArgs.Count -ge 3) { $evalArgs[2] } else { [long]0 }
+                    $baseArg = if ($evalArgs.Count -ge 4 -and $null -ne $evalArgs[3]) { [long]$evalArgs[3] } else { [long]0 }
+                    if ($baseArg -ne 0 -and ($baseArg -lt 2 -or $baseArg -gt 62)) {
+                        Throw-PhpError 'ValueError' 'GMP::__construct(): Argument #2 ($base) must be 0 or between 2 and 62'
+                    }
+                    if (Test-PhpGmpObject $numArg) {
+                        Throw-PhpError 'TypeError' 'GMP::__construct(): Argument #1 ($num) must be of type string|int, GMP given'
+                    }
+                    $bi = Resolve-PhpGmpOperand $numArg 'GMP::__construct' 1 'num' $false ([int]$baseArg)
+                    $self | Add-Member -NotePropertyName GmpValue -NotePropertyValue ([AllPhp.GmpRuntime.PhpGmpValue]::new($bi)) -Force
+                    return $null
+                }
+                'GMP::__serialize' {
+                    $arr = New-PhpArray
+                    $hexStr = [AllPhp.GmpRuntime.PhpGmpOps]::ToBaseString((Get-PhpGmpBigInt $self), 16)
+                    Set-PhpArrayItem $arr ([long]0) (To-PhpBytes $hexStr) $false
+                    if ($self.Props.Count -gt 0) {
+                        $dynArr = New-PhpArray
+                        foreach ($dk in $self.Props.Keys) {
+                            $dv = $self.Props[$dk]
+                            Set-PhpArrayItem $dynArr $dk $dv (Is-PhpRefCell $dv)
+                        }
+                        Set-PhpArrayItem $arr ([long]1) $dynArr $false
+                    }
+                    return $arr
+                }
+                'GMP::__unserialize' {
+                    $dataArr = $evalArgs[2]
+                    if (-not (Is-PhpArray $dataArr) -or $dataArr.Items.Count -eq 0) {
+                        Throw-PhpError 'Exception' 'Could not unserialize number'
+                    }
+                    $k0 = New-PhpIntegerKey ([long]0)
+                    if (-not $dataArr.Items.Contains($k0)) {
+                        Throw-PhpError 'Exception' 'Could not unserialize number'
+                    }
+                    $numVal = $dataArr.Items[$k0]; if (Is-PhpRefCell $numVal) { $numVal = $numVal.Value }
+                    $k1 = New-PhpIntegerKey ([long]1)
+                    $propsVal = $null
+                    if ($dataArr.Items.Contains($k1)) {
+                        $propsVal = $dataArr.Items[$k1]; if (Is-PhpRefCell $propsVal) { $propsVal = $propsVal.Value }
+                    } elseif ($dataArr.Items.Count -gt 1) {
+                        Throw-PhpError 'Exception' 'Could not unserialize properties'
+                    }
+                    Invoke-PhpGmpUnserializeState $self $numVal $propsVal 16
                     return $null
                 }
                 'Fiber::__construct' {

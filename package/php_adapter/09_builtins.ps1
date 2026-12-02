@@ -2033,7 +2033,14 @@
                     $arr = Assert-PhpBuiltinArrayArg $callArgs[0] 'array_sum' 1 'array'
                     $sum = [long]0
                     foreach ($key in $arr.Items.Keys) {
-                        $sum = Php-Add $sum (To-Number $arr.Items[$key])
+                        $sv = $arr.Items[$key]
+                        if (Test-PhpGmpObject $sv) {
+                            $gbi = Get-PhpGmpBigInt $sv
+                            $sn = if ($gbi -ge [System.Numerics.BigInteger]::new([long]::MinValue) -and $gbi -le [System.Numerics.BigInteger]::new([long]::MaxValue)) { [long]$gbi } else { [double]$gbi }
+                            $sum = Php-Add $sum $sn
+                        } else {
+                            $sum = Php-Add $sum (To-Number $sv)
+                        }
                     }
                     return $sum
                 }
@@ -2920,14 +2927,14 @@
                 'extension_loaded' {
                     if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('extension_loaded() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
                     $extName = (Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'extension_loaded' 1 'extension')).ToLowerInvariant()
-                    return ($extName -in @('bcmath','calendar','core','ctype','date','filter','hash','iconv','json','libxml','pcre','random','reflection','spl','standard','tokenizer','uri','xml','xmlreader','xmlwriter','zlib'))
+                    return ($extName -in @('bcmath','calendar','core','ctype','date','filter','gmp','hash','iconv','json','libxml','pcre','random','reflection','spl','standard','tokenizer','uri','xml','xmlreader','xmlwriter','zlib'))
                 }
                 'get_loaded_extensions' {
                     if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('get_loaded_extensions() expects at most 1 argument, ' + $callArgs.Count + ' given') }
                     $zendExt = if ($callArgs.Count -eq 1) { ConvertTo-PhpBuiltinBoolean $callArgs[0] 'get_loaded_extensions' 1 'zend_extensions' } else { $false }
                     $arr = New-PhpArray
                     if (-not $zendExt) {
-                        foreach ($en in @('Core','bcmath','calendar','ctype','date','filter','hash','iconv','json','libxml','pcre','random','Reflection','SPL','standard','tokenizer','uri','xml','xmlreader','xmlwriter','zlib')) {
+                        foreach ($en in @('Core','bcmath','calendar','ctype','date','filter','gmp','hash','iconv','json','libxml','pcre','random','Reflection','SPL','standard','tokenizer','uri','xml','xmlreader','xmlwriter','zlib')) {
                             Set-PhpArrayItem $arr $null (To-PhpBytes $en) $true
                         }
                     }
@@ -3254,6 +3261,9 @@
                     if ((Test-PhpBcMathNumber $callArgs[0]) -or (Test-PhpBcMathNumber $callArgs[1])) {
                         return (Invoke-PhpBcMathBinaryOp $callArgs[0] $callArgs[1] '**')
                     }
+                    if ((Test-PhpGmpObject $callArgs[0]) -or (Test-PhpGmpObject $callArgs[1])) {
+                        return (Invoke-PhpGmpBinaryOp $callArgs[0] $callArgs[1] '**')
+                    }
                     return (Php-Pow (To-Number $callArgs[0]) (To-Number $callArgs[1]))
                 }
                 'sqrt' {
@@ -3421,6 +3431,7 @@
                         'xmlreader' { @() }
                         'xmlwriter' { @('xmlwriter_open_uri','xmlwriter_open_memory','xmlwriter_set_indent','xmlwriter_set_indent_string','xmlwriter_start_comment','xmlwriter_end_comment','xmlwriter_start_attribute','xmlwriter_end_attribute','xmlwriter_write_attribute','xmlwriter_start_attribute_ns','xmlwriter_write_attribute_ns','xmlwriter_start_element','xmlwriter_end_element','xmlwriter_full_end_element','xmlwriter_start_element_ns','xmlwriter_write_element','xmlwriter_write_element_ns','xmlwriter_start_pi','xmlwriter_end_pi','xmlwriter_write_pi','xmlwriter_start_cdata','xmlwriter_end_cdata','xmlwriter_write_cdata','xmlwriter_text','xmlwriter_write_raw','xmlwriter_start_document','xmlwriter_end_document','xmlwriter_write_comment','xmlwriter_start_dtd','xmlwriter_end_dtd','xmlwriter_write_dtd','xmlwriter_start_dtd_element','xmlwriter_end_dtd_element','xmlwriter_write_dtd_element','xmlwriter_start_dtd_attlist','xmlwriter_end_dtd_attlist','xmlwriter_write_dtd_attlist','xmlwriter_start_dtd_entity','xmlwriter_end_dtd_entity','xmlwriter_write_dtd_entity','xmlwriter_output_memory','xmlwriter_flush') }
                         'zlib' { @('ob_gzhandler','zlib_get_coding_type','gzfile','gzopen','readgzfile','zlib_encode','zlib_decode','gzdeflate','gzencode','gzcompress','gzinflate','gzdecode','gzuncompress','gzwrite','gzputs','gzrewind','gzclose','gzeof','gzgetc','gzpassthru','gzseek','gztell','gzread','gzgets','deflate_init','deflate_add','inflate_init','inflate_add','inflate_get_status','inflate_get_read_len') }
+                        'gmp' { @('gmp_init','gmp_import','gmp_export','gmp_intval','gmp_strval','gmp_add','gmp_sub','gmp_mul','gmp_div_qr','gmp_div_q','gmp_div_r','gmp_div','gmp_mod','gmp_divexact','gmp_neg','gmp_abs','gmp_fact','gmp_sqrt','gmp_sqrtrem','gmp_root','gmp_rootrem','gmp_pow','gmp_powm','gmp_perfect_square','gmp_perfect_power','gmp_prob_prime','gmp_gcd','gmp_gcdext','gmp_lcm','gmp_invert','gmp_jacobi','gmp_legendre','gmp_kronecker','gmp_cmp','gmp_sign','gmp_random_seed','gmp_random_bits','gmp_random_range','gmp_and','gmp_or','gmp_com','gmp_xor','gmp_setbit','gmp_clrbit','gmp_testbit','gmp_scan0','gmp_scan1','gmp_popcount','gmp_hamdist','gmp_nextprime','gmp_binomial') }
                         default { $null }
                     }
                     if ($null -eq $modList) { return $false }
@@ -5786,7 +5797,13 @@
                     $prArr = Assert-PhpBuiltinArrayArg $callArgs[0] 'array_product' 1 'array'
                     $prod = [long]1
                     foreach ($v in $prArr.Items.Values) {
-                        $prod = Php-Mul $prod (To-Number $v)
+                        if (Test-PhpGmpObject $v) {
+                            $gbiP = Get-PhpGmpBigInt $v
+                            $pn = if ($gbiP -ge [System.Numerics.BigInteger]::new([long]::MinValue) -and $gbiP -le [System.Numerics.BigInteger]::new([long]::MaxValue)) { [long]$gbiP } else { [double]$gbiP }
+                            $prod = Php-Mul $prod $pn
+                        } else {
+                            $prod = Php-Mul $prod (To-Number $v)
+                        }
                     }
                     return $prod
                 }
@@ -8087,6 +8104,7 @@
                             if (-not [int]::TryParse((& $uAsciiStr $colon2Start ($colon2 - $colon2Start)), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$pLen) -or $pLen -lt 0) { & $unserFail $colon2Start }
                             $pStart = $colon2 + 2
                             if ($pStart + $pLen + 1 -gt $rawLen) { & $unserFail $rawLen }
+                            if ($rawBytes[$pStart + $pLen] -ne 125) { & $unserFail ($pStart + $pLen) }
                             $payloadBytes = & $uSliceBytes $pStart $pLen
                             $script:unserPos = $pStart + $pLen + 1
                             if ($phpPreludeTriggers.Contains($cName)) { Ensure-PhpPrelude }
@@ -8138,6 +8156,34 @@
                                         $inst.PrivateProps['SplDoublyLinkedList::flags'] = [long]$dllFlags
                                         $inst.PrivateProps['SplDoublyLinkedList::dllist'] = $dllList
                                     }
+                                } elseif ($state.PreludeLoaded -and (Test-PhpNameEqual $inst.Class 'GMP')) {
+                                    $payloadEndG = $pStart + $pLen
+                                    $savedUnserPosG = $script:unserPos
+                                    $script:unserPos = $pStart
+                                    if ($script:unserPos -ge $payloadEndG -or $rawBytes[$script:unserPos] -ne 115) {
+                                        $script:unserPos = $savedUnserPosG
+                                        Throw-PhpError 'Exception' 'Could not unserialize number'
+                                    }
+                                    $gNumVal = $null
+                                    try { $gNumVal = & $unser $false } catch {
+                                        $script:unserPos = $savedUnserPosG
+                                        Throw-PhpError 'Exception' 'Could not unserialize number'
+                                    }
+                                    if (-not (Is-PhpStringValue $gNumVal)) {
+                                        $script:unserPos = $savedUnserPosG
+                                        Throw-PhpError 'Exception' 'Could not unserialize number'
+                                    }
+                                    if ($script:unserPos -ge $payloadEndG) {
+                                        $script:unserPos = $savedUnserPosG
+                                        Throw-PhpError 'Exception' 'Could not unserialize properties'
+                                    }
+                                    $gPropsVal = $null
+                                    try { $gPropsVal = & $unser $false } catch {
+                                        $script:unserPos = $savedUnserPosG
+                                        Throw-PhpError 'Exception' 'Could not unserialize properties'
+                                    }
+                                    $script:unserPos = $savedUnserPosG
+                                    Invoke-PhpGmpUnserializeState $inst $gNumVal $gPropsVal 10 $false
                                 } else {
                                     [void](Invoke-PhpMethod $inst 'unserialize' @($payloadBytes))
                                 }
@@ -10110,7 +10156,7 @@
                         [void]$sbInfo.Append("phpinfo()`nPHP Version => 8.5.12`n`n")
                     }
                     if (($piFlags -band 8) -ne 0) {
-                        [void]$sbInfo.Append("xml`n`nXML Support => active`nXML Namespace Support => active`nlibxml2 Version => 2.11.9`n`nzlib`n`nZLib Support => enabled`nStream Wrapper => compress.zlib://`nStream Filter => zlib.inflate, zlib.deflate`nCompiled Version => 1.3.2`nLinked Version => 1.3.2`n")
+                        [void]$sbInfo.Append("xml`n`nXML Support => active`nXML Namespace Support => active`nlibxml2 Version => 2.11.9`n`nzlib`n`nZLib Support => enabled`nStream Wrapper => compress.zlib://`nStream Filter => zlib.inflate, zlib.deflate`nCompiled Version => 1.3.2`nLinked Version => 1.3.2`n`ngmp`n`ngmp support => enabled`nGMP version => 6.0.0`nMPIR version => 3.0.0`n")
                     }
                     Write-PhpBytes ([AllPhp.ByteValues.PhpBytes]::FromUtf8($sbInfo.ToString()))
                     return $true
@@ -11055,6 +11101,361 @@
                             } finally {
                                 [void]$stTmp.GzStream.Close()
                             }
+                        }
+                    }
+                }
+                { $_ -in @('gmp_init','gmp_import','gmp_export','gmp_intval','gmp_strval','gmp_add','gmp_sub','gmp_mul','gmp_div_qr','gmp_div_q','gmp_div_r','gmp_div','gmp_mod','gmp_divexact','gmp_neg','gmp_abs','gmp_fact','gmp_sqrt','gmp_sqrtrem','gmp_root','gmp_rootrem','gmp_pow','gmp_powm','gmp_perfect_square','gmp_perfect_power','gmp_prob_prime','gmp_gcd','gmp_gcdext','gmp_lcm','gmp_invert','gmp_jacobi','gmp_legendre','gmp_kronecker','gmp_cmp','gmp_sign','gmp_random_seed','gmp_random_bits','gmp_random_range','gmp_and','gmp_or','gmp_com','gmp_xor','gmp_setbit','gmp_clrbit','gmp_testbit','gmp_scan0','gmp_scan1','gmp_popcount','gmp_hamdist','gmp_nextprime','gmp_binomial') } {
+                    $gFn = ConvertTo-PhpAsciiLower $name
+                    switch ($gFn) {
+                        'gmp_init' {
+                            Assert-PhpStringBuiltinArity 'gmp_init' $callArgs 1 2
+                            $baseArg = if ($callArgs.Count -ge 2) { ConvertTo-PhpBuiltinInteger $callArgs[1] 'gmp_init' 2 'base' } else { [long]0 }
+                            if ($baseArg -ne 0 -and ($baseArg -lt 2 -or $baseArg -gt 62)) {
+                                Throw-PhpError 'ValueError' 'gmp_init(): Argument #2 ($base) must be 0 or between 2 and 62'
+                            }
+                            if (Test-PhpGmpObject $callArgs[0]) {
+                                Throw-PhpError 'TypeError' 'gmp_init(): Argument #1 ($num) must be of type string|int, GMP given'
+                            }
+                            $bi = Resolve-PhpGmpOperand $callArgs[0] 'gmp_init' 1 'num' $false ([int]$baseArg)
+                            return (New-PhpGmpObject $bi)
+                        }
+                        'gmp_import' {
+                            Assert-PhpStringBuiltinArity 'gmp_import' $callArgs 1 3
+                            [byte[]]$impBytes = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'gmp_import' 1 'data').ToArray()
+                            $ws = if ($callArgs.Count -ge 2) { ConvertTo-PhpBuiltinInteger $callArgs[1] 'gmp_import' 2 'word_size' } else { [long]1 }
+                            $fl = if ($callArgs.Count -ge 3) { ConvertTo-PhpBuiltinInteger $callArgs[2] 'gmp_import' 3 'flags' } else { [long]17 }
+                            $ir = [AllPhp.GmpRuntime.PhpGmpOps]::Import($impBytes, $ws, $fl)
+                            if (-not $ir.Success) { Throw-PhpError $ir.ErrorType $ir.ErrorMessage }
+                            return (New-PhpGmpObject $ir.IntResult)
+                        }
+                        'gmp_export' {
+                            Assert-PhpStringBuiltinArity 'gmp_export' $callArgs 1 3
+                            $bi = Resolve-PhpGmpOperand $callArgs[0] 'gmp_export' 1 'num'
+                            $ws = if ($callArgs.Count -ge 2) { ConvertTo-PhpBuiltinInteger $callArgs[1] 'gmp_export' 2 'word_size' } else { [long]1 }
+                            $fl = if ($callArgs.Count -ge 3) { ConvertTo-PhpBuiltinInteger $callArgs[2] 'gmp_export' 3 'flags' } else { [long]17 }
+                            $er = [AllPhp.GmpRuntime.PhpGmpOps]::Export($bi, $ws, $fl)
+                            if (-not $er.Success) { Throw-PhpError $er.ErrorType $er.ErrorMessage }
+                            return ([AllPhp.ByteValues.PhpBytes]::FromBytes($er.BytesResult))
+                        }
+                        'gmp_intval' {
+                            Assert-PhpStringBuiltinArity 'gmp_intval' $callArgs 1 1
+                            $bi = Resolve-PhpGmpOperand $callArgs[0] 'gmp_intval' 1 'num'
+                            return [long][AllPhp.GmpRuntime.PhpGmpOps]::ToInt64($bi)
+                        }
+                        'gmp_strval' {
+                            Assert-PhpStringBuiltinArity 'gmp_strval' $callArgs 1 2
+                            $bi = Resolve-PhpGmpOperand $callArgs[0] 'gmp_strval' 1 'num'
+                            $bArg = if ($callArgs.Count -ge 2) { ConvertTo-PhpBuiltinInteger $callArgs[1] 'gmp_strval' 2 'base' } else { [long]10 }
+                            if (-not (($bArg -ge 2 -and $bArg -le 62) -or ($bArg -le -2 -and $bArg -ge -36))) {
+                                Throw-PhpError 'ValueError' 'gmp_strval(): Argument #2 ($base) must be between 2 and 62, or -2 and -36'
+                            }
+                            return (To-PhpBytes ([AllPhp.GmpRuntime.PhpGmpOps]::ToBaseString($bi, [int]$bArg)))
+                        }
+                        'gmp_add' {
+                            Assert-PhpStringBuiltinArity 'gmp_add' $callArgs 2 2
+                            $b1 = Resolve-PhpGmpOperand $callArgs[0] 'gmp_add' 1 'num1'
+                            $b2 = Resolve-PhpGmpOperand $callArgs[1] 'gmp_add' 2 'num2'
+                            return (New-PhpGmpObject ([AllPhp.GmpRuntime.PhpGmpOps]::Add($b1, $b2)))
+                        }
+                        'gmp_sub' {
+                            Assert-PhpStringBuiltinArity 'gmp_sub' $callArgs 2 2
+                            $b1 = Resolve-PhpGmpOperand $callArgs[0] 'gmp_sub' 1 'num1'
+                            $b2 = Resolve-PhpGmpOperand $callArgs[1] 'gmp_sub' 2 'num2'
+                            return (New-PhpGmpObject ([AllPhp.GmpRuntime.PhpGmpOps]::Sub($b1, $b2)))
+                        }
+                        'gmp_mul' {
+                            Assert-PhpStringBuiltinArity 'gmp_mul' $callArgs 2 2
+                            $b1 = Resolve-PhpGmpOperand $callArgs[0] 'gmp_mul' 1 'num1'
+                            $b2 = Resolve-PhpGmpOperand $callArgs[1] 'gmp_mul' 2 'num2'
+                            return (New-PhpGmpObject ([AllPhp.GmpRuntime.PhpGmpOps]::Mul($b1, $b2)))
+                        }
+                        { $_ -in @('gmp_div_qr','gmp_div_q','gmp_div_r','gmp_div') } {
+                            Assert-PhpStringBuiltinArity $gFn $callArgs 2 3
+                            $b1 = Resolve-PhpGmpOperand $callArgs[0] $gFn 1 'num1'
+                            $b2 = Resolve-PhpGmpOperand $callArgs[1] $gFn 2 'num2'
+                            $rm = if ($callArgs.Count -ge 3) { ConvertTo-PhpBuiltinInteger $callArgs[2] $gFn 3 'rounding_mode' } else { [long]0 }
+                            $dr = [AllPhp.GmpRuntime.PhpGmpOps]::DivQR($b1, $b2, [int]$rm, $gFn)
+                            if (-not $dr.Success) { Throw-PhpError $dr.ErrorType $dr.ErrorMessage }
+                            if ($gFn -ceq 'gmp_div_qr') {
+                                $arrD = New-PhpArray
+                                Set-PhpArrayItem $arrD ([long]0) (New-PhpGmpObject $dr.IntResult) $false
+                                Set-PhpArrayItem $arrD ([long]1) (New-PhpGmpObject $dr.SecondResult) $false
+                                return $arrD
+                            }
+                            if ($gFn -ceq 'gmp_div_r') { return (New-PhpGmpObject $dr.SecondResult) }
+                            return (New-PhpGmpObject $dr.IntResult)
+                        }
+                        'gmp_mod' {
+                            Assert-PhpStringBuiltinArity 'gmp_mod' $callArgs 2 2
+                            $b1 = Resolve-PhpGmpOperand $callArgs[0] 'gmp_mod' 1 'num1'
+                            $b2 = Resolve-PhpGmpOperand $callArgs[1] 'gmp_mod' 2 'num2'
+                            $mr = [AllPhp.GmpRuntime.PhpGmpOps]::Mod($b1, $b2, 'gmp_mod(): Argument #2 ($num2) Modulo by zero')
+                            if (-not $mr.Success) { Throw-PhpError $mr.ErrorType $mr.ErrorMessage }
+                            return (New-PhpGmpObject $mr.IntResult)
+                        }
+                        'gmp_divexact' {
+                            Assert-PhpStringBuiltinArity 'gmp_divexact' $callArgs 2 2
+                            $b1 = Resolve-PhpGmpOperand $callArgs[0] 'gmp_divexact' 1 'num1'
+                            $b2 = Resolve-PhpGmpOperand $callArgs[1] 'gmp_divexact' 2 'num2'
+                            if ($b2.IsZero) { Throw-PhpError 'DivisionByZeroError' 'gmp_divexact(): Argument #2 ($num2) Division by zero' }
+                            return (New-PhpGmpObject ($b1 / $b2))
+                        }
+                        'gmp_neg' {
+                            Assert-PhpStringBuiltinArity 'gmp_neg' $callArgs 1 1
+                            $b1 = Resolve-PhpGmpOperand $callArgs[0] 'gmp_neg' 1 'num'
+                            return (New-PhpGmpObject ([AllPhp.GmpRuntime.PhpGmpOps]::Neg($b1)))
+                        }
+                        'gmp_abs' {
+                            Assert-PhpStringBuiltinArity 'gmp_abs' $callArgs 1 1
+                            $b1 = Resolve-PhpGmpOperand $callArgs[0] 'gmp_abs' 1 'num'
+                            return (New-PhpGmpObject ([AllPhp.GmpRuntime.PhpGmpOps]::Abs($b1)))
+                        }
+                        'gmp_fact' {
+                            Assert-PhpStringBuiltinArity 'gmp_fact' $callArgs 1 1
+                            $b1 = Resolve-PhpGmpOperand $callArgs[0] 'gmp_fact' 1 'num'
+                            if ($b1.Sign -lt 0) { Throw-PhpError 'ValueError' 'gmp_fact(): Argument #1 ($num) must be greater than or equal to 0' }
+                            return (New-PhpGmpObject ([AllPhp.GmpRuntime.PhpGmpOps]::Fact([long]$b1)))
+                        }
+                        { $_ -in @('gmp_sqrt','gmp_sqrtrem') } {
+                            Assert-PhpStringBuiltinArity $gFn $callArgs 1 1
+                            $b1 = Resolve-PhpGmpOperand $callArgs[0] $gFn 1 'num'
+                            if ($b1.Sign -lt 0) { Throw-PhpError 'ValueError' ($gFn + '(): Argument #1 ($num) must be greater than or equal to 0') }
+                            [System.Numerics.BigInteger]$remS = [System.Numerics.BigInteger]::Zero
+                            $rootS = [AllPhp.GmpRuntime.PhpGmpOps]::SqrtRem($b1, [ref]$remS)
+                            if ($gFn -ceq 'gmp_sqrtrem') {
+                                $arrS = New-PhpArray
+                                Set-PhpArrayItem $arrS ([long]0) (New-PhpGmpObject $rootS) $false
+                                Set-PhpArrayItem $arrS ([long]1) (New-PhpGmpObject $remS) $false
+                                return $arrS
+                            }
+                            return (New-PhpGmpObject $rootS)
+                        }
+                        { $_ -in @('gmp_root','gmp_rootrem') } {
+                            Assert-PhpStringBuiltinArity $gFn $callArgs 2 2
+                            $b1 = Resolve-PhpGmpOperand $callArgs[0] $gFn 1 'num'
+                            $nth = ConvertTo-PhpBuiltinInteger $callArgs[1] $gFn 2 'nth'
+                            if ($nth -le 0) { Throw-PhpError 'ValueError' ($gFn + '(): Argument #2 ($nth) must be greater than or equal to 1') }
+                            if ($b1.Sign -lt 0 -and ($nth % 2) -eq 0) { Throw-PhpError 'ValueError' ($gFn + '(): Argument #2 ($nth) must be odd if argument #1 ($a) is negative') }
+                            [System.Numerics.BigInteger]$remR = [System.Numerics.BigInteger]::Zero
+                            $rootR = [AllPhp.GmpRuntime.PhpGmpOps]::RootRem($b1, [int]$nth, [ref]$remR)
+                            if ($gFn -ceq 'gmp_rootrem') {
+                                $arrR = New-PhpArray
+                                Set-PhpArrayItem $arrR ([long]0) (New-PhpGmpObject $rootR) $false
+                                Set-PhpArrayItem $arrR ([long]1) (New-PhpGmpObject $remR) $false
+                                return $arrR
+                            }
+                            return (New-PhpGmpObject $rootR)
+                        }
+                        'gmp_pow' {
+                            Assert-PhpStringBuiltinArity 'gmp_pow' $callArgs 2 2
+                            $b1 = Resolve-PhpGmpOperand $callArgs[0] 'gmp_pow' 1 'num'
+                            $exp = ConvertTo-PhpBuiltinInteger $callArgs[1] 'gmp_pow' 2 'exponent'
+                            if ($exp -lt 0) { Throw-PhpError 'ValueError' 'gmp_pow(): Argument #2 ($exponent) must be greater than or equal to 0' }
+                            return (New-PhpGmpObject ([AllPhp.GmpRuntime.PhpGmpOps]::Pow($b1, [int]$exp)))
+                        }
+                        'gmp_powm' {
+                            Assert-PhpStringBuiltinArity 'gmp_powm' $callArgs 3 3
+                            $b1 = Resolve-PhpGmpOperand $callArgs[0] 'gmp_powm' 1 'num'
+                            $exp = Resolve-PhpGmpOperand $callArgs[1] 'gmp_powm' 2 'exponent'
+                            $mod = Resolve-PhpGmpOperand $callArgs[2] 'gmp_powm' 3 'modulus'
+                            if ($mod.IsZero) { Throw-PhpError 'DivisionByZeroError' 'Modulo by zero' }
+                            if ($exp.Sign -lt 0) { Throw-PhpError 'ValueError' 'gmp_powm(): Argument #2 ($exponent) must be greater than or equal to 0' }
+                            $modAbs = [System.Numerics.BigInteger]::Abs($mod)
+                            $mp = [System.Numerics.BigInteger]::ModPow($b1, $exp, $modAbs)
+                            if ($mp.Sign -lt 0) { $mp += $modAbs }
+                            return (New-PhpGmpObject $mp)
+                        }
+                        'gmp_perfect_square' {
+                            Assert-PhpStringBuiltinArity 'gmp_perfect_square' $callArgs 1 1
+                            $b1 = Resolve-PhpGmpOperand $callArgs[0] 'gmp_perfect_square' 1 'num'
+                            return [bool][AllPhp.GmpRuntime.PhpGmpOps]::IsPerfectSquare($b1)
+                        }
+                        'gmp_perfect_power' {
+                            Assert-PhpStringBuiltinArity 'gmp_perfect_power' $callArgs 1 1
+                            $b1 = Resolve-PhpGmpOperand $callArgs[0] 'gmp_perfect_power' 1 'num'
+                            return [bool][AllPhp.GmpRuntime.PhpGmpOps]::IsPerfectPower($b1)
+                        }
+                        'gmp_prob_prime' {
+                            Assert-PhpStringBuiltinArity 'gmp_prob_prime' $callArgs 1 2
+                            $b1 = Resolve-PhpGmpOperand $callArgs[0] 'gmp_prob_prime' 1 'num'
+                            $reps = if ($callArgs.Count -ge 2) { ConvertTo-PhpBuiltinInteger $callArgs[1] 'gmp_prob_prime' 2 'repetitions' } else { [long]10 }
+                            return [long][AllPhp.GmpRuntime.PhpGmpOps]::ProbPrime($b1, [int]$reps)
+                        }
+                        'gmp_gcd' {
+                            Assert-PhpStringBuiltinArity 'gmp_gcd' $callArgs 2 2
+                            $b1 = Resolve-PhpGmpOperand $callArgs[0] 'gmp_gcd' 1 'num1'
+                            $b2 = Resolve-PhpGmpOperand $callArgs[1] 'gmp_gcd' 2 'num2'
+                            return (New-PhpGmpObject ([AllPhp.GmpRuntime.PhpGmpOps]::Gcd($b1, $b2)))
+                        }
+                        'gmp_gcdext' {
+                            Assert-PhpStringBuiltinArity 'gmp_gcdext' $callArgs 2 2
+                            $b1 = Resolve-PhpGmpOperand $callArgs[0] 'gmp_gcdext' 1 'num1'
+                            $b2 = Resolve-PhpGmpOperand $callArgs[1] 'gmp_gcdext' 2 'num2'
+                            [System.Numerics.BigInteger]$gg = [System.Numerics.BigInteger]::Zero
+                            [System.Numerics.BigInteger]$ss = [System.Numerics.BigInteger]::Zero
+                            [System.Numerics.BigInteger]$tt = [System.Numerics.BigInteger]::Zero
+                            [AllPhp.GmpRuntime.PhpGmpOps]::GcdExt($b1, $b2, [ref]$gg, [ref]$ss, [ref]$tt)
+                            $arrG = New-PhpArray
+                            Set-PhpArrayItem $arrG 'g' (New-PhpGmpObject $gg) $false
+                            Set-PhpArrayItem $arrG 's' (New-PhpGmpObject $ss) $false
+                            Set-PhpArrayItem $arrG 't' (New-PhpGmpObject $tt) $false
+                            return $arrG
+                        }
+                        'gmp_lcm' {
+                            Assert-PhpStringBuiltinArity 'gmp_lcm' $callArgs 2 2
+                            $b1 = Resolve-PhpGmpOperand $callArgs[0] 'gmp_lcm' 1 'num1'
+                            $b2 = Resolve-PhpGmpOperand $callArgs[1] 'gmp_lcm' 2 'num2'
+                            return (New-PhpGmpObject ([AllPhp.GmpRuntime.PhpGmpOps]::Lcm($b1, $b2)))
+                        }
+                        'gmp_invert' {
+                            Assert-PhpStringBuiltinArity 'gmp_invert' $callArgs 2 2
+                            $b1 = Resolve-PhpGmpOperand $callArgs[0] 'gmp_invert' 1 'num1'
+                            $b2 = Resolve-PhpGmpOperand $callArgs[1] 'gmp_invert' 2 'num2'
+                            if ($b2.IsZero) { Throw-PhpError 'DivisionByZeroError' 'Division by zero' }
+                            [System.Numerics.BigInteger]$inv = [System.Numerics.BigInteger]::Zero
+                            if (-not [AllPhp.GmpRuntime.PhpGmpOps]::Invert($b1, $b2, [ref]$inv)) { return $false }
+                            return (New-PhpGmpObject $inv)
+                        }
+                        { $_ -in @('gmp_jacobi','gmp_legendre','gmp_kronecker') } {
+                            Assert-PhpStringBuiltinArity $gFn $callArgs 2 2
+                            $b1 = Resolve-PhpGmpOperand $callArgs[0] $gFn 1 'num1'
+                            $b2 = Resolve-PhpGmpOperand $callArgs[1] $gFn 2 'num2'
+                            if ($gFn -ceq 'gmp_kronecker') { return [long][AllPhp.GmpRuntime.PhpGmpOps]::Kronecker($b1, $b2) }
+                            return [long][AllPhp.GmpRuntime.PhpGmpOps]::Jacobi($b1, $b2)
+                        }
+                        'gmp_cmp' {
+                            Assert-PhpStringBuiltinArity 'gmp_cmp' $callArgs 2 2
+                            $b1 = Resolve-PhpGmpOperand $callArgs[0] 'gmp_cmp' 1 'num1'
+                            $b2 = Resolve-PhpGmpOperand $callArgs[1] 'gmp_cmp' 2 'num2'
+                            return [long][AllPhp.GmpRuntime.PhpGmpOps]::Cmp($b1, $b2)
+                        }
+                        'gmp_sign' {
+                            Assert-PhpStringBuiltinArity 'gmp_sign' $callArgs 1 1
+                            $b1 = Resolve-PhpGmpOperand $callArgs[0] 'gmp_sign' 1 'num'
+                            return [long][AllPhp.GmpRuntime.PhpGmpOps]::Sign($b1)
+                        }
+                        'gmp_random_seed' {
+                            Assert-PhpStringBuiltinArity 'gmp_random_seed' $callArgs 1 1
+                            $b1 = Resolve-PhpGmpOperand $callArgs[0] 'gmp_random_seed' 1 'seed'
+                            [AllPhp.GmpRuntime.PhpGmpOps]::RandomSeed($b1)
+                            return $null
+                        }
+                        'gmp_random_bits' {
+                            Assert-PhpStringBuiltinArity 'gmp_random_bits' $callArgs 1 1
+                            $bits = ConvertTo-PhpBuiltinInteger $callArgs[0] 'gmp_random_bits' 1 'bits'
+                            if ($bits -lt 1 -or $bits -gt 2147483647) {
+                                Throw-PhpError 'ValueError' 'gmp_random_bits(): Argument #1 ($bits) must be between 1 and 2147483647'
+                            }
+                            return (New-PhpGmpObject ([AllPhp.GmpRuntime.PhpGmpOps]::RandomBits([int]$bits)))
+                        }
+                        'gmp_random_range' {
+                            Assert-PhpStringBuiltinArity 'gmp_random_range' $callArgs 2 2
+                            $b1 = Resolve-PhpGmpOperand $callArgs[0] 'gmp_random_range' 1 'min'
+                            $b2 = Resolve-PhpGmpOperand $callArgs[1] 'gmp_random_range' 2 'max'
+                            if ($b1 -ge $b2) {
+                                Throw-PhpError 'ValueError' 'gmp_random_range(): Argument #1 ($min) must be less than argument #2 ($maximum)'
+                            }
+                            return (New-PhpGmpObject ([AllPhp.GmpRuntime.PhpGmpOps]::RandomRange($b1, $b2)))
+                        }
+                        'gmp_and' {
+                            Assert-PhpStringBuiltinArity 'gmp_and' $callArgs 2 2
+                            $b1 = Resolve-PhpGmpOperand $callArgs[0] 'gmp_and' 1 'num1'
+                            $b2 = Resolve-PhpGmpOperand $callArgs[1] 'gmp_and' 2 'num2'
+                            return (New-PhpGmpObject ([AllPhp.GmpRuntime.PhpGmpOps]::BitwiseAnd($b1, $b2)))
+                        }
+                        'gmp_or' {
+                            Assert-PhpStringBuiltinArity 'gmp_or' $callArgs 2 2
+                            $b1 = Resolve-PhpGmpOperand $callArgs[0] 'gmp_or' 1 'num1'
+                            $b2 = Resolve-PhpGmpOperand $callArgs[1] 'gmp_or' 2 'num2'
+                            return (New-PhpGmpObject ([AllPhp.GmpRuntime.PhpGmpOps]::BitwiseOr($b1, $b2)))
+                        }
+                        'gmp_xor' {
+                            Assert-PhpStringBuiltinArity 'gmp_xor' $callArgs 2 2
+                            $b1 = Resolve-PhpGmpOperand $callArgs[0] 'gmp_xor' 1 'num1'
+                            $b2 = Resolve-PhpGmpOperand $callArgs[1] 'gmp_xor' 2 'num2'
+                            return (New-PhpGmpObject ([AllPhp.GmpRuntime.PhpGmpOps]::BitwiseXor($b1, $b2)))
+                        }
+                        'gmp_com' {
+                            Assert-PhpStringBuiltinArity 'gmp_com' $callArgs 1 1
+                            $b1 = Resolve-PhpGmpOperand $callArgs[0] 'gmp_com' 1 'num'
+                            return (New-PhpGmpObject ([AllPhp.GmpRuntime.PhpGmpOps]::BitwiseNot($b1)))
+                        }
+                        'gmp_setbit' {
+                            Assert-PhpStringBuiltinArity 'gmp_setbit' $callArgs 2 3
+                            $gObj = $callArgs[0]; if (Is-PhpRefCell $gObj) { $gObj = $gObj.Value }
+                            if (-not (Test-PhpGmpObject $gObj)) {
+                                Throw-PhpError 'TypeError' ('gmp_setbit(): Argument #1 ($num) must be of type GMP, ' + (Get-PhpBuiltinTypeName $gObj) + ' given')
+                            }
+                            $idx = ConvertTo-PhpBuiltinInteger $callArgs[1] 'gmp_setbit' 2 'index'
+                            if ($idx -lt 0 -or $idx -gt (2147483647L * 64L)) {
+                                Throw-PhpError 'ValueError' 'gmp_setbit(): Argument #2 ($index) must be between 0 and 2147483647 * 64'
+                            }
+                            $bitVal = if ($callArgs.Count -ge 3) { ConvertTo-PhpBuiltinBoolean $callArgs[2] 'gmp_setbit' 3 'value' } else { $true }
+                            $gObj.GmpValue.Value = [AllPhp.GmpRuntime.PhpGmpOps]::SetBit($gObj.GmpValue.Value, $idx, $bitVal)
+                            return $null
+                        }
+                        'gmp_clrbit' {
+                            Assert-PhpStringBuiltinArity 'gmp_clrbit' $callArgs 2 2
+                            $gObj = $callArgs[0]; if (Is-PhpRefCell $gObj) { $gObj = $gObj.Value }
+                            if (-not (Test-PhpGmpObject $gObj)) {
+                                Throw-PhpError 'TypeError' ('gmp_clrbit(): Argument #1 ($num) must be of type GMP, ' + (Get-PhpBuiltinTypeName $gObj) + ' given')
+                            }
+                            $idx = ConvertTo-PhpBuiltinInteger $callArgs[1] 'gmp_clrbit' 2 'index'
+                            if ($idx -lt 0 -or $idx -gt (2147483647L * 64L)) {
+                                Throw-PhpError 'ValueError' 'gmp_clrbit(): Argument #2 ($index) must be between 0 and 2147483647 * 64'
+                            }
+                            $gObj.GmpValue.Value = [AllPhp.GmpRuntime.PhpGmpOps]::SetBit($gObj.GmpValue.Value, $idx, $false)
+                            return $null
+                        }
+                        'gmp_testbit' {
+                            Assert-PhpStringBuiltinArity 'gmp_testbit' $callArgs 2 2
+                            $b1 = Resolve-PhpGmpOperand $callArgs[0] 'gmp_testbit' 1 'num'
+                            $idx = ConvertTo-PhpBuiltinInteger $callArgs[1] 'gmp_testbit' 2 'index'
+                            if ($idx -lt 0 -or $idx -gt (2147483647L * 64L)) {
+                                Throw-PhpError 'ValueError' 'gmp_testbit(): Argument #2 ($index) must be between 0 and 2147483647 * 64'
+                            }
+                            return [bool][AllPhp.GmpRuntime.PhpGmpOps]::TestBit($b1, $idx)
+                        }
+                        'gmp_scan0' {
+                            Assert-PhpStringBuiltinArity 'gmp_scan0' $callArgs 2 2
+                            $b1 = Resolve-PhpGmpOperand $callArgs[0] 'gmp_scan0' 1 'num1'
+                            $stIdx = ConvertTo-PhpBuiltinInteger $callArgs[1] 'gmp_scan0' 2 'start'
+                            if ($stIdx -lt 0 -or $stIdx -gt (2147483647L * 64L)) {
+                                Throw-PhpError 'ValueError' 'gmp_scan0(): Argument #2 ($start) must be between 0 and 2147483647 * 64'
+                            }
+                            return [long][AllPhp.GmpRuntime.PhpGmpOps]::Scan0($b1, $stIdx)
+                        }
+                        'gmp_scan1' {
+                            Assert-PhpStringBuiltinArity 'gmp_scan1' $callArgs 2 2
+                            $b1 = Resolve-PhpGmpOperand $callArgs[0] 'gmp_scan1' 1 'num1'
+                            $stIdx = ConvertTo-PhpBuiltinInteger $callArgs[1] 'gmp_scan1' 2 'start'
+                            if ($stIdx -lt 0 -or $stIdx -gt (2147483647L * 64L)) {
+                                Throw-PhpError 'ValueError' 'gmp_scan1(): Argument #2 ($start) must be between 0 and 2147483647 * 64'
+                            }
+                            return [long][AllPhp.GmpRuntime.PhpGmpOps]::Scan1($b1, $stIdx)
+                        }
+                        'gmp_popcount' {
+                            Assert-PhpStringBuiltinArity 'gmp_popcount' $callArgs 1 1
+                            $b1 = Resolve-PhpGmpOperand $callArgs[0] 'gmp_popcount' 1 'num'
+                            return [long][AllPhp.GmpRuntime.PhpGmpOps]::PopCount($b1)
+                        }
+                        'gmp_hamdist' {
+                            Assert-PhpStringBuiltinArity 'gmp_hamdist' $callArgs 2 2
+                            $b1 = Resolve-PhpGmpOperand $callArgs[0] 'gmp_hamdist' 1 'num1'
+                            $b2 = Resolve-PhpGmpOperand $callArgs[1] 'gmp_hamdist' 2 'num2'
+                            return [long][AllPhp.GmpRuntime.PhpGmpOps]::HamDist($b1, $b2)
+                        }
+                        'gmp_nextprime' {
+                            Assert-PhpStringBuiltinArity 'gmp_nextprime' $callArgs 1 1
+                            $b1 = Resolve-PhpGmpOperand $callArgs[0] 'gmp_nextprime' 1 'num'
+                            return (New-PhpGmpObject ([AllPhp.GmpRuntime.PhpGmpOps]::NextPrime($b1)))
+                        }
+                        'gmp_binomial' {
+                            Assert-PhpStringBuiltinArity 'gmp_binomial' $callArgs 2 2
+                            $b1 = Resolve-PhpGmpOperand $callArgs[0] 'gmp_binomial' 1 'n'
+                            $k = ConvertTo-PhpBuiltinInteger $callArgs[1] 'gmp_binomial' 2 'k'
+                            if ($k -lt 0) { Throw-PhpError 'ValueError' 'gmp_binomial(): Argument #2 ($k) must be greater than or equal to 0' }
+                            return (New-PhpGmpObject ([AllPhp.GmpRuntime.PhpGmpOps]::Binomial($b1, $k)))
                         }
                     }
                 }
@@ -14177,6 +14578,9 @@
             }
             if ($original.PSObject.Properties['DtOffset']) {
                 $copy | Add-Member -NotePropertyName DtOffset -NotePropertyValue $original.DtOffset -Force
+            }
+            if ($original.PSObject.Properties['GmpValue'] -and $null -ne $original.GmpValue) {
+                $copy | Add-Member -NotePropertyName GmpValue -NotePropertyValue ($original.GmpValue.Clone()) -Force
             }
             if ($original.PSObject.Properties['ArrayData']) {
                 $clonedArrData = if ($null -ne $original.ArrayData) { Copy-PhpValue $original.ArrayData } else { $null }

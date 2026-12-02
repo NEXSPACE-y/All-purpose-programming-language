@@ -2245,6 +2245,17 @@
             $cachedConstants['ZLIB_MEM_ERROR'] = [long]-4
             $cachedConstants['ZLIB_BUF_ERROR'] = [long]-5
             $cachedConstants['ZLIB_VERSION_ERROR'] = [long]-6
+            # ext/gmp constants (PHP 8.5.12)
+            $cachedConstants['GMP_ROUND_ZERO'] = [long]0
+            $cachedConstants['GMP_ROUND_PLUSINF'] = [long]1
+            $cachedConstants['GMP_ROUND_MINUSINF'] = [long]2
+            $cachedConstants['GMP_MPIR_VERSION'] = '3.0.0'
+            $cachedConstants['GMP_VERSION'] = '6.0.0'
+            $cachedConstants['GMP_MSW_FIRST'] = [long]1
+            $cachedConstants['GMP_LSW_FIRST'] = [long]2
+            $cachedConstants['GMP_LITTLE_ENDIAN'] = [long]4
+            $cachedConstants['GMP_BIG_ENDIAN'] = [long]8
+            $cachedConstants['GMP_NATIVE_ENDIAN'] = [long]16
             # The compatibility target (see docs/COMPAT_TARGET.md).
             $cachedConstants['PHP_VERSION'] = '8.5.12'
             $cachedConstants['PHP_BUILD_DATE'] = 'Oct 26 2026 09:50:37'
@@ -2613,6 +2624,7 @@
                 'libxml_set_streams_context','libxml_use_internal_errors','libxml_get_last_error','libxml_get_errors','libxml_clear_errors','libxml_disable_entity_loader','libxml_set_external_entity_loader','libxml_get_external_entity_loader',
                 'xml_parser_create','xml_parser_create_ns','xml_set_object','xml_set_element_handler','xml_set_character_data_handler','xml_set_processing_instruction_handler','xml_set_default_handler','xml_set_unparsed_entity_decl_handler','xml_set_notation_decl_handler','xml_set_external_entity_ref_handler','xml_set_start_namespace_decl_handler','xml_set_end_namespace_decl_handler','xml_parse','xml_parse_into_struct','xml_get_error_code','xml_error_string','xml_get_current_line_number','xml_get_current_column_number','xml_get_current_byte_index','xml_parser_free','xml_parser_set_option','xml_parser_get_option','phpinfo',
                 'ob_gzhandler','zlib_get_coding_type','gzfile','gzopen','readgzfile','zlib_encode','zlib_decode','gzdeflate','gzencode','gzcompress','gzinflate','gzdecode','gzuncompress','gzwrite','gzputs','gzrewind','gzclose','gzeof','gzgetc','gzpassthru','gzseek','gztell','gzread','gzgets','deflate_init','deflate_add','inflate_init','inflate_add','inflate_get_status','inflate_get_read_len',
+                'gmp_init','gmp_import','gmp_export','gmp_intval','gmp_strval','gmp_add','gmp_sub','gmp_mul','gmp_div_qr','gmp_div_q','gmp_div_r','gmp_div','gmp_mod','gmp_divexact','gmp_neg','gmp_abs','gmp_fact','gmp_sqrt','gmp_sqrtrem','gmp_root','gmp_rootrem','gmp_pow','gmp_powm','gmp_perfect_square','gmp_perfect_power','gmp_prob_prime','gmp_gcd','gmp_gcdext','gmp_lcm','gmp_invert','gmp_jacobi','gmp_legendre','gmp_kronecker','gmp_cmp','gmp_sign','gmp_random_seed','gmp_random_bits','gmp_random_range','gmp_and','gmp_or','gmp_com','gmp_xor','gmp_setbit','gmp_clrbit','gmp_testbit','gmp_scan0','gmp_scan1','gmp_popcount','gmp_hamdist','gmp_nextprime','gmp_binomial',
                 'all_eval','all_call','__all_inline_exec'
             )) { [void]$builtNames.Add($builtinName) }
             if ($isCli) {

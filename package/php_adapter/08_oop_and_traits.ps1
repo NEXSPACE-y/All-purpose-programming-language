@@ -3242,6 +3242,8 @@
                             $value = $union
                         } elseif ((Test-PhpBcMathNumber $previous) -or (Test-PhpBcMathNumber $value)) {
                             $value = Invoke-PhpBcMathBinaryOp $previous $value '+'
+                        } elseif ((Test-PhpGmpObject $previous) -or (Test-PhpGmpObject $value)) {
+                            $value = Invoke-PhpGmpBinaryOp $previous $value '+'
                         } else {
                             $nums = Convert-PhpBinaryNumericOperands $previous $value '+'
                             $value = Php-Add $nums[0] $nums[1]
@@ -3249,6 +3251,7 @@
                     }
                     '-=' {
                         if ((Test-PhpBcMathNumber $previous) -or (Test-PhpBcMathNumber $value)) { $value = Invoke-PhpBcMathBinaryOp $previous $value '-' }
+                        elseif ((Test-PhpGmpObject $previous) -or (Test-PhpGmpObject $value)) { $value = Invoke-PhpGmpBinaryOp $previous $value '-' }
                         else { $nums = Convert-PhpBinaryNumericOperands $previous $value '-'; $value = Php-Sub $nums[0] $nums[1] }
                     }
                     '.=' {
@@ -3261,32 +3264,45 @@
                     }
                     '*=' {
                         if ((Test-PhpBcMathNumber $previous) -or (Test-PhpBcMathNumber $value)) { $value = Invoke-PhpBcMathBinaryOp $previous $value '*' }
+                        elseif ((Test-PhpGmpObject $previous) -or (Test-PhpGmpObject $value)) { $value = Invoke-PhpGmpBinaryOp $previous $value '*' }
                         else { $nums = Convert-PhpBinaryNumericOperands $previous $value '*'; $value = Php-Mul $nums[0] $nums[1] }
                     }
                     '/=' {
                         if ((Test-PhpBcMathNumber $previous) -or (Test-PhpBcMathNumber $value)) { $value = Invoke-PhpBcMathBinaryOp $previous $value '/' }
+                        elseif ((Test-PhpGmpObject $previous) -or (Test-PhpGmpObject $value)) { $value = Invoke-PhpGmpBinaryOp $previous $value '/' }
                         else { $nums = Convert-PhpBinaryNumericOperands $previous $value '/'; $value = Php-Div $nums[0] $nums[1] }
                     }
                     '%=' {
                         if ((Test-PhpBcMathNumber $previous) -or (Test-PhpBcMathNumber $value)) { $value = Invoke-PhpBcMathBinaryOp $previous $value '%' }
+                        elseif ((Test-PhpGmpObject $previous) -or (Test-PhpGmpObject $value)) { $value = Invoke-PhpGmpBinaryOp $previous $value '%' }
                         else { Assert-PhpBinaryNumericOperands $previous $value '%'; $value = Php-Mod $previous $value }
                     }
                     '&=' {
-                        if ((Is-PhpStringValue $previous) -and (Is-PhpStringValue $value)) { $value=(To-PhpBytes $previous).Bitwise((To-PhpBytes $value),[char]'&') }
+                        if ((Test-PhpGmpObject $previous) -or (Test-PhpGmpObject $value)) { $value = Invoke-PhpGmpBinaryOp $previous $value '&' }
+                        elseif ((Is-PhpStringValue $previous) -and (Is-PhpStringValue $value)) { $value=(To-PhpBytes $previous).Bitwise((To-PhpBytes $value),[char]'&') }
                         else { Assert-PhpBinaryNumericOperands $previous $value '&'; $value = [long]((ConvertTo-PhpModOperandInt $previous) -band (ConvertTo-PhpModOperandInt $value)) }
                     }
                     '|=' {
-                        if ((Is-PhpStringValue $previous) -and (Is-PhpStringValue $value)) { $value=(To-PhpBytes $previous).Bitwise((To-PhpBytes $value),[char]'|') }
+                        if ((Test-PhpGmpObject $previous) -or (Test-PhpGmpObject $value)) { $value = Invoke-PhpGmpBinaryOp $previous $value '|' }
+                        elseif ((Is-PhpStringValue $previous) -and (Is-PhpStringValue $value)) { $value=(To-PhpBytes $previous).Bitwise((To-PhpBytes $value),[char]'|') }
                         else { Assert-PhpBinaryNumericOperands $previous $value '|'; $value = [long]((ConvertTo-PhpModOperandInt $previous) -bor (ConvertTo-PhpModOperandInt $value)) }
                     }
                     '^=' {
-                        if ((Is-PhpStringValue $previous) -and (Is-PhpStringValue $value)) { $value=(To-PhpBytes $previous).Bitwise((To-PhpBytes $value),[char]'^') }
+                        if ((Test-PhpGmpObject $previous) -or (Test-PhpGmpObject $value)) { $value = Invoke-PhpGmpBinaryOp $previous $value '^' }
+                        elseif ((Is-PhpStringValue $previous) -and (Is-PhpStringValue $value)) { $value=(To-PhpBytes $previous).Bitwise((To-PhpBytes $value),[char]'^') }
                         else { Assert-PhpBinaryNumericOperands $previous $value '^'; $value = [long]((ConvertTo-PhpModOperandInt $previous) -bxor (ConvertTo-PhpModOperandInt $value)) }
                     }
-                    '<<=' { Assert-PhpBinaryNumericOperands $previous $value '<<'; $value = Php-Shift $previous $value $true }
-                    '>>=' { Assert-PhpBinaryNumericOperands $previous $value '>>'; $value = Php-Shift $previous $value $false }
+                    '<<=' {
+                        if ((Test-PhpGmpObject $previous) -or (Test-PhpGmpObject $value)) { $value = Invoke-PhpGmpBinaryOp $previous $value '<<' }
+                        else { Assert-PhpBinaryNumericOperands $previous $value '<<'; $value = Php-Shift $previous $value $true }
+                    }
+                    '>>=' {
+                        if ((Test-PhpGmpObject $previous) -or (Test-PhpGmpObject $value)) { $value = Invoke-PhpGmpBinaryOp $previous $value '>>' }
+                        else { Assert-PhpBinaryNumericOperands $previous $value '>>'; $value = Php-Shift $previous $value $false }
+                    }
                     '**=' {
                         if ((Test-PhpBcMathNumber $previous) -or (Test-PhpBcMathNumber $value)) { $value = Invoke-PhpBcMathBinaryOp $previous $value '**' }
+                        elseif ((Test-PhpGmpObject $previous) -or (Test-PhpGmpObject $value)) { $value = Invoke-PhpGmpBinaryOp $previous $value '**' }
                         else { $nums = Convert-PhpBinaryNumericOperands $previous $value '**'; $value = Php-Pow $nums[0] $nums[1] }
                     }
                 }
@@ -4627,6 +4643,98 @@
                                     for ($fi = 0; $fi -lt $argCount; $fi++) {
                                         $nv = $nextArgVals[$fi]
                                         $state.Vars[$defParams[$fi].Name] = if ($nv -is [pscustomobject]) { Copy-PhpValue $nv } else { $nv }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if (-not $didTailTrampoline -and $canFastBind -and $null -eq $closure -and [string]::IsNullOrEmpty($owner) -and -not $referenceContext -and
+                    [string]::IsNullOrEmpty($returnType) -and -not $state.ReturnByRef -and
+                    $null -ne $definition.Body -and $definition.Body.Kind -ceq 'block' -and $null -ne $definition.Body.Body) {
+                    $linIf = $null
+                    $linBaseNode = $null
+                    $linRecNode = $null
+                    if ($definition.Body.Body.Count -eq 1 -and $definition.Body.Body[0].Kind -ceq 'if' -and
+                        $null -ne $definition.Body.Body[0].Yes -and $null -ne $definition.Body.Body[0].No) {
+                        $linIf = $definition.Body.Body[0]
+                        $linBaseNode = $linIf.Yes
+                        $linRecNode = $linIf.No
+                    } elseif ($definition.Body.Body.Count -eq 2 -and $definition.Body.Body[0].Kind -ceq 'if' -and
+                        $null -ne $definition.Body.Body[0].Yes -and $null -eq $definition.Body.Body[0].No) {
+                        $linIf = $definition.Body.Body[0]
+                        $linBaseNode = $linIf.Yes
+                        $linRecNode = $definition.Body.Body[1]
+                    }
+                    if ($null -ne $linIf) {
+                        $linBaseStmt = if ($linBaseNode.Kind -ceq 'block' -and $null -ne $linBaseNode.Body -and $linBaseNode.Body.Count -eq 1) { $linBaseNode.Body[0] } else { $linBaseNode }
+                        $linRecStmt = if ($linRecNode.Kind -ceq 'block' -and $null -ne $linRecNode.Body -and $linRecNode.Body.Count -eq 1) { $linRecNode.Body[0] } else { $linRecNode }
+                        if ($null -ne $linBaseStmt -and $linBaseStmt.Kind -ceq 'return' -and
+                            (-not ($null -ne $linBaseStmt.Expr -and $linBaseStmt.Expr.Kind -ceq 'call')) -and
+                            $null -ne $linRecStmt -and $linRecStmt.Kind -ceq 'return' -and
+                            $null -ne $linRecStmt.Expr -and $linRecStmt.Expr.Kind -ceq 'call' -and
+                            (-not [string]::IsNullOrEmpty([string]$linRecStmt.Expr.Name)) -and
+                            (-not ($linRecStmt.Expr.PSObject.Properties['Callable'] -and $null -ne $linRecStmt.Expr.Callable)) -and
+                            $linRecStmt.Expr.Args.Count -eq 2) {
+                            $outerCall = $linRecStmt.Expr
+                            $oa0 = $outerCall.Args[0]; $oa1 = $outerCall.Args[1]
+                            $oa0Bad = ($null -eq $oa0 -or $oa0.Kind -in @('named_argument','spread_argument'))
+                            $oa1Bad = ($null -eq $oa1 -or $oa1.Kind -in @('named_argument','spread_argument'))
+                            if (-not $oa0Bad -and -not $oa1Bad) {
+                                $oa0Rec = ($oa0.Kind -ceq 'call' -and -not [string]::IsNullOrEmpty([string]$oa0.Name) -and (Test-PhpNameEqual ([string]$oa0.Name) ([string]$definition.Name)) -and $oa0.Args.Count -eq $defParams.Count)
+                                $oa1Rec = ($oa1.Kind -ceq 'call' -and -not [string]::IsNullOrEmpty([string]$oa1.Name) -and (Test-PhpNameEqual ([string]$oa1.Name) ([string]$definition.Name)) -and $oa1.Args.Count -eq $defParams.Count)
+                                if (($oa0Rec -xor $oa1Rec)) {
+                                    $linRecIdx = if ($oa0Rec) { 0 } else { 1 }
+                                    $linOtherIdx = if ($oa0Rec) { 1 } else { 0 }
+                                    $linRecCall = $outerCall.Args[$linRecIdx]
+                                    $linOtherArg = $outerCall.Args[$linOtherIdx]
+                                    $linArgsOk = ($linOtherArg.Kind -in @('variable','literal','constant','unary'))
+                                    if ($linArgsOk) {
+                                        foreach ($lra in $linRecCall.Args) {
+                                            if ($null -ne $lra -and $lra.Kind -in @('named_argument','spread_argument')) { $linArgsOk = $false; break }
+                                        }
+                                    }
+                                    if ($linArgsOk) {
+                                        $didTailTrampoline = $true
+                                        $linStack = [System.Collections.Generic.Stack[object]]::new()
+                                        $maxLinDepth = if ($state.Ini.ContainsKey('zend.max_allowed_stack_size')) { [long]2048 } else { [long]8192 }
+                                        while (-not (Is-Truthy (Invoke-PhpExpr $linIf.Test))) {
+                                            if (($state.CallDepth + $linStack.Count + 1) -ge $maxLinDepth) {
+                                                if ($isCli -or $PhpDiagnostics) {
+                                                    Throw-PhpError 'Error' 'Maximum call stack size of 8388608 bytes (zend.max_allowed_stack_size - zend.reserved_stack_size) reached. Infinite recursion?'
+                                                }
+                                                throw 'ALL PHP: Call depth limit reached (2048)'
+                                            }
+                                            $ovCur = Invoke-PhpExpr $linOtherArg
+                                            $linStack.Push($ovCur)
+                                            $nextLinArgs = [object[]]::new($argCount)
+                                            for ($li = 0; $li -lt $argCount; $li++) {
+                                                $nextLinArgs[$li] = Invoke-PhpExpr $linRecCall.Args[$li]
+                                            }
+                                            if (($linStack.Count -band 255) -eq 0) {
+                                                Check-PhpExecutionTimeout
+                                                if ($null -ne $state -and $state.ContainsKey('PendingOomBytes') -and [long]$state['PendingOomBytes'] -gt 0) {
+                                                    Test-PhpPendingOom
+                                                }
+                                            }
+                                            $state.Vars.Clear()
+                                            for ($li = 0; $li -lt $argCount; $li++) {
+                                                $lnv = $nextLinArgs[$li]
+                                                $state.Vars[$defParams[$li].Name] = if ($lnv -is [pscustomobject]) { Copy-PhpValue $lnv } else { $lnv }
+                                            }
+                                        }
+                                        $linAcc = if ($null -ne $linBaseStmt.Expr) { Invoke-PhpExpr $linBaseStmt.Expr } else { $null }
+                                        while ($linStack.Count -gt 0) {
+                                            $popOther = $linStack.Pop()
+                                            $sCallArgs = [object[]]::new(2)
+                                            $sCallArgs[$linOtherIdx] = [pscustomobject]@{ Kind = 'literal'; Value = $popOther }
+                                            $sCallArgs[$linRecIdx] = [pscustomobject]@{ Kind = 'literal'; Value = $linAcc }
+                                            $sCallNode = [pscustomobject]@{ Kind = 'call'; Name = $outerCall.Name; Args = $sCallArgs; Line = $linRecStmt.Line }
+                                            $linAcc = Invoke-PhpExpr $sCallNode
+                                        }
+                                        $state.Flow.Returned = $true
+                                        $state.Flow.Value = $linAcc
+                                        $state.Flow.ReturnedWithExpr = ($null -ne $linBaseStmt.Expr -or $true)
                                     }
                                 }
                             }

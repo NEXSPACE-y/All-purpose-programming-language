@@ -1275,6 +1275,14 @@
                     Value=$object.Props[$key]
                 })
             }
+            if ((Test-PhpNameEqual ([string]$object.Class) 'GMP') -and -not $seen.Contains('num')) {
+                $numTxt = [AllPhp.GmpRuntime.PhpGmpOps]::ToBaseString((Get-PhpGmpBigInt $object), 10)
+                [void]$entries.Add([pscustomobject]@{
+                    Name='num'; Suffix=''; PlainSuffix=''; Present=$true; TypeName=''
+                    Visibility='public'; Owner=''; Storage=$object.Props; StorageKey='num'
+                    Value=(To-PhpBytes $numTxt)
+                })
+            }
             return ,($entries.ToArray())
         }
         function Get-PhpObjectHookedEntries($object, [bool]$checkVisibility = $true, [bool]$preserveRefCell = $false) {
@@ -4147,6 +4155,9 @@
                         return [long]0
                     }
                     if ((Is-PhpObject $value) -or ($null -ne $value -and $value.PSObject.Properties['PhpType'] -and $value.PhpType -in @('closure','first_class_callable'))) {
+                        if (Test-PhpGmpObject $value) {
+                            return [long][AllPhp.GmpRuntime.PhpGmpOps]::ToInt64((Get-PhpGmpBigInt $value))
+                        }
                         if ($isCli -or $PhpDiagnostics) {
                             $castCls = if (Is-PhpObject $value) { Format-PhpClassDisplayName ([string]$value.Class) } else { 'Closure' }
                             Write-PhpDiagnostic 2 ('Object of class ' + $castCls + ' could not be converted to int')
@@ -4174,6 +4185,9 @@
                         return [double]0
                     }
                     if ((Is-PhpObject $value) -or ($null -ne $value -and $value.PSObject.Properties['PhpType'] -and $value.PhpType -in @('closure','first_class_callable'))) {
+                        if (Test-PhpGmpObject $value) {
+                            return [double][AllPhp.GmpRuntime.PhpGmpOps]::ToDouble((Get-PhpGmpBigInt $value))
+                        }
                         if ($isCli -or $PhpDiagnostics) {
                             $castCls = if (Is-PhpObject $value) { Format-PhpClassDisplayName ([string]$value.Class) } else { 'Closure' }
                             Write-PhpDiagnostic 2 ('Object of class ' + $castCls + ' could not be converted to float')
@@ -4350,7 +4364,12 @@
                     $sb = [System.Text.StringBuilder]::new()
                     [void]$sb.Append($pad + $vdPrefix + $dispClass + ')#' + $id + ' (' + $count + ") {`n")
                     foreach ($entry in $entries) {
-                        [void]$sb.Append($pad + '  ["' + $entry.Name + '"' + $entry.Suffix + "]=>`n")
+                        $propDumpKey = if ($entry.Suffix -ceq '') { To-PhpKey (To-PhpBytes ([string]$entry.Name)) } else { $null }
+                        if ($null -ne $propDumpKey -and $propDumpKey.IsInteger) {
+                            [void]$sb.Append($pad + '  [' + $propDumpKey.IntegerValue + "]=>`n")
+                        } else {
+                            [void]$sb.Append($pad + '  ["' + $entry.Name + '"' + $entry.Suffix + "]=>`n")
+                        }
                         if ($entry.Present) { [void]$sb.Append((Format-PhpVarDump $entry.Value ($pad + '  '))) }
                         else { [void]$sb.Append($pad + '  uninitialized(' + $entry.TypeName + ")`n") }
                     }
@@ -4468,6 +4487,115 @@
             $cVal = [int]$bcCmp.Compare
             return $(if ($aIsBc) { $cVal } else { -$cVal })
         }
+        function Resolve-PhpGmpOpBigInt($val, [string]$op) {
+            if (Is-PhpRefCell $val) { $val = $val.Value }
+            if (Test-PhpGmpObject $val) { return (Get-PhpGmpBigInt $val) }
+            if ($val -is [long] -or $val -is [int]) {
+                return [System.Numerics.BigInteger]::new([long]$val)
+            }
+            if ($val -is [bool]) {
+                return $(if ($val) { [System.Numerics.BigInteger]::One } else { [System.Numerics.BigInteger]::Zero })
+            }
+            if ($val -is [double]) {
+                if ([double]::IsNaN($val) -or [double]::IsInfinity($val) -or $val -ge 9223372036854775808.0 -or $val -lt -9223372036854775808.0) {
+                    Throw-PhpError 'TypeError' 'Number must be of type GMP|string|int, float given'
+                }
+                if (($isCli -or $PhpDiagnostics) -and -not $state.ParsingInternalPrelude -and $op -cnotin @('**','<<','>>') -and [Math]::Truncate($val) -ne $val) {
+                    Write-PhpDiagnostic 8192 ('Implicit conversion from float ' + (Format-PhpFloat $val 0) + ' to int loses precision')
+                }
+                return [System.Numerics.BigInteger]::new([long][Math]::Truncate($val))
+            }
+            if (Is-PhpStringValue $val) {
+                $txt = Get-PhpHostText $val
+                [System.Numerics.BigInteger]$parsedBi = [System.Numerics.BigInteger]::Zero
+                if (-not [AllPhp.GmpRuntime.PhpGmpOps]::TryParseString($txt, 0, [ref]$parsedBi)) {
+                    Throw-PhpError 'ValueError' 'Number is not an integer string'
+                }
+                return $parsedBi
+            }
+            $tName = if ($null -eq $val) { 'null' } else { Get-PhpBuiltinTypeName $val }
+            Throw-PhpError 'TypeError' ('Number must be of type GMP|string|int, ' + $tName + ' given')
+        }
+        function Invoke-PhpGmpBinaryOp($a, $b, [string]$op) {
+            if (Is-PhpRefCell $a) { $a = $a.Value }
+            if (Is-PhpRefCell $b) { $b = $b.Value }
+            if ($op -cnotin @('+','-','*','/','%','&','|','^')) {
+                $aOk = (Test-PhpGmpObject $a) -or ($a -is [long]) -or ($a -is [int]) -or ($a -is [bool]) -or ($a -is [double]) -or (Is-PhpStringValue $a)
+                $bOk = (Test-PhpGmpObject $b) -or ($b -is [long]) -or ($b -is [int]) -or ($b -is [bool]) -or ($b -is [double]) -or (Is-PhpStringValue $b)
+                if (-not $aOk -or -not $bOk) {
+                    Throw-PhpError 'TypeError' ('Unsupported operand types: ' + (Get-PhpBuiltinTypeName $a) + ' ' + $op + ' ' + (Get-PhpBuiltinTypeName $b))
+                }
+            }
+            $ba = Resolve-PhpGmpOpBigInt $a $op
+            $bb = Resolve-PhpGmpOpBigInt $b $op
+            $resBi = switch ($op) {
+                '+' { [AllPhp.GmpRuntime.PhpGmpOps]::Add($ba, $bb) }
+                '-' { [AllPhp.GmpRuntime.PhpGmpOps]::Sub($ba, $bb) }
+                '*' { [AllPhp.GmpRuntime.PhpGmpOps]::Mul($ba, $bb) }
+                '/' {
+                    $qr = [AllPhp.GmpRuntime.PhpGmpOps]::DivQR($ba, $bb, 0, '')
+                    if (-not $qr.Success) { Throw-PhpError $qr.ErrorType $qr.ErrorMessage }
+                    $qr.IntResult
+                }
+                '%' {
+                    $mr = [AllPhp.GmpRuntime.PhpGmpOps]::Mod($ba, $bb, 'Modulo by zero')
+                    if (-not $mr.Success) { Throw-PhpError $mr.ErrorType $mr.ErrorMessage }
+                    $mr.IntResult
+                }
+                '**' {
+                    if ($bb.Sign -lt 0) { Throw-PhpError 'ValueError' 'Exponent must be greater than or equal to 0' }
+                    if ($bb -gt [System.Numerics.BigInteger]::new([int]::MaxValue)) { Throw-PhpError 'ValueError' 'Exponent is too large' }
+                    [AllPhp.GmpRuntime.PhpGmpOps]::Pow($ba, [int]$bb)
+                }
+                '&' { [AllPhp.GmpRuntime.PhpGmpOps]::BitwiseAnd($ba, $bb) }
+                '|' { [AllPhp.GmpRuntime.PhpGmpOps]::BitwiseOr($ba, $bb) }
+                '^' { [AllPhp.GmpRuntime.PhpGmpOps]::BitwiseXor($ba, $bb) }
+                '<<' {
+                    if ($bb.Sign -lt 0) { Throw-PhpError 'ValueError' 'Shift must be greater than or equal to 0' }
+                    if ($bb -gt [System.Numerics.BigInteger]::new([int]::MaxValue)) { Throw-PhpError 'ValueError' 'Shift is too large' }
+                    [AllPhp.GmpRuntime.PhpGmpOps]::ShiftLeft($ba, [int]$bb)
+                }
+                '>>' {
+                    if ($bb.Sign -lt 0) { Throw-PhpError 'ValueError' 'Shift must be greater than or equal to 0' }
+                    if ($bb -gt [System.Numerics.BigInteger]::new([int]::MaxValue)) {
+                        if ($ba.Sign -lt 0) { [System.Numerics.BigInteger]::MinusOne } else { [System.Numerics.BigInteger]::Zero }
+                    } else {
+                        [AllPhp.GmpRuntime.PhpGmpOps]::ShiftRight($ba, [int]$bb)
+                    }
+                }
+            }
+            return (New-PhpGmpObject $resBi)
+        }
+        function Invoke-PhpGmpUnaryOp($v, [string]$op) {
+            if (Is-PhpRefCell $v) { $v = $v.Value }
+            $bv = Get-PhpGmpBigInt $v
+            switch ($op) {
+                '+' { return (New-PhpGmpObject $bv) }
+                '-' { return (New-PhpGmpObject ([AllPhp.GmpRuntime.PhpGmpOps]::Neg($bv))) }
+                '~' { return (New-PhpGmpObject ([AllPhp.GmpRuntime.PhpGmpOps]::BitwiseNot($bv))) }
+            }
+            return (New-PhpGmpObject $bv)
+        }
+        function Invoke-PhpGmpCompare($a, $b) {
+            if (Is-PhpRefCell $a) { $a = $a.Value }
+            if (Is-PhpRefCell $b) { $b = $b.Value }
+            $aIsGmp = Test-PhpGmpObject $a
+            $bIsGmp = Test-PhpGmpObject $b
+            if ($aIsGmp -and $bIsGmp) {
+                return [int][AllPhp.GmpRuntime.PhpGmpOps]::Cmp((Get-PhpGmpBigInt $a), (Get-PhpGmpBigInt $b))
+            }
+            $gmpObj = if ($aIsGmp) { $a } else { $b }
+            $other = if ($aIsGmp) { $b } else { $a }
+            if ($null -eq $other -or ($other -is [bool])) {
+                $tGmp = if (Is-Truthy $gmpObj) { 1 } else { 0 }
+                $tOt = if (Is-Truthy $other) { 1 } else { 0 }
+                return $(if ($aIsGmp) { $tGmp.CompareTo($tOt) } else { $tOt.CompareTo($tGmp) })
+            }
+            $bg = Get-PhpGmpBigInt $gmpObj
+            $bo = Resolve-PhpGmpOpBigInt $other '<=>'
+            $cVal = [int][AllPhp.GmpRuntime.PhpGmpOps]::Cmp($bg, $bo)
+            return $(if ($aIsGmp) { $cVal } else { -$cVal })
+        }
         function Assert-PhpBinaryNumericOperands($left, $right, [string]$op) {
             if (Is-PhpRefCell $left) { $left = $left.Value }
             if (Is-PhpRefCell $right) { $right = $right.Value }
@@ -4498,6 +4626,10 @@
             if (Test-PhpBcMathNumber $value) {
                 if ($op -ceq '++') { return (Invoke-PhpBcMathBinaryOp $value ([long]1) '+') }
                 return (Invoke-PhpBcMathBinaryOp $value ([long]1) '-')
+            }
+            if (Test-PhpGmpObject $value) {
+                if ($op -ceq '++') { return (Invoke-PhpGmpBinaryOp $value ([long]1) '+') }
+                return (Invoke-PhpGmpBinaryOp $value ([long]1) '-')
             }
             if ($value -is [long]) {
                 if ($op -ceq '++') { return (Php-Add $value ([long]1)) }
@@ -4597,6 +4729,9 @@
             if (Is-PhpArray $value) { return ($value.Items.Count -gt 0) }
             if (Test-PhpBcMathNumber $value) {
                 return (-not [AllPhp.BcMathRuntime.PhpBcMathOps]::IsZeroString((Get-PhpBcMathObjectText $value)))
+            }
+            if (Test-PhpGmpObject $value) {
+                return (-not (Get-PhpGmpBigInt $value).IsZero)
             }
             return $true
         }
@@ -4833,6 +4968,9 @@
                     if ((Test-PhpBcMathNumber $a) -or (Test-PhpBcMathNumber $b)) {
                         return ((Invoke-PhpBcMathCompare $a $b) -eq 0)
                     }
+                    if ((Test-PhpGmpObject $a) -or (Test-PhpGmpObject $b)) {
+                        return ((Invoke-PhpGmpCompare $a $b) -eq 0)
+                    }
                     if (-not ($aPs -and (Is-PhpObject $a)) -or -not ($bPs -and (Is-PhpObject $b))) {
                         if (-not $strict) {
                             $other = if ($aPs -and (Is-PhpObject $a)) { $b } else { $a }
@@ -4890,6 +5028,9 @@
             if ($b -is [pscustomobject] -and (Is-PhpRefCell $b)) { $b=$b.Value }
             if ((Test-PhpBcMathNumber $a) -or (Test-PhpBcMathNumber $b)) {
                 return (Invoke-PhpBcMathCompare $a $b)
+            }
+            if ((Test-PhpGmpObject $a) -or (Test-PhpGmpObject $b)) {
+                return (Invoke-PhpGmpCompare $a $b)
             }
             if ($a -is [long] -and $b -is [long]) {
                 if ($a -lt $b) { return -1 }

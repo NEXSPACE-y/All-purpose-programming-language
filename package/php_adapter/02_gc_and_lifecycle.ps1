@@ -28,6 +28,9 @@
                 Throw-PhpError 'Error' 'Object of class Closure could not be converted to string' 'ALL PHP: Object to string conversion is not supported'
             }
             if (Is-PhpObject $value) {
+                if (Test-PhpNameEqual ([string]$value.Class) 'GMP') {
+                    return [AllPhp.ByteValues.PhpBytes]::FromUtf8([AllPhp.GmpRuntime.PhpGmpOps]::ToBaseString((Get-PhpGmpBigInt $value), 10))
+                }
                 $magic=Find-OptionalPhpMethod $value.Class '__toString'
                 if ($null -ne $magic) {
                     $converted=Invoke-PhpMethod $value '__toString' @()

@@ -4170,13 +4170,18 @@
                         '!' { return (-not (Is-Truthy $value)) }
                         '+' {
                             if (Test-PhpBcMathNumber $value) { return (Invoke-PhpBcMathUnaryOp $value '+') }
+                            if (Test-PhpGmpObject $value) { return (Invoke-PhpGmpUnaryOp $value '+') }
                             return (Convert-PhpUnaryNumericOperand $value '+')
                         }
                         '-' {
                             if (Test-PhpBcMathNumber $value) { return (Invoke-PhpBcMathUnaryOp $value '-') }
+                            if (Test-PhpGmpObject $value) { return (Invoke-PhpGmpUnaryOp $value '-') }
                             return (Php-Neg (Convert-PhpUnaryNumericOperand $value '-'))
                         }
-                        '~' { if (Is-PhpStringValue $value) { return (To-PhpBytes $value).BitwiseNot() };return [long](-bnot (ConvertTo-PhpModOperandInt (Convert-PhpUnaryNumericOperand $value '~'))) }
+                        '~' {
+                            if (Test-PhpGmpObject $value) { return (Invoke-PhpGmpUnaryOp $value '~') }
+                            if (Is-PhpStringValue $value) { return (To-PhpBytes $value).BitwiseNot() };return [long](-bnot (ConvertTo-PhpModOperandInt (Convert-PhpUnaryNumericOperand $value '~')))
+                        }
                     }
                 }
                 'ternary' {
@@ -4304,6 +4309,7 @@
                             'xor' { ([bool](Is-Truthy $a) -ne [bool](Is-Truthy $b)) }
                             '**' {
                                 if ((Test-PhpBcMathNumber $a) -or (Test-PhpBcMathNumber $b)) { Invoke-PhpBcMathBinaryOp $a $b '**' }
+                                elseif ((Test-PhpGmpObject $a) -or (Test-PhpGmpObject $b)) { Invoke-PhpGmpBinaryOp $a $b '**' }
                                 else { $nums = Convert-PhpBinaryNumericOperands $a $b '**'; (Php-Pow $nums[0] $nums[1]) }
                             }
                             '.' {
@@ -4332,6 +4338,8 @@
                                     $union
                                 } elseif ((Test-PhpBcMathNumber $a) -or (Test-PhpBcMathNumber $b)) {
                                     Invoke-PhpBcMathBinaryOp $a $b '+'
+                                } elseif ((Test-PhpGmpObject $a) -or (Test-PhpGmpObject $b)) {
+                                    Invoke-PhpGmpBinaryOp $a $b '+'
                                 } else {
                                     $nums = Convert-PhpBinaryNumericOperands $a $b '+'
                                     (Php-Add $nums[0] $nums[1])
@@ -4339,18 +4347,22 @@
                             }
                             '-' {
                                 if ((Test-PhpBcMathNumber $a) -or (Test-PhpBcMathNumber $b)) { Invoke-PhpBcMathBinaryOp $a $b '-' }
+                                elseif ((Test-PhpGmpObject $a) -or (Test-PhpGmpObject $b)) { Invoke-PhpGmpBinaryOp $a $b '-' }
                                 else { $nums = Convert-PhpBinaryNumericOperands $a $b '-'; (Php-Sub $nums[0] $nums[1]) }
                             }
                             '*' {
                                 if ((Test-PhpBcMathNumber $a) -or (Test-PhpBcMathNumber $b)) { Invoke-PhpBcMathBinaryOp $a $b '*' }
+                                elseif ((Test-PhpGmpObject $a) -or (Test-PhpGmpObject $b)) { Invoke-PhpGmpBinaryOp $a $b '*' }
                                 else { $nums = Convert-PhpBinaryNumericOperands $a $b '*'; (Php-Mul $nums[0] $nums[1]) }
                             }
                             '/' {
                                 if ((Test-PhpBcMathNumber $a) -or (Test-PhpBcMathNumber $b)) { Invoke-PhpBcMathBinaryOp $a $b '/' }
+                                elseif ((Test-PhpGmpObject $a) -or (Test-PhpGmpObject $b)) { Invoke-PhpGmpBinaryOp $a $b '/' }
                                 else { $nums = Convert-PhpBinaryNumericOperands $a $b '/'; (Php-Div $nums[0] $nums[1]) }
                             }
                             '%' {
                                 if ((Test-PhpBcMathNumber $a) -or (Test-PhpBcMathNumber $b)) { Invoke-PhpBcMathBinaryOp $a $b '%' }
+                                elseif ((Test-PhpGmpObject $a) -or (Test-PhpGmpObject $b)) { Invoke-PhpGmpBinaryOp $a $b '%' }
                                 else { Assert-PhpBinaryNumericOperands $a $b '%'; (Php-Mod $a $b) }
                             }
                             '==' { (Php-Equal $a $b $false) }
@@ -4363,24 +4375,33 @@
                             '>' { (Test-PhpRelation $a $b '>') }
                             '>=' { (Test-PhpRelation $a $b '>=') }
                             '<=>' { $spCmp = Compare-Values $a $b; if ($spCmp -eq [int]::MaxValue) { [long]1 } else { [long]$spCmp } }
-                            '<<' { Assert-PhpBinaryNumericOperands $a $b '<<'; (Php-Shift $a $b $true) }
-                            '>>' { Assert-PhpBinaryNumericOperands $a $b '>>'; (Php-Shift $a $b $false) }
+                            '<<' {
+                                if ((Test-PhpGmpObject $a) -or (Test-PhpGmpObject $b)) { Invoke-PhpGmpBinaryOp $a $b '<<' }
+                                else { Assert-PhpBinaryNumericOperands $a $b '<<'; (Php-Shift $a $b $true) }
+                            }
+                            '>>' {
+                                if ((Test-PhpGmpObject $a) -or (Test-PhpGmpObject $b)) { Invoke-PhpGmpBinaryOp $a $b '>>' }
+                                else { Assert-PhpBinaryNumericOperands $a $b '>>'; (Php-Shift $a $b $false) }
+                            }
                             '&' {
-                                if ((Is-PhpStringValue $a) -and (Is-PhpStringValue $b)) { (To-PhpBytes $a).Bitwise((To-PhpBytes $b),[char]'&') }
+                                if ((Test-PhpGmpObject $a) -or (Test-PhpGmpObject $b)) { Invoke-PhpGmpBinaryOp $a $b '&' }
+                                elseif ((Is-PhpStringValue $a) -and (Is-PhpStringValue $b)) { (To-PhpBytes $a).Bitwise((To-PhpBytes $b),[char]'&') }
                                 else {
                                     Assert-PhpBinaryNumericOperands $a $b '&'
                                     [long]((ConvertTo-PhpModOperandInt $a) -band (ConvertTo-PhpModOperandInt $b))
                                 }
                             }
                             '|' {
-                                if ((Is-PhpStringValue $a) -and (Is-PhpStringValue $b)) { (To-PhpBytes $a).Bitwise((To-PhpBytes $b),[char]'|') }
+                                if ((Test-PhpGmpObject $a) -or (Test-PhpGmpObject $b)) { Invoke-PhpGmpBinaryOp $a $b '|' }
+                                elseif ((Is-PhpStringValue $a) -and (Is-PhpStringValue $b)) { (To-PhpBytes $a).Bitwise((To-PhpBytes $b),[char]'|') }
                                 else {
                                     Assert-PhpBinaryNumericOperands $a $b '|'
                                     [long]((ConvertTo-PhpModOperandInt $a) -bor (ConvertTo-PhpModOperandInt $b))
                                 }
                             }
                             '^' {
-                                if ((Is-PhpStringValue $a) -and (Is-PhpStringValue $b)) { (To-PhpBytes $a).Bitwise((To-PhpBytes $b),[char]'^') }
+                                if ((Test-PhpGmpObject $a) -or (Test-PhpGmpObject $b)) { Invoke-PhpGmpBinaryOp $a $b '^' }
+                                elseif ((Is-PhpStringValue $a) -and (Is-PhpStringValue $b)) { (To-PhpBytes $a).Bitwise((To-PhpBytes $b),[char]'^') }
                                 else {
                                     Assert-PhpBinaryNumericOperands $a $b '^'
                                     [long]((ConvertTo-PhpModOperandInt $a) -bxor (ConvertTo-PhpModOperandInt $b))

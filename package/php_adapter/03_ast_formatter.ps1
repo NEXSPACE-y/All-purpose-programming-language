@@ -1520,6 +1520,57 @@
                 'stream_filter_remove' { @((New-PhpBuiltinSigParam 'stream_filter')) }
                 'stream_copy_to_stream' { @((New-PhpBuiltinSigParam 'from'), (New-PhpBuiltinSigParam 'to'), (New-PhpBuiltinSigParam 'length' $true $false $false $true $null '?int'), (New-PhpBuiltinSigParam 'offset' $true $false $false $true ([long]0) 'int')) }
                 'stream_set_chunk_size' { @((New-PhpBuiltinSigParam 'stream'), (New-PhpBuiltinSigParam 'size' $false $false $false $true $null 'int')) }
+                'gmp_init' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'string|int'), (New-PhpBuiltinSigParam 'base' $true $false $false $true ([long]0) 'int')) }
+                'gmp_import' { @((New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'word_size' $true $false $false $true ([long]1) 'int'), (New-PhpBuiltinSigParam 'flags' $true $false $false $true ([long]17) 'int')) }
+                'gmp_export' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'word_size' $true $false $false $true ([long]1) 'int'), (New-PhpBuiltinSigParam 'flags' $true $false $false $true ([long]17) 'int')) }
+                'gmp_intval' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_strval' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'base' $true $false $false $true ([long]10) 'int')) }
+                'gmp_add' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_sub' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_mul' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_div_qr' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'rounding_mode' $true $false $false $true ([long]0) 'int')) }
+                'gmp_div_q' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'rounding_mode' $true $false $false $true ([long]0) 'int')) }
+                'gmp_div_r' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'rounding_mode' $true $false $false $true ([long]0) 'int')) }
+                'gmp_div' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'rounding_mode' $true $false $false $true ([long]0) 'int')) }
+                'gmp_mod' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_divexact' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_neg' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_abs' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_fact' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_sqrt' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_sqrtrem' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_root' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'nth' $false $false $false $true $null 'int')) }
+                'gmp_rootrem' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'nth' $false $false $false $true $null 'int')) }
+                'gmp_pow' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'exponent' $false $false $false $true $null 'int')) }
+                'gmp_powm' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'exponent' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'modulus' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_perfect_square' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_perfect_power' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_prob_prime' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'repetitions' $true $false $false $true ([long]10) 'int')) }
+                'gmp_gcd' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_gcdext' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_lcm' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_invert' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_jacobi' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_legendre' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_kronecker' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_cmp' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_sign' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_random_seed' { @((New-PhpBuiltinSigParam 'seed' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_random_bits' { @((New-PhpBuiltinSigParam 'bits' $false $false $false $true $null 'int')) }
+                'gmp_random_range' { @((New-PhpBuiltinSigParam 'min' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'max' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_and' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_or' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_com' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_xor' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_setbit' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'GMP'), (New-PhpBuiltinSigParam 'index' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'value' $true $false $false $true $true 'bool')) }
+                'gmp_clrbit' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'GMP'), (New-PhpBuiltinSigParam 'index' $false $false $false $true $null 'int')) }
+                'gmp_testbit' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'index' $false $false $false $true $null 'int')) }
+                'gmp_scan0' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'start' $false $false $false $true $null 'int')) }
+                'gmp_scan1' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'start' $false $false $false $true $null 'int')) }
+                'gmp_popcount' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_hamdist' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_nextprime' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_binomial' { @((New-PhpBuiltinSigParam 'n' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'k' $false $false $false $true $null 'int')) }
                 default { $null }
             }
             if ($null -eq $ps) { return $null }
@@ -2063,7 +2114,12 @@
                     if ($value.PSObject.Properties['UnsettingPropCount'] -and [int]$value.UnsettingPropCount -gt 0) { $count += [int]$value.UnsettingPropCount }
                     $builder.AppendUtf8($pad+$referenceMark+$plainObjPrefix+$dispClass+')#'+$id+' ('+$count+')'+$objOpen+"`n")
                     foreach($entry in $entries) {
-                        $builder.AppendUtf8($pad+'  ["'+$entry.Name+'"'+$entry.Suffix+"]=>`n")
+                        $propDumpKey = if ($entry.Suffix -ceq '') { To-PhpKey (To-PhpBytes ([string]$entry.Name)) } else { $null }
+                        if ($null -ne $propDumpKey -and $propDumpKey.IsInteger) {
+                            $builder.AppendUtf8($pad+'  ['+$propDumpKey.IntegerValue+"]=>`n")
+                        } else {
+                            $builder.AppendUtf8($pad+'  ["'+$entry.Name+'"'+$entry.Suffix+"]=>`n")
+                        }
                         if($entry.Present){$builder.Append((Format-PhpBytesDump $entry.Value ($pad+'  ') $referenceContext $includeRefcount))}
                         else{$builder.AppendUtf8($pad+'  uninitialized('+$entry.TypeName+")`n")}
                     }
