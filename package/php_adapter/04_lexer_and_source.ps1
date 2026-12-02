@@ -2086,6 +2086,9 @@
             $cachedConstants['PSFS_PASS_ON'] = [long]2
             $cachedConstants['PSFS_FEED_ME'] = [long]1
             $cachedConstants['PSFS_ERR_FATAL'] = [long]0
+            $cachedConstants['STREAM_FILTER_READ'] = [long]1
+            $cachedConstants['STREAM_FILTER_WRITE'] = [long]2
+            $cachedConstants['STREAM_FILTER_ALL'] = [long]3
             $cachedConstants['STREAM_URL_STAT_LINK'] = [long]1
             $cachedConstants['STREAM_URL_STAT_QUIET'] = [long]2
             $cachedConstants['MT_RAND_MT19937'] = [long]0
@@ -2215,6 +2218,33 @@
             $cachedConstants['INFO_VARIABLES'] = [long]32
             $cachedConstants['INFO_LICENSE'] = [long]64
             $cachedConstants['INFO_ALL'] = [long]-1
+            $cachedConstants['FORCE_GZIP'] = [long]31
+            $cachedConstants['FORCE_DEFLATE'] = [long]15
+            $cachedConstants['ZLIB_ENCODING_RAW'] = [long]-15
+            $cachedConstants['ZLIB_ENCODING_GZIP'] = [long]31
+            $cachedConstants['ZLIB_ENCODING_DEFLATE'] = [long]15
+            $cachedConstants['ZLIB_NO_FLUSH'] = [long]0
+            $cachedConstants['ZLIB_PARTIAL_FLUSH'] = [long]1
+            $cachedConstants['ZLIB_SYNC_FLUSH'] = [long]2
+            $cachedConstants['ZLIB_FULL_FLUSH'] = [long]3
+            $cachedConstants['ZLIB_BLOCK'] = [long]5
+            $cachedConstants['ZLIB_FINISH'] = [long]4
+            $cachedConstants['ZLIB_FILTERED'] = [long]1
+            $cachedConstants['ZLIB_HUFFMAN_ONLY'] = [long]2
+            $cachedConstants['ZLIB_RLE'] = [long]3
+            $cachedConstants['ZLIB_FIXED'] = [long]4
+            $cachedConstants['ZLIB_DEFAULT_STRATEGY'] = [long]0
+            $cachedConstants['ZLIB_VERSION'] = '1.3.2'
+            $cachedConstants['ZLIB_VERNUM'] = [long]4896
+            $cachedConstants['ZLIB_OK'] = [long]0
+            $cachedConstants['ZLIB_STREAM_END'] = [long]1
+            $cachedConstants['ZLIB_NEED_DICT'] = [long]2
+            $cachedConstants['ZLIB_ERRNO'] = [long]-1
+            $cachedConstants['ZLIB_STREAM_ERROR'] = [long]-2
+            $cachedConstants['ZLIB_DATA_ERROR'] = [long]-3
+            $cachedConstants['ZLIB_MEM_ERROR'] = [long]-4
+            $cachedConstants['ZLIB_BUF_ERROR'] = [long]-5
+            $cachedConstants['ZLIB_VERSION_ERROR'] = [long]-6
             # The compatibility target (see docs/COMPAT_TARGET.md).
             $cachedConstants['PHP_VERSION'] = '8.5.12'
             $cachedConstants['PHP_BUILD_DATE'] = 'Oct 26 2026 09:50:37'
@@ -2572,7 +2602,7 @@
                 'spl_autoload_register','spl_autoload_unregister','spl_autoload_functions','spl_autoload_call','spl_autoload','spl_autoload_extensions',
                 'basename','fwrite','is_resource','escapeshellarg','exec','shell_exec','strtr','var_export','serialize','unserialize','func_num_args','func_get_args','func_get_arg','version_compare',
                 'html_entity_decode','header_register_callback','stream_context_create','stream_filter_append','sleep','usleep','proc_open','proc_get_status','proc_terminate','proc_close','dl','fsockopen',
-                'base_convert','putenv','strip_tags','similar_text','feof','fgets','ftell','get_resource_type','get_resource_id','get_resources','stream_get_meta_data',
+                'base_convert','putenv','strip_tags','similar_text','feof','fgets','ftell','rewind','fflush','flock','fstat','ftruncate','fpassthru','stream_copy_to_stream','stream_filter_remove','stream_set_chunk_size','get_resource_type','get_resource_id','get_resources','stream_get_meta_data',
                 'get_extension_funcs','sscanf','stream_filter_register','stream_bucket_make_writeable','stream_bucket_append','stream_bucket_new','readfile','getimagesize',
                 'ctype_alnum','ctype_alpha','ctype_cntrl','ctype_digit','ctype_graph','ctype_lower','ctype_print','ctype_punct','ctype_space','ctype_upper','ctype_xdigit',
                 'token_get_all','token_name','__all_php_tokenize',
@@ -2582,6 +2612,7 @@
                 'iconv','iconv_strlen','iconv_substr','iconv_strpos','iconv_strrpos','iconv_mime_encode','iconv_mime_decode','iconv_mime_decode_headers','iconv_set_encoding','iconv_get_encoding','ob_iconv_handler',
                 'libxml_set_streams_context','libxml_use_internal_errors','libxml_get_last_error','libxml_get_errors','libxml_clear_errors','libxml_disable_entity_loader','libxml_set_external_entity_loader','libxml_get_external_entity_loader',
                 'xml_parser_create','xml_parser_create_ns','xml_set_object','xml_set_element_handler','xml_set_character_data_handler','xml_set_processing_instruction_handler','xml_set_default_handler','xml_set_unparsed_entity_decl_handler','xml_set_notation_decl_handler','xml_set_external_entity_ref_handler','xml_set_start_namespace_decl_handler','xml_set_end_namespace_decl_handler','xml_parse','xml_parse_into_struct','xml_get_error_code','xml_error_string','xml_get_current_line_number','xml_get_current_column_number','xml_get_current_byte_index','xml_parser_free','xml_parser_set_option','xml_parser_get_option','phpinfo',
+                'ob_gzhandler','zlib_get_coding_type','gzfile','gzopen','readgzfile','zlib_encode','zlib_decode','gzdeflate','gzencode','gzcompress','gzinflate','gzdecode','gzuncompress','gzwrite','gzputs','gzrewind','gzclose','gzeof','gzgetc','gzpassthru','gzseek','gztell','gzread','gzgets','deflate_init','deflate_add','inflate_init','inflate_add','inflate_get_status','inflate_get_read_len',
                 'all_eval','all_call','__all_inline_exec'
             )) { [void]$builtNames.Add($builtinName) }
             if ($isCli) {

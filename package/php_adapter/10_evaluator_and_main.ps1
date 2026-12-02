@@ -8129,6 +8129,30 @@
                 }
             }
         } finally {
+            if ($null -ne $state -and $state.ContainsKey('OpenResources') -and $null -ne $state['OpenResources'] -and $state['OpenResources'].Count -gt 0) {
+                foreach ($ro in $state['OpenResources']) {
+                    if ($null -eq $ro -or ($ro.PSObject.Properties['IsClosed'] -and [bool]$ro.IsClosed)) { continue }
+                    if ($ro.PSObject.Properties['Filters'] -and $null -ne $ro.Filters -and $ro.Filters.Count -gt 0) {
+                        try {
+                            $endBytes = Invoke-PhpStreamFilterChain $ro ([byte[]]::new(0)) $true 2
+                            if ($null -ne $endBytes -and $endBytes.Length -gt 0) {
+                                $eResId = if ($ro.PSObject.Properties['ResourceId']) { [long]$ro.ResourceId } else { [long]0 }
+                                if ($eResId -eq 2) { Write-PhpBytesDirect ([AllPhp.ByteValues.PhpBytes]::FromBytes($endBytes)) $false }
+                                elseif ($eResId -eq 3) { Write-PhpBytesDirect ([AllPhp.ByteValues.PhpBytes]::FromBytes($endBytes)) $true }
+                                elseif (-not ($ro.PSObject.Properties['StreamKind'] -and $ro.StreamKind -ceq 'memory')) {
+                                    $ep = if ($ro.PSObject.Properties['StreamPath']) { [string]$ro.StreamPath } else { '' }
+                                    if (-not [string]::IsNullOrEmpty($ep) -and -not ($ep -cmatch '^data:') -and -not ($ep -cmatch 'php:[\\/]+')) {
+                                        $ecp = if ($ro.PSObject.Properties['StreamPos']) { [long]$ro.StreamPos } else { [long]0 }
+                                        $efs = [IO.File]::Open($ep, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::Write, [IO.FileShare]::ReadWrite)
+                                        try { [void]$efs.Seek($ecp, [IO.SeekOrigin]::Begin); $efs.Write($endBytes, 0, $endBytes.Length) } finally { $efs.Dispose() }
+                                    }
+                                }
+                            }
+                        } catch {}
+                        $ro | Add-Member -NotePropertyName IsClosed -NotePropertyValue $true -Force
+                    }
+                }
+            }
             if ($null -ne $state -and $state.ContainsKey('UserOpenStreams') -and $null -ne $state['UserOpenStreams'] -and $state['UserOpenStreams'].Count -gt 0) {
                 for ($ui = $state['UserOpenStreams'].Count - 1; $ui -ge 0; $ui--) {
                     $uSt = $state['UserOpenStreams'][$ui]

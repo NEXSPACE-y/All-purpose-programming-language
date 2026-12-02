@@ -1480,7 +1480,46 @@
                 'xml_parser_set_option' { @((New-PhpBuiltinSigParam 'parser'), (New-PhpBuiltinSigParam 'option' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'value')) }
                 'xml_parser_get_option' { @((New-PhpBuiltinSigParam 'parser'), (New-PhpBuiltinSigParam 'option' $false $false $false $true $null 'int')) }
                 'phpinfo' { @((New-PhpBuiltinSigParam 'flags' $true $false $false $true ([long]-1) 'int')) }
+                'ob_gzhandler' { @((New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'flags' $false $false $false $true $null 'int')) }
+                'zlib_get_coding_type' { @() }
+                'gzfile' { @((New-PhpBuiltinSigParam 'filename' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'use_include_path' $true $false $false $true $false 'bool')) }
+                'gzopen' { @((New-PhpBuiltinSigParam 'filename' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'mode' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'use_include_path' $true $false $false $true $false 'bool')) }
+                'readgzfile' { @((New-PhpBuiltinSigParam 'filename' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'use_include_path' $true $false $false $true $false 'bool')) }
+                'zlib_encode' { @((New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'encoding' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'level' $true $false $false $true ([long]-1) 'int')) }
+                'zlib_decode' { @((New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'max_length' $true $false $false $true ([long]0) 'int')) }
+                'gzdeflate' { @((New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'level' $true $false $false $true ([long]-1) 'int'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true ([long]-15) 'int')) }
+                'gzencode' { @((New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'level' $true $false $false $true ([long]-1) 'int'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true ([long]31) 'int')) }
+                'gzcompress' { @((New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'level' $true $false $false $true ([long]-1) 'int'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true ([long]15) 'int')) }
+                'gzinflate' { @((New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'max_length' $true $false $false $true ([long]0) 'int')) }
+                'gzdecode' { @((New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'max_length' $true $false $false $true ([long]0) 'int')) }
+                'gzuncompress' { @((New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'max_length' $true $false $false $true ([long]0) 'int')) }
+                'gzwrite' { @((New-PhpBuiltinSigParam 'stream'), (New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'length' $true $false $false $true $null '?int')) }
+                'gzputs' { @((New-PhpBuiltinSigParam 'stream'), (New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'length' $true $false $false $true $null '?int')) }
+                'gzrewind' { @((New-PhpBuiltinSigParam 'stream')) }
+                'gzclose' { @((New-PhpBuiltinSigParam 'stream')) }
+                'gzeof' { @((New-PhpBuiltinSigParam 'stream')) }
+                'gzgetc' { @((New-PhpBuiltinSigParam 'stream')) }
+                'gzpassthru' { @((New-PhpBuiltinSigParam 'stream')) }
+                'gzseek' { @((New-PhpBuiltinSigParam 'stream'), (New-PhpBuiltinSigParam 'offset' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'whence' $true $false $false $true ([long]0) 'int')) }
+                'gztell' { @((New-PhpBuiltinSigParam 'stream')) }
+                'gzread' { @((New-PhpBuiltinSigParam 'stream'), (New-PhpBuiltinSigParam 'length' $false $false $false $true $null 'int')) }
+                'gzgets' { @((New-PhpBuiltinSigParam 'stream'), (New-PhpBuiltinSigParam 'length' $true $false $false $true $null '?int')) }
+                'deflate_init' { @((New-PhpBuiltinSigParam 'encoding' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'options' $true $false $false $true (New-PhpArray) 'array|object')) }
+                'deflate_add' { @((New-PhpBuiltinSigParam 'context'), (New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'flush_mode' $true $false $false $true ([long]2) 'int')) }
+                'inflate_init' { @((New-PhpBuiltinSigParam 'encoding' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'options' $true $false $false $true (New-PhpArray) 'array|object')) }
+                'inflate_add' { @((New-PhpBuiltinSigParam 'context'), (New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'flush_mode' $true $false $false $true ([long]2) 'int')) }
+                'inflate_get_status' { @((New-PhpBuiltinSigParam 'context')) }
+                'inflate_get_read_len' { @((New-PhpBuiltinSigParam 'context')) }
                 'ftell' { @((New-PhpBuiltinSigParam 'stream')) }
+                'rewind' { @((New-PhpBuiltinSigParam 'stream')) }
+                'fflush' { @((New-PhpBuiltinSigParam 'stream')) }
+                'flock' { @((New-PhpBuiltinSigParam 'stream'), (New-PhpBuiltinSigParam 'operation' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'would_block' $true $true $false $false $null '?int')) }
+                'fstat' { @((New-PhpBuiltinSigParam 'stream')) }
+                'ftruncate' { @((New-PhpBuiltinSigParam 'stream'), (New-PhpBuiltinSigParam 'size' $false $false $false $true $null 'int')) }
+                'fpassthru' { @((New-PhpBuiltinSigParam 'stream')) }
+                'stream_filter_remove' { @((New-PhpBuiltinSigParam 'stream_filter')) }
+                'stream_copy_to_stream' { @((New-PhpBuiltinSigParam 'from'), (New-PhpBuiltinSigParam 'to'), (New-PhpBuiltinSigParam 'length' $true $false $false $true $null '?int'), (New-PhpBuiltinSigParam 'offset' $true $false $false $true ([long]0) 'int')) }
+                'stream_set_chunk_size' { @((New-PhpBuiltinSigParam 'stream'), (New-PhpBuiltinSigParam 'size' $false $false $false $true $null 'int')) }
                 default { $null }
             }
             if ($null -eq $ps) { return $null }
