@@ -1571,6 +1571,16 @@
                 'gmp_hamdist' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'GMP|string|int')) }
                 'gmp_nextprime' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'GMP|string|int')) }
                 'gmp_binomial' { @((New-PhpBuiltinSigParam 'n' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'k' $false $false $false $true $null 'int')) }
+                'bzopen' { @((New-PhpBuiltinSigParam 'file'), (New-PhpBuiltinSigParam 'mode' $false $false $false $true $null 'string')) }
+                'bzread' { @((New-PhpBuiltinSigParam 'bz'), (New-PhpBuiltinSigParam 'length' $true $false $false $true ([long]1024) 'int')) }
+                'bzwrite' { @((New-PhpBuiltinSigParam 'bz'), (New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'length' $true $false $false $true $null '?int')) }
+                'bzflush' { @((New-PhpBuiltinSigParam 'bz')) }
+                'bzclose' { @((New-PhpBuiltinSigParam 'bz')) }
+                'bzerrno' { @((New-PhpBuiltinSigParam 'bz')) }
+                'bzerrstr' { @((New-PhpBuiltinSigParam 'bz')) }
+                'bzerror' { @((New-PhpBuiltinSigParam 'bz')) }
+                'bzcompress' { @((New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'block_size' $true $false $false $true ([long]4) 'int'), (New-PhpBuiltinSigParam 'work_factor' $true $false $false $true ([long]0) 'int')) }
+                'bzdecompress' { @((New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'use_less_memory' $true $false $false $true $false 'bool')) }
                 default { $null }
             }
             if ($null -eq $ps) { return $null }

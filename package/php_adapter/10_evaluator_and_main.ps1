@@ -8153,6 +8153,11 @@
             if ($null -ne $state -and $state.ContainsKey('OpenResources') -and $null -ne $state['OpenResources'] -and $state['OpenResources'].Count -gt 0) {
                 foreach ($ro in $state['OpenResources']) {
                     if ($null -eq $ro -or ($ro.PSObject.Properties['IsClosed'] -and [bool]$ro.IsClosed)) { continue }
+                    if ($ro.PSObject.Properties['StreamKind'] -and $ro.StreamKind -ceq 'bz2' -and $ro.PSObject.Properties['BzStream'] -and $null -ne $ro.BzStream) {
+                        try { [void]$ro.BzStream.Close() } catch {}
+                        $ro | Add-Member -NotePropertyName IsClosed -NotePropertyValue $true -Force
+                        continue
+                    }
                     if ($ro.PSObject.Properties['Filters'] -and $null -ne $ro.Filters -and $ro.Filters.Count -gt 0) {
                         try {
                             $endBytes = Invoke-PhpStreamFilterChain $ro ([byte[]]::new(0)) $true 2
