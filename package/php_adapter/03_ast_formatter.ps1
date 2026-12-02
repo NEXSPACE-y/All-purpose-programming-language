@@ -1449,6 +1449,15 @@
                 'iconv_set_encoding' { @((New-PhpBuiltinSigParam 'type' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'encoding' $false $false $false $true $null 'string')) }
                 'iconv_get_encoding' { @((New-PhpBuiltinSigParam 'type' $true $false $false $true (To-PhpBytes 'all') 'string')) }
                 'ob_iconv_handler' { @((New-PhpBuiltinSigParam 'contents' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'status' $false $false $false $true $null 'int')) }
+                'libxml_set_streams_context' { @((New-PhpBuiltinSigParam 'context')) }
+                'libxml_use_internal_errors' { @((New-PhpBuiltinSigParam 'use_errors' $true $false $false $true $null '?bool')) }
+                'libxml_get_last_error' { @() }
+                'libxml_get_errors' { @() }
+                'libxml_clear_errors' { @() }
+                'libxml_disable_entity_loader' { @((New-PhpBuiltinSigParam 'disable' $true $false $false $true $true 'bool')) }
+                'libxml_set_external_entity_loader' { @((New-PhpBuiltinSigParam 'resolver_function' $false $false $false $true $null '?callable')) }
+                'libxml_get_external_entity_loader' { @() }
+                'ftell' { @((New-PhpBuiltinSigParam 'stream')) }
                 default { $null }
             }
             if ($null -eq $ps) { return $null }
@@ -1971,6 +1980,22 @@
                         $plainObjPrefix = if ($value.LazyState.Mode -ceq 'proxy') { 'lazy proxy object(' } else { 'lazy ghost object(' }
                     }
                     $entries=Get-PhpObjectDumpEntries $value
+                    if ($state.PreludeLoaded -and (Test-PhpInstanceOf $value.Class 'XMLReader')) {
+                        $xrProps = [System.Collections.Generic.List[object]]::new()
+                        foreach ($xe in $entries) { [void]$xrProps.Add($xe) }
+                        foreach ($xvn in @('attributeCount','baseURI','depth','hasAttributes','hasValue','isDefault','isEmptyElement','localName','name','namespaceURI','nodeType','prefix','value','xmlLang')) {
+                            $xvRes = Invoke-PhpXmlReaderOp 'XMLReader::getPropRaw' $value @((To-PhpBytes $xvn))
+                            if ($null -ne $xvRes -and $xvRes.PSObject.Properties['XmlReaderUnsetProp'] -and [bool]$xvRes.XmlReaderUnsetProp) {
+                                continue
+                            }
+                            [void]$xrProps.Add([pscustomobject]@{
+                                Name=$xvn; Suffix=''; PlainSuffix=''; Present=$true; TypeName=''
+                                Visibility='public'; Owner='XMLReader'; Storage=$null; StorageKey=$xvn
+                                Value=$xvRes
+                            })
+                        }
+                        $entries = $xrProps.ToArray()
+                    }
                     $count=0
                     foreach($entry in $entries){if($entry.Present){$count++}}
                     if ($value.PSObject.Properties['UnsettingPropCount'] -and [int]$value.UnsettingPropCount -gt 0) { $count += [int]$value.UnsettingPropCount }

@@ -677,8 +677,8 @@
                 Throw-PhpError 'TypeError' ('Failed to create closure from callable: ' + $callbackReason) $legacyText
             }
             if ($callbackFunction.Length -gt 0) {
-                $nullableSuffix = if ($callbackFunction -cin @('set_exception_handler','set_error_handler')) { ' or null' } else { '' }
-                $cbArgDesc = if ($callbackFunction -cin @('array_walk','array_walk_recursive')) { 'Argument #2 ($callback)' } else { 'Argument #1 ($callback)' }
+                $nullableSuffix = if ($callbackFunction -cin @('set_exception_handler','set_error_handler','libxml_set_external_entity_loader')) { ' or null' } else { '' }
+                $cbArgDesc = if ($callbackFunction -cin @('array_walk','array_walk_recursive')) { 'Argument #2 ($callback)' } elseif ($callbackFunction -ceq 'libxml_set_external_entity_loader') { 'Argument #1 ($resolver_function)' } else { 'Argument #1 ($callback)' }
                 Throw-PhpError 'TypeError' ($callbackFunction+'(): '+$cbArgDesc+' must be a valid callback'+$nullableSuffix+', '+$callbackReason) $legacyText
             }
             Throw-PhpError 'Error' $message $legacyText
@@ -1293,6 +1293,9 @@
                         $declared = if ($usePrivStore) { $prop } else { Find-PhpProperty $realObj.Class $prop.Name $false }
                         if ($null -eq $declared) { $declared = $prop }
                         if ($checkVisibility -and -not (Test-PhpVisibilityAllowed $declared.Visibility $declared.Owner 'property' $declared.Name)) {
+                            continue
+                        }
+                        if ($declared.Owner -ceq 'XMLReader' -and (Test-PhpPropertyIsVirtual $declared)) {
                             continue
                         }
                         if ($declared.PSObject.Properties['GetHook'] -and $null -ne $declared.GetHook -and -not (Test-PhpPropertyHookActive $realObj ([string]$declared.Name))) {
@@ -3406,7 +3409,7 @@
                                 foreach ($jp in $jChain[$ji].Properties) {
                                     if ($jp.Static -or $jp.Visibility -ceq 'private' -or -not $seenP.Add([string]$jp.Name)) { continue }
                                     $effJp = Find-PhpProperty $cv.Class $jp.Name $false
-                                    if ($null -eq $effJp -or $effJp.Visibility -cne 'public') { continue }
+                                    if ($null -eq $effJp -or $effJp.Visibility -cne 'public' -or ($effJp.Owner -ceq 'XMLReader' -and (Test-PhpPropertyIsVirtual $effJp))) { continue }
                                     if ($effJp.PSObject.Properties['GetHook'] -and $null -ne $effJp.GetHook) {
                                         $hv = Invoke-PhpPropertyHook $cv $effJp 'get'
                                         [void]$cKeys.Add([string]$effJp.Name)
@@ -3653,7 +3656,7 @@
                                 if ($jp.Visibility -ceq 'private') { continue }
                                 if (-not $seenJsonProps.Add([string]$jp.Name)) { continue }
                                 $effJp = Find-PhpProperty $value.Class $jp.Name $false
-                                if ($null -eq $effJp -or $effJp.Visibility -cne 'public') { continue }
+                                if ($null -eq $effJp -or $effJp.Visibility -cne 'public' -or ($effJp.Owner -ceq 'XMLReader' -and (Test-PhpPropertyIsVirtual $effJp))) { continue }
                                 if ($effJp.PSObject.Properties['GetHook'] -and $null -ne $effJp.GetHook) {
                                     $hv = Invoke-PhpPropertyHook $value $effJp 'get'
                                     $encoded = Encode-PhpJson $hv ($depth+1) $path $flags $maxDepth $errBox $false

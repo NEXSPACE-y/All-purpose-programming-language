@@ -1224,7 +1224,14 @@
                             }
                             try {
                                 $referenceDumpContext = if (-not (Test-PhpValuesContainRefCell $callArgs)) { New-PhpEmptyReferenceContext } else { New-PhpReferenceContext $callArgs }
-                                foreach ($item in $callArgs) { Write-PhpBytes (Format-PhpBytesDump $item '' $referenceDumpContext $false) }
+                                foreach ($item in $callArgs) {
+                                    $state['PendingXmlReaderVarDumpError'] = $false
+                                    Write-PhpBytes (Format-PhpBytesDump $item '' $referenceDumpContext $false)
+                                    if ([bool]$state['PendingXmlReaderVarDumpError']) {
+                                        $state['PendingXmlReaderVarDumpError'] = $false
+                                        Throw-PhpError 'Error' 'Failed to read property because no XML data has been read yet'
+                                    }
+                                }
                                 return $null
                             } finally {
                                 $state.BuiltinCallPolicy = $previousBuiltinPolicy
@@ -2479,14 +2486,14 @@
                 'extension_loaded' {
                     if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('extension_loaded() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
                     $extName = (Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'extension_loaded' 1 'extension')).ToLowerInvariant()
-                    return ($extName -in @('bcmath','calendar','core','ctype','date','filter','hash','iconv','json','pcre','random','reflection','spl','standard','tokenizer','uri','xmlwriter'))
+                    return ($extName -in @('bcmath','calendar','core','ctype','date','filter','hash','iconv','json','libxml','pcre','random','reflection','spl','standard','tokenizer','uri','xmlreader','xmlwriter'))
                 }
                 'get_loaded_extensions' {
                     if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('get_loaded_extensions() expects at most 1 argument, ' + $callArgs.Count + ' given') }
                     $zendExt = if ($callArgs.Count -eq 1) { ConvertTo-PhpBuiltinBoolean $callArgs[0] 'get_loaded_extensions' 1 'zend_extensions' } else { $false }
                     $arr = New-PhpArray
                     if (-not $zendExt) {
-                        foreach ($en in @('Core','bcmath','calendar','ctype','date','filter','hash','iconv','json','pcre','random','Reflection','SPL','standard','tokenizer','uri','xmlwriter')) {
+                        foreach ($en in @('Core','bcmath','calendar','ctype','date','filter','hash','iconv','json','libxml','pcre','random','Reflection','SPL','standard','tokenizer','uri','xmlreader','xmlwriter')) {
                             Set-PhpArrayItem $arr $null (To-PhpBytes $en) $true
                         }
                     }
@@ -2708,7 +2715,14 @@
                         Throw-PhpError 'ArgumentCountError' 'var_dump() expects at least 1 argument, 0 given' 'ALL PHP: var_dump() requires at least one argument'
                     }
                     $referenceDumpContext = if (-not (Test-PhpValuesContainRefCell $callArgs)) { New-PhpEmptyReferenceContext } else { New-PhpReferenceContext $callArgs }
-                    foreach ($item in $callArgs) { Write-PhpBytes (Format-PhpBytesDump $item '' $referenceDumpContext $false) }
+                    foreach ($item in $callArgs) {
+                        $state['PendingXmlReaderVarDumpError'] = $false
+                        Write-PhpBytes (Format-PhpBytesDump $item '' $referenceDumpContext $false)
+                        if ([bool]$state['PendingXmlReaderVarDumpError']) {
+                            $state['PendingXmlReaderVarDumpError'] = $false
+                            Throw-PhpError 'Error' 'Failed to read property because no XML data has been read yet'
+                        }
+                    }
                     return $null
                 }
                 'debug_zval_dump' {
@@ -2944,12 +2958,14 @@
                         'hash' { @('hash','hash_file','hash_hmac','hash_hmac_file','hash_init','hash_update','hash_update_stream','hash_update_file','hash_final','hash_copy','hash_algos','hash_hmac_algos','hash_pbkdf2','hash_equals','hash_hkdf') }
                         'iconv' { @('iconv_strlen','iconv_substr','iconv_strpos','iconv_strrpos','iconv_mime_encode','iconv_mime_decode','iconv_mime_decode_headers','iconv','iconv_set_encoding','iconv_get_encoding') }
                         'json' { @('json_encode','json_decode','json_validate','json_last_error','json_last_error_msg') }
+                        'libxml' { @('libxml_set_streams_context','libxml_use_internal_errors','libxml_get_last_error','libxml_get_errors','libxml_clear_errors','libxml_disable_entity_loader','libxml_set_external_entity_loader','libxml_get_external_entity_loader') }
                         'pcre' { @('preg_match','preg_match_all','preg_replace','preg_filter','preg_replace_callback','preg_replace_callback_array','preg_split','preg_quote','preg_grep','preg_last_error','preg_last_error_msg') }
                         'random' { @('lcg_value','mt_srand','srand','rand','mt_rand','mt_getrandmax','getrandmax','random_bytes','random_int') }
                         'reflection' { @() }
                         'spl' { @('spl_autoload_register','spl_autoload_unregister','spl_object_id','spl_object_hash') }
                         'tokenizer' { @('token_get_all','token_name') }
                         'uri' { @() }
+                        'xmlreader' { @() }
                         'xmlwriter' { @('xmlwriter_open_uri','xmlwriter_open_memory','xmlwriter_set_indent','xmlwriter_set_indent_string','xmlwriter_start_comment','xmlwriter_end_comment','xmlwriter_start_attribute','xmlwriter_end_attribute','xmlwriter_write_attribute','xmlwriter_start_attribute_ns','xmlwriter_write_attribute_ns','xmlwriter_start_element','xmlwriter_end_element','xmlwriter_full_end_element','xmlwriter_start_element_ns','xmlwriter_write_element','xmlwriter_write_element_ns','xmlwriter_start_pi','xmlwriter_end_pi','xmlwriter_write_pi','xmlwriter_start_cdata','xmlwriter_end_cdata','xmlwriter_write_cdata','xmlwriter_text','xmlwriter_write_raw','xmlwriter_start_document','xmlwriter_end_document','xmlwriter_write_comment','xmlwriter_start_dtd','xmlwriter_end_dtd','xmlwriter_write_dtd','xmlwriter_start_dtd_element','xmlwriter_end_dtd_element','xmlwriter_write_dtd_element','xmlwriter_start_dtd_attlist','xmlwriter_end_dtd_attlist','xmlwriter_write_dtd_attlist','xmlwriter_start_dtd_entity','xmlwriter_end_dtd_entity','xmlwriter_write_dtd_entity','xmlwriter_output_memory','xmlwriter_flush') }
                         default { $null }
                     }
@@ -9509,6 +9525,78 @@
                         'xmlwriter_flush'             { Assert-PhpStringBuiltinArity $xwFn $callArgs 1 2; return (Invoke-PhpXmlWriterOp 'XMLWriter::flush' $xwInst @((& $boolArg 1 'empty' $true))) }
                     }
                 }
+                { $_ -in @('libxml_set_streams_context','libxml_use_internal_errors','libxml_get_last_error','libxml_get_errors','libxml_clear_errors','libxml_disable_entity_loader','libxml_set_external_entity_loader','libxml_get_external_entity_loader') } {
+                    $lxFn = ConvertTo-PhpAsciiLower $name
+                    switch ($lxFn) {
+                        'libxml_use_internal_errors' {
+                            Assert-PhpStringBuiltinArity 'libxml_use_internal_errors' $callArgs 0 1
+                            $prev = ($state.ContainsKey('LibXmlUseInternalErrors') -and [bool]$state['LibXmlUseInternalErrors'])
+                            if ($callArgs.Count -ge 1 -and $null -ne $callArgs[0]) {
+                                $state['LibXmlUseInternalErrors'] = ConvertTo-PhpBuiltinBoolean $callArgs[0] 'libxml_use_internal_errors' 1 'use_errors'
+                            }
+                            return [bool]$prev
+                        }
+                        'libxml_get_errors' {
+                            Assert-PhpStringBuiltinArity 'libxml_get_errors' $callArgs 0 0
+                            $arr = New-PhpArray
+                            if ($state.ContainsKey('LibXmlErrors') -and $null -ne $state['LibXmlErrors']) {
+                                foreach ($eo in $state['LibXmlErrors']) {
+                                    Set-PhpArrayItem $arr $null $eo $true
+                                }
+                            }
+                            return $arr
+                        }
+                        'libxml_get_last_error' {
+                            Assert-PhpStringBuiltinArity 'libxml_get_last_error' $callArgs 0 0
+                            if ($state.ContainsKey('LibXmlErrors') -and $null -ne $state['LibXmlErrors'] -and $state['LibXmlErrors'].Count -gt 0) {
+                                return $state['LibXmlErrors'][$state['LibXmlErrors'].Count - 1]
+                            }
+                            return $false
+                        }
+                        'libxml_clear_errors' {
+                            Assert-PhpStringBuiltinArity 'libxml_clear_errors' $callArgs 0 0
+                            $state['LibXmlErrors'] = [System.Collections.Generic.List[object]]::new()
+                            return $null
+                        }
+                        'libxml_set_streams_context' {
+                            Assert-PhpStringBuiltinArity 'libxml_set_streams_context' $callArgs 1 1
+                            $ctx = $callArgs[0]; if (Is-PhpRefCell $ctx) { $ctx = $ctx.Value }
+                            if ($null -eq $ctx -or -not ($ctx -is [pscustomobject]) -or -not ($ctx.PSObject.Properties['IsPhpResource'] -and [bool]$ctx.IsPhpResource)) {
+                                Throw-PhpError 'TypeError' ('libxml_set_streams_context(): Argument #1 ($context) must be of type resource, ' + (Get-PhpBuiltinTypeName $ctx) + ' given')
+                            }
+                            if ($ctx.Class -cne 'stream-context') {
+                                Throw-PhpError 'TypeError' 'libxml_set_streams_context(): supplied resource is not a valid Stream-Context resource'
+                            }
+                            $state['LibXmlStreamsContext'] = $ctx
+                            return $null
+                        }
+                        'libxml_disable_entity_loader' {
+                            Assert-PhpStringBuiltinArity 'libxml_disable_entity_loader' $callArgs 0 1
+                            Write-PhpDiagnostic 8192 'Function libxml_disable_entity_loader() is deprecated since 8.0, as external entity loading is disabled by default'
+                            $prevDis = if ($state.ContainsKey('LibXmlEntityLoaderDisabled')) { [bool]$state['LibXmlEntityLoaderDisabled'] } else { $true }
+                            if ($callArgs.Count -ge 1) {
+                                $state['LibXmlEntityLoaderDisabled'] = ConvertTo-PhpBuiltinBoolean $callArgs[0] 'libxml_disable_entity_loader' 1 'disable'
+                            }
+                            return [bool]$prevDis
+                        }
+                        'libxml_set_external_entity_loader' {
+                            Assert-PhpStringBuiltinArity 'libxml_set_external_entity_loader' $callArgs 1 1
+                            $cb = $callArgs[0]; if (Is-PhpRefCell $cb) { $cb = $cb.Value }
+                            if ($null -eq $cb) {
+                                $state['LibXmlExternalEntityLoader'] = $null
+                                return $true
+                            }
+                            [void](Assert-PhpValueCallable $cb 'libxml_set_external_entity_loader')
+                            $state['LibXmlExternalEntityLoader'] = $cb
+                            return $true
+                        }
+                        'libxml_get_external_entity_loader' {
+                            Assert-PhpStringBuiltinArity 'libxml_get_external_entity_loader' $callArgs 0 0
+                            if ($state.ContainsKey('LibXmlExternalEntityLoader')) { return $state['LibXmlExternalEntityLoader'] }
+                            return $null
+                        }
+                    }
+                }
                 { $_ -in @('iconv','iconv_strlen','iconv_substr','iconv_strpos','iconv_strrpos','iconv_mime_encode','iconv_mime_decode','iconv_mime_decode_headers','iconv_set_encoding','iconv_get_encoding','ob_iconv_handler') } {
                     $icFn = ConvertTo-PhpAsciiLower $name
                     $resolveIconvEffEnc = {
@@ -10363,6 +10451,10 @@
                         if ($stRes.PSObject.Properties['IsClosed'] -and [bool]$stRes.IsClosed) {
                             Throw-PhpError 'TypeError' 'fclose(): supplied resource is not a valid stream resource'
                         }
+                        if ($stRes.PSObject.Properties['LockedByXml'] -and [bool]$stRes.LockedByXml) {
+                            Write-PhpDiagnostic 2 'fclose(): cannot close the provided stream, as it must not be manually closed'
+                            return $false
+                        }
                         if ($stRes.PSObject.Properties['Filters'] -and $null -ne $stRes.Filters -and $stRes.Filters.Count -gt 0) {
                             $closeBytes = [byte[]]@()
                             $hasUserFlt = $false
@@ -10489,7 +10581,9 @@
                     $whence = if ($callArgs.Count -ge 3) { ConvertTo-PhpBuiltinInteger $callArgs[2] 'fseek' 3 'whence' } else { [long]0 }
                     $sPath = if ($stream.PSObject.Properties['StreamPath']) { [string]$stream.StreamPath } else { '' }
                     $sLen = [long]0
-                    if ($sPath -cmatch '^data:([^,]*),(.*)$') {
+                    if ($stream.PSObject.Properties['StreamKind'] -and $stream.StreamKind -ceq 'memory') {
+                        $sLen = if ($stream.PSObject.Properties['StreamDataBytes'] -and $null -ne $stream.StreamDataBytes) { [long]$stream.StreamDataBytes.Length } else { [long]0 }
+                    } elseif ($sPath -cmatch '^data:([^,]*),(.*)$') {
                         $dMeta = $Matches[1]; $dBody = $Matches[2]
                         if ($dMeta -match ';base64') { $sLen = [long][Convert]::FromBase64String($dBody).Length }
                         else { $sLen = [long][Text.Encoding]::UTF8.GetByteCount([Uri]::UnescapeDataString($dBody)) }
@@ -10506,6 +10600,20 @@
                     if ($newPos -lt 0) { return [long]-1 }
                     if ($stream.PSObject.Properties['StreamPos']) { $stream.StreamPos = $newPos }
                     else { $stream | Add-Member -NotePropertyName StreamPos -NotePropertyValue $newPos -Force }
+                    return [long]0
+                }
+                'ftell' {
+                    Assert-PhpStringBuiltinArity 'ftell' $callArgs 1 1
+                    $stream = $callArgs[0]; if (Is-PhpRefCell $stream) { $stream = $stream.Value }
+                    if ($null -eq $stream -or -not ($stream -is [pscustomobject] -and $stream.PSObject.Properties['IsPhpResource'] -and [bool]$stream.IsPhpResource)) {
+                        Throw-PhpError 'TypeError' ('ftell(): Argument #1 ($stream) must be of type resource, ' + (Get-PhpBuiltinTypeName $stream) + ' given')
+                    }
+                    if ($stream.PSObject.Properties['IsClosed'] -and [bool]$stream.IsClosed) {
+                        Throw-PhpError 'TypeError' 'ftell(): supplied resource is not a valid stream resource'
+                    }
+                    $resId = if ($stream.PSObject.Properties['ResourceId']) { [long]$stream.ResourceId } else { [long]0 }
+                    if ($resId -eq 1) { return [long]$state['StdinPos'] }
+                    if ($stream.PSObject.Properties['StreamPos']) { return [long]$stream.StreamPos }
                     return [long]0
                 }
                 'fread' {
@@ -10705,6 +10813,21 @@
                     }
                     if ($resId -eq 3) {
                         Write-PhpBytesDirect ([AllPhp.ByteValues.PhpBytes]::FromBytes($filteredW)) $true
+                        return [long]$rawWInput.Length
+                    }
+                    if ($stream.PSObject.Properties['StreamKind'] -and $stream.StreamKind -ceq 'memory') {
+                        $curPos = if ($stream.PSObject.Properties['StreamPos']) { [long]$stream.StreamPos } else { [long]0 }
+                        $oldBuf = if ($stream.PSObject.Properties['StreamDataBytes'] -and $null -ne $stream.StreamDataBytes) { [byte[]]$stream.StreamDataBytes } else { [byte[]]@() }
+                        $needLen = [int]($curPos + $filteredW.Length)
+                        $newBuf = if ($oldBuf.Length -ge $needLen) { $oldBuf } else { $b = [byte[]]::new($needLen); if ($oldBuf.Length -gt 0) { [Array]::Copy($oldBuf, 0, $b, 0, $oldBuf.Length) }; $b }
+                        if ($filteredW.Length -gt 0) {
+                            [Array]::Copy($filteredW, 0, $newBuf, [int]$curPos, $filteredW.Length)
+                        }
+                        if ($stream.PSObject.Properties['StreamDataBytes']) { $stream.StreamDataBytes = $newBuf }
+                        else { $stream | Add-Member -NotePropertyName StreamDataBytes -NotePropertyValue $newBuf -Force }
+                        $newWPos = $curPos + $filteredW.Length
+                        if ($stream.PSObject.Properties['StreamPos']) { $stream.StreamPos = $newWPos }
+                        else { $stream | Add-Member -NotePropertyName StreamPos -NotePropertyValue $newWPos -Force }
                         return [long]$rawWInput.Length
                     }
                     $sPath = if ($stream.PSObject.Properties['StreamPath']) { [string]$stream.StreamPath } else { '' }
@@ -12358,7 +12481,13 @@
                 }
             }
             if ($method.Static) {
-                return (Invoke-PhpCallable $method $callArgs $null $method.Owner $null $false $callPolicy 'Only variables should be assigned by reference' $false $object.Class $directMagicLabel)
+                $prevStaticRecv = if ($state.ContainsKey('StaticCallReceiver')) { $state['StaticCallReceiver'] } else { $null }
+                $state['StaticCallReceiver'] = $object
+                try {
+                    return (Invoke-PhpCallable $method $callArgs $null $method.Owner $null $false $callPolicy 'Only variables should be assigned by reference' $false $object.Class $directMagicLabel)
+                } finally {
+                    $state['StaticCallReceiver'] = $prevStaticRecv
+                }
             }
             return (Invoke-PhpCallable $method $callArgs $object $method.Owner $null $false $callPolicy 'Only variables should be assigned by reference' $false $object.Class $directMagicLabel)
         }
@@ -12449,7 +12578,15 @@
                     $directStaticMagicLabel = 'method ' + (Format-PhpClassDisplayName $className) + '::' + $msOrig + '()'
                 }
             }
-            if ($method.Static) { return (Invoke-PhpCallable $method $callArgs $null $method.Owner $null $false $callPolicy 'Only variables should be assigned by reference' $false $effectiveStaticCalled $directStaticMagicLabel) }
+            if ($method.Static) {
+                $prevStaticRecv = if ($state.ContainsKey('StaticCallReceiver')) { $state['StaticCallReceiver'] } else { $null }
+                $state['StaticCallReceiver'] = $null
+                try {
+                    return (Invoke-PhpCallable $method $callArgs $null $method.Owner $null $false $callPolicy 'Only variables should be assigned by reference' $false $effectiveStaticCalled $directStaticMagicLabel)
+                } finally {
+                    $state['StaticCallReceiver'] = $prevStaticRecv
+                }
+            }
             if ($state.Vars.ContainsKey('this')) {
                 $object=Get-PhpVariableValue 'this'
                 if ((Is-PhpObject $object) -and (Test-PhpInstanceOf $object.Class $method.Owner)) {

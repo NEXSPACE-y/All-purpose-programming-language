@@ -208,6 +208,8 @@ class ReflectionProperty {
     public function hasHook(PropertyHookType $type): bool { return __all_internal_dispatch('ReflectionProperty::hasHook', $this, $type); }
     public function getHooks(): array { return __all_internal_dispatch('ReflectionProperty::getHooks', $this); }
     public function getHook(PropertyHookType $type): ?ReflectionMethod { return __all_internal_dispatch('ReflectionProperty::getHook', $this, $type); }
+    public function getSettableType(): ?ReflectionType { return __all_internal_dispatch('ReflectionProperty::getSettableType', $this); }
+    public function getRawValue(object $object): mixed { return __all_internal_dispatch('ReflectionProperty::getRawValue', $this, $object); }
     public function hasType() { return __all_internal_dispatch('ReflectionProperty::hasType', $this); }
     public function getType() { return __all_internal_dispatch('ReflectionProperty::getType', $this); }
     public function hasDefaultValue() { return __all_internal_dispatch('ReflectionProperty::hasDefaultValue', $this); }
@@ -758,6 +760,83 @@ class XMLWriter {
     public function outputMemory(bool $flush = true): string { return __all_internal_dispatch('XMLWriter::outputMemory', $this, $flush); }
     public function flush(bool $empty = true): string|int { return __all_internal_dispatch('XMLWriter::flush', $this, $empty); }
     public function __destruct() { __all_internal_dispatch('XMLWriter::__destruct', $this); }
+}
+class LibXMLError {
+    public int $level;
+    public int $code;
+    public int $column;
+    public string $message;
+    public string $file;
+    public int $line;
+}
+class XMLReader {
+    public const int NONE = 0;
+    public const int ELEMENT = 1;
+    public const int ATTRIBUTE = 2;
+    public const int TEXT = 3;
+    public const int CDATA = 4;
+    public const int ENTITY_REF = 5;
+    public const int ENTITY = 6;
+    public const int PI = 7;
+    public const int COMMENT = 8;
+    public const int DOC = 9;
+    public const int DOC_TYPE = 10;
+    public const int DOC_FRAGMENT = 11;
+    public const int NOTATION = 12;
+    public const int WHITESPACE = 13;
+    public const int SIGNIFICANT_WHITESPACE = 14;
+    public const int END_ELEMENT = 15;
+    public const int END_ENTITY = 16;
+    public const int XML_DECLARATION = 17;
+    public const int LOADDTD = 1;
+    public const int DEFAULTATTRS = 2;
+    public const int VALIDATE = 3;
+    public const int SUBST_ENTITIES = 4;
+
+    public int $attributeCount { get => __all_internal_dispatch('XMLReader::getProp', $this, 'attributeCount'); }
+    public string $baseURI { get => __all_internal_dispatch('XMLReader::getProp', $this, 'baseURI'); }
+    public int $depth { get => __all_internal_dispatch('XMLReader::getProp', $this, 'depth'); }
+    public bool $hasAttributes { get => __all_internal_dispatch('XMLReader::getProp', $this, 'hasAttributes'); }
+    public bool $hasValue { get => __all_internal_dispatch('XMLReader::getProp', $this, 'hasValue'); }
+    public bool $isDefault { get => __all_internal_dispatch('XMLReader::getProp', $this, 'isDefault'); }
+    public bool $isEmptyElement { get => __all_internal_dispatch('XMLReader::getProp', $this, 'isEmptyElement'); }
+    public string $localName { get => __all_internal_dispatch('XMLReader::getProp', $this, 'localName'); }
+    public string $name { get => __all_internal_dispatch('XMLReader::getProp', $this, 'name'); }
+    public string $namespaceURI { get => __all_internal_dispatch('XMLReader::getProp', $this, 'namespaceURI'); }
+    public int $nodeType { get => __all_internal_dispatch('XMLReader::getProp', $this, 'nodeType'); }
+    public string $prefix { get => __all_internal_dispatch('XMLReader::getProp', $this, 'prefix'); }
+    public string $value { get => __all_internal_dispatch('XMLReader::getProp', $this, 'value'); }
+    public string $xmlLang { get => __all_internal_dispatch('XMLReader::getProp', $this, 'xmlLang'); }
+
+    public function close(): bool { return __all_internal_dispatch('XMLReader::close', $this); }
+    public function getAttribute(string $name): ?string { return __all_internal_dispatch('XMLReader::getAttribute', $this, $name); }
+    public function getAttributeNo(int $index): ?string { return __all_internal_dispatch('XMLReader::getAttributeNo', $this, $index); }
+    public function getAttributeNs(string $name, ?string $namespace): ?string { return __all_internal_dispatch('XMLReader::getAttributeNs', $this, $name, $namespace); }
+    public function getParserProperty(int $property): bool { return __all_internal_dispatch('XMLReader::getParserProperty', $this, $property); }
+    public function isValid(): bool { return __all_internal_dispatch('XMLReader::isValid', $this); }
+    public function lookupNamespace(string $prefix): ?string { return __all_internal_dispatch('XMLReader::lookupNamespace', $this, $prefix); }
+    public function moveToAttribute(string $name): bool { return __all_internal_dispatch('XMLReader::moveToAttribute', $this, $name); }
+    public function moveToAttributeNo(int $index): bool { return __all_internal_dispatch('XMLReader::moveToAttributeNo', $this, $index); }
+    public function moveToAttributeNs(string $name, ?string $namespace): bool { return __all_internal_dispatch('XMLReader::moveToAttributeNs', $this, $name, $namespace); }
+    public function moveToElement(): bool { return __all_internal_dispatch('XMLReader::moveToElement', $this); }
+    public function moveToFirstAttribute(): bool { return __all_internal_dispatch('XMLReader::moveToFirstAttribute', $this); }
+    public function moveToNextAttribute(): bool { return __all_internal_dispatch('XMLReader::moveToNextAttribute', $this); }
+    public function read(): bool { return __all_internal_dispatch('XMLReader::read', $this); }
+    public function next(?string $name = null): bool { return __all_internal_dispatch('XMLReader::next', $this, $name); }
+    public static function open(string $uri, ?string $encoding = null, int $flags = 0) { return __all_internal_dispatch('XMLReader::open', $uri, $encoding, $flags); }
+    public static function fromUri(string $uri, ?string $encoding = null, int $flags = 0): static { return __all_internal_dispatch('XMLReader::fromUri', $uri, $encoding, $flags); }
+    public static function fromStream($stream, ?string $encoding = null, int $flags = 0, ?string $documentUri = null): static { return __all_internal_dispatch('XMLReader::fromStream', $stream, $encoding, $flags, $documentUri); }
+    public function readInnerXml(): string { return __all_internal_dispatch('XMLReader::readInnerXml', $this); }
+    public function readOuterXml(): string { return __all_internal_dispatch('XMLReader::readOuterXml', $this); }
+    public function readString(): string { return __all_internal_dispatch('XMLReader::readString', $this); }
+    public function setSchema(?string $filename): bool { return __all_internal_dispatch('XMLReader::setSchema', $this, $filename); }
+    public function setParserProperty(int $property, bool $value): bool { return __all_internal_dispatch('XMLReader::setParserProperty', $this, $property, $value); }
+    public function setRelaxNGSchema(?string $filename): bool { return __all_internal_dispatch('XMLReader::setRelaxNGSchema', $this, $filename); }
+    public function setRelaxNGSchemaSource(?string $source): bool { return __all_internal_dispatch('XMLReader::setRelaxNGSchemaSource', $this, $source); }
+    public static function XML(string $source, ?string $encoding = null, int $flags = 0) { return __all_internal_dispatch('XMLReader::XML', $source, $encoding, $flags); }
+    public static function fromString(string $source, ?string $encoding = null, int $flags = 0): static { return __all_internal_dispatch('XMLReader::fromString', $source, $encoding, $flags); }
+    public function expand(?object $baseNode = null) { return __all_internal_dispatch('XMLReader::expand', $this, $baseNode); }
+    public function __clone() { __all_internal_dispatch('XMLReader::__clone', $this); }
 }
 interface DateTimeInterface {
     public const string ATOM = 'Y-m-d\TH:i:sP';
@@ -1386,7 +1465,7 @@ final readonly class BcMath\Number implements Stringable {
                 'DomainException','InvalidArgumentException','LengthException','OutOfRangeException',
                 'OutOfBoundsException','OverflowException','RangeException','UnderflowException',
                 'UnexpectedValueException','JsonException','TypeError','ArgumentCountError','ValueError',
-                'ArithmeticError','DivisionByZeroError','AssertionError','UnhandledMatchError','Traversable','Iterator','EmptyIterator','OuterIterator','RecursiveIterator','IteratorAggregate','Countable','JsonSerializable','ArrayAccess','Serializable','__PHP_Incomplete_Class','Attribute','AllowDynamicProperties','Deprecated','NoDiscard','Override','DelayedTargetValidation','ReturnTypeWillChange','SensitiveParameter','SensitiveParameterValue','WeakReference','WeakMap','WeakMapIterator','MultipleIterator','Random\Engine','Random\CryptoSafeEngine','Random\RandomError','Random\BrokenRandomEngineError','Random\RandomException','Random\Engine\Mt19937','Random\Engine\PcgOneseq128XslRr64','Random\Engine\Xoshiro256StarStar','Random\Engine\Secure','Random\IntervalBoundary','Random\Randomizer','Filter\FilterException','Filter\FilterFailedException','FilterException','FilterFailedException','Generator','ClosedGeneratorException','Fiber','FiberError','ReflectionException','ReflectionType','ReflectionNamedType','ReflectionUnionType','ReflectionIntersectionType','ReflectionAttribute','ReflectionParameter','ReflectionProperty','ReflectionFunction','ReflectionMethod','ReflectionClass','ReflectionObject','ReflectionConstant','ReflectionClassConstant','UnitEnum','BackedEnum','PropertyHookType','RoundingMode','ReflectionEnum','ReflectionEnumUnitCase','ReflectionEnumBackedCase','SplObjectStorage','ArrayIterator','ArrayObject','IteratorIterator','InfiniteIterator','LimitIterator','SplFileInfo','RecursiveDirectoryIterator','FilterIterator','CallbackFilterIterator','RegexIterator','RecursiveArrayIterator','RecursiveIteratorIterator','SplDoublyLinkedList','SplStack','SplFixedArray','SplObserver','SplSubject','ReflectionReference','php_user_filter','Closure','DateTimeInterface','DateInterval','DateTimeZone','DateTime','DateTimeImmutable','Uri\UriComparisonMode','Uri\UriError','Uri\UriException','Uri\InvalidUriException','Uri\Rfc3986\Uri','Uri\WhatWg\UrlValidationErrorType','Uri\WhatWg\UrlValidationError','Uri\WhatWg\InvalidUrlException','Uri\WhatWg\Url','Directory','PhpToken','HashContext','BcMath\Number','BcMath','Number','XMLWriter','XmlWriter','xmlwriter_open_uri','xmlwriter_open_memory','dir','yield')) {
+                'ArithmeticError','DivisionByZeroError','AssertionError','UnhandledMatchError','Traversable','Iterator','EmptyIterator','OuterIterator','RecursiveIterator','IteratorAggregate','Countable','JsonSerializable','ArrayAccess','Serializable','__PHP_Incomplete_Class','Attribute','AllowDynamicProperties','Deprecated','NoDiscard','Override','DelayedTargetValidation','ReturnTypeWillChange','SensitiveParameter','SensitiveParameterValue','WeakReference','WeakMap','WeakMapIterator','MultipleIterator','Random\Engine','Random\CryptoSafeEngine','Random\RandomError','Random\BrokenRandomEngineError','Random\RandomException','Random\Engine\Mt19937','Random\Engine\PcgOneseq128XslRr64','Random\Engine\Xoshiro256StarStar','Random\Engine\Secure','Random\IntervalBoundary','Random\Randomizer','Filter\FilterException','Filter\FilterFailedException','FilterException','FilterFailedException','Generator','ClosedGeneratorException','Fiber','FiberError','ReflectionException','ReflectionType','ReflectionNamedType','ReflectionUnionType','ReflectionIntersectionType','ReflectionAttribute','ReflectionParameter','ReflectionProperty','ReflectionFunction','ReflectionMethod','ReflectionClass','ReflectionObject','ReflectionConstant','ReflectionClassConstant','UnitEnum','BackedEnum','PropertyHookType','RoundingMode','ReflectionEnum','ReflectionEnumUnitCase','ReflectionEnumBackedCase','SplObjectStorage','ArrayIterator','ArrayObject','IteratorIterator','InfiniteIterator','LimitIterator','SplFileInfo','RecursiveDirectoryIterator','FilterIterator','CallbackFilterIterator','RegexIterator','RecursiveArrayIterator','RecursiveIteratorIterator','SplDoublyLinkedList','SplStack','SplFixedArray','SplObserver','SplSubject','ReflectionReference','php_user_filter','Closure','DateTimeInterface','DateInterval','DateTimeZone','DateTime','DateTimeImmutable','Uri\UriComparisonMode','Uri\UriError','Uri\UriException','Uri\InvalidUriException','Uri\Rfc3986\Uri','Uri\WhatWg\UrlValidationErrorType','Uri\WhatWg\UrlValidationError','Uri\WhatWg\InvalidUrlException','Uri\WhatWg\Url','Directory','PhpToken','HashContext','BcMath\Number','BcMath','Number','XMLWriter','XmlWriter','XMLReader','XmlReader','LibXMLError','libxml_get_errors','libxml_get_last_error','xmlwriter_open_uri','xmlwriter_open_memory','dir','yield')) {
                 [void]$triggers.Add($word)
             }
             $script:ALLPhpPreludeTriggersV18 = $triggers
@@ -5133,6 +5212,11 @@ final readonly class BcMath\Number implements Stringable {
                         return $false
                     }
                     $xwFile = $resolved
+                    $xwLockRes = Register-PhpOpenResource ([pscustomobject]@{
+                        PhpType='object'; Id=[long]0; ResourceId=(New-PhpResourceId); Class='stream'
+                        Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                        StreamPath=$resolved; IsPhpResource=$true; StreamPos=[long]0; LockedByXml=$true
+                    })
                 }
                 $self | Add-Member -NotePropertyName XmlWriter -NotePropertyValue $xwObj -Force
                 $self | Add-Member -NotePropertyName XmlWriterMode -NotePropertyValue $xwMode -Force
@@ -5297,6 +5381,421 @@ final readonly class BcMath\Number implements Stringable {
             if ($null -ne $res) {
                 if ($null -ne $res.ErrorType) { Throw-PhpError $res.ErrorType $res.ErrorMessage }
                 return [bool]$res.BoolValue
+            }
+            return $false
+        }
+        function Add-PhpLibXmlError([int]$level, [int]$code, [int]$column, [string]$message, [string]$file, [int]$line, [int]$flags = 0, [string]$fnCtx = 'XMLReader::read') {
+            if (($flags -band 32) -ne 0 -or ($flags -band 64) -ne 0 -and $level -eq 1) { return }
+            $useInternal = ($state.ContainsKey('LibXmlUseInternalErrors') -and [bool]$state['LibXmlUseInternalErrors'])
+            if ($useInternal) {
+                if (-not $state.ContainsKey('LibXmlErrors') -or $null -eq $state['LibXmlErrors']) {
+                    $state['LibXmlErrors'] = [System.Collections.Generic.List[object]]::new()
+                }
+                $errObj = [pscustomobject]@{
+                    PhpType = 'object'; Id = (New-PhpObjectId); Class = 'LibXMLError'
+                    Props = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                    PrivateProps = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                }
+                $errObj.Props['level'] = [long]$level
+                $errObj.Props['code'] = [long]$code
+                $errObj.Props['column'] = [long]$column
+                $errObj.Props['message'] = To-PhpBytes ($message + "`n")
+                $errObj.Props['file'] = To-PhpBytes $file
+                $errObj.Props['line'] = [long]$line
+                if (-not $state.ParsingInternalPrelude) { [void]$state.TrackedObjects.Add($errObj) }
+                [void]$state['LibXmlErrors'].Add($errObj)
+            } else {
+                Write-PhpDiagnostic 2 ($fnCtx + '(): ' + $message)
+            }
+        }
+        function Read-PhpStreamAllBytesForXml($stream) {
+            if ($null -eq $stream -or -not ($stream -is [pscustomobject]) -or -not ($stream.PSObject.Properties['IsPhpResource'] -and [bool]$stream.IsPhpResource) -or ($stream.Class -cne 'stream') -or ($stream.PSObject.Properties['IsClosed'] -and [bool]$stream.IsClosed)) {
+                return $null
+            }
+            $resId = if ($stream.PSObject.Properties['ResourceId']) { [long]$stream.ResourceId } else { [long]0 }
+            if ($resId -eq 1) {
+                $inArr = $state['StdinBytes']
+                $curPos = [int]$state['StdinPos']
+                if ($null -eq $inArr -or $curPos -ge $inArr.Length) { return [byte[]]@() }
+                $take = $inArr.Length - $curPos
+                $buf = [byte[]]::new($take)
+                [Array]::Copy($inArr, $curPos, $buf, 0, $take)
+                $state['StdinPos'] = [long]$inArr.Length
+                return ,$buf
+            }
+            if ($stream.PSObject.Properties['StreamKind'] -and $stream.StreamKind -eq 'user' -and $stream.PSObject.Properties['WrapperObject'] -and $null -ne $stream.WrapperObject) {
+                $wObj = $stream.WrapperObject
+                $ms = [System.IO.MemoryStream]::new()
+                try {
+                    for ($iter = 0; $iter -lt 65536; $iter++) {
+                        $chunk = Invoke-PhpMethod $wObj 'stream_read' @([long]8192)
+                        if ($null -eq $chunk -or $chunk -is [bool]) { break }
+                        $cb = (To-PhpBytes $chunk).ToArray()
+                        if ($cb.Length -eq 0) { break }
+                        $ms.Write($cb, 0, $cb.Length)
+                    }
+                    return ,($ms.ToArray())
+                } finally {
+                    $ms.Dispose()
+                }
+            }
+            $sPath = if ($stream.PSObject.Properties['StreamPath']) { [string]$stream.StreamPath } else { '' }
+            $rawSB = [byte[]]@()
+            if ($stream.PSObject.Properties['StreamDataBytes'] -and $null -ne $stream.StreamDataBytes) {
+                $rawSB = [byte[]]$stream.StreamDataBytes
+            } elseif ($sPath -cmatch '^data:([^,]*),(.*)$') {
+                $dMeta = $Matches[1]; $dBody = $Matches[2]
+                $rawSB = if ($dMeta -match ';base64') { [Convert]::FromBase64String($dBody) } else { [Text.Encoding]::UTF8.GetBytes([Uri]::UnescapeDataString($dBody)) }
+            } elseif (-not [string]::IsNullOrEmpty($sPath) -and [IO.File]::Exists($sPath)) {
+                $rawSB = [IO.File]::ReadAllBytes($sPath)
+            }
+            $curPos = if ($stream.PSObject.Properties['StreamPos']) { [long]$stream.StreamPos } else { [long]0 }
+            if ($curPos -ge $rawSB.Length) { return [byte[]]@() }
+            $avail = [int]([long]$rawSB.Length - $curPos)
+            $outB = [byte[]]::new($avail)
+            [Array]::Copy($rawSB, [int]$curPos, $outB, 0, $avail)
+            if ($stream.PSObject.Properties['StreamPos']) { $stream.StreamPos = [long]$rawSB.Length }
+            else { $stream | Add-Member -NotePropertyName StreamPos -NotePropertyValue ([long]$rawSB.Length) -Force }
+            return ,$outB
+        }
+        function Invoke-PhpXmlReaderOp([string]$op, $self, [object[]]$opArgs) {
+            if ($null -eq $opArgs) { $opArgs = @() }
+            $getOrCreateXr = {
+                param($targetObj)
+                if ($null -ne $targetObj -and $targetObj.PSObject.Properties['XmlReader'] -and $null -ne $targetObj.XmlReader) {
+                    return $targetObj.XmlReader
+                }
+                $newXr = [AllPhp.XmlReaderRuntime.PhpXmlReader]::new()
+                if ($null -ne $targetObj) {
+                    $targetObj | Add-Member -NotePropertyName XmlReader -NotePropertyValue $newXr -Force
+                }
+                return $newXr
+            }
+            $resolveSourcePath = {
+                param([string]$uriText, [string]$fnName)
+                if ($uriText.IndexOf([char]0) -ge 0) {
+                    return [pscustomobject]@{ Ok = $false; Mode = 'bad_null'; Path = '' }
+                }
+                if ($uriText -cmatch '^(data):([^,]*),(.*)$') {
+                    $dMeta = $Matches[2]; $dBody = $Matches[3]
+                    $raw = if ($dMeta -match ';base64') { [Convert]::FromBase64String($dBody) } else { [Text.Encoding]::UTF8.GetBytes([Uri]::UnescapeDataString($dBody)) }
+                    return [pscustomobject]@{ Ok = $true; Mode = 'bytes'; Bytes = $raw; Uri = $uriText }
+                }
+                $pathCand = $uriText
+                if ($pathCand -cmatch '^file://(.*)$') {
+                    $restFile = $Matches[1]
+                    if ($restFile -cmatch '^localhost(/.*)$') { $restFile = $Matches[1] }
+                    $pathCand = $restFile.TrimStart('/')
+                }
+                $resolved = Resolve-PhpFilesystemPath $pathCand $false
+                if ([string]::IsNullOrEmpty($resolved) -or [IO.Directory]::Exists($resolved) -or -not [IO.File]::Exists($resolved)) {
+                    return [pscustomobject]@{ Ok = $false; Mode = 'not_found'; Path = $resolved }
+                }
+                return [pscustomobject]@{ Ok = $true; Mode = 'file'; Path = $resolved; Uri = $uriText }
+            }
+            if ($op -in @('XMLReader::open','XMLReader::fromUri','XMLReader::XML','XMLReader::fromString','XMLReader::fromStream')) {
+                $isStaticFactory = $op -in @('XMLReader::fromUri','XMLReader::fromString','XMLReader::fromStream')
+                $recvObj = if (-not $isStaticFactory -and $state.ContainsKey('StaticCallReceiver')) { $state['StaticCallReceiver'] } else { $null }
+                $isInstCall = ($null -ne $recvObj -and (Is-PhpObject $recvObj) -and (Test-PhpInstanceOf $recvObj.Class 'XMLReader'))
+                $fnDisp = $op
+                if ($op -in @('XMLReader::open','XMLReader::fromUri')) {
+                    $uriStr = if ($opArgs.Length -ge 1 -and $null -ne $opArgs[0]) { Get-PhpHostText $opArgs[0] } else { '' }
+                    $encStr = if ($opArgs.Length -ge 2 -and $null -ne $opArgs[1]) { Get-PhpHostText $opArgs[1] } else { $null }
+                    $flags = if ($opArgs.Length -ge 3 -and $null -ne $opArgs[2]) { [int]$opArgs[2] } else { 0 }
+                    if ([string]::IsNullOrEmpty($uriStr)) {
+                        Throw-PhpError 'ValueError' ($fnDisp + '(): Argument #1 ($uri) must not be empty')
+                    }
+                    if ($null -ne $encStr -and $encStr.IndexOf([char]0) -ge 0) {
+                        Throw-PhpError 'ValueError' ($fnDisp + '(): Argument #2 ($encoding) must not contain any null bytes')
+                    }
+                    if ($null -ne $encStr -and -not [AllPhp.XmlReaderRuntime.PhpXmlReader]::IsValidEncodingName($encStr)) {
+                        Throw-PhpError 'ValueError' ($fnDisp + '(): Argument #2 ($encoding) must be a valid character encoding')
+                    }
+                    $srcRes = & $resolveSourcePath $uriStr $fnDisp
+                    if (-not $srcRes.Ok) {
+                        if ($op -ceq 'XMLReader::fromUri') { Throw-PhpError 'Error' 'Unable to open source data' }
+                        Write-PhpDiagnostic 2 ($fnDisp + '(): Unable to open source data')
+                        return $false
+                    }
+                    $targetInst = if ($isInstCall) {
+                        $recvObj
+                    } else {
+                        $calledCls = if ($state.ContainsKey('CalledClass') -and -not [string]::IsNullOrEmpty([string]$state['CalledClass'])) { [string]$state['CalledClass'] } else { 'XMLReader' }
+                        Invoke-PhpExpr ([pscustomobject]@{ Kind = 'new'; Name = $calledCls; Args = @() })
+                    }
+                    $xr = & $getOrCreateXr $targetInst
+                    $opened = if ($srcRes.Mode -ceq 'bytes') { $xr.OpenBytesWithUri($srcRes.Bytes, $srcRes.Uri, $encStr, $flags) } else { $xr.OpenFile($srcRes.Path, $srcRes.Uri, $encStr, $flags) }
+                    if (-not $opened) {
+                        if ($op -ceq 'XMLReader::fromUri') { Throw-PhpError 'Error' 'Unable to open source data' }
+                        Write-PhpDiagnostic 2 ($fnDisp + '(): Unable to open source data')
+                        return $false
+                    }
+                    if ($srcRes.Mode -ceq 'file') {
+                        [void](Register-PhpOpenResource ([pscustomobject]@{
+                            PhpType='object'; Id=[long]0; ResourceId=(New-PhpResourceId); Class='stream'
+                            Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                            StreamPath=$srcRes.Path; IsPhpResource=$true; StreamPos=[long]0; LockedByXml=$true
+                        }))
+                    }
+                    $targetInst | Add-Member -NotePropertyName XmlReaderFlags -NotePropertyValue $flags -Force
+                    if ($isInstCall) { return $true }
+                    return $targetInst
+                }
+                if ($op -in @('XMLReader::XML','XMLReader::fromString')) {
+                    $srcBytes = if ($opArgs.Length -ge 1 -and $null -ne $opArgs[0]) { (To-PhpBytes $opArgs[0]).ToArray() } else { [byte[]]@() }
+                    $encStr = if ($opArgs.Length -ge 2 -and $null -ne $opArgs[1]) { Get-PhpHostText $opArgs[1] } else { $null }
+                    $flags = if ($opArgs.Length -ge 3 -and $null -ne $opArgs[2]) { [int]$opArgs[2] } else { 0 }
+                    if ($srcBytes.Length -eq 0) {
+                        Throw-PhpError 'ValueError' ($fnDisp + '(): Argument #1 ($source) must not be empty')
+                    }
+                    if ($null -ne $encStr -and $encStr.IndexOf([char]0) -ge 0) {
+                        Throw-PhpError 'ValueError' ($fnDisp + '(): Argument #2 ($encoding) must not contain any null bytes')
+                    }
+                    if ($null -ne $encStr -and -not [AllPhp.XmlReaderRuntime.PhpXmlReader]::IsValidEncodingName($encStr)) {
+                        Throw-PhpError 'ValueError' ($fnDisp + '(): Argument #2 ($encoding) must be a valid character encoding')
+                    }
+                    $targetInst = if ($isInstCall) {
+                        $recvObj
+                    } else {
+                        $calledCls = if ($state.ContainsKey('CalledClass') -and -not [string]::IsNullOrEmpty([string]$state['CalledClass'])) { [string]$state['CalledClass'] } else { 'XMLReader' }
+                        Invoke-PhpExpr ([pscustomobject]@{ Kind = 'new'; Name = $calledCls; Args = @() })
+                    }
+                    $xr = & $getOrCreateXr $targetInst
+                    $defBase = 'file:/' + (Get-PhpCwd).Replace('\','/').TrimEnd('/') + '/'
+                    [void]$xr.OpenString($srcBytes, $encStr, $flags, $defBase)
+                    $targetInst | Add-Member -NotePropertyName XmlReaderFlags -NotePropertyValue $flags -Force
+                    if ($isInstCall) { return $true }
+                    return $targetInst
+                }
+                if ($op -ceq 'XMLReader::fromStream') {
+                    $stream = if ($opArgs.Length -ge 1) { $opArgs[0] } else { $null }
+                    if (Is-PhpRefCell $stream) { $stream = $stream.Value }
+                    $encStr = if ($opArgs.Length -ge 2 -and $null -ne $opArgs[1]) { Get-PhpHostText $opArgs[1] } else { $null }
+                    $flags = if ($opArgs.Length -ge 3 -and $null -ne $opArgs[2]) { [int]$opArgs[2] } else { 0 }
+                    $docUri = if ($opArgs.Length -ge 4 -and $null -ne $opArgs[3]) { Get-PhpHostText $opArgs[3] } else { '' }
+                    if ($null -eq $stream -or -not ($stream -is [pscustomobject]) -or -not ($stream.PSObject.Properties['IsPhpResource'] -and [bool]$stream.IsPhpResource)) {
+                        Throw-PhpError 'TypeError' ('XMLReader::fromStream(): Argument #1 ($stream) must be of type resource, ' + (Get-PhpBuiltinTypeName $stream) + ' given')
+                    }
+                    if ($stream.Class -cne 'stream' -or ($stream.PSObject.Properties['IsClosed'] -and [bool]$stream.IsClosed)) {
+                        Throw-PhpError 'TypeError' 'XMLReader::fromStream(): supplied resource is not a valid stream resource'
+                    }
+                    if ($null -ne $encStr -and $encStr.IndexOf([char]0) -ge 0) {
+                        Throw-PhpError 'ValueError' 'XMLReader::fromStream(): Argument #2 ($encoding) must not contain any null bytes'
+                    }
+                    if ($null -ne $encStr -and -not [AllPhp.XmlReaderRuntime.PhpXmlReader]::IsValidEncodingName($encStr)) {
+                        Throw-PhpError 'ValueError' 'XMLReader::fromStream(): Argument #2 ($encoding) must be a valid character encoding'
+                    }
+                    $stBytes = Read-PhpStreamAllBytesForXml $stream
+                    if ($null -eq $stBytes) {
+                        Throw-PhpError 'TypeError' 'XMLReader::fromStream(): supplied resource is not a valid stream resource'
+                    }
+                    $calledCls = if ($state.ContainsKey('CalledClass') -and -not [string]::IsNullOrEmpty([string]$state['CalledClass'])) { [string]$state['CalledClass'] } else { 'XMLReader' }
+                    $targetInst = Invoke-PhpExpr ([pscustomobject]@{ Kind = 'new'; Name = $calledCls; Args = @() })
+                    $xr = & $getOrCreateXr $targetInst
+                    [void]$xr.OpenBytesWithUri($stBytes, $docUri, $encStr, $flags)
+                    $targetInst | Add-Member -NotePropertyName XmlReaderFlags -NotePropertyValue $flags -Force
+                    return $targetInst
+                }
+            }
+            $xr = & $getOrCreateXr $self
+            $flagsVal = if ($null -ne $self -and $self.PSObject.Properties['XmlReaderFlags']) { [int]$self.XmlReaderFlags } else { 0 }
+            switch ($op) {
+                { $_ -in @('XMLReader::getProp','XMLReader::getPropRaw') } {
+                    $pName = if ($opArgs.Length -ge 1 -and $null -ne $opArgs[0]) { Get-PhpHostText $opArgs[0] } else { '' }
+                    switch ($pName) {
+                        'attributeCount' { return [long]$xr.GetAttributeCount() }
+                        'baseURI'        { return (To-PhpBytes $xr.GetBaseUri()) }
+                        'depth'          { return [long]$xr.GetDepth() }
+                        'hasAttributes'  { return [bool]$xr.GetHasAttributes() }
+                        'hasValue'       { return [bool]$xr.GetHasValue() }
+                        'isDefault'      { return [bool]$xr.GetIsDefault() }
+                        'isEmptyElement' {
+                            if (-not $xr.IsPositioned()) {
+                                if ($op -ceq 'XMLReader::getPropRaw') {
+                                    $state['PendingXmlReaderVarDumpError'] = $true
+                                    return [pscustomobject]@{ XmlReaderUnsetProp = $true }
+                                }
+                                Throw-PhpError 'Error' 'Failed to read property because no XML data has been read yet'
+                            }
+                            return [bool]$xr.GetIsEmptyElement()
+                        }
+                        'localName'      { return (To-PhpBytes $xr.GetLocalName()) }
+                        'name'           { return (To-PhpBytes $xr.GetName()) }
+                        'namespaceURI'   { return (To-PhpBytes $xr.GetNamespaceUri()) }
+                        'nodeType'       { return [long]$xr.GetNodeType() }
+                        'prefix'         { return (To-PhpBytes $xr.GetPrefix()) }
+                        'value'          { return (To-PhpBytes $xr.GetValue()) }
+                        'xmlLang'        { return (To-PhpBytes $xr.GetXmlLang()) }
+                        default          { return $null }
+                    }
+                }
+                'XMLReader::close' {
+                    $xr.Close()
+                    return $true
+                }
+                'XMLReader::read' {
+                    if (-not $xr.HasSource()) {
+                        Throw-PhpError 'Error' 'Data must be loaded before reading'
+                    }
+                    $xErr = $null
+                    $ok = $xr.Read([ref]$xErr)
+                    if ($null -ne $xErr) {
+                        Add-PhpLibXmlError $xErr.Level $xErr.Code $xErr.Column $xErr.Message $xErr.File $xErr.Line $flagsVal 'XMLReader::read'
+                    }
+                    return [bool]$ok
+                }
+                'XMLReader::next' {
+                    if (-not $xr.HasSource()) {
+                        Throw-PhpError 'Error' 'Data must be loaded before reading'
+                    }
+                    $ln = if ($opArgs.Length -ge 1 -and $null -ne $opArgs[0]) { Get-PhpHostText $opArgs[0] } else { $null }
+                    $xErr = $null
+                    $ok = $xr.Next($ln, [ref]$xErr)
+                    if ($null -ne $xErr) {
+                        Add-PhpLibXmlError $xErr.Level $xErr.Code $xErr.Column $xErr.Message $xErr.File $xErr.Line $flagsVal 'XMLReader::next'
+                    }
+                    return [bool]$ok
+                }
+                'XMLReader::getAttribute' {
+                    $an = if ($opArgs.Length -ge 1 -and $null -ne $opArgs[0]) { Get-PhpHostText $opArgs[0] } else { '' }
+                    if ($an.Length -eq 0) { Throw-PhpError 'ValueError' 'XMLReader::getAttribute(): Argument #1 ($name) must not be empty' }
+                    $v = $xr.GetAttribute($an)
+                    if ($null -eq $v) { return $null }
+                    $vb = To-PhpBytes $v
+                    if ($state.MemoryLimitBytes -ge 0 -and $vb.Length -gt 65536) { Add-PhpMemoryAllocation ([long]$vb.Length) }
+                    return $vb
+                }
+                'XMLReader::getAttributeNo' {
+                    $idx = if ($opArgs.Length -ge 1 -and $null -ne $opArgs[0]) { [long]$opArgs[0] } else { [long]0 }
+                    if ($idx -lt 0 -or $idx -gt 2147483647) { return $null }
+                    $v = $xr.GetAttributeNo([int]$idx)
+                    if ($null -eq $v) { return $null }
+                    $vb = To-PhpBytes $v
+                    if ($state.MemoryLimitBytes -ge 0 -and $vb.Length -gt 65536) { Add-PhpMemoryAllocation ([long]$vb.Length) }
+                    return $vb
+                }
+                'XMLReader::getAttributeNs' {
+                    $an = if ($opArgs.Length -ge 1 -and $null -ne $opArgs[0]) { Get-PhpHostText $opArgs[0] } else { '' }
+                    if ($opArgs.Length -lt 2 -or $null -eq $opArgs[1]) {
+                        Write-PhpDiagnostic 8192 'XMLReader::getAttributeNs(): Passing null to parameter #2 ($namespace) of type string is deprecated'
+                        $ns = ''
+                    } else {
+                        $ns = Get-PhpHostText $opArgs[1]
+                    }
+                    if ($an.Length -eq 0) { Throw-PhpError 'ValueError' 'XMLReader::getAttributeNs(): Argument #1 ($name) must not be empty' }
+                    if ($ns.Length -eq 0) { Throw-PhpError 'ValueError' 'XMLReader::getAttributeNs(): Argument #2 ($namespace) must not be empty' }
+                    $v = $xr.GetAttributeNs($an, $ns)
+                    if ($null -eq $v) { return $null }
+                    $vb = To-PhpBytes $v
+                    if ($state.MemoryLimitBytes -ge 0 -and $vb.Length -gt 65536) { Add-PhpMemoryAllocation ([long]$vb.Length) }
+                    return $vb
+                }
+                'XMLReader::moveToAttribute' {
+                    $an = if ($opArgs.Length -ge 1 -and $null -ne $opArgs[0]) { Get-PhpHostText $opArgs[0] } else { '' }
+                    if ($an.Length -eq 0) { Throw-PhpError 'ValueError' 'XMLReader::moveToAttribute(): Argument #1 ($name) must not be empty' }
+                    return [bool]$xr.MoveToAttribute($an)
+                }
+                'XMLReader::moveToAttributeNo' {
+                    $idx = if ($opArgs.Length -ge 1 -and $null -ne $opArgs[0]) { [long]$opArgs[0] } else { [long]0 }
+                    if ($idx -lt 0 -or $idx -gt 2147483647) { return [bool]$xr.MoveToAttributeNo(-1) }
+                    return [bool]$xr.MoveToAttributeNo([int]$idx)
+                }
+                'XMLReader::moveToAttributeNs' {
+                    $an = if ($opArgs.Length -ge 1 -and $null -ne $opArgs[0]) { Get-PhpHostText $opArgs[0] } else { '' }
+                    if ($opArgs.Length -lt 2 -or $null -eq $opArgs[1]) {
+                        Write-PhpDiagnostic 8192 'XMLReader::moveToAttributeNs(): Passing null to parameter #2 ($namespace) of type string is deprecated'
+                        $ns = ''
+                    } else {
+                        $ns = Get-PhpHostText $opArgs[1]
+                    }
+                    if ($an.Length -eq 0) { Throw-PhpError 'ValueError' 'XMLReader::moveToAttributeNs(): Argument #1 ($name) must not be empty' }
+                    if ($ns.Length -eq 0) { Throw-PhpError 'ValueError' 'XMLReader::moveToAttributeNs(): Argument #2 ($namespace) must not be empty' }
+                    return [bool]$xr.MoveToAttributeNs($an, $ns)
+                }
+                'XMLReader::moveToElement'        { return [bool]$xr.MoveToElement() }
+                'XMLReader::moveToFirstAttribute' { return [bool]$xr.MoveToFirstAttribute() }
+                'XMLReader::moveToNextAttribute'  { return [bool]$xr.MoveToNextAttribute() }
+                'XMLReader::lookupNamespace' {
+                    $px = if ($opArgs.Length -ge 1 -and $null -ne $opArgs[0]) { Get-PhpHostText $opArgs[0] } else { '' }
+                    $v = $xr.LookupNamespace($px)
+                    if ($null -eq $v) { return $null }
+                    $vb = To-PhpBytes $v
+                    if ($state.MemoryLimitBytes -ge 0 -and $vb.Length -gt 65536) { Add-PhpMemoryAllocation ([long]$vb.Length) }
+                    return $vb
+                }
+                'XMLReader::readInnerXml' {
+                    $vb = To-PhpBytes $xr.ReadInnerXml()
+                    if ($state.MemoryLimitBytes -ge 0 -and $vb.Length -gt 65536) { Add-PhpMemoryAllocation ([long]$vb.Length) }
+                    return $vb
+                }
+                'XMLReader::readOuterXml' {
+                    $vb = To-PhpBytes $xr.ReadOuterXml()
+                    if ($state.MemoryLimitBytes -ge 0 -and $vb.Length -gt 65536) { Add-PhpMemoryAllocation ([long]$vb.Length) }
+                    return $vb
+                }
+                'XMLReader::readString' {
+                    $vb = To-PhpBytes $xr.ReadString()
+                    if ($state.MemoryLimitBytes -ge 0 -and $vb.Length -gt 65536) { Add-PhpMemoryAllocation ([long]$vb.Length) }
+                    return $vb
+                }
+                'XMLReader::getParserProperty' {
+                    if (-not $xr.HasSource()) { Throw-PhpError 'Error' 'Cannot access parser properties before loading data' }
+                    $pr = if ($opArgs.Length -ge 1 -and $null -ne $opArgs[0]) { [long]$opArgs[0] } else { [long]0 }
+                    $isVal = $false
+                    $resPr = if ($pr -ge 1 -and $pr -le 4) { $xr.GetParserProperty([int]$pr, [ref]$isVal) } else { $false }
+                    if (-not $isVal) {
+                        Throw-PhpError 'ValueError' 'XMLReader::getParserProperty(): Argument #1 ($property) must be a valid parser property'
+                    }
+                    return [bool]$resPr
+                }
+                'XMLReader::setParserProperty' {
+                    if (-not $xr.HasSource()) { Throw-PhpError 'Error' 'Cannot access parser properties before loading data' }
+                    $pr = if ($opArgs.Length -ge 1 -and $null -ne $opArgs[0]) { [long]$opArgs[0] } else { [long]0 }
+                    $pv = if ($opArgs.Length -ge 2 -and $null -ne $opArgs[1]) { [bool]$opArgs[1] } else { $false }
+                    if ($pr -lt 1 -or $pr -gt 4 -or -not $xr.SetParserProperty([int]$pr, $pv)) {
+                        Throw-PhpError 'ValueError' 'XMLReader::setParserProperty(): Argument #1 ($property) must be a valid parser property'
+                    }
+                    return $true
+                }
+                'XMLReader::setSchema' {
+                    $hasFn = ($opArgs.Length -ge 1 -and $null -ne $opArgs[0])
+                    $fn = if ($hasFn) { Get-PhpHostText $opArgs[0] } else { $null }
+                    if ($hasFn -and $fn.Length -eq 0) { Throw-PhpError 'ValueError' 'XMLReader::setSchema(): Argument #1 ($filename) must not be empty' }
+                    if (-not $xr.HasSource()) { Throw-PhpError 'Error' 'Schema must be set prior to reading' }
+                    $resolvedSc = if ($null -ne $fn) { Resolve-PhpFilesystemPath $fn $false } else { $null }
+                    $scErr = $null
+                    $okSc = $xr.SetSchemaFile($resolvedSc, [ref]$scErr)
+                    if (-not $okSc -and $null -ne $scErr) {
+                        Write-PhpDiagnostic 2 ('XMLReader::setSchema(): ' + $scErr)
+                    }
+                    return [bool]$okSc
+                }
+                'XMLReader::setRelaxNGSchema' {
+                    $hasFn = ($opArgs.Length -ge 1 -and $null -ne $opArgs[0])
+                    $fn = if ($hasFn) { Get-PhpHostText $opArgs[0] } else { $null }
+                    if ($hasFn -and $fn.Length -eq 0) { Throw-PhpError 'ValueError' 'XMLReader::setRelaxNGSchema(): Argument #1 ($filename) must not be empty' }
+                    $resolvedRng = if ($null -ne $fn) { Resolve-PhpFilesystemPath $fn $false } else { $null }
+                    $rErr = $null
+                    $okR = $xr.SetRelaxNGSource($null, $resolvedRng, [ref]$rErr)
+                    if (-not $okR -and $null -ne $rErr) { Write-PhpDiagnostic 2 ('XMLReader::setRelaxNGSchema(): ' + $rErr) }
+                    return [bool]$okR
+                }
+                'XMLReader::setRelaxNGSchemaSource' {
+                    $src = if ($opArgs.Length -ge 1 -and $null -ne $opArgs[0]) { Get-PhpHostText $opArgs[0] } else { $null }
+                    $rErr = $null
+                    $okR = $xr.SetRelaxNGSource($src, $null, [ref]$rErr)
+                    if (-not $okR -and $null -ne $rErr) { Write-PhpDiagnostic 2 ('XMLReader::setRelaxNGSchemaSource(): ' + $rErr) }
+                    return [bool]$okR
+                }
+                'XMLReader::isValid' {
+                    return [bool]$xr.IsValid()
+                }
+                'XMLReader::expand' {
+                    return $false
+                }
+                'XMLReader::__clone' {
+                    Throw-PhpError 'Error' 'Trying to clone an uncloneable object of class XMLReader'
+                }
             }
             return $false
         }
@@ -7182,6 +7681,9 @@ final readonly class BcMath\Number implements Stringable {
                 'ReflectionProperty::getHooks' {
                     $p = $self.TargetProp
                     $out = New-PhpArray
+                    if ($p.Owner -ceq 'XMLReader' -and (Test-PhpPropertyIsVirtual $p)) {
+                        return $out
+                    }
                     if ($p.PSObject.Properties['GetHook'] -and $null -ne $p.GetHook) {
                         Set-PhpArrayItem $out (To-PhpBytes 'get') (New-PhpReflectionHookMethod $p $p.GetHook 'get') $false
                     }
@@ -7189,6 +7691,43 @@ final readonly class BcMath\Number implements Stringable {
                         Set-PhpArrayItem $out (To-PhpBytes 'set') (New-PhpReflectionHookMethod $p $p.SetHook 'set') $false
                     }
                     return $out
+                }
+                'ReflectionProperty::getSettableType' {
+                    $p = $self.TargetProp
+                    if ($p.Owner -ceq 'XMLReader' -and (Test-PhpPropertyIsVirtual $p)) {
+                        return (New-PhpReflectionNamedType ([string]$p.TypeName))
+                    }
+                    if ($p.PSObject.Properties['SetHook'] -and $null -ne $p.SetHook) {
+                        $sParams = @($p.SetHook.Params)
+                        if ($sParams.Count -ge 1 -and -not [string]::IsNullOrEmpty([string]$sParams[0].TypeName)) {
+                            return (New-PhpReflectionNamedType ([string]$sParams[0].TypeName))
+                        }
+                    }
+                    if (Test-PhpPropertyIsVirtual $p) { return $null }
+                    return (New-PhpReflectionNamedType ([string]$p.TypeName))
+                }
+                'ReflectionProperty::getRawValue' {
+                    $p = $self.TargetProp
+                    $obj = $evalArgs[2]
+                    if (-not (Is-PhpObject $obj) -or -not (Test-PhpInstanceOf $obj.Class ([string]$p.Owner))) {
+                        Throw-PhpError 'ReflectionException' ('Given object is not an instance of the class this property was declared in')
+                    }
+                    if ($p.Owner -ceq 'XMLReader' -and (Test-PhpPropertyIsVirtual $p)) {
+                        return (Invoke-PhpPropertyHook $obj $p 'get')
+                    }
+                    $declArg = if ($p.PSObject.Properties['IsDynamic'] -and [bool]$p.IsDynamic) { $null } else { $p }
+                    $rObj = Ensure-PhpPropertyTargetReady $obj $declArg ([string]$p.Name) 'read'
+                    $st = Get-PhpObjectPropertyStorage $rObj $declArg ([string]$p.Name)
+                    $rawPres = if ($st.Store -is [System.Collections.Specialized.OrderedDictionary]) { $st.Store.Contains($st.Key) } else { $st.Store.ContainsKey($st.Key) }
+                    if (-not $rawPres -or (Test-PhpTypedCellUninitialized $st.Store[$st.Key] $st.Store $st.Key)) {
+                        if (-not [string]::IsNullOrEmpty([string]$p.TypeName)) {
+                            Throw-PhpError 'Error' ('Typed property ' + (Format-PhpClassDisplayName $p.Owner) + '::$' + $p.Name + ' must not be accessed before initialization')
+                        }
+                        return $null
+                    }
+                    $v = $st.Store[$st.Key]
+                    if (Is-PhpRefCell $v) { return $v.Value }
+                    return $v
                 }
                 'ReflectionProperty::getHook' {
                     $p = $self.TargetProp
@@ -8748,6 +9287,14 @@ final readonly class BcMath\Number implements Stringable {
                 { $_ -like 'XMLWriter::*' } {
                     $mArgs = if ($evalArgs.Count -gt 2) { $evalArgs.GetRange(2, $evalArgs.Count - 2).ToArray() } else { @() }
                     return (Invoke-PhpXmlWriterOp $op $self $mArgs)
+                }
+                { $_ -in @('XMLReader::open','XMLReader::XML','XMLReader::fromUri','XMLReader::fromString','XMLReader::fromStream') } {
+                    $sArgs = if ($evalArgs.Count -gt 1) { $evalArgs.GetRange(1, $evalArgs.Count - 1).ToArray() } else { @() }
+                    return (Invoke-PhpXmlReaderOp $op $null $sArgs)
+                }
+                { $_ -like 'XMLReader::*' } {
+                    $mArgs = if ($evalArgs.Count -gt 2) { $evalArgs.GetRange(2, $evalArgs.Count - 2).ToArray() } else { @() }
+                    return (Invoke-PhpXmlReaderOp $op $self $mArgs)
                 }
                 'BcMath\Number::__construct' {
                     if ($self.Props.ContainsKey('value') -and -not $self.UnsetProps.Contains('value')) {

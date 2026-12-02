@@ -3626,6 +3626,9 @@
                                     $declared=Find-PhpPropertyForScope $object.Class $propName $false
                                 }
                                 if ($null -ne $declared -and (($declared.PSObject.Properties['GetHook'] -and $null -ne $declared.GetHook) -or ($declared.PSObject.Properties['SetHook'] -and $null -ne $declared.SetHook))) {
+                                    if ($declared.Owner -ceq 'XMLReader') {
+                                        Throw-PhpError 'Error' ('Cannot unset ' + (Format-PhpClassDisplayName $object.Class) + '::$' + $propName)
+                                    }
                                     Throw-PhpError 'Error' ('Cannot unset hooked property ' + (Format-PhpClassDisplayName $object.Class) + '::$' + $propName)
                                 }
                                 $storageObj = Ensure-PhpPropertyTargetReady $object $declared $propName 'unset'

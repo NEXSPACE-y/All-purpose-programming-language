@@ -3557,6 +3557,9 @@
                     $null -ne $declared.GetHook -and $null -eq $declared.SetHook -and
                     -not $declared.HookBacked -and
                     -not (Test-PhpPropertyHookActive $base $propName)) {
+                    if ($declared.Owner -ceq 'XMLReader') {
+                        Throw-PhpError 'Error' ('Cannot modify readonly property ' + (Format-PhpClassDisplayName $declared.Owner) + '::$' + $propName) ("ALL PHP: get-only property '$propName'")
+                    }
                     Throw-PhpError 'Error' ('Property ' + (Format-PhpClassDisplayName $base.Class) + '::$' + $propName + ' is read-only') ("ALL PHP: get-only property '$propName'")
                 }
                 $storageBase = Ensure-PhpPropertyTargetReady $base $declared $propName 'write'
