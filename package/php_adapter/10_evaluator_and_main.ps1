@@ -8158,6 +8158,16 @@
                         $ro | Add-Member -NotePropertyName IsClosed -NotePropertyValue $true -Force
                         continue
                     }
+                    if ($ro.PSObject.Properties['StreamKind'] -and $ro.StreamKind -ceq 'zip' -and $ro.PSObject.Properties['ZipStream'] -and $null -ne $ro.ZipStream) {
+                        try { [void]$ro.ZipStream.Close() } catch {}
+                        $ro | Add-Member -NotePropertyName IsClosed -NotePropertyValue $true -Force
+                        continue
+                    }
+                    if ($ro.PSObject.Properties['StreamKind'] -and $ro.StreamKind -ceq 'zip_archive' -and $ro.PSObject.Properties['ZipArchive'] -and $null -ne $ro.ZipArchive) {
+                        try { if ($ro.ZipArchive.IsOpen) { [void]$ro.ZipArchive.Close($null, $null) } } catch {}
+                        $ro | Add-Member -NotePropertyName IsClosed -NotePropertyValue $true -Force
+                        continue
+                    }
                     if ($ro.PSObject.Properties['Filters'] -and $null -ne $ro.Filters -and $ro.Filters.Count -gt 0) {
                         try {
                             $endBytes = Invoke-PhpStreamFilterChain $ro ([byte[]]::new(0)) $true 2

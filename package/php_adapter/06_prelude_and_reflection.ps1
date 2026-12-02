@@ -1491,6 +1491,319 @@ final class GMP {
         __all_internal_dispatch('GMP::__unserialize', $this, $data);
     }
 }
+class ZipArchive implements Countable {
+    public const int CREATE = 1;
+    public const int EXCL = 2;
+    public const int CHECKCONS = 4;
+    public const int OVERWRITE = 8;
+    public const int RDONLY = 16;
+
+    public const int FL_NOCASE = 1;
+    public const int FL_NODIR = 2;
+    public const int FL_COMPRESSED = 4;
+    public const int FL_UNCHANGED = 8;
+    public const int FL_RECOMPRESS = 16;
+    public const int FL_ENCRYPTED = 32;
+    public const int FL_ENC_GUESS = 0;
+    public const int FL_ENC_RAW = 64;
+    public const int FL_ENC_STRICT = 128;
+    public const int FL_LOCAL = 256;
+    public const int FL_CENTRAL = 512;
+    public const int FL_ENC_UTF_8 = 2048;
+    public const int FL_ENC_CP437 = 4096;
+    public const int FL_OVERWRITE = 8192;
+    public const int FL_OPEN_FILE_NOW = 1073741824;
+
+    public const int LENGTH_TO_END = 0;
+    public const int LENGTH_UNCHECKED = -2;
+
+    public const int AFL_RDONLY = 2;
+    public const int AFL_IS_TORRENTZIP = 4;
+    public const int AFL_WANT_TORRENTZIP = 8;
+    public const int AFL_CREATE_OR_KEEP_FILE_FOR_EMPTY_ARCHIVE = 16;
+
+    public const int CM_DEFAULT = -1;
+    public const int CM_STORE = 0;
+    public const int CM_SHRINK = 1;
+    public const int CM_REDUCE_1 = 2;
+    public const int CM_REDUCE_2 = 3;
+    public const int CM_REDUCE_3 = 4;
+    public const int CM_REDUCE_4 = 5;
+    public const int CM_IMPLODE = 6;
+    public const int CM_PKWARE_IMPLODE = 10;
+    public const int CM_DEFLATE = 8;
+    public const int CM_DEFLATE64 = 9;
+    public const int CM_BZIP2 = 12;
+    public const int CM_LZMA = 14;
+    public const int CM_TERSE = 18;
+    public const int CM_LZ77 = 19;
+    public const int CM_LZMA2 = 33;
+    public const int CM_ZSTD = 93;
+    public const int CM_XZ = 95;
+    public const int CM_JPEG = 96;
+    public const int CM_WAVPACK = 97;
+    public const int CM_PPMD = 98;
+
+    public const int EM_NONE = 0;
+    public const int EM_TRAD_PKWARE = 1;
+    public const int EM_AES_128 = 257;
+    public const int EM_AES_192 = 258;
+    public const int EM_AES_256 = 259;
+    public const int EM_UNKNOWN = 65535;
+
+    public const int OPSYS_DOS = 0;
+    public const int OPSYS_AMIGA = 1;
+    public const int OPSYS_OPENVMS = 2;
+    public const int OPSYS_UNIX = 3;
+    public const int OPSYS_VM_CMS = 4;
+    public const int OPSYS_ATARI_ST = 5;
+    public const int OPSYS_OS_2 = 6;
+    public const int OPSYS_MACINTOSH = 7;
+    public const int OPSYS_Z_SYSTEM = 8;
+    public const int OPSYS_CPM = 9;
+    public const int OPSYS_WINDOWS_NTFS = 10;
+    public const int OPSYS_MVS = 11;
+    public const int OPSYS_VSE = 12;
+    public const int OPSYS_ACORN_RISC = 13;
+    public const int OPSYS_VFAT = 14;
+    public const int OPSYS_ALTERNATE_MVS = 15;
+    public const int OPSYS_BEOS = 16;
+    public const int OPSYS_TANDEM = 17;
+    public const int OPSYS_OS_400 = 18;
+    public const int OPSYS_OS_X = 19;
+    public const int OPSYS_DEFAULT = 3;
+
+    public const int ER_OK = 0;
+    public const int ER_MULTIDISK = 1;
+    public const int ER_RENAME = 2;
+    public const int ER_CLOSE = 3;
+    public const int ER_SEEK = 4;
+    public const int ER_READ = 5;
+    public const int ER_WRITE = 6;
+    public const int ER_CRC = 7;
+    public const int ER_ZIPCLOSED = 8;
+    public const int ER_NOENT = 9;
+    public const int ER_EXISTS = 10;
+    public const int ER_OPEN = 11;
+    public const int ER_TMPOPEN = 12;
+    public const int ER_ZLIB = 13;
+    public const int ER_MEMORY = 14;
+    public const int ER_CHANGED = 15;
+    public const int ER_COMPNOTSUPP = 16;
+    public const int ER_EOF = 17;
+    public const int ER_INVAL = 18;
+    public const int ER_NOZIP = 19;
+    public const int ER_INTERNAL = 20;
+    public const int ER_INCONS = 21;
+    public const int ER_REMOVE = 22;
+    public const int ER_DELETED = 23;
+    public const int ER_ENCRNOTSUPP = 24;
+    public const int ER_RDONLY = 25;
+    public const int ER_NOPASSWD = 26;
+    public const int ER_WRONGPASSWD = 27;
+    public const int ER_OPNOTSUPP = 28;
+    public const int ER_INUSE = 29;
+    public const int ER_TELL = 30;
+    public const int ER_COMPRESSED_DATA = 31;
+    public const int ER_CANCELLED = 32;
+    public const int ER_DATA_LENGTH = 33;
+    public const int ER_NOT_ALLOWED = 34;
+
+    public const string LIBZIP_VERSION = '1.11.2';
+
+    public int $lastId {
+        get => __all_internal_dispatch('ZipArchive::getProp', $this, 'lastId');
+        set => __all_internal_dispatch('ZipArchive::setPropError', $this, 'lastId');
+    }
+    public int $status {
+        get => __all_internal_dispatch('ZipArchive::getProp', $this, 'status');
+        set => __all_internal_dispatch('ZipArchive::setPropError', $this, 'status');
+    }
+    public int $statusSys {
+        get => __all_internal_dispatch('ZipArchive::getProp', $this, 'statusSys');
+        set => __all_internal_dispatch('ZipArchive::setPropError', $this, 'statusSys');
+    }
+    public int $numFiles {
+        get => __all_internal_dispatch('ZipArchive::getProp', $this, 'numFiles');
+        set => __all_internal_dispatch('ZipArchive::setPropError', $this, 'numFiles');
+    }
+    public string $filename {
+        get => __all_internal_dispatch('ZipArchive::getProp', $this, 'filename');
+        set => __all_internal_dispatch('ZipArchive::setPropError', $this, 'filename');
+    }
+    public string $comment {
+        get => __all_internal_dispatch('ZipArchive::getProp', $this, 'comment');
+        set => __all_internal_dispatch('ZipArchive::setPropError', $this, 'comment');
+    }
+
+    public function __destruct() {
+        __all_internal_dispatch('ZipArchive::closeOnDestroy', $this);
+    }
+    public function open(string $filename, int $flags = 0): bool|int {
+        return __all_internal_dispatch('ZipArchive::open', $this, $filename, $flags);
+    }
+    public function setPassword(string $password): bool {
+        return __all_internal_dispatch('ZipArchive::setPassword', $this, $password);
+    }
+    public function close(): bool {
+        return __all_internal_dispatch('ZipArchive::close', $this);
+    }
+    public function clearError(): void {
+        __all_internal_dispatch('ZipArchive::clearError', $this);
+    }
+    public function getStatusString(): string {
+        return __all_internal_dispatch('ZipArchive::getStatusString', $this);
+    }
+    public function addEmptyDir(string $dirname, int $flags = 0): bool {
+        return __all_internal_dispatch('ZipArchive::addEmptyDir', $this, $dirname, $flags);
+    }
+    public function addGlob(string $pattern, int $flags = 0, array $options = []): array|false {
+        return __all_internal_dispatch('ZipArchive::addGlob', $this, $pattern, $flags, $options);
+    }
+    public function addPattern(string $pattern, string $path = '.', array $options = []): array|false {
+        return __all_internal_dispatch('ZipArchive::addPattern', $this, $pattern, $path, $options);
+    }
+    public function addFile(string $filepath, string $entryname = '', int $start = 0, int $length = 0, int $flags = 8192): bool {
+        return __all_internal_dispatch('ZipArchive::addFile', $this, $filepath, $entryname, $start, $length, $flags);
+    }
+    public function replaceFile(string $filepath, int $index, int $start = 0, int $length = 0, int $flags = 0): bool {
+        return __all_internal_dispatch('ZipArchive::replaceFile', $this, $filepath, $index, $start, $length, $flags);
+    }
+    public function addFromString(string $name, string $content, int $flags = 8192): bool {
+        return __all_internal_dispatch('ZipArchive::addFromString', $this, $name, $content, $flags);
+    }
+    public function renameIndex(int $index, string $new_name): bool {
+        return __all_internal_dispatch('ZipArchive::renameIndex', $this, $index, $new_name);
+    }
+    public function renameName(string $name, string $new_name): bool {
+        return __all_internal_dispatch('ZipArchive::renameName', $this, $name, $new_name);
+    }
+    public function setArchiveComment(string $comment): bool {
+        return __all_internal_dispatch('ZipArchive::setArchiveComment', $this, $comment);
+    }
+    public function getArchiveComment(int $flags = 0): string|false {
+        return __all_internal_dispatch('ZipArchive::getArchiveComment', $this, $flags);
+    }
+    public function setArchiveFlag(int $flag, int $value): bool {
+        return __all_internal_dispatch('ZipArchive::setArchiveFlag', $this, $flag, $value);
+    }
+    public function getArchiveFlag(int $flag, int $flags = 0): int {
+        return __all_internal_dispatch('ZipArchive::getArchiveFlag', $this, $flag, $flags);
+    }
+    public function setCommentIndex(int $index, string $comment): bool {
+        return __all_internal_dispatch('ZipArchive::setCommentIndex', $this, $index, $comment);
+    }
+    public function setCommentName(string $name, string $comment): bool {
+        return __all_internal_dispatch('ZipArchive::setCommentName', $this, $name, $comment);
+    }
+    public function setMtimeIndex(int $index, int $timestamp, int $flags = 0): bool {
+        return __all_internal_dispatch('ZipArchive::setMtimeIndex', $this, $index, $timestamp, $flags);
+    }
+    public function setMtimeName(string $name, int $timestamp, int $flags = 0): bool {
+        return __all_internal_dispatch('ZipArchive::setMtimeName', $this, $name, $timestamp, $flags);
+    }
+    public function getCommentIndex(int $index, int $flags = 0): string|false {
+        return __all_internal_dispatch('ZipArchive::getCommentIndex', $this, $index, $flags);
+    }
+    public function getCommentName(string $name, int $flags = 0): string|false {
+        return __all_internal_dispatch('ZipArchive::getCommentName', $this, $name, $flags);
+    }
+    public function deleteIndex(int $index): bool {
+        return __all_internal_dispatch('ZipArchive::deleteIndex', $this, $index);
+    }
+    public function deleteName(string $name): bool {
+        return __all_internal_dispatch('ZipArchive::deleteName', $this, $name);
+    }
+    public function statName(string $name, int $flags = 0): array|false {
+        return __all_internal_dispatch('ZipArchive::statName', $this, $name, $flags);
+    }
+    public function statIndex(int $index, int $flags = 0): array|false {
+        return __all_internal_dispatch('ZipArchive::statIndex', $this, $index, $flags);
+    }
+    public function locateName(string $name, int $flags = 0): int|false {
+        return __all_internal_dispatch('ZipArchive::locateName', $this, $name, $flags);
+    }
+    public function getNameIndex(int $index, int $flags = 0): string|false {
+        return __all_internal_dispatch('ZipArchive::getNameIndex', $this, $index, $flags);
+    }
+    public function unchangeArchive(): bool {
+        return __all_internal_dispatch('ZipArchive::unchangeArchive', $this);
+    }
+    public function unchangeAll(): bool {
+        return __all_internal_dispatch('ZipArchive::unchangeAll', $this);
+    }
+    public function unchangeIndex(int $index): bool {
+        return __all_internal_dispatch('ZipArchive::unchangeIndex', $this, $index);
+    }
+    public function unchangeName(string $name): bool {
+        return __all_internal_dispatch('ZipArchive::unchangeName', $this, $name);
+    }
+    public function extractTo(string $pathto, array|string|null $files = null): bool {
+        return __all_internal_dispatch('ZipArchive::extractTo', $this, $pathto, $files);
+    }
+    public function getFromName(string $name, int $len = 0, int $flags = 0): string|false {
+        return __all_internal_dispatch('ZipArchive::getFromName', $this, $name, $len, $flags);
+    }
+    public function getFromIndex(int $index, int $len = 0, int $flags = 0): string|false {
+        return __all_internal_dispatch('ZipArchive::getFromIndex', $this, $index, $len, $flags);
+    }
+    public function setExternalAttributesName(string $name, int $opsys, int $attr, int $flags = 0): bool {
+        return __all_internal_dispatch('ZipArchive::setExternalAttributesName', $this, $name, $opsys, $attr, $flags);
+    }
+    public function setExternalAttributesIndex(int $index, int $opsys, int $attr, int $flags = 0): bool {
+        return __all_internal_dispatch('ZipArchive::setExternalAttributesIndex', $this, $index, $opsys, $attr, $flags);
+    }
+    public function getExternalAttributesName(string $name, &$opsys, &$attr, int $flags = 0): bool {
+        $res = __all_internal_dispatch('ZipArchive::getExternalAttributesName', $this, $name, $flags);
+        if ($res === false) { return false; }
+        $opsys = $res[0];
+        $attr = $res[1];
+        return true;
+    }
+    public function getExternalAttributesIndex(int $index, &$opsys, &$attr, int $flags = 0): bool {
+        $res = __all_internal_dispatch('ZipArchive::getExternalAttributesIndex', $this, $index, $flags);
+        if ($res === false) { return false; }
+        $opsys = $res[0];
+        $attr = $res[1];
+        return true;
+    }
+    public function setCompressionName(string $name, int $method, int $compflags = 0): bool {
+        return __all_internal_dispatch('ZipArchive::setCompressionName', $this, $name, $method, $compflags);
+    }
+    public function setCompressionIndex(int $index, int $method, int $compflags = 0): bool {
+        return __all_internal_dispatch('ZipArchive::setCompressionIndex', $this, $index, $method, $compflags);
+    }
+    public function setEncryptionName(string $name, int $method, ?string $password = null): bool {
+        return __all_internal_dispatch('ZipArchive::setEncryptionName', $this, $name, $method, $password);
+    }
+    public function setEncryptionIndex(int $index, int $method, ?string $password = null): bool {
+        return __all_internal_dispatch('ZipArchive::setEncryptionIndex', $this, $index, $method, $password);
+    }
+    public function registerProgressCallback(float $rate, callable $callback): bool {
+        return __all_internal_dispatch('ZipArchive::registerProgressCallback', $this, $rate, $callback);
+    }
+    public function registerCancelCallback(callable $callback): bool {
+        return __all_internal_dispatch('ZipArchive::registerCancelCallback', $this, $callback);
+    }
+    public function getStreamIndex(int $index, int $flags = 0) {
+        return __all_internal_dispatch('ZipArchive::getStreamIndex', $this, $index, $flags);
+    }
+    public function getStreamName(string $name, int $flags = 0) {
+        return __all_internal_dispatch('ZipArchive::getStreamName', $this, $name, $flags);
+    }
+    public function getStream(string $name) {
+        return __all_internal_dispatch('ZipArchive::getStreamName', $this, $name, 0);
+    }
+    public function count(): int {
+        return __all_internal_dispatch('ZipArchive::count', $this);
+    }
+    public static function isCompressionMethodSupported(int $method, bool $enc = true): bool {
+        return __all_internal_dispatch('ZipArchive::isCompressionMethodSupported', $method, $enc);
+    }
+    public static function isEncryptionMethodSupported(int $method, bool $enc = true): bool {
+        return __all_internal_dispatch('ZipArchive::isEncryptionMethodSupported', $method, $enc);
+    }
+}
 '@
         if ($null -eq $script:ALLPhpPreludeTriggersV18) {
             $triggers = [System.Collections.Generic.HashSet[string]]::new(
@@ -1500,7 +1813,7 @@ final class GMP {
                 'DomainException','InvalidArgumentException','LengthException','OutOfRangeException',
                 'OutOfBoundsException','OverflowException','RangeException','UnderflowException',
                 'UnexpectedValueException','JsonException','TypeError','ArgumentCountError','ValueError',
-                'ArithmeticError','DivisionByZeroError','AssertionError','UnhandledMatchError','Traversable','Iterator','EmptyIterator','OuterIterator','RecursiveIterator','IteratorAggregate','Countable','JsonSerializable','ArrayAccess','Serializable','__PHP_Incomplete_Class','Attribute','AllowDynamicProperties','Deprecated','NoDiscard','Override','DelayedTargetValidation','ReturnTypeWillChange','SensitiveParameter','SensitiveParameterValue','WeakReference','WeakMap','WeakMapIterator','MultipleIterator','Random\Engine','Random\CryptoSafeEngine','Random\RandomError','Random\BrokenRandomEngineError','Random\RandomException','Random\Engine\Mt19937','Random\Engine\PcgOneseq128XslRr64','Random\Engine\Xoshiro256StarStar','Random\Engine\Secure','Random\IntervalBoundary','Random\Randomizer','Filter\FilterException','Filter\FilterFailedException','FilterException','FilterFailedException','Generator','ClosedGeneratorException','Fiber','FiberError','ReflectionException','ReflectionType','ReflectionNamedType','ReflectionUnionType','ReflectionIntersectionType','ReflectionAttribute','ReflectionParameter','ReflectionProperty','ReflectionFunction','ReflectionMethod','ReflectionClass','ReflectionObject','ReflectionConstant','ReflectionClassConstant','UnitEnum','BackedEnum','PropertyHookType','RoundingMode','ReflectionEnum','ReflectionEnumUnitCase','ReflectionEnumBackedCase','SplObjectStorage','ArrayIterator','ArrayObject','IteratorIterator','InfiniteIterator','LimitIterator','SplFileInfo','RecursiveDirectoryIterator','FilterIterator','CallbackFilterIterator','RegexIterator','RecursiveArrayIterator','RecursiveIteratorIterator','SplDoublyLinkedList','SplStack','SplFixedArray','SplObserver','SplSubject','ReflectionReference','php_user_filter','Closure','DateTimeInterface','DateInterval','DateTimeZone','DateTime','DateTimeImmutable','Uri\UriComparisonMode','Uri\UriError','Uri\UriException','Uri\InvalidUriException','Uri\Rfc3986\Uri','Uri\WhatWg\UrlValidationErrorType','Uri\WhatWg\UrlValidationError','Uri\WhatWg\InvalidUrlException','Uri\WhatWg\Url','Directory','PhpToken','HashContext','BcMath\Number','BcMath','Number','XMLWriter','XmlWriter','XMLReader','XmlReader','XMLParser','XmlParser','DeflateContext','InflateContext','LibXMLError','libxml_get_errors','libxml_get_last_error','xml_parser_create','xml_parser_create_ns','deflate_init','inflate_init','xmlwriter_open_uri','xmlwriter_open_memory','GMP','gmp_init','gmp_import','gmp_export','gmp_intval','gmp_strval','gmp_add','gmp_sub','gmp_mul','gmp_div','gmp_div_q','gmp_div_r','gmp_div_qr','gmp_mod','gmp_divexact','gmp_pow','gmp_powm','gmp_sqrt','gmp_sqrtrem','gmp_root','gmp_rootrem','gmp_gcd','gmp_gcdext','gmp_lcm','gmp_invert','gmp_random_bits','gmp_random_range','dir','yield')) {
+                'ArithmeticError','DivisionByZeroError','AssertionError','UnhandledMatchError','Traversable','Iterator','EmptyIterator','OuterIterator','RecursiveIterator','IteratorAggregate','Countable','JsonSerializable','ArrayAccess','Serializable','__PHP_Incomplete_Class','Attribute','AllowDynamicProperties','Deprecated','NoDiscard','Override','DelayedTargetValidation','ReturnTypeWillChange','SensitiveParameter','SensitiveParameterValue','WeakReference','WeakMap','WeakMapIterator','MultipleIterator','Random\Engine','Random\CryptoSafeEngine','Random\RandomError','Random\BrokenRandomEngineError','Random\RandomException','Random\Engine\Mt19937','Random\Engine\PcgOneseq128XslRr64','Random\Engine\Xoshiro256StarStar','Random\Engine\Secure','Random\IntervalBoundary','Random\Randomizer','Filter\FilterException','Filter\FilterFailedException','FilterException','FilterFailedException','Generator','ClosedGeneratorException','Fiber','FiberError','ReflectionException','ReflectionType','ReflectionNamedType','ReflectionUnionType','ReflectionIntersectionType','ReflectionAttribute','ReflectionParameter','ReflectionProperty','ReflectionFunction','ReflectionMethod','ReflectionClass','ReflectionObject','ReflectionConstant','ReflectionClassConstant','UnitEnum','BackedEnum','PropertyHookType','RoundingMode','ReflectionEnum','ReflectionEnumUnitCase','ReflectionEnumBackedCase','SplObjectStorage','ArrayIterator','ArrayObject','IteratorIterator','InfiniteIterator','LimitIterator','SplFileInfo','RecursiveDirectoryIterator','FilterIterator','CallbackFilterIterator','RegexIterator','RecursiveArrayIterator','RecursiveIteratorIterator','SplDoublyLinkedList','SplStack','SplFixedArray','SplObserver','SplSubject','ReflectionReference','php_user_filter','Closure','DateTimeInterface','DateInterval','DateTimeZone','DateTime','DateTimeImmutable','Uri\UriComparisonMode','Uri\UriError','Uri\UriException','Uri\InvalidUriException','Uri\Rfc3986\Uri','Uri\WhatWg\UrlValidationErrorType','Uri\WhatWg\UrlValidationError','Uri\WhatWg\InvalidUrlException','Uri\WhatWg\Url','Directory','PhpToken','HashContext','BcMath\Number','BcMath','Number','XMLWriter','XmlWriter','XMLReader','XmlReader','XMLParser','XmlParser','DeflateContext','InflateContext','LibXMLError','libxml_get_errors','libxml_get_last_error','xml_parser_create','xml_parser_create_ns','deflate_init','inflate_init','xmlwriter_open_uri','xmlwriter_open_memory','GMP','gmp_init','gmp_import','gmp_export','gmp_intval','gmp_strval','gmp_add','gmp_sub','gmp_mul','gmp_div','gmp_div_q','gmp_div_r','gmp_div_qr','gmp_mod','gmp_divexact','gmp_pow','gmp_powm','gmp_sqrt','gmp_sqrtrem','gmp_root','gmp_rootrem','gmp_gcd','gmp_gcdext','gmp_lcm','gmp_invert','gmp_random_bits','gmp_random_range','ZipArchive','zip_open','dir','yield')) {
                 [void]$triggers.Add($word)
             }
             $script:ALLPhpPreludeTriggersV18 = $triggers
@@ -5920,6 +6233,688 @@ final class GMP {
             }
             return $false
         }
+        function Get-PhpZipArchiveState($obj) {
+            if ($null -ne $obj -and $obj.PSObject.Properties['ZipArchiveState'] -and $null -ne $obj.ZipArchiveState) {
+                return $obj.ZipArchiveState
+            }
+            $za = [AllPhp.ZipRuntime.PhpZipArchive]::new()
+            if ($null -ne $obj) {
+                $obj | Add-Member -NotePropertyName ZipArchiveState -NotePropertyValue $za -Force
+            }
+            return $za
+        }
+        function ConvertTo-PhpZipStatArray($st) {
+            $arr = New-PhpArray
+            Set-PhpArrayItem $arr 'name' (To-PhpBytes ([string]$st.Name)) $false
+            Set-PhpArrayItem $arr 'index' ([long]$st.Index) $false
+            Set-PhpArrayItem $arr 'crc' ([long]$st.Crc) $false
+            Set-PhpArrayItem $arr 'size' ([long]$st.Size) $false
+            Set-PhpArrayItem $arr 'mtime' ([long]$st.Mtime) $false
+            Set-PhpArrayItem $arr 'comp_size' ([long]$st.CompSize) $false
+            Set-PhpArrayItem $arr 'comp_method' ([long]$st.CompMethod) $false
+            Set-PhpArrayItem $arr 'encryption_method' ([long]$st.EncryptionMethod) $false
+            return $arr
+        }
+        function Expand-PhpZipBraces([string]$pat) {
+            $lIdx = $pat.IndexOf('{')
+            if ($lIdx -lt 0) { return @($pat) }
+            $depth = 0; $rIdx = -1; $parts = [System.Collections.Generic.List[string]]::new(); $start = $lIdx + 1
+            for ($i = $lIdx; $i -lt $pat.Length; $i++) {
+                $ch = $pat[$i]
+                if ($ch -eq '{') { $depth++ }
+                elseif ($ch -eq '}') {
+                    $depth--
+                    if ($depth -eq 0) {
+                        [void]$parts.Add($pat.Substring($start, $i - $start))
+                        $rIdx = $i
+                        break
+                    }
+                } elseif ($ch -eq ',' -and $depth -eq 1) {
+                    [void]$parts.Add($pat.Substring($start, $i - $start))
+                    $start = $i + 1
+                }
+            }
+            if ($rIdx -lt 0) { return @($pat) }
+            $prefix = $pat.Substring(0, $lIdx)
+            $suffix = $pat.Substring($rIdx + 1)
+            $res = [System.Collections.Generic.List[string]]::new()
+            foreach ($p in $parts) {
+                foreach ($exp in (Expand-PhpZipBraces ($prefix + $p + $suffix))) {
+                    [void]$res.Add($exp)
+                }
+            }
+            return $res.ToArray()
+        }
+        function Resolve-PhpZipGlobFiles([string]$pattern, [int]$globFlags) {
+            $useBrace = (($globFlags -band 1024) -ne 0) -or ($pattern.IndexOf('{') -ge 0 -and $pattern.IndexOf('}') -ge 0)
+            $patterns = if ($useBrace) { Expand-PhpZipBraces $pattern } else { @($pattern) }
+            $cwd = Get-PhpCwd
+            $found = [System.Collections.Generic.List[string]]::new()
+            $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+            foreach ($p in $patterns) {
+                if ($p.IndexOfAny([char[]]@('*','?','[')) -lt 0) {
+                    $exactF = Resolve-PhpFilesystemPath $p $false
+                    if ([IO.File]::Exists($exactF)) {
+                        if ($seen.Add($p)) { [void]$found.Add($p) }
+                        continue
+                    }
+                }
+                $lastSep = $p.LastIndexOfAny([char[]]@('/','\'))
+                $dirPart = if ($lastSep -ge 0) { $p.Substring(0, $lastSep) } else { '' }
+                $sepChar = if ($lastSep -ge 0) { $p[$lastSep] } else { '/' }
+                $filePat = if ($lastSep -ge 0) { $p.Substring($lastSep + 1) } else { $p }
+                if ([string]::IsNullOrEmpty($filePat)) { continue }
+                $searchDir = if ([string]::IsNullOrEmpty($dirPart)) { $cwd } else { Resolve-PhpFilesystemPath $dirPart $false }
+                if (-not [IO.Directory]::Exists($searchDir)) { continue }
+                $regexEsc = '^' + [regex]::Escape($filePat).Replace('\*', '.*').Replace('\?', '.') + '$'
+                $rx = [regex]::new($regexEsc, [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+                $allFiles = [IO.Directory]::GetFiles($searchDir)
+                [Array]::Sort($allFiles, [System.StringComparer]::Ordinal)
+                foreach ($fullFile in $allFiles) {
+                    $baseName = [IO.Path]::GetFileName($fullFile)
+                    if ($rx.IsMatch($baseName)) {
+                        $dispPath = if ([string]::IsNullOrEmpty($dirPart)) { $baseName } else { $dirPart.TrimEnd('/','\') + $sepChar + $baseName }
+                        if ($seen.Add($dispPath)) { [void]$found.Add($dispPath) }
+                    }
+                }
+            }
+            return $found.ToArray()
+        }
+        function Parse-PhpZipAddOptions($optVal) {
+            $res = @{
+                AddPath = ''
+                RemoveAllPath = $false
+                RemovePath = ''
+                HasCompMethod = $false; CompMethod = 0; CompFlags = 0
+                HasEncMethod = $false; EncMethod = 0; EncPassword = $null
+                HasFlags = $false; Flags = 8192
+            }
+            if (Is-PhpArray $optVal) {
+                foreach ($k in $optVal.Items.Keys) {
+                    $ks = Get-PhpKeyHostText $k
+                    $v = $optVal.Items[$k]; if (Is-PhpRefCell $v) { $v = $v.Value }
+                    switch ($ks) {
+                        'add_path' { $res.AddPath = Get-PhpHostText $v }
+                        'remove_all_path' { $res.RemoveAllPath = [bool](Is-Truthy $v) }
+                        'remove_path' { $res.RemovePath = Get-PhpHostText $v }
+                        'comp_method' { $res.HasCompMethod = $true; $res.CompMethod = [int](Convert-PhpCast $v 'int') }
+                        'comp_flags' { $res.CompFlags = [int](Convert-PhpCast $v 'int') }
+                        'enc_method' { $res.HasEncMethod = $true; $res.EncMethod = [int](Convert-PhpCast $v 'int') }
+                        'enc_password' { if ($null -ne $v) { $res.EncPassword = Get-PhpHostText $v } }
+                        'flags' { $res.HasFlags = $true; $res.Flags = [int](Convert-PhpCast $v 'int') }
+                    }
+                }
+            }
+            return $res
+        }
+        function Format-PhpZipEntryName([string]$rawFile, $opts) {
+            $name = $rawFile
+            if ($opts.RemoveAllPath) {
+                $name = [IO.Path]::GetFileName($rawFile)
+            } elseif (-not [string]::IsNullOrEmpty($opts.RemovePath)) {
+                $normN = $name.Replace('\', '/')
+                $rp = $opts.RemovePath.Replace('\', '/')
+                if ($normN.StartsWith($rp, [System.StringComparison]::Ordinal)) {
+                    $name = $name.Substring($rp.Length).TrimStart('/','\')
+                }
+            }
+            if (-not [string]::IsNullOrEmpty($opts.AddPath)) {
+                $name = $opts.AddPath.Replace('\', '/') + $name.Replace('\', '/').TrimStart('/')
+            }
+            return $name
+        }
+        function Invoke-PhpZipCloseWithCallbacks($self, $za) {
+            if ($self.PSObject.Properties['ZipIsClosing'] -and [bool]$self.ZipIsClosing) {
+                Throw-PhpError 'Error' 'ZipArchive::close(): Can not call close recursively'
+            }
+            $prevProg = $script:ALLPhpZipActiveProg
+            $prevCancel = $script:ALLPhpZipActiveCancel
+            $self | Add-Member -NotePropertyName ZipIsClosing -NotePropertyValue $true -Force
+            try {
+                $progCb = $null
+                if ($self.PSObject.Properties['ZipProgressCallback'] -and $null -ne $self.ZipProgressCallback) {
+                    $script:ALLPhpZipActiveProg = [pscustomobject]@{
+                        UserCb = $self.ZipProgressCallback
+                        Rate = if ($self.PSObject.Properties['ZipProgressRate']) { [double]$self.ZipProgressRate } else { 0.0 }
+                        LastReported = -1.0
+                    }
+                    $progCb = [Action[double]]{
+                        param([double]$val)
+                        $st = $script:ALLPhpZipActiveProg
+                        if ($null -eq $st) { return }
+                        if ($val -eq 0.0 -or $val -eq 1.0 -or $st.Rate -le 0.0 -or (($val - $st.LastReported) -ge $st.Rate)) {
+                            if ($st.LastReported -eq $val -and ($val -eq 0.0 -or $val -eq 1.0)) { return }
+                            $st.LastReported = $val
+                            [void](Invoke-PhpValueCallable $st.UserCb @([double]$val))
+                        }
+                    }
+                }
+                $cancCb = $null
+                if ($self.PSObject.Properties['ZipCancelCallback'] -and $null -ne $self.ZipCancelCallback) {
+                    $script:ALLPhpZipActiveCancel = $self.ZipCancelCallback
+                    $cancCb = [Func[bool]]{
+                        $cb = $script:ALLPhpZipActiveCancel
+                        if ($null -eq $cb) { return $false }
+                        $cv = Invoke-PhpValueCallable $cb @()
+                        if ($null -eq $cv) { return $false }
+                        if ($cv -is [bool]) { return [bool]$cv }
+                        return ([long](Convert-PhpCast $cv 'int') -ne 0)
+                    }
+                }
+                $ok = [bool]$za.Close($progCb, $cancCb)
+                $self | Add-Member -NotePropertyName ZipProgressCallback -NotePropertyValue $null -Force
+                $self | Add-Member -NotePropertyName ZipCancelCallback -NotePropertyValue $null -Force
+                return $ok
+            } finally {
+                $self | Add-Member -NotePropertyName ZipIsClosing -NotePropertyValue $false -Force
+                $script:ALLPhpZipActiveProg = $prevProg
+                $script:ALLPhpZipActiveCancel = $prevCancel
+            }
+        }
+        function Invoke-PhpZipArchiveOp([string]$op, $evalArgs) {
+            if ($op -ceq 'ZipArchive::isCompressionMethodSupported') {
+                $m = [int](Convert-PhpCast $evalArgs[1] 'int')
+                $enc = if ($evalArgs.Count -ge 3) { [bool](Is-Truthy $evalArgs[2]) } else { $true }
+                return [AllPhp.ZipRuntime.PhpZipArchive]::IsCompressionSupported($m, $enc)
+            }
+            if ($op -ceq 'ZipArchive::isEncryptionMethodSupported') {
+                $m = [int](Convert-PhpCast $evalArgs[1] 'int')
+                $enc = if ($evalArgs.Count -ge 3) { [bool](Is-Truthy $evalArgs[2]) } else { $true }
+                return [AllPhp.ZipRuntime.PhpZipArchive]::IsEncryptionSupported($m, $enc)
+            }
+            $self = $evalArgs[1]
+            $za = Get-PhpZipArchiveState $self
+            switch ($op) {
+                'ZipArchive::getProp' {
+                    $pn = Get-PhpHostText $evalArgs[2]
+                    switch ($pn) {
+                        'lastId' { return [long]$za.LastId }
+                        'status' { return [long]$za.Status }
+                        'statusSys' { return [long]$za.StatusSys }
+                        'numFiles' { return [long]$za.NumFiles }
+                        'filename' { return (To-PhpBytes ([string]$za.Filename)) }
+                        'comment' { return (To-PhpBytes ([string]$za.ArchiveCommentText)) }
+                    }
+                    return $null
+                }
+                'ZipArchive::setPropError' {
+                    $pn = Get-PhpHostText $evalArgs[2]
+                    Throw-PhpError 'Error' ('Cannot write read-only property ZipArchive::$' + $pn)
+                }
+                'ZipArchive::closeOnDestroy' {
+                    if ($za.IsOpen) {
+                        $okD = Invoke-PhpZipCloseWithCallbacks $self $za
+                        if (-not $okD -and $za.Status -eq 11) {
+                            Write-PhpDiagnostic 2 'ZipArchive::close(): No such file or directory'
+                        }
+                    }
+                    return $null
+                }
+                'ZipArchive::open' {
+                    $fnRaw = Get-PhpHostText $evalArgs[2]
+                    $flags = [int](Convert-PhpCast $evalArgs[3] 'int')
+                    if ([string]::IsNullOrEmpty($fnRaw)) {
+                        Throw-PhpError 'ValueError' 'ZipArchive::open(): Argument #1 ($filename) must not be empty'
+                    }
+                    if ($fnRaw.IndexOf([char]0) -ge 0) {
+                        Throw-PhpError 'ValueError' 'ZipArchive::open(): Argument #1 ($filename) must not contain any null bytes'
+                    }
+                    $self | Add-Member -NotePropertyName ZipProgressCallback -NotePropertyValue $null -Force
+                    $self | Add-Member -NotePropertyName ZipCancelCallback -NotePropertyValue $null -Force
+                    $resolved = Resolve-PhpFilesystemPath $fnRaw $true
+                    if (($flags -band 8) -eq 0 -and ($flags -band 4) -eq 0 -and [IO.File]::Exists($resolved)) {
+                        try {
+                            if (([IO.FileInfo]::new($resolved)).Length -eq 0) {
+                                Write-PhpDiagnostic 8192 'ZipArchive::open(): Using empty file as ZipArchive is deprecated'
+                            }
+                        } catch {}
+                    }
+                    $rc = $za.Open($resolved, $flags)
+                    if ($rc -eq 0) { return $true }
+                    return [long]$rc
+                }
+                'ZipArchive::setPassword' {
+                    $pw = Get-PhpHostText $evalArgs[2]
+                    return [bool]$za.SetPassword($pw)
+                }
+                'ZipArchive::close' {
+                    if (-not $za.IsOpen) {
+                        Throw-PhpError 'ValueError' 'Invalid or uninitialized Zip object'
+                    }
+                    $okC = Invoke-PhpZipCloseWithCallbacks $self $za
+                    if (-not $okC -and $za.Status -eq 11) {
+                        $errP = if (-not [string]::IsNullOrEmpty($za.LastErrorEntryName)) { $za.LastErrorEntryName } else { $za.Filename }
+                        Write-PhpDiagnostic 2 ('ZipArchive::close(): ' + $errP + ': No such file or directory')
+                    }
+                    return $okC
+                }
+                'ZipArchive::clearError' {
+                    $za.Status = 0
+                    $za.StatusSys = 0
+                    return $null
+                }
+                'ZipArchive::getStatusString' {
+                    return (To-PhpBytes ([AllPhp.ZipRuntime.ZipConstants]::GetErrorString($za.Status)))
+                }
+                'ZipArchive::addEmptyDir' {
+                    if (-not $za.IsOpen) { Throw-PhpError 'ValueError' 'Invalid or uninitialized Zip object' }
+                    $fl = [int](Convert-PhpCast $evalArgs[3] 'int')
+                    [byte[]]$dnBytes = (ConvertTo-PhpBuiltinBytes $evalArgs[2] 'ZipArchive::addEmptyDir' 1 'dirname').ToArray()
+                    $dn = [AllPhp.ZipRuntime.PhpZipArchive]::DecodeNameBytes($dnBytes, $fl)
+                    return [bool]$za.AddEmptyDir($dn, $fl)
+                }
+                'ZipArchive::addFromString' {
+                    if (-not $za.IsOpen) { Throw-PhpError 'ValueError' 'Invalid or uninitialized Zip object' }
+                    $fl = [int](Convert-PhpCast $evalArgs[4] 'int')
+                    [byte[]]$nameBytes = (ConvertTo-PhpBuiltinBytes $evalArgs[2] 'ZipArchive::addFromString' 1 'name').ToArray()
+                    $name = [AllPhp.ZipRuntime.PhpZipArchive]::DecodeNameBytes($nameBytes, $fl)
+                    [byte[]]$data = (ConvertTo-PhpBuiltinBytes $evalArgs[3] 'ZipArchive::addFromString' 2 'content').ToArray()
+                    return [bool]$za.AddFromString($name, $data, $fl)
+                }
+                'ZipArchive::addFile' {
+                    if (-not $za.IsOpen) { Throw-PhpError 'ValueError' 'Invalid or uninitialized Zip object' }
+                    $fpRaw = Get-PhpHostText $evalArgs[2]
+                    $enRaw = Get-PhpHostText $evalArgs[3]
+                    $st = [long](Convert-PhpCast $evalArgs[4] 'int')
+                    $ln = [long](Convert-PhpCast $evalArgs[5] 'int')
+                    $fl = [int](Convert-PhpCast $evalArgs[6] 'int')
+                    if ([string]::IsNullOrEmpty($fpRaw) -or $fpRaw.IndexOf([char]0) -ge 0) {
+                        return $false
+                    }
+                    $entryName = if ([string]::IsNullOrEmpty($enRaw)) { $fpRaw } else { $enRaw }
+                    $resolved = Resolve-PhpFilesystemPath $fpRaw $false
+                    if (-not [IO.File]::Exists($resolved)) {
+                        Write-PhpDiagnostic 2 'ZipArchive::addFile(): No such file or directory'
+                        return $false
+                    }
+                    return [bool]$za.AddFile($resolved, $entryName, $st, $ln, $fl)
+                }
+                'ZipArchive::replaceFile' {
+                    if (-not $za.IsOpen) { Throw-PhpError 'ValueError' 'Invalid or uninitialized Zip object' }
+                    $fpRaw = Get-PhpHostText $evalArgs[2]
+                    $idxL = [long](Convert-PhpCast $evalArgs[3] 'int')
+                    if ($idxL -lt 0 -or $idxL -gt [int]::MaxValue) { $za.Status = 18; return $false }
+                    $idx = [int]$idxL
+                    $st = [long](Convert-PhpCast $evalArgs[4] 'int')
+                    $ln = [long](Convert-PhpCast $evalArgs[5] 'int')
+                    $fl = [int](Convert-PhpCast $evalArgs[6] 'int')
+                    if ([string]::IsNullOrEmpty($fpRaw) -or $fpRaw.IndexOf([char]0) -ge 0) {
+                        return $false
+                    }
+                    $resolved = Resolve-PhpFilesystemPath $fpRaw $false
+                    if (-not [IO.File]::Exists($resolved)) {
+                        Write-PhpDiagnostic 2 'ZipArchive::replaceFile(): No such file or directory'
+                        return $false
+                    }
+                    return [bool]$za.ReplaceFile($resolved, $idx, $st, $ln, $fl)
+                }
+                'ZipArchive::addGlob' {
+                    if (-not $za.IsOpen) { Throw-PhpError 'ValueError' 'Invalid or uninitialized Zip object' }
+                    $pat = Get-PhpHostText $evalArgs[2]
+                    $gFlags = [int](Convert-PhpCast $evalArgs[3] 'int')
+                    $opts = Parse-PhpZipAddOptions $evalArgs[4]
+                    $normG = $pat.Replace('\', '/')
+                    $lastSlG = $normG.LastIndexOf('/')
+                    $dirG = if ($lastSlG -ge 0) { $normG.Substring(0, $lastSlG) } else { '' }
+                    $searchDirG = if ([string]::IsNullOrEmpty($dirG)) { (Get-PhpCwd) } else { Resolve-PhpFilesystemPath $dirG $false }
+                    if (-not (Test-PhpOpenBasedir $searchDirG 'ZipArchive::addGlob' $true)) {
+                        return $false
+                    }
+                    if ($opts.AddPath.Length -gt 255) {
+                        Write-PhpDiagnostic 2 ('ZipArchive::addGlob(): Entry name too long (max: 255, ' + $opts.AddPath.Length + ' given)')
+                        return $false
+                    }
+                    $matched = Resolve-PhpZipGlobFiles $pat $gFlags
+                    $outArr = New-PhpArray
+                    foreach ($mf in $matched) {
+                        $fullM = Resolve-PhpFilesystemPath $mf $false
+                        $entryName = Format-PhpZipEntryName $mf $opts
+                        if ($entryName.Length -gt 255) {
+                            Write-PhpDiagnostic 2 ('ZipArchive::addGlob(): Entry name too long (max: 255, ' + $entryName.Length + ' given)')
+                            return $false
+                        }
+                        $zFl = $opts.Flags
+                        if (-not $za.AddFilePreserveName($fullM, $entryName, 0, 0, $zFl)) { return $false }
+                        $addedIdx = $za.LastId
+                        if ($opts.HasCompMethod) { [void]$za.SetCompressionIndex($addedIdx, $opts.CompMethod, $opts.CompFlags) }
+                        if ($opts.HasEncMethod) { [void]$za.SetEncryptionIndex($addedIdx, $opts.EncMethod, $opts.EncPassword) }
+                        Set-PhpArrayItem $outArr $null (To-PhpBytes $mf) $true
+                    }
+                    return $outArr
+                }
+                'ZipArchive::addPattern' {
+                    if (-not $za.IsOpen) { Throw-PhpError 'ValueError' 'Invalid or uninitialized Zip object' }
+                    $pat = Get-PhpHostText $evalArgs[2]
+                    $dirPath = Get-PhpHostText $evalArgs[3]
+                    $opts = Parse-PhpZipAddOptions $evalArgs[4]
+                    $rxPat = $pat
+                    $rxOpts = [System.Text.RegularExpressions.RegexOptions]::None
+                    if ($pat.Length -ge 2) {
+                        $delim = $pat[0]
+                        $lastD = $pat.LastIndexOf($delim)
+                        if ($lastD -gt 0) {
+                            $rxPat = $pat.Substring(1, $lastD - 1)
+                            $mods = $pat.Substring($lastD + 1)
+                            if ($mods.IndexOf('i') -ge 0) { $rxOpts = $rxOpts -bor [System.Text.RegularExpressions.RegexOptions]::IgnoreCase }
+                            if ($mods.IndexOf('m') -ge 0) { $rxOpts = $rxOpts -bor [System.Text.RegularExpressions.RegexOptions]::Multiline }
+                            if ($mods.IndexOf('s') -ge 0) { $rxOpts = $rxOpts -bor [System.Text.RegularExpressions.RegexOptions]::Singleline }
+                        }
+                    }
+                    $rx = $null
+                    try { $rx = [regex]::new($rxPat, $rxOpts) } catch { return $false }
+                    $resolvedDir = Resolve-PhpFilesystemPath $dirPath $false
+                    if (-not (Test-PhpOpenBasedir $resolvedDir 'ZipArchive::addPattern' $true)) { return $false }
+                    if (-not [IO.Directory]::Exists($resolvedDir)) { return $false }
+                    $files = [IO.Directory]::GetFiles($resolvedDir)
+                    [Array]::Sort($files, [System.StringComparer]::Ordinal)
+                    $outArr = New-PhpArray
+                    foreach ($ff in $files) {
+                        $bn = [IO.Path]::GetFileName($ff)
+                        $relPath = if ($dirPath -eq '.' -or $dirPath -eq '') { $bn } else { $dirPath.TrimEnd('/','\') + '/' + $bn }
+                        if ($rx.IsMatch($relPath) -or $rx.IsMatch($bn)) {
+                            $entryName = Format-PhpZipEntryName $relPath $opts
+                            if ($entryName.Length -gt 255) {
+                                Write-PhpDiagnostic 2 ('ZipArchive::addPattern(): Entry name too long (max: 255, ' + $entryName.Length + ' given)')
+                                return $false
+                            }
+                            $zFl = $opts.Flags
+                            if (-not $za.AddFilePreserveName($ff, $entryName, 0, 0, $zFl)) { return $false }
+                            $addedIdx = $za.LastId
+                            if ($opts.HasCompMethod) { [void]$za.SetCompressionIndex($addedIdx, $opts.CompMethod, $opts.CompFlags) }
+                            if ($opts.HasEncMethod) { [void]$za.SetEncryptionIndex($addedIdx, $opts.EncMethod, $opts.EncPassword) }
+                            Set-PhpArrayItem $outArr $null (To-PhpBytes $relPath) $true
+                        }
+                    }
+                    return $outArr
+                }
+                'ZipArchive::renameIndex' {
+                    if (-not $za.IsOpen) { Throw-PhpError 'ValueError' 'Invalid or uninitialized Zip object' }
+                    $idxL = [long](Convert-PhpCast $evalArgs[2] 'int')
+                    if ($idxL -lt 0 -or $idxL -gt [int]::MaxValue) { $za.Status = 18; return $false }
+                    return [bool]$za.RenameIndex([int]$idxL, (Get-PhpHostText $evalArgs[3]))
+                }
+                'ZipArchive::renameName' {
+                    if (-not $za.IsOpen) { Throw-PhpError 'ValueError' 'Invalid or uninitialized Zip object' }
+                    return [bool]$za.RenameName((Get-PhpHostText $evalArgs[2]), (Get-PhpHostText $evalArgs[3]))
+                }
+                'ZipArchive::setArchiveComment' {
+                    if (-not $za.IsOpen) { Throw-PhpError 'ValueError' 'Invalid or uninitialized Zip object' }
+                    [byte[]]$cBytes = (ConvertTo-PhpBuiltinBytes $evalArgs[2] 'ZipArchive::setArchiveComment' 1 'comment').ToArray()
+                    if ($cBytes.Length -ge 65535) {
+                        Throw-PhpError 'ValueError' 'ZipArchive::setArchiveComment(): Argument #1 ($comment) must be less than 65535 bytes'
+                    }
+                    return [bool]$za.SetArchiveComment((Get-PhpHostText $evalArgs[2]))
+                }
+                'ZipArchive::getArchiveComment' {
+                    if (-not $za.IsOpen) { Throw-PhpError 'ValueError' 'Invalid or uninitialized Zip object' }
+                    $r = $za.GetArchiveComment([int](Convert-PhpCast $evalArgs[2] 'int'))
+                    if ($null -eq $r) { return $false }
+                    return (To-PhpBytes $r)
+                }
+                'ZipArchive::setArchiveFlag' {
+                    if (-not $za.IsOpen) { Throw-PhpError 'ValueError' 'Invalid or uninitialized Zip object' }
+                    return [bool]$za.SetArchiveFlag([int](Convert-PhpCast $evalArgs[2] 'int'), [int](Convert-PhpCast $evalArgs[3] 'int'))
+                }
+                'ZipArchive::getArchiveFlag' {
+                    if (-not $za.IsOpen) { Throw-PhpError 'ValueError' 'Invalid or uninitialized Zip object' }
+                    return [long]$za.GetArchiveFlag([int](Convert-PhpCast $evalArgs[2] 'int'), [int](Convert-PhpCast $evalArgs[3] 'int'))
+                }
+                'ZipArchive::setCommentIndex' {
+                    if (-not $za.IsOpen) { Throw-PhpError 'ValueError' 'Invalid or uninitialized Zip object' }
+                    $idxL = [long](Convert-PhpCast $evalArgs[2] 'int')
+                    if ($idxL -lt 0 -or $idxL -gt [int]::MaxValue) { $za.Status = 18; return $false }
+                    [byte[]]$cBytes = (ConvertTo-PhpBuiltinBytes $evalArgs[3] 'ZipArchive::setCommentIndex' 2 'comment').ToArray()
+                    if ($cBytes.Length -ge 65535) {
+                        Throw-PhpError 'ValueError' 'ZipArchive::setCommentIndex(): Argument #2 ($comment) must be less than 65535 bytes'
+                    }
+                    return [bool]$za.SetCommentIndex([int]$idxL, (Get-PhpHostText $evalArgs[3]))
+                }
+                'ZipArchive::setCommentName' {
+                    if (-not $za.IsOpen) { Throw-PhpError 'ValueError' 'Invalid or uninitialized Zip object' }
+                    $cn = Get-PhpHostText $evalArgs[2]
+                    if ([string]::IsNullOrEmpty($cn)) {
+                        Throw-PhpError 'ValueError' 'ZipArchive::setCommentName(): Argument #1 ($name) must not be empty'
+                    }
+                    [byte[]]$cBytes = (ConvertTo-PhpBuiltinBytes $evalArgs[3] 'ZipArchive::setCommentName' 2 'comment').ToArray()
+                    if ($cBytes.Length -ge 65535) {
+                        Throw-PhpError 'ValueError' 'ZipArchive::setCommentName(): Argument #2 ($comment) must be less than 65535 bytes'
+                    }
+                    return [bool]$za.SetCommentName($cn, (Get-PhpHostText $evalArgs[3]))
+                }
+                'ZipArchive::setMtimeIndex' {
+                    if (-not $za.IsOpen) { Throw-PhpError 'ValueError' 'Invalid or uninitialized Zip object' }
+                    $idxL = [long](Convert-PhpCast $evalArgs[2] 'int')
+                    if ($idxL -lt 0 -or $idxL -gt [int]::MaxValue) { $za.Status = 18; return $false }
+                    return [bool]$za.SetMtimeIndex([int]$idxL, [long](Convert-PhpCast $evalArgs[3] 'int'))
+                }
+                'ZipArchive::setMtimeName' {
+                    if (-not $za.IsOpen) { Throw-PhpError 'ValueError' 'Invalid or uninitialized Zip object' }
+                    return [bool]$za.SetMtimeName((Get-PhpHostText $evalArgs[2]), [long](Convert-PhpCast $evalArgs[3] 'int'))
+                }
+                'ZipArchive::getCommentIndex' {
+                    if (-not $za.IsOpen) { Throw-PhpError 'ValueError' 'Invalid or uninitialized Zip object' }
+                    $idxL = [long](Convert-PhpCast $evalArgs[2] 'int')
+                    if ($idxL -lt 0 -or $idxL -gt [int]::MaxValue) { $za.Status = 18; return $false }
+                    $r = $za.GetCommentIndex([int]$idxL, [int](Convert-PhpCast $evalArgs[3] 'int'))
+                    if ($null -eq $r) { return $false }
+                    return (To-PhpBytes $r)
+                }
+                'ZipArchive::getCommentName' {
+                    if (-not $za.IsOpen) { Throw-PhpError 'ValueError' 'Invalid or uninitialized Zip object' }
+                    $cn = Get-PhpHostText $evalArgs[2]
+                    if ([string]::IsNullOrEmpty($cn)) {
+                        Throw-PhpError 'ValueError' 'ZipArchive::getCommentName(): Argument #1 ($name) must not be empty'
+                    }
+                    $r = $za.GetCommentName($cn, [int](Convert-PhpCast $evalArgs[3] 'int'))
+                    if ($null -eq $r) { return $false }
+                    return (To-PhpBytes $r)
+                }
+                'ZipArchive::deleteIndex' {
+                    if (-not $za.IsOpen) { Throw-PhpError 'ValueError' 'Invalid or uninitialized Zip object' }
+                    $idxL = [long](Convert-PhpCast $evalArgs[2] 'int')
+                    if ($idxL -lt 0 -or $idxL -gt [int]::MaxValue) { $za.Status = 18; return $false }
+                    return [bool]$za.DeleteIndex([int]$idxL)
+                }
+                'ZipArchive::deleteName' {
+                    if (-not $za.IsOpen) { Throw-PhpError 'ValueError' 'Invalid or uninitialized Zip object' }
+                    return [bool]$za.DeleteName((Get-PhpHostText $evalArgs[2]))
+                }
+                'ZipArchive::statName' {
+                    if (-not $za.IsOpen) { Throw-PhpError 'ValueError' 'Invalid or uninitialized Zip object' }
+                    $st = $za.StatName((Get-PhpHostText $evalArgs[2]), [int](Convert-PhpCast $evalArgs[3] 'int'))
+                    if ($null -eq $st) { return $false }
+                    return (ConvertTo-PhpZipStatArray $st)
+                }
+                'ZipArchive::statIndex' {
+                    if (-not $za.IsOpen) { Throw-PhpError 'ValueError' 'Invalid or uninitialized Zip object' }
+                    $idxL = [long](Convert-PhpCast $evalArgs[2] 'int')
+                    if ($idxL -lt 0 -or $idxL -gt [int]::MaxValue) { $za.Status = 18; return $false }
+                    $st = $za.StatIndex([int]$idxL, [int](Convert-PhpCast $evalArgs[3] 'int'))
+                    if ($null -eq $st) { return $false }
+                    return (ConvertTo-PhpZipStatArray $st)
+                }
+                'ZipArchive::locateName' {
+                    if (-not $za.IsOpen) { Throw-PhpError 'ValueError' 'Invalid or uninitialized Zip object' }
+                    $idx = $za.LocateName((Get-PhpHostText $evalArgs[2]), [int](Convert-PhpCast $evalArgs[3] 'int'))
+                    if ($idx -lt 0) { return $false }
+                    return [long]$idx
+                }
+                'ZipArchive::getNameIndex' {
+                    if (-not $za.IsOpen) { Throw-PhpError 'ValueError' 'Invalid or uninitialized Zip object' }
+                    $idxL = [long](Convert-PhpCast $evalArgs[2] 'int')
+                    if ($idxL -lt 0 -or $idxL -gt [int]::MaxValue) { $za.Status = 18; return $false }
+                    $gFlags = [int](Convert-PhpCast $evalArgs[3] 'int')
+                    if (($gFlags -band 64) -ne 0) {
+                        $nb = $za.GetNameIndexBytes([int]$idxL, $gFlags)
+                        if ($null -eq $nb) { return $false }
+                        return ([AllPhp.ByteValues.PhpBytes]::FromBytes($nb))
+                    }
+                    $nm = $za.GetNameIndex([int]$idxL, $gFlags)
+                    if ($null -eq $nm) { return $false }
+                    return (To-PhpBytes $nm)
+                }
+                'ZipArchive::unchangeArchive' {
+                    if (-not $za.IsOpen) { Throw-PhpError 'ValueError' 'Invalid or uninitialized Zip object' }
+                    return [bool]$za.UnchangeArchive()
+                }
+                'ZipArchive::unchangeAll' {
+                    if (-not $za.IsOpen) { Throw-PhpError 'ValueError' 'Invalid or uninitialized Zip object' }
+                    return [bool]$za.UnchangeAll()
+                }
+                'ZipArchive::unchangeIndex' {
+                    if (-not $za.IsOpen) { Throw-PhpError 'ValueError' 'Invalid or uninitialized Zip object' }
+                    $idxL = [long](Convert-PhpCast $evalArgs[2] 'int')
+                    if ($idxL -lt 0 -or $idxL -gt [int]::MaxValue) { $za.Status = 18; return $false }
+                    return [bool]$za.UnchangeIndex([int]$idxL)
+                }
+                'ZipArchive::unchangeName' {
+                    if (-not $za.IsOpen) { Throw-PhpError 'ValueError' 'Invalid or uninitialized Zip object' }
+                    return [bool]$za.UnchangeName((Get-PhpHostText $evalArgs[2]))
+                }
+                'ZipArchive::extractTo' {
+                    if (-not $za.IsOpen) { Throw-PhpError 'ValueError' 'Invalid or uninitialized Zip object' }
+                    $pathto = Get-PhpHostText $evalArgs[2]
+                    if ([string]::IsNullOrEmpty($pathto)) { return $false }
+                    $destDir = Resolve-PhpFilesystemPath $pathto $true
+                    $filesArg = $evalArgs[3]
+                    [string[]]$fileList = $null
+                    if ($null -ne $filesArg) {
+                        if (Is-PhpArray $filesArg) {
+                            $tmpL = [System.Collections.Generic.List[string]]::new()
+                            foreach ($fk in $filesArg.Items.Keys) {
+                                $fv = $filesArg.Items[$fk]; if (Is-PhpRefCell $fv) { $fv = $fv.Value }
+                                [void]$tmpL.Add((Get-PhpHostText $fv))
+                            }
+                            $fileList = $tmpL.ToArray()
+                        } else {
+                            $fileList = [string[]]@((Get-PhpHostText $filesArg))
+                        }
+                    }
+                    $okExt = [bool]$za.ExtractTo($destDir, $fileList)
+                    if (-not $okExt -and $za.Status -eq 7) {
+                        $errEntry = if (-not [string]::IsNullOrEmpty($za.LastErrorEntryName)) { $za.LastErrorEntryName } else { 'entry' }
+                        Write-PhpDiagnostic 2 ('ZipArchive::extractTo(): Cannot extract "' + $errEntry + '": "CRC error"')
+                    }
+                    return $okExt
+                }
+                'ZipArchive::getFromName' {
+                    if (-not $za.IsOpen) { Throw-PhpError 'ValueError' 'Invalid or uninitialized Zip object' }
+                    $bs = $za.GetFromName((Get-PhpHostText $evalArgs[2]), [long](Convert-PhpCast $evalArgs[3] 'int'), [int](Convert-PhpCast $evalArgs[4] 'int'))
+                    if ($null -eq $bs) {
+                        if ($za.Status -eq 7) { Write-PhpDiagnostic 2 'ZipArchive::getFromName(): Cannot read entry: CRC error' }
+                        return $false
+                    }
+                    return ([AllPhp.ByteValues.PhpBytes]::FromBytes($bs))
+                }
+                'ZipArchive::getFromIndex' {
+                    if (-not $za.IsOpen) { Throw-PhpError 'ValueError' 'Invalid or uninitialized Zip object' }
+                    $idxL = [long](Convert-PhpCast $evalArgs[2] 'int')
+                    if ($idxL -lt 0 -or $idxL -gt [int]::MaxValue) { $za.Status = 18; return $false }
+                    $bs = $za.GetFromIndex([int]$idxL, [long](Convert-PhpCast $evalArgs[3] 'int'), [int](Convert-PhpCast $evalArgs[4] 'int'))
+                    if ($null -eq $bs) {
+                        if ($za.Status -eq 7) { Write-PhpDiagnostic 2 'ZipArchive::getFromIndex(): Cannot read entry: CRC error' }
+                        return $false
+                    }
+                    return ([AllPhp.ByteValues.PhpBytes]::FromBytes($bs))
+                }
+                'ZipArchive::setExternalAttributesName' {
+                    if (-not $za.IsOpen) { Throw-PhpError 'ValueError' 'Invalid or uninitialized Zip object' }
+                    return [bool]$za.SetExternalAttributesName((Get-PhpHostText $evalArgs[2]), [int](Convert-PhpCast $evalArgs[3] 'int'), [uint32]([long](Convert-PhpCast $evalArgs[4] 'int') -band 0xFFFFFFFFL))
+                }
+                'ZipArchive::setExternalAttributesIndex' {
+                    if (-not $za.IsOpen) { Throw-PhpError 'ValueError' 'Invalid or uninitialized Zip object' }
+                    $idxL = [long](Convert-PhpCast $evalArgs[2] 'int')
+                    if ($idxL -lt 0 -or $idxL -gt [int]::MaxValue) { $za.Status = 18; return $false }
+                    return [bool]$za.SetExternalAttributesIndex([int]$idxL, [int](Convert-PhpCast $evalArgs[3] 'int'), [uint32]([long](Convert-PhpCast $evalArgs[4] 'int') -band 0xFFFFFFFFL))
+                }
+                'ZipArchive::getExternalAttributesName' {
+                    if (-not $za.IsOpen) { Throw-PhpError 'ValueError' 'Invalid or uninitialized Zip object' }
+                    $eaName = Get-PhpHostText $evalArgs[2]
+                    if ([string]::IsNullOrEmpty($eaName)) {
+                        Throw-PhpError 'ValueError' 'ZipArchive::getExternalAttributesName(): Argument #1 ($name) must not be empty'
+                    }
+                    [int]$opsys = 0; [uint32]$attr = 0
+                    $ok = $za.GetExternalAttributesName($eaName, [ref]$opsys, [ref]$attr, [int](Convert-PhpCast $evalArgs[3] 'int'))
+                    if (-not $ok) { return $false }
+                    $rArr = New-PhpArray
+                    Set-PhpArrayItem $rArr ([long]0) ([long]$opsys) $false
+                    Set-PhpArrayItem $rArr ([long]1) ([long]$attr) $false
+                    return $rArr
+                }
+                'ZipArchive::getExternalAttributesIndex' {
+                    if (-not $za.IsOpen) { Throw-PhpError 'ValueError' 'Invalid or uninitialized Zip object' }
+                    $idxL = [long](Convert-PhpCast $evalArgs[2] 'int')
+                    if ($idxL -lt 0 -or $idxL -gt [int]::MaxValue) { $za.Status = 18; return $false }
+                    [int]$opsys = 0; [uint32]$attr = 0
+                    $ok = $za.GetExternalAttributesIndex([int]$idxL, [ref]$opsys, [ref]$attr, [int](Convert-PhpCast $evalArgs[3] 'int'))
+                    if (-not $ok) { return $false }
+                    $rArr = New-PhpArray
+                    Set-PhpArrayItem $rArr ([long]0) ([long]$opsys) $false
+                    Set-PhpArrayItem $rArr ([long]1) ([long]$attr) $false
+                    return $rArr
+                }
+                'ZipArchive::setCompressionName' {
+                    if (-not $za.IsOpen) { Throw-PhpError 'ValueError' 'Invalid or uninitialized Zip object' }
+                    return [bool]$za.SetCompressionName((Get-PhpHostText $evalArgs[2]), [int](Convert-PhpCast $evalArgs[3] 'int'), [int](Convert-PhpCast $evalArgs[4] 'int'))
+                }
+                'ZipArchive::setCompressionIndex' {
+                    if (-not $za.IsOpen) { Throw-PhpError 'ValueError' 'Invalid or uninitialized Zip object' }
+                    $idxL = [long](Convert-PhpCast $evalArgs[2] 'int')
+                    if ($idxL -lt 0 -or $idxL -gt [int]::MaxValue) { $za.Status = 18; return $false }
+                    return [bool]$za.SetCompressionIndex([int]$idxL, [int](Convert-PhpCast $evalArgs[3] 'int'), [int](Convert-PhpCast $evalArgs[4] 'int'))
+                }
+                'ZipArchive::setEncryptionName' {
+                    if (-not $za.IsOpen) { Throw-PhpError 'ValueError' 'Invalid or uninitialized Zip object' }
+                    $pw = if ($evalArgs.Count -ge 5 -and $null -ne $evalArgs[4]) { Get-PhpHostText $evalArgs[4] } else { $null }
+                    return [bool]$za.SetEncryptionName((Get-PhpHostText $evalArgs[2]), [int](Convert-PhpCast $evalArgs[3] 'int'), $pw)
+                }
+                'ZipArchive::setEncryptionIndex' {
+                    if (-not $za.IsOpen) { Throw-PhpError 'ValueError' 'Invalid or uninitialized Zip object' }
+                    $idxL = [long](Convert-PhpCast $evalArgs[2] 'int')
+                    if ($idxL -lt 0 -or $idxL -gt [int]::MaxValue) { $za.Status = 18; return $false }
+                    $pw = if ($evalArgs.Count -ge 5 -and $null -ne $evalArgs[4]) { Get-PhpHostText $evalArgs[4] } else { $null }
+                    return [bool]$za.SetEncryptionIndex([int]$idxL, [int](Convert-PhpCast $evalArgs[3] 'int'), $pw)
+                }
+                'ZipArchive::registerProgressCallback' {
+                    if (-not $za.IsOpen) { Throw-PhpError 'ValueError' 'Invalid or uninitialized Zip object' }
+                    $rate = [double](Convert-PhpCast $evalArgs[2] 'float')
+                    $cb = $evalArgs[3]
+                    $self | Add-Member -NotePropertyName ZipProgressRate -NotePropertyValue $rate -Force
+                    $self | Add-Member -NotePropertyName ZipProgressCallback -NotePropertyValue $cb -Force
+                    return $true
+                }
+                'ZipArchive::registerCancelCallback' {
+                    if (-not $za.IsOpen) { Throw-PhpError 'ValueError' 'Invalid or uninitialized Zip object' }
+                    $cb = $evalArgs[2]
+                    $self | Add-Member -NotePropertyName ZipCancelCallback -NotePropertyValue $cb -Force
+                    return $true
+                }
+                'ZipArchive::getStreamIndex' {
+                    if (-not $za.IsOpen) { Throw-PhpError 'ValueError' 'Invalid or uninitialized Zip object' }
+                    $idxL = [long](Convert-PhpCast $evalArgs[2] 'int')
+                    if ($idxL -lt 0 -or $idxL -gt [int]::MaxValue) { $za.Status = 18; return $false }
+                    $fl = [int](Convert-PhpCast $evalArgs[3] 'int')
+                    $zs = $za.GetStreamIndex([int]$idxL, $fl)
+                    if ($null -eq $zs) { return $false }
+                    return (New-PhpZipEntryStreamResource $zs $zs.EntryName 'rb' $false)
+                }
+                'ZipArchive::getStreamName' {
+                    if (-not $za.IsOpen) { Throw-PhpError 'ValueError' 'Invalid or uninitialized Zip object' }
+                    $nm = Get-PhpHostText $evalArgs[2]
+                    $fl = [int](Convert-PhpCast $evalArgs[3] 'int')
+                    $idx = $za.LocateName($nm, $fl)
+                    if ($idx -lt 0) { return $false }
+                    $zs = $za.GetStreamIndex($idx, $fl)
+                    if ($null -eq $zs) { return $false }
+                    return (New-PhpZipEntryStreamResource $zs $zs.EntryName 'rb' $false)
+                }
+                'ZipArchive::count' {
+                    if (-not $za.IsOpen) { Throw-PhpError 'ValueError' 'Invalid or uninitialized Zip object' }
+                    return [long]$za.NumFiles
+                }
+            }
+            return $false
+        }
         function Invoke-PhpInternalDispatch($argExprs) {
             $evalArgs = [System.Collections.Generic.List[object]]::new()
             foreach ($expr in $argExprs) {
@@ -9663,6 +10658,9 @@ final class GMP {
                     }
                     Invoke-PhpGmpUnserializeState $self $numVal $propsVal 16
                     return $null
+                }
+                { $_ -is [string] -and $_.StartsWith('ZipArchive::', [System.StringComparison]::Ordinal) } {
+                    return (Invoke-PhpZipArchiveOp $op $evalArgs)
                 }
                 'Fiber::__construct' {
                     if ($self.PSObject.Properties['FiberState'] -and $null -ne $self.FiberState) {

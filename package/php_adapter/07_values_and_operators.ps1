@@ -1231,6 +1231,26 @@
             $entries = [System.Collections.Generic.List[object]]::new()
             $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
             $isUninitLazy = Test-PhpIsUninitializedLazy $object
+            if ($object.Class -ne 'stdClass' -and (Test-PhpInstanceOf ([string]$object.Class) 'ZipArchive')) {
+                $zaDump = Get-PhpZipArchiveState $object
+                $zProps = @(
+                    @('lastId', [long]$zaDump.LastId),
+                    @('status', [long]$zaDump.Status),
+                    @('statusSys', [long]$zaDump.StatusSys),
+                    @('numFiles', [long]$zaDump.NumFiles),
+                    @('filename', (To-PhpBytes ([string]$zaDump.Filename))),
+                    @('comment', (To-PhpBytes ([string]$zaDump.ArchiveCommentText)))
+                )
+                foreach ($zp in $zProps) {
+                    if ($seen.Add($zp[0])) {
+                        [void]$entries.Add([pscustomobject]@{
+                            Name=$zp[0]; Suffix=''; PlainSuffix=''; Present=$true; TypeName=''
+                            Visibility='public'; Owner=''; Storage=$object.Props; StorageKey=$zp[0]
+                            Value=$zp[1]
+                        })
+                    }
+                }
+            }
             if ($object.Class -ne 'stdClass' -and $state.Classes.ContainsKey($object.Class)) {
                 $chain = Get-PhpClassChain $object.Class
                 for ($i = $chain.Count - 1; $i -ge 0; $i--) {

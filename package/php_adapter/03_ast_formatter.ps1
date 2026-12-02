@@ -1581,6 +1581,16 @@
                 'bzerror' { @((New-PhpBuiltinSigParam 'bz')) }
                 'bzcompress' { @((New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'block_size' $true $false $false $true ([long]4) 'int'), (New-PhpBuiltinSigParam 'work_factor' $true $false $false $true ([long]0) 'int')) }
                 'bzdecompress' { @((New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'use_less_memory' $true $false $false $true $false 'bool')) }
+                'zip_open' { @((New-PhpBuiltinSigParam 'filename' $false $false $false $true $null 'string')) }
+                'zip_close' { @((New-PhpBuiltinSigParam 'zip')) }
+                'zip_read' { @((New-PhpBuiltinSigParam 'zip')) }
+                'zip_entry_open' { @((New-PhpBuiltinSigParam 'zip_dp'), (New-PhpBuiltinSigParam 'zip_entry'), (New-PhpBuiltinSigParam 'mode' $true $false $false $true 'rb' 'string')) }
+                'zip_entry_close' { @((New-PhpBuiltinSigParam 'zip_ent')) }
+                'zip_entry_read' { @((New-PhpBuiltinSigParam 'zip_entry'), (New-PhpBuiltinSigParam 'len' $true $false $false $true ([long]1024) 'int')) }
+                'zip_entry_name' { @((New-PhpBuiltinSigParam 'zip_entry')) }
+                'zip_entry_filesize' { @((New-PhpBuiltinSigParam 'zip_entry')) }
+                'zip_entry_compressedsize' { @((New-PhpBuiltinSigParam 'zip_entry')) }
+                'zip_entry_compressionmethod' { @((New-PhpBuiltinSigParam 'zip_entry')) }
                 default { $null }
             }
             if ($null -eq $ps) { return $null }
