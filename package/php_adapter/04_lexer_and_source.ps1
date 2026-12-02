@@ -2182,6 +2182,18 @@
             $cachedConstants['LIBXML_ERR_WARNING'] = [long]1
             $cachedConstants['LIBXML_ERR_ERROR'] = [long]2
             $cachedConstants['LIBXML_ERR_FATAL'] = [long]3
+            $cachedConstants['SQLITE3_ASSOC'] = [long]1
+            $cachedConstants['SQLITE3_NUM'] = [long]2
+            $cachedConstants['SQLITE3_BOTH'] = [long]3
+            $cachedConstants['SQLITE3_INTEGER'] = [long]1
+            $cachedConstants['SQLITE3_FLOAT'] = [long]2
+            $cachedConstants['SQLITE3_TEXT'] = [long]3
+            $cachedConstants['SQLITE3_BLOB'] = [long]4
+            $cachedConstants['SQLITE3_NULL'] = [long]5
+            $cachedConstants['SQLITE3_OPEN_READONLY'] = [long]1
+            $cachedConstants['SQLITE3_OPEN_READWRITE'] = [long]2
+            $cachedConstants['SQLITE3_OPEN_CREATE'] = [long]4
+            $cachedConstants['SQLITE3_DETERMINISTIC'] = [long]2048
             $cachedConstants['XML_ERROR_NONE'] = [long]0
             $cachedConstants['XML_ERROR_NO_MEMORY'] = [long]1
             $cachedConstants['XML_ERROR_SYNTAX'] = [long]2
@@ -2596,7 +2608,7 @@
                 'sprintf','printf','vsprintf','vprintf','fprintf','number_format','ord','chr','hex2bin','dechex','nl2br',
                 'urlencode','urldecode','rawurlencode','rawurldecode','parse_str','htmlspecialchars','htmlentities','htmlspecialchars_decode',
                 'ucfirst','lcfirst','ucwords','strrev','str_pad','str_split','stripos','strrpos','strripos','str_ireplace','strtok','strrchr','uniqid','usleep',
-                'ltrim','rtrim','chop','substr_count','substr_replace','strcmp','strcasecmp','strncmp','strncasecmp','chunk_split','wordwrap','quotemeta','addslashes','addcslashes','stripslashes',
+                'ltrim','rtrim','chop','substr_count','substr_replace','strcmp','strcasecmp','strncmp','strncasecmp','strnatcmp','strnatcasecmp','chunk_split','wordwrap','quotemeta','addslashes','addcslashes','stripslashes',
                 'array_map','array_filter','array_reduce','array_unique','array_search','array_combine','array_chunk','array_column',
                 'array_fill','array_fill_keys','array_flip','array_diff','array_diff_key','array_diff_assoc','array_intersect','array_intersect_key',
                 'array_pad','array_product','array_replace','array_splice','array_is_list','array_find','array_find_key','array_any','array_all',

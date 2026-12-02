@@ -8183,6 +8183,16 @@
                         $ro | Add-Member -NotePropertyName IsClosed -NotePropertyValue $true -Force
                         continue
                     }
+                    if ($ro.PSObject.Properties['StreamKind'] -and $ro.StreamKind -ceq 'sqlite3_blob' -and $ro.PSObject.Properties['Sqlite3Blob'] -and $null -ne $ro.Sqlite3Blob) {
+                        try { [void]$ro.Sqlite3Blob.Close() } catch {}
+                        $ro | Add-Member -NotePropertyName IsClosed -NotePropertyValue $true -Force
+                        continue
+                    }
+                    if ($ro.PSObject.Properties['StreamKind'] -and $ro.StreamKind -ceq 'sqlite3_db' -and $ro.PSObject.Properties['Sqlite3Db'] -and $null -ne $ro.Sqlite3Db) {
+                        try { $ro.Sqlite3Db.ForceCloseForShutdown() } catch {}
+                        $ro | Add-Member -NotePropertyName IsClosed -NotePropertyValue $true -Force
+                        continue
+                    }
                     if ($ro.PSObject.Properties['Filters'] -and $null -ne $ro.Filters -and $ro.Filters.Count -gt 0) {
                         try {
                             $endBytes = Invoke-PhpStreamFilterChain $ro ([byte[]]::new(0)) $true 2

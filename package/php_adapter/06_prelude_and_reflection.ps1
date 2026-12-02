@@ -1872,6 +1872,191 @@ class SimpleXMLElement implements Countable, RecursiveIterator {
 }
 class SimpleXMLIterator extends SimpleXMLElement {
 }
+class SQLite3Exception extends Exception {
+}
+class SQLite3 {
+    public const int OK = 0;
+    public const int DENY = 1;
+    public const int IGNORE = 2;
+    public const int CREATE_INDEX = 1;
+    public const int CREATE_TABLE = 2;
+    public const int CREATE_TEMP_INDEX = 3;
+    public const int CREATE_TEMP_TABLE = 4;
+    public const int CREATE_TEMP_TRIGGER = 5;
+    public const int CREATE_TEMP_VIEW = 6;
+    public const int CREATE_TRIGGER = 7;
+    public const int CREATE_VIEW = 8;
+    public const int DELETE = 9;
+    public const int DROP_INDEX = 10;
+    public const int DROP_TABLE = 11;
+    public const int DROP_TEMP_INDEX = 12;
+    public const int DROP_TEMP_TABLE = 13;
+    public const int DROP_TEMP_TRIGGER = 14;
+    public const int DROP_TEMP_VIEW = 15;
+    public const int DROP_TRIGGER = 16;
+    public const int DROP_VIEW = 17;
+    public const int INSERT = 18;
+    public const int PRAGMA = 19;
+    public const int READ = 20;
+    public const int SELECT = 21;
+    public const int TRANSACTION = 22;
+    public const int UPDATE = 23;
+    public const int ATTACH = 24;
+    public const int DETACH = 25;
+    public const int ALTER_TABLE = 26;
+    public const int REINDEX = 27;
+    public const int ANALYZE = 28;
+    public const int CREATE_VTABLE = 29;
+    public const int DROP_VTABLE = 30;
+    public const int FUNCTION = 31;
+    public const int SAVEPOINT = 32;
+    public const int RECURSIVE = 33;
+    public const int COPY = 0;
+    public function __construct(string $filename, int $flags = 6, string $encryptionKey = '') {
+        __all_internal_dispatch('SQLite3::__construct', $this, $filename, $flags, $encryptionKey);
+    }
+    public function open(string $filename, int $flags = 6, string $encryptionKey = ''): void {
+        __all_internal_dispatch('SQLite3::open', $this, $filename, $flags, $encryptionKey);
+    }
+    public function close(): bool {
+        return __all_internal_dispatch('SQLite3::close', $this);
+    }
+    public static function version(): array {
+        return __all_internal_dispatch('SQLite3::version');
+    }
+    public function lastInsertRowID(): int {
+        return __all_internal_dispatch('SQLite3::lastInsertRowID', $this);
+    }
+    public function lastErrorCode(): int {
+        return __all_internal_dispatch('SQLite3::lastErrorCode', $this);
+    }
+    public function lastExtendedErrorCode(): int {
+        return __all_internal_dispatch('SQLite3::lastExtendedErrorCode', $this);
+    }
+    public function lastErrorMsg(): string {
+        return __all_internal_dispatch('SQLite3::lastErrorMsg', $this);
+    }
+    public function changes(): int {
+        return __all_internal_dispatch('SQLite3::changes', $this);
+    }
+    public function busyTimeout(int $milliseconds): bool {
+        return __all_internal_dispatch('SQLite3::busyTimeout', $this, $milliseconds);
+    }
+    public function loadExtension(string $name): bool {
+        return __all_internal_dispatch('SQLite3::loadExtension', $this, $name);
+    }
+    public function backup(SQLite3 $destination, string $sourceDatabase = 'main', string $destinationDatabase = 'main'): bool {
+        return __all_internal_dispatch('SQLite3::backup', $this, $destination, $sourceDatabase, $destinationDatabase);
+    }
+    public static function escapeString(string $string): string {
+        return __all_internal_dispatch('SQLite3::escapeString', $string);
+    }
+    public function prepare(string $query): SQLite3Stmt|false {
+        return __all_internal_dispatch('SQLite3::prepare', $this, $query);
+    }
+    public function exec(string $query): bool {
+        return __all_internal_dispatch('SQLite3::exec', $this, $query);
+    }
+    public function query(string $query): SQLite3Result|false {
+        return __all_internal_dispatch('SQLite3::query', $this, $query);
+    }
+    public function querySingle(string $query, bool $entireRow = false): mixed {
+        return __all_internal_dispatch('SQLite3::querySingle', $this, $query, $entireRow);
+    }
+    public function createFunction(string $name, callable $callback, int $argCount = -1, int $flags = 0): bool {
+        return __all_internal_dispatch('SQLite3::createFunction', $this, $name, $callback, $argCount, $flags);
+    }
+    public function createAggregate(string $name, callable $stepCallback, callable $finalCallback, int $argCount = -1): bool {
+        return __all_internal_dispatch('SQLite3::createAggregate', $this, $name, $stepCallback, $finalCallback, $argCount);
+    }
+    public function createCollation(string $name, callable $callback): bool {
+        if (func_num_args() !== 2) {
+            throw new ArgumentCountError('SQLite3::createCollation() expects exactly 2 arguments, ' . func_num_args() . ' given');
+        }
+        return __all_internal_dispatch('SQLite3::createCollation', $this, $name, $callback);
+    }
+    public function openBlob(string $table, string $column, int $rowid, string $database = 'main', int $flags = 1) {
+        return __all_internal_dispatch('SQLite3::openBlob', $this, $table, $column, $rowid, $database, $flags);
+    }
+    public function enableExceptions(bool $enable = false): bool {
+        return __all_internal_dispatch('SQLite3::enableExceptions', $this, $enable);
+    }
+    public function enableExtendedResultCodes(bool $enable = true): bool {
+        return __all_internal_dispatch('SQLite3::enableExtendedResultCodes', $this, $enable);
+    }
+    public function setAuthorizer(?callable $callback): bool {
+        return __all_internal_dispatch('SQLite3::setAuthorizer', $this, $callback);
+    }
+}
+class SQLite3Stmt {
+    public const int EXPLAIN_MODE_PREPARED = 0;
+    public const int EXPLAIN_MODE_EXPLAIN = 1;
+    public const int EXPLAIN_MODE_EXPLAIN_QUERY_PLAN = 2;
+    private function __construct() {}
+    public function bindParam(string|int $param, mixed &$var, int $type = 3): bool {
+        return __all_internal_dispatch('SQLite3Stmt::bindParam', $this, $param, $type, $var, func_num_args() >= 3);
+    }
+    public function bindValue(string|int $param, mixed $value, int $type = 3): bool {
+        return __all_internal_dispatch('SQLite3Stmt::bindValue', $this, $param, $value, $type, func_num_args() >= 3);
+    }
+    public function clear(): bool {
+        return __all_internal_dispatch('SQLite3Stmt::clear', $this);
+    }
+    public function close(): bool {
+        return __all_internal_dispatch('SQLite3Stmt::close', $this);
+    }
+    public function execute(): SQLite3Result|false {
+        return __all_internal_dispatch('SQLite3Stmt::execute', $this);
+    }
+    public function getSQL(bool $expand = false): string|false {
+        return __all_internal_dispatch('SQLite3Stmt::getSQL', $this, $expand);
+    }
+    public function paramCount(): int {
+        return __all_internal_dispatch('SQLite3Stmt::paramCount', $this);
+    }
+    public function readOnly(): bool {
+        return __all_internal_dispatch('SQLite3Stmt::readOnly', $this);
+    }
+    public function reset(): bool {
+        return __all_internal_dispatch('SQLite3Stmt::reset', $this);
+    }
+    public function setExplainMode(int $mode): bool {
+        return __all_internal_dispatch('SQLite3Stmt::setExplainMode', $this, $mode);
+    }
+    public function setExplain(int $mode): bool {
+        return __all_internal_dispatch('SQLite3Stmt::setExplain', $this, $mode);
+    }
+    public function explain(): int {
+        return __all_internal_dispatch('SQLite3Stmt::explain', $this);
+    }
+    public function busy(): bool {
+        return __all_internal_dispatch('SQLite3Stmt::busy', $this);
+    }
+}
+class SQLite3Result {
+    private function __construct() {}
+    public function numColumns(): int {
+        return __all_internal_dispatch('SQLite3Result::numColumns', $this);
+    }
+    public function columnName(int $column): string|false {
+        return __all_internal_dispatch('SQLite3Result::columnName', $this, $column);
+    }
+    public function columnType(int $column): int|false {
+        return __all_internal_dispatch('SQLite3Result::columnType', $this, $column);
+    }
+    public function fetchArray(int $mode = 3): array|false {
+        return __all_internal_dispatch('SQLite3Result::fetchArray', $this, $mode);
+    }
+    public function fetchAll(int $mode = 3): array {
+        return __all_internal_dispatch('SQLite3Result::fetchAll', $this, $mode);
+    }
+    public function reset(): bool {
+        return __all_internal_dispatch('SQLite3Result::reset', $this);
+    }
+    public function finalize(): bool {
+        return __all_internal_dispatch('SQLite3Result::finalize', $this);
+    }
+}
 '@
         if ($null -eq $script:ALLPhpPreludeTriggersV18) {
             $triggers = [System.Collections.Generic.HashSet[string]]::new(
@@ -1881,7 +2066,7 @@ class SimpleXMLIterator extends SimpleXMLElement {
                 'DomainException','InvalidArgumentException','LengthException','OutOfRangeException',
                 'OutOfBoundsException','OverflowException','RangeException','UnderflowException',
                 'UnexpectedValueException','JsonException','TypeError','ArgumentCountError','ValueError',
-                'ArithmeticError','DivisionByZeroError','AssertionError','UnhandledMatchError','Traversable','Iterator','EmptyIterator','OuterIterator','RecursiveIterator','IteratorAggregate','Countable','JsonSerializable','ArrayAccess','Serializable','__PHP_Incomplete_Class','Attribute','AllowDynamicProperties','Deprecated','NoDiscard','Override','DelayedTargetValidation','ReturnTypeWillChange','SensitiveParameter','SensitiveParameterValue','WeakReference','WeakMap','WeakMapIterator','MultipleIterator','Random\Engine','Random\CryptoSafeEngine','Random\RandomError','Random\BrokenRandomEngineError','Random\RandomException','Random\Engine\Mt19937','Random\Engine\PcgOneseq128XslRr64','Random\Engine\Xoshiro256StarStar','Random\Engine\Secure','Random\IntervalBoundary','Random\Randomizer','Filter\FilterException','Filter\FilterFailedException','FilterException','FilterFailedException','Generator','ClosedGeneratorException','Fiber','FiberError','ReflectionException','ReflectionType','ReflectionNamedType','ReflectionUnionType','ReflectionIntersectionType','ReflectionAttribute','ReflectionParameter','ReflectionProperty','ReflectionFunction','ReflectionMethod','ReflectionClass','ReflectionObject','ReflectionConstant','ReflectionClassConstant','UnitEnum','BackedEnum','PropertyHookType','RoundingMode','ReflectionEnum','ReflectionEnumUnitCase','ReflectionEnumBackedCase','SplObjectStorage','ArrayIterator','ArrayObject','IteratorIterator','InfiniteIterator','LimitIterator','SplFileInfo','RecursiveDirectoryIterator','FilterIterator','CallbackFilterIterator','RegexIterator','RecursiveArrayIterator','RecursiveIteratorIterator','SplDoublyLinkedList','SplStack','SplFixedArray','SplObserver','SplSubject','ReflectionReference','php_user_filter','Closure','DateTimeInterface','DateInterval','DateTimeZone','DateTime','DateTimeImmutable','Uri\UriComparisonMode','Uri\UriError','Uri\UriException','Uri\InvalidUriException','Uri\Rfc3986\Uri','Uri\WhatWg\UrlValidationErrorType','Uri\WhatWg\UrlValidationError','Uri\WhatWg\InvalidUrlException','Uri\WhatWg\Url','Directory','PhpToken','HashContext','BcMath\Number','BcMath','Number','XMLWriter','XmlWriter','XMLReader','XmlReader','XMLParser','XmlParser','DeflateContext','InflateContext','LibXMLError','libxml_get_errors','libxml_get_last_error','xml_parser_create','xml_parser_create_ns','deflate_init','inflate_init','xmlwriter_open_uri','xmlwriter_open_memory','GMP','gmp_init','gmp_import','gmp_export','gmp_intval','gmp_strval','gmp_add','gmp_sub','gmp_mul','gmp_div','gmp_div_q','gmp_div_r','gmp_div_qr','gmp_mod','gmp_divexact','gmp_pow','gmp_powm','gmp_sqrt','gmp_sqrtrem','gmp_root','gmp_rootrem','gmp_gcd','gmp_gcdext','gmp_lcm','gmp_invert','gmp_random_bits','gmp_random_range','ZipArchive','zip_open','SimpleXMLElement','SimpleXMLIterator','simplexml_load_string','simplexml_load_file','simplexml_import_dom','dir','yield')) {
+                'ArithmeticError','DivisionByZeroError','AssertionError','UnhandledMatchError','Traversable','Iterator','EmptyIterator','OuterIterator','RecursiveIterator','IteratorAggregate','Countable','JsonSerializable','ArrayAccess','Serializable','__PHP_Incomplete_Class','Attribute','AllowDynamicProperties','Deprecated','NoDiscard','Override','DelayedTargetValidation','ReturnTypeWillChange','SensitiveParameter','SensitiveParameterValue','WeakReference','WeakMap','WeakMapIterator','MultipleIterator','Random\Engine','Random\CryptoSafeEngine','Random\RandomError','Random\BrokenRandomEngineError','Random\RandomException','Random\Engine\Mt19937','Random\Engine\PcgOneseq128XslRr64','Random\Engine\Xoshiro256StarStar','Random\Engine\Secure','Random\IntervalBoundary','Random\Randomizer','Filter\FilterException','Filter\FilterFailedException','FilterException','FilterFailedException','Generator','ClosedGeneratorException','Fiber','FiberError','ReflectionException','ReflectionType','ReflectionNamedType','ReflectionUnionType','ReflectionIntersectionType','ReflectionAttribute','ReflectionParameter','ReflectionProperty','ReflectionFunction','ReflectionMethod','ReflectionClass','ReflectionObject','ReflectionConstant','ReflectionClassConstant','UnitEnum','BackedEnum','PropertyHookType','RoundingMode','ReflectionEnum','ReflectionEnumUnitCase','ReflectionEnumBackedCase','SplObjectStorage','ArrayIterator','ArrayObject','IteratorIterator','InfiniteIterator','LimitIterator','SplFileInfo','RecursiveDirectoryIterator','FilterIterator','CallbackFilterIterator','RegexIterator','RecursiveArrayIterator','RecursiveIteratorIterator','SplDoublyLinkedList','SplStack','SplFixedArray','SplObserver','SplSubject','ReflectionReference','php_user_filter','Closure','DateTimeInterface','DateInterval','DateTimeZone','DateTime','DateTimeImmutable','Uri\UriComparisonMode','Uri\UriError','Uri\UriException','Uri\InvalidUriException','Uri\Rfc3986\Uri','Uri\WhatWg\UrlValidationErrorType','Uri\WhatWg\UrlValidationError','Uri\WhatWg\InvalidUrlException','Uri\WhatWg\Url','Directory','PhpToken','HashContext','BcMath\Number','BcMath','Number','XMLWriter','XmlWriter','XMLReader','XmlReader','XMLParser','XmlParser','DeflateContext','InflateContext','LibXMLError','libxml_get_errors','libxml_get_last_error','xml_parser_create','xml_parser_create_ns','deflate_init','inflate_init','xmlwriter_open_uri','xmlwriter_open_memory','GMP','gmp_init','gmp_import','gmp_export','gmp_intval','gmp_strval','gmp_add','gmp_sub','gmp_mul','gmp_div','gmp_div_q','gmp_div_r','gmp_div_qr','gmp_mod','gmp_divexact','gmp_pow','gmp_powm','gmp_sqrt','gmp_sqrtrem','gmp_root','gmp_rootrem','gmp_gcd','gmp_gcdext','gmp_lcm','gmp_invert','gmp_random_bits','gmp_random_range','ZipArchive','zip_open','SimpleXMLElement','SimpleXMLIterator','simplexml_load_string','simplexml_load_file','simplexml_import_dom','SQLite3','SQLite3Stmt','SQLite3Result','SQLite3Exception','dir','yield')) {
                 [void]$triggers.Add($word)
             }
             $script:ALLPhpPreludeTriggersV18 = $triggers
@@ -7347,6 +7532,776 @@ class SimpleXMLIterator extends SimpleXMLElement {
             }
             return $null
         }
+        function Test-PhpSqlite3CallbackParam0ByRef($cb) {
+            try {
+                $def = Get-PhpValueCallableDefinition $cb
+                if ($null -ne $def -and $def.Params.Count -gt 0 -and [bool]$def.Params[0].ByRef) { return $true }
+            } catch {}
+            return $false
+        }
+        function Ensure-PhpSqlite3CallbackDelegates {
+            if ($null -eq [AllPhp.Sqlite3Runtime.Sqlite3Callbacks]::OnUdf) {
+                [AllPhp.Sqlite3Runtime.Sqlite3Callbacks]::OnUdf = [AllPhp.Sqlite3Runtime.Sqlite3UdfDelegate]{
+                    param([int]$cbId, $nativeArgs, [string[]]$errBox)
+                    if ($null -ne $state -and $state.ContainsKey('Sqlite3PendingCallbackEx') -and $null -ne $state['Sqlite3PendingCallbackEx']) {
+                        $errBox[0] = '__PHP_EX__'
+                        return $null
+                    }
+                    $cbMap = if ($null -ne $state -and $state.ContainsKey('Sqlite3Callbacks')) { $state['Sqlite3Callbacks'] } else { $null }
+                    if ($null -eq $cbMap -or -not $cbMap.ContainsKey($cbId)) {
+                        return [AllPhp.Sqlite3Runtime.Sqlite3Val]::MakeNull()
+                    }
+                    $entry = $cbMap[$cbId]
+                    $phpArgs = @()
+                    if ($null -ne $nativeArgs) {
+                        foreach ($nv in $nativeArgs) {
+                            $phpArgs += ,(Convert-Sqlite3ValToPhp $nv)
+                        }
+                    }
+                    try {
+                        $ret = Invoke-PhpValueCallable $entry.Fn $phpArgs 'SQLite3::createFunction' $null $true
+                        return (Convert-PhpToSqlite3Val $ret 0 $false)
+                    } catch {
+                        $th = Get-PhpThrown $_
+                        if ($null -ne $th) {
+                            Remove-PhpCaughtThrown $_
+                            $state['Sqlite3PendingCallbackEx'] = $th
+                            $msg = if ($th.PSObject.Properties['Props'] -and $th.Props.ContainsKey('message')) { Get-PhpHostText $th.Props['message'] } else { 'Exception in callback' }
+                            $errBox[0] = $msg
+                        } else {
+                            $errBox[0] = [string]$_.Exception.Message
+                        }
+                        return $null
+                    }
+                }
+            }
+            if ($null -eq [AllPhp.Sqlite3Runtime.Sqlite3Callbacks]::OnAggStep) {
+                [AllPhp.Sqlite3Runtime.Sqlite3Callbacks]::OnAggStep = [AllPhp.Sqlite3Runtime.Sqlite3AggStepDelegate]{
+                    param([int]$cbId, [long]$ctxKey, [int]$rowNum, $nativeArgs, [string[]]$errBox)
+                    if ($null -ne $state -and $state.ContainsKey('Sqlite3PendingCallbackEx') -and $null -ne $state['Sqlite3PendingCallbackEx']) {
+                        $errBox[0] = '__PHP_EX__'
+                        return
+                    }
+                    $cbMap = if ($null -ne $state -and $state.ContainsKey('Sqlite3Callbacks')) { $state['Sqlite3Callbacks'] } else { $null }
+                    if ($null -eq $cbMap -or -not $cbMap.ContainsKey($cbId)) { return }
+                    $entry = $cbMap[$cbId]
+                    if (-not $state.ContainsKey('Sqlite3AggCtxs') -or $null -eq $state['Sqlite3AggCtxs']) {
+                        $state['Sqlite3AggCtxs'] = @{}
+                    }
+                    $aggMap = $state['Sqlite3AggCtxs']
+                    if (-not $aggMap.ContainsKey($ctxKey)) {
+                        $aggMap[$ctxKey] = [pscustomobject]@{ PhpType = 'refcell'; Value = $null }
+                    }
+                    $ctxCell = $aggMap[$ctxKey]
+                    $byRef0 = Test-PhpSqlite3CallbackParam0ByRef $entry.StepFn
+                    $phpArgs = [System.Collections.Generic.List[object]]::new()
+                    [void]$phpArgs.Add($(if ($byRef0) { $ctxCell } else { $ctxCell.Value }))
+                    [void]$phpArgs.Add([long]$rowNum)
+                    if ($null -ne $nativeArgs) {
+                        foreach ($nv in $nativeArgs) {
+                            [void]$phpArgs.Add((Convert-Sqlite3ValToPhp $nv))
+                        }
+                    }
+                    try {
+                        $stepRet = Invoke-PhpValueCallable $entry.StepFn $phpArgs.ToArray() 'SQLite3::createAggregate' $null $true
+                        if (-not $byRef0) { $ctxCell.Value = $stepRet }
+                    } catch {
+                        $th = Get-PhpThrown $_
+                        if ($null -ne $th) {
+                            Remove-PhpCaughtThrown $_
+                            $state['Sqlite3PendingCallbackEx'] = $th
+                            $msg = if ($th.PSObject.Properties['Props'] -and $th.Props.ContainsKey('message')) { Get-PhpHostText $th.Props['message'] } else { 'Exception in callback' }
+                            $errBox[0] = $msg
+                        } else {
+                            $errBox[0] = [string]$_.Exception.Message
+                        }
+                    }
+                }
+            }
+            if ($null -eq [AllPhp.Sqlite3Runtime.Sqlite3Callbacks]::OnAggFinal) {
+                [AllPhp.Sqlite3Runtime.Sqlite3Callbacks]::OnAggFinal = [AllPhp.Sqlite3Runtime.Sqlite3AggFinalDelegate]{
+                    param([int]$cbId, [long]$ctxKey, [int]$rowNum, [string[]]$errBox)
+                    if ($null -ne $state -and $state.ContainsKey('Sqlite3PendingCallbackEx') -and $null -ne $state['Sqlite3PendingCallbackEx']) {
+                        $errBox[0] = '__PHP_EX__'
+                        return $null
+                    }
+                    $cbMap = if ($null -ne $state -and $state.ContainsKey('Sqlite3Callbacks')) { $state['Sqlite3Callbacks'] } else { $null }
+                    if ($null -eq $cbMap -or -not $cbMap.ContainsKey($cbId)) {
+                        return [AllPhp.Sqlite3Runtime.Sqlite3Val]::MakeNull()
+                    }
+                    $entry = $cbMap[$cbId]
+                    $aggMap = if ($state.ContainsKey('Sqlite3AggCtxs')) { $state['Sqlite3AggCtxs'] } else { $null }
+                    $ctxCell = if ($null -ne $aggMap -and $ctxKey -ne 0 -and $aggMap.ContainsKey($ctxKey)) {
+                        $aggMap[$ctxKey]
+                    } else {
+                        [pscustomobject]@{ PhpType = 'refcell'; Value = $null }
+                    }
+                    $byRef0 = Test-PhpSqlite3CallbackParam0ByRef $entry.FinalFn
+                    $ctxArg = if ($byRef0) { $ctxCell } else { $ctxCell.Value }
+                    try {
+                        $ret = Invoke-PhpValueCallable $entry.FinalFn @($ctxArg, [long]$rowNum) 'SQLite3::createAggregate' $null $true
+                        return (Convert-PhpToSqlite3Val $ret 0 $false)
+                    } catch {
+                        $th = Get-PhpThrown $_
+                        if ($null -ne $th) {
+                            Remove-PhpCaughtThrown $_
+                            $state['Sqlite3PendingCallbackEx'] = $th
+                            $msg = if ($th.PSObject.Properties['Props'] -and $th.Props.ContainsKey('message')) { Get-PhpHostText $th.Props['message'] } else { 'Exception in callback' }
+                            $errBox[0] = $msg
+                        } else {
+                            $errBox[0] = [string]$_.Exception.Message
+                        }
+                        return $null
+                    } finally {
+                        if ($null -ne $aggMap -and $ctxKey -ne 0 -and $aggMap.ContainsKey($ctxKey)) {
+                            $aggMap.Remove($ctxKey)
+                        }
+                    }
+                }
+            }
+            if ($null -eq [AllPhp.Sqlite3Runtime.Sqlite3Callbacks]::OnCollation) {
+                [AllPhp.Sqlite3Runtime.Sqlite3Callbacks]::OnCollation = [AllPhp.Sqlite3Runtime.Sqlite3CollationDelegate]{
+                    param([int]$cbId, [byte[]]$a, [byte[]]$b)
+                    if ($null -ne $state -and $state.ContainsKey('Sqlite3PendingCallbackEx') -and $null -ne $state['Sqlite3PendingCallbackEx']) {
+                        return 0
+                    }
+                    $cbMap = if ($null -ne $state -and $state.ContainsKey('Sqlite3Callbacks')) { $state['Sqlite3Callbacks'] } else { $null }
+                    if ($null -eq $cbMap -or -not $cbMap.ContainsKey($cbId)) { return 0 }
+                    $entry = $cbMap[$cbId]
+                    $pa = [AllPhp.ByteValues.PhpBytes]::FromBytes($a)
+                    $pb = [AllPhp.ByteValues.PhpBytes]::FromBytes($b)
+                    try {
+                        $ret = Invoke-PhpValueCallable $entry.Fn @($pa, $pb) 'SQLite3::createCollation' $null $true
+                        $iv = [long](Convert-PhpCast $ret 'int')
+                        if ($iv -lt 0) { return -1 }
+                        if ($iv -gt 0) { return 1 }
+                        return 0
+                    } catch {
+                        $th = Get-PhpThrown $_
+                        if ($null -ne $th) {
+                            Remove-PhpCaughtThrown $_
+                            $state['Sqlite3PendingCallbackEx'] = $th
+                        }
+                        return 0
+                    }
+                }
+            }
+            if ($null -eq [AllPhp.Sqlite3Runtime.Sqlite3Callbacks]::OnAuthorizer) {
+                [AllPhp.Sqlite3Runtime.Sqlite3Callbacks]::OnAuthorizer = [AllPhp.Sqlite3Runtime.Sqlite3AuthorizerDelegate]{
+                    param([int]$cbId, [int]$action, [byte[]]$a1, [byte[]]$a2, [byte[]]$dbName, [byte[]]$trigName, [string[]]$errBox)
+                    if ($null -ne $state -and $state.ContainsKey('Sqlite3PendingCallbackEx') -and $null -ne $state['Sqlite3PendingCallbackEx']) {
+                        $errBox[0] = '__PHP_EX__'
+                        return 1
+                    }
+                    $obVal = if ($null -ne $state -and $state.Ini.ContainsKey('open_basedir')) { [string]$state.Ini['open_basedir'] } else { '' }
+                    if (-not [string]::IsNullOrEmpty($obVal) -and $action -eq 24) {
+                        if ($null -eq $a1) { return 1 }
+                        $rawAtt = [System.Text.Encoding]::UTF8.GetString($a1)
+                        if ($rawAtt -cne ':memory:' -and -not [string]::IsNullOrEmpty($rawAtt)) {
+                            $attPath = $rawAtt
+                            if ($attPath.StartsWith('file:', [System.StringComparison]::OrdinalIgnoreCase)) {
+                                $attPath = $attPath.Substring(5)
+                                if ($attPath.StartsWith('//localhost/', [System.StringComparison]::OrdinalIgnoreCase)) {
+                                    $attPath = $attPath.Substring(11)
+                                } elseif ($attPath.StartsWith('//', [System.StringComparison]::Ordinal)) {
+                                    $attPath = $attPath.Substring(2)
+                                }
+                                $qIdx = $attPath.IndexOfAny(@('?', '#'))
+                                if ($qIdx -ge 0) { $attPath = $attPath.Substring(0, $qIdx) }
+                                try { $attPath = [System.Uri]::UnescapeDataString($attPath) } catch {}
+                            }
+                            $resolvedAtt = Resolve-PhpFilesystemPath $attPath $false
+                            if (-not (Test-PhpOpenBasedir $resolvedAtt 'SQLite3::query' $false)) {
+                                return 1
+                            }
+                        }
+                    }
+                    $cbMap = if ($null -ne $state -and $state.ContainsKey('Sqlite3Callbacks')) { $state['Sqlite3Callbacks'] } else { $null }
+                    if ($null -eq $cbMap -or -not $cbMap.ContainsKey($cbId)) { return 0 }
+                    $entry = $cbMap[$cbId]
+                    if ($null -eq $entry.Fn) { return 0 }
+                    $p1 = if ($null -eq $a1) { $null } else { [AllPhp.ByteValues.PhpBytes]::FromBytes($a1) }
+                    $p2 = if ($null -eq $a2) { $null } else { [AllPhp.ByteValues.PhpBytes]::FromBytes($a2) }
+                    $p3 = if ($null -eq $dbName) { $null } else { [AllPhp.ByteValues.PhpBytes]::FromBytes($dbName) }
+                    $p4 = if ($null -eq $trigName) { $null } else { [AllPhp.ByteValues.PhpBytes]::FromBytes($trigName) }
+                    try {
+                        $ret = Invoke-PhpValueCallable $entry.Fn @([long]$action, $p1, $p2, $p3, $p4) 'SQLite3::setAuthorizer' $null $true
+                        if (-not ($ret -is [int] -or $ret -is [long])) {
+                            try { Throw-PhpError 'ValueError' 'The authorizer callback returned an invalid type: expected int' } catch {
+                                $th = Get-PhpThrown $_
+                                if ($null -ne $th) { Remove-PhpCaughtThrown $_; $state['Sqlite3PendingCallbackEx'] = $th; $state['Sqlite3PendingAuthChain'] = $true }
+                            }
+                            $errBox[0] = '__AUTH_INVALID__'
+                            return 1
+                        }
+                        $iv = [long]$ret
+                        if ($iv -notin @(0, 1, 2)) {
+                            try { Throw-PhpError 'ValueError' ('The authorizer callback returned an invalid value: ' + [string]$iv) } catch {
+                                $th = Get-PhpThrown $_
+                                if ($null -ne $th) { Remove-PhpCaughtThrown $_; $state['Sqlite3PendingCallbackEx'] = $th; $state['Sqlite3PendingAuthChain'] = $true }
+                            }
+                            $errBox[0] = '__AUTH_INVALID__'
+                            return 1
+                        }
+                        return [int]$iv
+                    } catch {
+                        $th = Get-PhpThrown $_
+                        if ($null -ne $th) {
+                            Remove-PhpCaughtThrown $_
+                            $state['Sqlite3PendingCallbackEx'] = $th
+                            $errBox[0] = '__PHP_EX__'
+                        } else {
+                            $errBox[0] = [string]$_.Exception.Message
+                        }
+                        return 1
+                    }
+                }
+            }
+        }
+        function Convert-Sqlite3ValToPhp($sv) {
+            if ($null -eq $sv -or $sv.Kind -eq [AllPhp.Sqlite3Runtime.Sqlite3ValKind]::Null) { return $null }
+            if ($sv.Kind -eq [AllPhp.Sqlite3Runtime.Sqlite3ValKind]::Int64) { return [long]$sv.IntVal }
+            if ($sv.Kind -eq [AllPhp.Sqlite3Runtime.Sqlite3ValKind]::Double) { return [double]$sv.DoubleVal }
+            return [AllPhp.ByteValues.PhpBytes]::FromBytes($sv.BytesVal)
+        }
+        function Convert-PhpToSqlite3Bytes($val) {
+            if ($null -ne $val -and $val.PSObject.Properties['IsPhpResource'] -and [bool]$val.IsPhpResource) {
+                if ($val.PSObject.Properties['StreamKind'] -and ($val.StreamKind -ceq 'sqlite3_blob' -or $val.StreamKind -ceq 'zlib' -or $val.StreamKind -ceq 'bz2' -or $val.StreamKind -ceq 'zip' -or $val.StreamKind -ceq 'memory')) {
+                    $sRes = Invoke-PhpFunction 'stream_get_contents' @($val)
+                    if ($sRes -is [AllPhp.ByteValues.PhpBytes]) { return ,($sRes.ToArray()) }
+                    if ($sRes -is [string]) { return ,([AllPhp.ByteValues.PhpBytes]::FromUtf8($sRes).ToArray()) }
+                    return ,([byte[]]::new(0))
+                }
+                $ms = [System.IO.MemoryStream]::new()
+                try {
+                    while ($true) {
+                        $chunk = Invoke-PhpFunction 'fread' @($val, [long]8192)
+                        if ($chunk -is [AllPhp.ByteValues.PhpBytes]) {
+                            $ca = $chunk.ToArray()
+                            if ($ca.Length -eq 0) { break }
+                            $ms.Write($ca, 0, $ca.Length)
+                        } elseif ($chunk -is [string] -and $chunk.Length -gt 0) {
+                            $ca = [AllPhp.ByteValues.PhpBytes]::FromUtf8($chunk).ToArray()
+                            $ms.Write($ca, 0, $ca.Length)
+                        } else {
+                            break
+                        }
+                    }
+                    return ,($ms.ToArray())
+                } finally {
+                    $ms.Dispose()
+                }
+            }
+            if ($val -is [AllPhp.ByteValues.PhpBytes]) { return ,($val.ToArray()) }
+            $strObj = Convert-PhpCast $val 'string'
+            if ($strObj -is [AllPhp.ByteValues.PhpBytes]) { return ,($strObj.ToArray()) }
+            return ,([AllPhp.ByteValues.PhpBytes]::FromUtf8([string]$strObj).ToArray())
+        }
+        function Convert-PhpToSqlite3Val($val, [int]$type, [bool]$explicitType) {
+            if (Is-PhpRefCell $val) { $val = $val.Value }
+            if ($explicitType) {
+                if ($type -eq 5) { return [AllPhp.Sqlite3Runtime.Sqlite3Val]::MakeNull() }
+                if ($type -eq 1) {
+                    if ($null -eq $val) { return [AllPhp.Sqlite3Runtime.Sqlite3Val]::MakeInt([long]0) }
+                    return [AllPhp.Sqlite3Runtime.Sqlite3Val]::MakeInt([long](Convert-PhpCast $val 'int'))
+                }
+                if ($type -eq 2) {
+                    return [AllPhp.Sqlite3Runtime.Sqlite3Val]::MakeDouble([double](Convert-PhpCast $val 'float'))
+                }
+                if ($type -eq 4) {
+                    if ($null -eq $val) { return [AllPhp.Sqlite3Runtime.Sqlite3Val]::MakeNull() }
+                    return [AllPhp.Sqlite3Runtime.Sqlite3Val]::MakeBlob((Convert-PhpToSqlite3Bytes $val))
+                }
+                if ($null -eq $val) { return [AllPhp.Sqlite3Runtime.Sqlite3Val]::MakeNull() }
+                return [AllPhp.Sqlite3Runtime.Sqlite3Val]::MakeText((Convert-PhpToSqlite3Bytes $val))
+            }
+            if ($null -eq $val) { return [AllPhp.Sqlite3Runtime.Sqlite3Val]::MakeNull() }
+            if ($val -is [bool]) {
+                $bv = if ($val) { [long]1 } else { [long]0 }
+                return [AllPhp.Sqlite3Runtime.Sqlite3Val]::MakeInt($bv)
+            }
+            if ($val -is [int] -or $val -is [long]) { return [AllPhp.Sqlite3Runtime.Sqlite3Val]::MakeInt([long]$val) }
+            if ($val -is [double] -or $val -is [float] -or $val -is [decimal]) { return [AllPhp.Sqlite3Runtime.Sqlite3Val]::MakeDouble([double]$val) }
+            return [AllPhp.Sqlite3Runtime.Sqlite3Val]::MakeText((Convert-PhpToSqlite3Bytes $val))
+        }
+        function Throw-PhpPendingSqlite3CallbackException {
+            if ($null -ne $state -and $state.ContainsKey('Sqlite3PendingCallbackEx') -and $null -ne $state['Sqlite3PendingCallbackEx']) {
+                if ($state.ContainsKey('Sqlite3PendingAuthChain') -and [bool]$state['Sqlite3PendingAuthChain']) {
+                    return
+                }
+                $ex = $state['Sqlite3PendingCallbackEx']
+                $state['Sqlite3PendingCallbackEx'] = $null
+                Throw-PhpObject $ex
+            }
+        }
+        function Invoke-PhpSqlite3Failure($db, [string]$opName, [string]$msg, [long]$code = 0) {
+            if ($null -ne $state -and $state.ContainsKey('Sqlite3PendingCallbackEx') -and $null -ne $state['Sqlite3PendingCallbackEx']) {
+                $prevEx = $state['Sqlite3PendingCallbackEx']
+                $isChain = ($state.ContainsKey('Sqlite3PendingAuthChain') -and [bool]$state['Sqlite3PendingAuthChain'])
+                $state['Sqlite3PendingCallbackEx'] = $null
+                $state['Sqlite3PendingAuthChain'] = $false
+                if ($isChain) {
+                    try { Throw-PhpError 'SQLite3Exception' $msg '' $code } catch {
+                        $outerEx = Get-PhpThrown $_
+                        if ($null -ne $outerEx) { Link-PhpExceptionPrevious $outerEx $prevEx }
+                        throw
+                    }
+                }
+                Throw-PhpObject $prevEx
+            }
+            if ($null -ne $db -and [bool]$db.EnableExceptions) {
+                Throw-PhpError 'SQLite3Exception' $msg '' $code
+            }
+            Write-PhpDiagnostic 2 ($opName + '(): ' + $msg)
+            return $false
+        }
+        function New-PhpSqlite3StmtObj($st) {
+            return [pscustomobject]@{
+                PhpType = 'object'; Id = (New-PhpObjectId); Class = 'SQLite3Stmt'
+                Props = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                Sqlite3Stmt = $st
+                Sqlite3BoundParams = @{}
+            }
+        }
+        function New-PhpSqlite3ResultObj($sr) {
+            return [pscustomobject]@{
+                PhpType = 'object'; Id = (New-PhpObjectId); Class = 'SQLite3Result'
+                Props = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                Sqlite3Result = $sr
+            }
+        }
+        function Resolve-PhpSqlite3ParamIndex($st, $paramVal, [string]$methodName) {
+            if ($paramVal -is [int] -or $paramVal -is [long]) {
+                return [int]$paramVal
+            }
+            $pTxt = Get-PhpHostText $paramVal
+            if ($pTxt -cmatch '^[0-9]+$') {
+                $n = [long]0
+                if ([long]::TryParse($pTxt, [ref]$n) -and $n -le [int]::MaxValue) { return [int]$n }
+            }
+            [bool]$inv = $false
+            return $st.FindParamIndex($pTxt, [ref]$inv)
+        }
+        function Sync-PhpSqlite3StmtBoundParams($self, $st) {
+            if (-not $self.PSObject.Properties['Sqlite3BoundParams'] -or $null -eq $self.Sqlite3BoundParams) { return }
+            foreach ($k in @($self.Sqlite3BoundParams.Keys)) {
+                $bp = $self.Sqlite3BoundParams[$k]
+                $v = if ($null -ne $bp.RefCell) { $bp.RefCell.Value } else { $bp.ValueSnapshot }
+                $exp = if ($bp.PSObject.Properties['ExplicitType']) { [bool]$bp.ExplicitType } else { $true }
+                $sv = Convert-PhpToSqlite3Val $v ([int]$bp.Type) $exp
+                [void]$st.BindVal([int]$k, $sv)
+            }
+        }
+        function Build-PhpSqlite3RowArray($row, [int]$mode) {
+            $arr = New-PhpArray
+            $nCols = if ($null -ne $row.Values) { $row.Values.Count } else { 0 }
+            for ($i = 0; $i -lt $nCols; $i++) {
+                $pv = Convert-Sqlite3ValToPhp $row.Values[$i]
+                if (($mode -band 2) -ne 0) {
+                    Set-PhpArrayItem $arr ([long]$i) $pv $false
+                }
+                if (($mode -band 1) -ne 0) {
+                    $colName = if ($null -ne $row.ColNames -and $i -lt $row.ColNames.Length) { [string]$row.ColNames[$i] } else { [string]$i }
+                    Set-PhpArrayItem $arr $colName $pv $false
+                }
+            }
+            return $arr
+        }
+        function Invoke-PhpSqlite3Op([string]$op, $evalArgs) {
+            switch ($op) {
+                'SQLite3::version' {
+                    $arr = New-PhpArray
+                    Set-PhpArrayItem $arr 'versionString' ([AllPhp.ByteValues.PhpBytes]::FromUtf8([AllPhp.Sqlite3Runtime.Sqlite3Db]::LibVersion())) $false
+                    Set-PhpArrayItem $arr 'versionNumber' ([long][AllPhp.Sqlite3Runtime.Sqlite3Db]::LibVersionNumber()) $false
+                    return $arr
+                }
+                'SQLite3::escapeString' {
+                    $rawBytes = Convert-PhpToSqlite3Bytes $evalArgs[1]
+                    $cnt = 0
+                    foreach ($b in $rawBytes) { if ($b -eq 0x27) { $cnt++ } }
+                    if ($cnt -eq 0) { return [AllPhp.ByteValues.PhpBytes]::FromBytes($rawBytes) }
+                    $outB = [byte[]]::new($rawBytes.Length + $cnt)
+                    $j = 0
+                    foreach ($b in $rawBytes) {
+                        $outB[$j++] = $b
+                        if ($b -eq 0x27) { $outB[$j++] = 0x27 }
+                    }
+                    return [AllPhp.ByteValues.PhpBytes]::FromBytes($outB)
+                }
+            }
+            $self = $evalArgs[1]
+            if ($op -in @('SQLite3::__construct','SQLite3::open')) {
+                $rawFile = Get-PhpHostText $evalArgs[2]
+                $flags = if ($evalArgs.Count -ge 4 -and $null -ne $evalArgs[3]) { [int](Convert-PhpCast $evalArgs[3] 'int') } else { 6 }
+                $oldDb = if ($self.PSObject.Properties['Sqlite3Db']) { $self.Sqlite3Db } else { $null }
+                if ($op -ceq 'SQLite3::open' -and $null -ne $oldDb -and -not $oldDb.Closed) {
+                    Throw-PhpError 'Exception' 'Already initialised DB Object'
+                }
+                if ($null -ne $oldDb -and -not $oldDb.Closed) {
+                    $ek = ''; $em = ''
+                    [void]$oldDb.Close([ref]$ek, [ref]$em)
+                }
+                $openTarget = $rawFile
+                if (-not [string]::IsNullOrEmpty($rawFile) -and $rawFile -cne ':memory:' -and -not $rawFile.StartsWith('file:', [System.StringComparison]::OrdinalIgnoreCase)) {
+                    $openTarget = Resolve-PhpFilesystemPath $rawFile $false
+                    if (-not (Test-PhpOpenBasedir $openTarget $op $true)) {
+                        Throw-PhpError 'Exception' ('open_basedir prohibits opening ' + $rawFile)
+                    }
+                }
+                $defensive = $false
+                if ($state.Ini.ContainsKey('sqlite3.defensive')) {
+                    $dv = ([string]$state.Ini['sqlite3.defensive']).Trim()
+                    $defensive = ($dv -iin @('1','true','on','yes') -or ($dv -cmatch '^\d+$' -and [int]$dv -ne 0))
+                }
+                $openRes = [AllPhp.Sqlite3Runtime.Sqlite3Db]::Open($openTarget, $flags, $defensive)
+                if (-not $openRes.Ok) {
+                    Throw-PhpError 'SQLite3Exception' ([string]$openRes.ErrorMessage) '' ([long]$openRes.ErrorCode)
+                }
+                $newDb = [AllPhp.Sqlite3Runtime.Sqlite3Db]::TakeLastOpenedDb()
+                $self | Add-Member -NotePropertyName Sqlite3Db -NotePropertyValue $newDb -Force
+                [void](Register-PhpOpenResource ([pscustomobject]@{ StreamKind = 'sqlite3_db'; Sqlite3Db = $newDb; IsPhpResource = $false; IsClosed = $false }))
+                if ($state.Ini.ContainsKey('open_basedir') -and -not [string]::IsNullOrEmpty([string]$state.Ini['open_basedir'])) {
+                    Ensure-PhpSqlite3CallbackDelegates
+                    [int]$obAuthId = 0
+                    if ($newDb.SetAuthorizer($true, [ref]$obAuthId) -eq 0) {
+                        if (-not $state.ContainsKey('Sqlite3Callbacks') -or $null -eq $state['Sqlite3Callbacks']) { $state['Sqlite3Callbacks'] = @{} }
+                        $state['Sqlite3Callbacks'][$obAuthId] = [pscustomobject]@{ Kind = 'auth'; Fn = $null }
+                    }
+                }
+                return $null
+            }
+            if ($op.StartsWith('SQLite3::', [System.StringComparison]::Ordinal)) {
+                $db = if ($self.PSObject.Properties['Sqlite3Db']) { $self.Sqlite3Db } else { $null }
+                if ($null -eq $db) {
+                    Throw-PhpError 'Error' 'The SQLite3 object has not been correctly initialised or is already closed'
+                }
+                if ($op -ceq 'SQLite3::enableExceptions') {
+                    $en = if ($evalArgs.Count -ge 3) { [bool](Convert-PhpCast $evalArgs[2] 'bool') } else { $false }
+                    if (-not $en) {
+                        Write-PhpDiagnostic 8192 'SQLite3::enableExceptions(): Use of warnings for SQLite3 is deprecated'
+                    }
+                    $prev = [bool]$db.EnableExceptions
+                    $db.EnableExceptions = $en
+                    return $prev
+                }
+                if ($op -ceq 'SQLite3::close') {
+                    $ek = ''; $em = ''
+                    $ok = $db.Close([ref]$ek, [ref]$em)
+                    if (-not $ok) {
+                        if ($ek -ceq 'error') { Throw-PhpError 'Error' $em }
+                        return (Invoke-PhpSqlite3Failure $db 'SQLite3::close' $em)
+                    }
+                    return $true
+                }
+                if ($op -ceq 'SQLite3::lastErrorCode') { return [long]$db.LastErrorCode() }
+                if ($op -ceq 'SQLite3::lastExtendedErrorCode') { return [long]$db.LastExtendedErrorCode() }
+                if ($op -ceq 'SQLite3::lastErrorMsg') { return [AllPhp.ByteValues.PhpBytes]::FromUtf8([string]$db.LastErrorMsg()) }
+                if ($db.Closed) {
+                    Throw-PhpError 'Error' 'The SQLite3 object has not been correctly initialised or is already closed'
+                }
+                switch ($op) {
+                    'SQLite3::lastInsertRowID' { return [long]$db.LastInsertRowID() }
+                    'SQLite3::lastErrorCode' { return [long]$db.LastErrorCode() }
+                    'SQLite3::lastExtendedErrorCode' { return [long]$db.LastExtendedErrorCode() }
+                    'SQLite3::lastErrorMsg' { return [AllPhp.ByteValues.PhpBytes]::FromUtf8([string]$db.LastErrorMsg()) }
+                    'SQLite3::changes' { return [long]$db.Changes() }
+                    'SQLite3::busyTimeout' { return [bool]$db.BusyTimeout([int](Convert-PhpCast $evalArgs[2] 'int')) }
+                    'SQLite3::enableExtendedResultCodes' {
+                        $en = if ($evalArgs.Count -ge 3) { [bool](Convert-PhpCast $evalArgs[2] 'bool') } else { $true }
+                        return [bool]$db.EnableExtendedResultCodes($en)
+                    }
+                    'SQLite3::exec' {
+                        $sqlBytes = Convert-PhpToSqlite3Bytes $evalArgs[2]
+                        $r = $db.Exec($sqlBytes)
+                        Throw-PhpPendingSqlite3CallbackException
+                        if (-not $r.Ok) { return (Invoke-PhpSqlite3Failure $db 'SQLite3::exec' ([string]$r.ErrorMessage) ([long]$r.ErrorCode)) }
+                        return $true
+                    }
+                    'SQLite3::prepare' {
+                        $sqlBytes = Convert-PhpToSqlite3Bytes $evalArgs[2]
+                        $r = $db.Prepare($sqlBytes, $false)
+                        Throw-PhpPendingSqlite3CallbackException
+                        if (-not $r.Ok) {
+                            if ($r.ErrorCode -eq 0 -and [string]::IsNullOrEmpty([string]$r.ErrorMessage)) { return $false }
+                            return (Invoke-PhpSqlite3Failure $db 'SQLite3::prepare' ([string]$r.ErrorMessage) ([long]$r.ErrorCode))
+                        }
+                        return (New-PhpSqlite3StmtObj $r.Stmt)
+                    }
+                    'SQLite3::query' {
+                        $sqlBytes = Convert-PhpToSqlite3Bytes $evalArgs[2]
+                        $r = $db.Query($sqlBytes)
+                        Throw-PhpPendingSqlite3CallbackException
+                        if (-not $r.Ok) {
+                            return (Invoke-PhpSqlite3Failure $db 'SQLite3::query' ([string]$r.ErrorMessage) ([long]$r.ErrorCode))
+                        }
+                        return (New-PhpSqlite3ResultObj $r.Result)
+                    }
+                    'SQLite3::querySingle' {
+                        $sqlBytes = Convert-PhpToSqlite3Bytes $evalArgs[2]
+                        $entireRow = if ($evalArgs.Count -ge 4) { [bool](Convert-PhpCast $evalArgs[3] 'bool') } else { $false }
+                        $r = $db.Query($sqlBytes)
+                        Throw-PhpPendingSqlite3CallbackException
+                        if (-not $r.Ok) { return (Invoke-PhpSqlite3Failure $db 'SQLite3::querySingle' ([string]$r.ErrorMessage) ([long]$r.ErrorCode)) }
+                        $sr = $r.Result
+                        $row = $sr.FetchRow()
+                        [void]$sr.FinalizeResult()
+                        Throw-PhpPendingSqlite3CallbackException
+                        if ($row.IsError) { return (Invoke-PhpSqlite3Failure $db 'SQLite3::querySingle' ([string]$row.ErrorMessage) ([long]$row.ErrorCode)) }
+                        if (-not $row.HasRow) {
+                            if ($entireRow) { return (New-PhpArray) }
+                            return $null
+                        }
+                        if ($entireRow) {
+                            return (Build-PhpSqlite3RowArray $row 1)
+                        }
+                        if ($null -ne $row.Values -and $row.Values.Count -gt 0) {
+                            return (Convert-Sqlite3ValToPhp $row.Values[0])
+                        }
+                        return $null
+                    }
+                    'SQLite3::createFunction' {
+                        Ensure-PhpSqlite3CallbackDelegates
+                        $fnName = Get-PhpHostText $evalArgs[2]
+                        if ([string]::IsNullOrEmpty($fnName)) { return $false }
+                        $cb = $evalArgs[3]
+                        $argCnt = if ($evalArgs.Count -ge 5 -and $null -ne $evalArgs[4]) { [int](Convert-PhpCast $evalArgs[4] 'int') } else { -1 }
+                        $fl = if ($evalArgs.Count -ge 6 -and $null -ne $evalArgs[5]) { [int](Convert-PhpCast $evalArgs[5] 'int') } else { 0 }
+                        [int]$cbId = 0
+                        $rc = $db.CreateFunction($fnName, $argCnt, $fl, [ref]$cbId)
+                        if ($rc -ne 0) { return $false }
+                        if (-not $state.ContainsKey('Sqlite3Callbacks') -or $null -eq $state['Sqlite3Callbacks']) { $state['Sqlite3Callbacks'] = @{} }
+                        $state['Sqlite3Callbacks'][$cbId] = [pscustomobject]@{ Kind = 'udf'; Fn = $cb }
+                        return $true
+                    }
+                    'SQLite3::createAggregate' {
+                        Ensure-PhpSqlite3CallbackDelegates
+                        $fnName = Get-PhpHostText $evalArgs[2]
+                        if ([string]::IsNullOrEmpty($fnName)) { return $false }
+                        $stepCb = $evalArgs[3]
+                        $finalCb = $evalArgs[4]
+                        $argCnt = if ($evalArgs.Count -ge 6 -and $null -ne $evalArgs[5]) { [int](Convert-PhpCast $evalArgs[5] 'int') } else { -1 }
+                        [int]$cbId = 0
+                        $rc = $db.CreateAggregate($fnName, $argCnt, [ref]$cbId)
+                        if ($rc -ne 0) { return $false }
+                        if (-not $state.ContainsKey('Sqlite3Callbacks') -or $null -eq $state['Sqlite3Callbacks']) { $state['Sqlite3Callbacks'] = @{} }
+                        $state['Sqlite3Callbacks'][$cbId] = [pscustomobject]@{ Kind = 'agg'; StepFn = $stepCb; FinalFn = $finalCb }
+                        return $true
+                    }
+                    'SQLite3::createCollation' {
+                        Ensure-PhpSqlite3CallbackDelegates
+                        $colName = Get-PhpHostText $evalArgs[2]
+                        if ([string]::IsNullOrEmpty($colName)) { return $false }
+                        $cb = $evalArgs[3]
+                        [int]$cbId = 0
+                        $rc = $db.CreateCollation($colName, [ref]$cbId)
+                        if ($rc -ne 0) { return $false }
+                        if (-not $state.ContainsKey('Sqlite3Callbacks') -or $null -eq $state['Sqlite3Callbacks']) { $state['Sqlite3Callbacks'] = @{} }
+                        $state['Sqlite3Callbacks'][$cbId] = [pscustomobject]@{ Kind = 'collation'; Fn = $cb }
+                        return $true
+                    }
+                    'SQLite3::setAuthorizer' {
+                        Ensure-PhpSqlite3CallbackDelegates
+                        $cb = $evalArgs[2]
+                        [int]$cbId = 0
+                        $obActive = ($state.Ini.ContainsKey('open_basedir') -and -not [string]::IsNullOrEmpty([string]$state.Ini['open_basedir']))
+                        if ($null -eq $cb) {
+                            if ($obActive) {
+                                $rc = $db.SetAuthorizer($true, [ref]$cbId)
+                                if ($rc -ne 0) { return $false }
+                                if (-not $state.ContainsKey('Sqlite3Callbacks') -or $null -eq $state['Sqlite3Callbacks']) { $state['Sqlite3Callbacks'] = @{} }
+                                $state['Sqlite3Callbacks'][$cbId] = [pscustomobject]@{ Kind = 'auth'; Fn = $null }
+                                return $true
+                            }
+                            return ($db.SetAuthorizer($false, [ref]$cbId) -eq 0)
+                        }
+                        $rc = $db.SetAuthorizer($true, [ref]$cbId)
+                        if ($rc -ne 0) { return $false }
+                        if (-not $state.ContainsKey('Sqlite3Callbacks') -or $null -eq $state['Sqlite3Callbacks']) { $state['Sqlite3Callbacks'] = @{} }
+                        $state['Sqlite3Callbacks'][$cbId] = [pscustomobject]@{ Kind = 'auth'; Fn = $cb }
+                        return $true
+                    }
+                    'SQLite3::openBlob' {
+                        $tbl = Get-PhpHostText $evalArgs[2]
+                        $col = Get-PhpHostText $evalArgs[3]
+                        $rowid = [long](Convert-PhpCast $evalArgs[4] 'int')
+                        $dbName = if ($evalArgs.Count -ge 6 -and $null -ne $evalArgs[5]) { Get-PhpHostText $evalArgs[5] } else { 'main' }
+                        $fl = if ($evalArgs.Count -ge 7 -and $null -ne $evalArgs[6]) { [int](Convert-PhpCast $evalArgs[6] 'int') } else { 1 }
+                        $rw = (($fl -band 2) -ne 0)
+                        $r = $db.OpenBlob($tbl, $col, $rowid, $dbName, $rw)
+                        if (-not $r.Ok) { return (Invoke-PhpSqlite3Failure $db 'SQLite3::openBlob' ([string]$r.ErrorMessage) ([long]$r.ErrorCode)) }
+                        $mText = if ($rw) { 'r+b' } else { 'rb' }
+                        return (New-PhpSqlite3BlobStreamResource $r.Blob $mText)
+                    }
+                    'SQLite3::backup' {
+                        $destObj = $evalArgs[2]
+                        $destDb = if ($null -ne $destObj -and $destObj.PSObject.Properties['Sqlite3Db']) { $destObj.Sqlite3Db } else { $null }
+                        if ($null -eq $destDb -or $destDb.Closed) {
+                            Throw-PhpError 'Error' 'The SQLite3 object has not been correctly initialised or is already closed'
+                        }
+                        $srcName = if ($evalArgs.Count -ge 4 -and $null -ne $evalArgs[3]) { Get-PhpHostText $evalArgs[3] } else { 'main' }
+                        $dstName = if ($evalArgs.Count -ge 5 -and $null -ne $evalArgs[4]) { Get-PhpHostText $evalArgs[4] } else { 'main' }
+                        $r = $db.Backup($destDb, $srcName, $dstName)
+                        if (-not $r.Ok) { return (Invoke-PhpSqlite3Failure $db 'SQLite3::backup' ([string]$r.ErrorMessage) ([long]$r.ErrorCode)) }
+                        return $true
+                    }
+                    'SQLite3::loadExtension' {
+                        $extDir = if ($state.Ini.ContainsKey('sqlite3.extension_dir')) { [string]$state.Ini['sqlite3.extension_dir'] } else { '' }
+                        if ([string]::IsNullOrEmpty($extDir)) {
+                            return (Invoke-PhpSqlite3Failure $db 'SQLite3::loadExtension' 'sqlite3.extension_dir is not set')
+                        }
+                        $libName = Get-PhpHostText $evalArgs[2]
+                        $rawComb = [System.IO.Path]::Combine($extDir, $libName)
+                        $libPath = Resolve-PhpFilesystemPath $rawComb $false
+                        if (-not [System.IO.File]::Exists($libPath)) {
+                            return (Invoke-PhpSqlite3Failure $db 'SQLite3::loadExtension' ("Unable to load extension at '" + $rawComb + "'"))
+                        }
+                        $r = $db.LoadExtension($libPath)
+                        if (-not $r.Ok) { return (Invoke-PhpSqlite3Failure $db 'SQLite3::loadExtension' ([string]$r.ErrorMessage) ([long]$r.ErrorCode)) }
+                        return $true
+                    }
+                }
+                return $false
+            }
+            if ($op.StartsWith('SQLite3Stmt::', [System.StringComparison]::Ordinal)) {
+                $st = if ($self.PSObject.Properties['Sqlite3Stmt']) { $self.Sqlite3Stmt } else { $null }
+                if ($op -ceq 'SQLite3Stmt::close') {
+                    if ($null -eq $st) { return $true }
+                    return [bool]$st.Close()
+                }
+                if ($null -ne $st -and ($null -eq $st.Db -or $st.Db.Closed)) {
+                    Throw-PhpError 'Error' 'The SQLite3 object has not been correctly initialised or is already closed'
+                }
+                if ($null -eq $st -or $st.Closed) {
+                    Throw-PhpError 'Error' 'The SQLite3Stmt object has not been correctly initialised or is already closed'
+                }
+                switch ($op) {
+                    'SQLite3Stmt::paramCount' { return [long]$st.ParamCount }
+                    'SQLite3Stmt::readOnly' { return [bool]$st.ReadOnly() }
+                    'SQLite3Stmt::busy' { return [bool]$st.Busy() }
+                    'SQLite3Stmt::explain' { return [long]$st.ExplainMode() }
+                    'SQLite3Stmt::reset' { return [bool]$st.Reset() }
+                    'SQLite3Stmt::clear' {
+                        if ($self.PSObject.Properties['Sqlite3BoundParams'] -and $null -ne $self.Sqlite3BoundParams) {
+                            $self.Sqlite3BoundParams.Clear()
+                        }
+                        return [bool]$st.ClearBindings()
+                    }
+                    'SQLite3Stmt::bindParam' {
+                        $idx = Resolve-PhpSqlite3ParamIndex $st $evalArgs[2] 'SQLite3Stmt::bindParam'
+                        if ($idx -lt 1 -or $idx -gt $st.ParamCount) { return $false }
+                        $bType = [int](Convert-PhpCast $evalArgs[3] 'int')
+                        $expType = if ($evalArgs.Count -ge 6) { [bool]$evalArgs[5] } else { $true }
+                        $varCell = if ($state.Vars.ContainsKey('var') -and (Is-PhpRefCell $state.Vars['var'])) { $state.Vars['var'] } else { $null }
+                        if (-not $self.PSObject.Properties['Sqlite3BoundParams'] -or $null -eq $self.Sqlite3BoundParams) {
+                            $self | Add-Member -NotePropertyName Sqlite3BoundParams -NotePropertyValue @{} -Force
+                        }
+                        $self.Sqlite3BoundParams[$idx] = [pscustomobject]@{ RefCell = $varCell; ValueSnapshot = $evalArgs[4]; Type = $bType; ExplicitType = $expType }
+                        return $true
+                    }
+                    'SQLite3Stmt::bindValue' {
+                        $idx = Resolve-PhpSqlite3ParamIndex $st $evalArgs[2] 'SQLite3Stmt::bindValue'
+                        if ($idx -lt 1 -or $idx -gt $st.ParamCount) { return $false }
+                        $bType = [int](Convert-PhpCast $evalArgs[4] 'int')
+                        $expType = if ($evalArgs.Count -ge 6) { [bool]$evalArgs[5] } else { $true }
+                        if (-not $self.PSObject.Properties['Sqlite3BoundParams'] -or $null -eq $self.Sqlite3BoundParams) {
+                            $self | Add-Member -NotePropertyName Sqlite3BoundParams -NotePropertyValue @{} -Force
+                        }
+                        $self.Sqlite3BoundParams[$idx] = [pscustomobject]@{ RefCell = $null; ValueSnapshot = $evalArgs[3]; Type = $bType; ExplicitType = $expType }
+                        return $true
+                    }
+                    'SQLite3Stmt::execute' {
+                        [void]$st.Reset()
+                        Sync-PhpSqlite3StmtBoundParams $self $st
+                        $r = $st.Execute()
+                        Throw-PhpPendingSqlite3CallbackException
+                        if (-not $r.Ok) { return (Invoke-PhpSqlite3Failure $st.Db 'SQLite3Stmt::execute' ([string]$r.ErrorMessage) ([long]$r.ErrorCode)) }
+                        return (New-PhpSqlite3ResultObj $r.Result)
+                    }
+                    'SQLite3Stmt::getSQL' {
+                        $exp = if ($evalArgs.Count -ge 3) { [bool](Convert-PhpCast $evalArgs[2] 'bool') } else { $false }
+                        if ($exp) { Sync-PhpSqlite3StmtBoundParams $self $st }
+                        $sqlText = $st.GetSql($exp)
+                        if ($null -eq $sqlText) { return $false }
+                        return [AllPhp.ByteValues.PhpBytes]::FromUtf8([string]$sqlText)
+                    }
+                    { $_ -in @('SQLite3Stmt::setExplainMode','SQLite3Stmt::setExplain') } {
+                        $mode = [int](Convert-PhpCast $evalArgs[2] 'int')
+                        if ($mode -notin @(0, 1, 2)) {
+                            $errMsg = if ($op -ceq 'SQLite3Stmt::setExplain') {
+                                'SQLite3Stmt::setExplain(): Argument #1 ($mode) must be one of the SQLite3Stmt::EXPLAIN_MODE_* constants'
+                            } else {
+                                'SQLite3Stmt::setExplainMode(): Argument #1 ($mode) must be one of SQLite3Stmt::EXPLAIN_MODE_PREPARED, SQLite3Stmt::EXPLAIN_MODE_EXPLAIN, or SQLite3Stmt::EXPLAIN_MODE_EXPLAIN_QUERY_PLAN'
+                            }
+                            Throw-PhpError 'ValueError' $errMsg
+                        }
+                        $rc = $st.SetExplainMode($mode)
+                        if ($rc -ne 0) {
+                            return (Invoke-PhpSqlite3Failure $st.Db $op ([string]$st.Db.LastErrorMsg()) ([long]$rc))
+                        }
+                        return $true
+                    }
+                }
+                return $false
+            }
+            if ($op.StartsWith('SQLite3Result::', [System.StringComparison]::Ordinal)) {
+                $sr = if ($self.PSObject.Properties['Sqlite3Result']) { $self.Sqlite3Result } else { $null }
+                if ($op -ceq 'SQLite3Result::finalize') {
+                    if ($null -eq $sr) { return $true }
+                    return [bool]$sr.FinalizeResult()
+                }
+                if ($null -eq $sr -or $sr.Finalized -or $null -eq $sr.Stmt -or $sr.Stmt.Closed -or $null -eq $sr.Db -or $sr.Db.Closed) {
+                    Throw-PhpError 'Error' 'The SQLite3Result object has not been correctly initialised or is already closed'
+                }
+                switch ($op) {
+                    'SQLite3Result::numColumns' { return [long]$sr.NumColumns }
+                    'SQLite3Result::columnName' {
+                        $col = [int](Convert-PhpCast $evalArgs[2] 'int')
+                        $cn = $sr.ColumnName($col)
+                        if ($null -eq $cn) { return $false }
+                        return [AllPhp.ByteValues.PhpBytes]::FromUtf8([string]$cn)
+                    }
+                    'SQLite3Result::columnType' {
+                        $col = [int](Convert-PhpCast $evalArgs[2] 'int')
+                        if ($col -lt 0 -or $col -ge $sr.NumColumns) { return $false }
+                        $ct = [int]$sr.ColumnType($col)
+                        if ($ct -lt 0) { return $false }
+                        return [long]$ct
+                    }
+                    'SQLite3Result::fetchArray' {
+                        $mode = if ($evalArgs.Count -ge 3 -and $null -ne $evalArgs[2]) { [int](Convert-PhpCast $evalArgs[2] 'int') } else { 3 }
+                        if ($mode -notin @(1, 2, 3)) {
+                            Throw-PhpError 'ValueError' 'SQLite3Result::fetchArray(): Argument #1 ($mode) must be one of SQLITE3_ASSOC, SQLITE3_NUM, or SQLITE3_BOTH'
+                        }
+                        $row = $sr.FetchRow()
+                        Throw-PhpPendingSqlite3CallbackException
+                        if ($row.IsError) { return (Invoke-PhpSqlite3Failure $sr.Db 'SQLite3Result::fetchArray' ([string]$row.ErrorMessage) ([long]$row.ErrorCode)) }
+                        if (-not $row.HasRow) { return $false }
+                        return (Build-PhpSqlite3RowArray $row $mode)
+                    }
+                    'SQLite3Result::fetchAll' {
+                        $mode = if ($evalArgs.Count -ge 3 -and $null -ne $evalArgs[2]) { [int](Convert-PhpCast $evalArgs[2] 'int') } else { 3 }
+                        if ($mode -notin @(1, 2, 3)) {
+                            Throw-PhpError 'ValueError' 'SQLite3Result::fetchAll(): Argument #1 ($mode) must be one of SQLITE3_ASSOC, SQLITE3_NUM, or SQLITE3_BOTH'
+                        }
+                        $outArr = New-PhpArray
+                        while ($true) {
+                            $row = $sr.FetchRow()
+                            Throw-PhpPendingSqlite3CallbackException
+                            if ($row.IsError) {
+                                [void](Invoke-PhpSqlite3Failure $sr.Db 'SQLite3Result::fetchAll' ([string]$row.ErrorMessage) ([long]$row.ErrorCode))
+                                break
+                            }
+                            if (-not $row.HasRow) { break }
+                            Set-PhpArrayItem $outArr $null (Build-PhpSqlite3RowArray $row $mode) $true
+                        }
+                        return $outArr
+                    }
+                    'SQLite3Result::reset' { return [bool]$sr.Reset() }
+                }
+                return $false
+            }
+            return $false
+        }
         function Invoke-PhpInternalDispatch($argExprs) {
             $evalArgs = [System.Collections.Generic.List[object]]::new()
             foreach ($expr in $argExprs) {
@@ -11096,6 +12051,9 @@ class SimpleXMLIterator extends SimpleXMLElement {
                 }
                 { $_ -is [string] -and ($_.StartsWith('SimpleXMLElement::', [System.StringComparison]::Ordinal) -or $_.StartsWith('SimpleXMLIterator::', [System.StringComparison]::Ordinal)) } {
                     return (Invoke-PhpSimpleXmlOp $op $evalArgs)
+                }
+                { $_ -is [string] -and ($_.StartsWith('SQLite3::', [System.StringComparison]::Ordinal) -or $_.StartsWith('SQLite3Stmt::', [System.StringComparison]::Ordinal) -or $_.StartsWith('SQLite3Result::', [System.StringComparison]::Ordinal)) } {
+                    return (Invoke-PhpSqlite3Op $op $evalArgs)
                 }
                 'Fiber::__construct' {
                     if ($self.PSObject.Properties['FiberState'] -and $null -ne $self.FiberState) {

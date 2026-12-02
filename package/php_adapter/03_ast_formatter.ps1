@@ -1296,6 +1296,8 @@
                 'strlen' { @((New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string')) }
                 'strcmp' { @((New-PhpBuiltinSigParam 'string1'), (New-PhpBuiltinSigParam 'string2')) }
                 'strcasecmp' { @((New-PhpBuiltinSigParam 'string1'), (New-PhpBuiltinSigParam 'string2')) }
+                'strnatcmp' { @((New-PhpBuiltinSigParam 'string1'), (New-PhpBuiltinSigParam 'string2')) }
+                'strnatcasecmp' { @((New-PhpBuiltinSigParam 'string1'), (New-PhpBuiltinSigParam 'string2')) }
                 'sin' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'float')) }
                 'iterator_to_array' { @((New-PhpBuiltinSigParam 'iterator' $false $false $false $true $null 'Traversable|array'), (New-PhpBuiltinSigParam 'preserve_keys' $true $false $false $true $true 'bool')) }
                 'assert' { @((New-PhpBuiltinSigParam 'assertion'), (New-PhpBuiltinSigParam 'description' $true $false $false $true $null)) }

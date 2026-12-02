@@ -993,6 +993,14 @@
             }
             return (Register-PhpOpenResource $resObj)
         }
+        function New-PhpSqlite3BlobStreamResource($blobObj, [string]$modeText) {
+            $resObj = [pscustomobject]@{
+                PhpType='object'; Id=[long]0; ResourceId=(New-PhpResourceId); Class='stream'
+                Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                StreamPath='sqlite3://blob'; StreamKind='sqlite3_blob'; StreamMode=$modeText; Sqlite3Blob=$blobObj; IsPhpResource=$true; StreamPos=[long]0
+            }
+            return (Register-PhpOpenResource $resObj)
+        }
         function Open-PhpZipStreamHelper([string]$rawTarget, [string]$modeText, [bool]$useIncludePath, [bool]$hasWrapper, [string]$callerName) {
             $archRaw = ''; $entryName = ''
             if (-not (Strip-PhpZipWrapperPrefix $rawTarget ([ref]$archRaw) ([ref]$entryName))) {
@@ -2940,6 +2948,8 @@
                     if ($iniName -in @('iconv.input_encoding','iconv.internal_encoding','iconv.output_encoding','input_encoding','internal_encoding','output_encoding','zlib.output_handler')) { return [AllPhp.ByteValues.PhpBytes]::Empty }
                     if ($iniName -ceq 'zlib.output_compression') { return (To-PhpBytes '0') }
                     if ($iniName -ceq 'zlib.output_compression_level') { return (To-PhpBytes '-1') }
+                    if ($iniName -ceq 'sqlite3.defensive') { return (To-PhpBytes '1') }
+                    if ($iniName -ceq 'sqlite3.extension_dir') { return [AllPhp.ByteValues.PhpBytes]::Empty }
                     return $false
                 }
                 'ini_restore' {
@@ -3159,14 +3169,14 @@
                 'extension_loaded' {
                     if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('extension_loaded() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
                     $extName = (Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'extension_loaded' 1 'extension')).ToLowerInvariant()
-                    return ($extName -in @('bcmath','bz2','calendar','core','ctype','date','filter','gmp','hash','iconv','json','libxml','pcre','random','reflection','simplexml','spl','standard','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib'))
+                    return ($extName -in @('bcmath','bz2','calendar','core','ctype','date','filter','gmp','hash','iconv','json','libxml','pcre','random','reflection','simplexml','spl','sqlite3','standard','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib'))
                 }
                 'get_loaded_extensions' {
                     if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('get_loaded_extensions() expects at most 1 argument, ' + $callArgs.Count + ' given') }
                     $zendExt = if ($callArgs.Count -eq 1) { ConvertTo-PhpBuiltinBoolean $callArgs[0] 'get_loaded_extensions' 1 'zend_extensions' } else { $false }
                     $arr = New-PhpArray
                     if (-not $zendExt) {
-                        foreach ($en in @('Core','bcmath','bz2','calendar','ctype','date','filter','gmp','hash','iconv','json','libxml','pcre','random','Reflection','SimpleXML','SPL','standard','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib')) {
+                        foreach ($en in @('Core','bcmath','bz2','calendar','ctype','date','filter','gmp','hash','iconv','json','libxml','pcre','random','Reflection','SimpleXML','SPL','sqlite3','standard','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib')) {
                             Set-PhpArrayItem $arr $null (To-PhpBytes $en) $true
                         }
                     }
@@ -3685,6 +3695,7 @@
                         'bz2' { @('bzopen','bzread','bzwrite','bzflush','bzclose','bzerrno','bzerrstr','bzerror','bzcompress','bzdecompress') }
                         'zip' { @('zip_open','zip_close','zip_read','zip_entry_open','zip_entry_close','zip_entry_read','zip_entry_name','zip_entry_filesize','zip_entry_compressedsize','zip_entry_compressionmethod') }
                         'simplexml' { @('simplexml_load_file','simplexml_load_string','simplexml_import_dom') }
+                        'sqlite3' { @() }
                         default { $null }
                     }
                     if ($null -eq $modList) { return $false }
@@ -5126,6 +5137,61 @@
                     if ($a1.Length -lt $a2.Length) { return [long]-1 }
                     if ($a1.Length -gt $a2.Length) { return [long]1 }
                     return [long]0
+                }
+                { $_ -in @('strnatcmp','strnatcasecmp') } {
+                    $fnNat = if ($_ -ceq 'strnatcasecmp') { 'strnatcasecmp' } else { 'strnatcmp' }
+                    Assert-PhpStringBuiltinArity $fnNat $callArgs 2 2
+                    $b1 = ConvertTo-PhpBuiltinBytes $callArgs[0] $fnNat 1 'string1'
+                    $b2 = ConvertTo-PhpBuiltinBytes $callArgs[1] $fnNat 2 'string2'
+                    if ($fnNat -ceq 'strnatcasecmp') {
+                        $b1 = $b1.LowerAscii(); $b2 = $b2.LowerAscii()
+                    }
+                    $a1 = $b1.ToArray(); $a2 = $b2.ToArray()
+                    $i1 = 0; $i2 = 0
+                    $cmpRes = 0
+                    while ($true) {
+                        $ca = if ($i1 -lt $a1.Length) { [int]$a1[$i1] } else { -1 }
+                        $cb = if ($i2 -lt $a2.Length) { [int]$a2[$i2] } else { -1 }
+                        while ($ca -ge 0 -and ($ca -eq 32 -or ($ca -ge 9 -and $ca -le 13))) { $i1++; $ca = if ($i1 -lt $a1.Length) { [int]$a1[$i1] } else { -1 } }
+                        while ($cb -ge 0 -and ($cb -eq 32 -or ($cb -ge 9 -and $cb -le 13))) { $i2++; $cb = if ($i2 -lt $a2.Length) { [int]$a2[$i2] } else { -1 } }
+                        if ($ca -ge 48 -and $ca -le 57 -and $cb -ge 48 -and $cb -le 57) {
+                            if ($ca -eq 48 -or $cb -eq 48) {
+                                $j1 = $i1; $j2 = $i2
+                                while ($j1 -lt $a1.Length -and $a1[$j1] -ge 48 -and $a1[$j1] -le 57 -and $j2 -lt $a2.Length -and $a2[$j2] -ge 48 -and $a2[$j2] -le 57) {
+                                    if ($a1[$j1] -ne $a2[$j2]) { $cmpRes = [int]$a1[$j1] - [int]$a2[$j2]; break }
+                                    $j1++; $j2++
+                                }
+                                if ($cmpRes -eq 0) {
+                                    $d1 = ($j1 -lt $a1.Length -and $a1[$j1] -ge 48 -and $a1[$j1] -le 57)
+                                    $d2 = ($j2 -lt $a2.Length -and $a2[$j2] -ge 48 -and $a2[$j2] -le 57)
+                                    if ($d1 -and -not $d2) { $cmpRes = 1 } elseif ($d2 -and -not $d1) { $cmpRes = -1 }
+                                }
+                                if ($cmpRes -ne 0) { break }
+                                $i1 = $j1; $i2 = $j2
+                                continue
+                            }
+                            $bias = 0
+                            while ($true) {
+                                $da = if ($i1 -lt $a1.Length -and $a1[$i1] -ge 48 -and $a1[$i1] -le 57) { [int]$a1[$i1] } else { -1 }
+                                $db = if ($i2 -lt $a2.Length -and $a2[$i2] -ge 48 -and $a2[$i2] -le 57) { [int]$a2[$i2] } else { -1 }
+                                if ($da -lt 0 -and $db -lt 0) { break }
+                                if ($da -lt 0) { $cmpRes = -1; break }
+                                if ($db -lt 0) { $cmpRes = 1; break }
+                                if ($bias -eq 0 -and $da -ne $db) { $bias = if ($da -lt $db) { -1 } else { 1 } }
+                                $i1++; $i2++
+                            }
+                            if ($cmpRes -ne 0) { break }
+                            if ($bias -ne 0) { $cmpRes = $bias; break }
+                            continue
+                        }
+                        if ($ca -lt 0 -and $cb -lt 0) { $cmpRes = 0; break }
+                        if ($ca -lt 0) { $cmpRes = -1; break }
+                        if ($cb -lt 0) { $cmpRes = 1; break }
+                        if ($ca -lt $cb) { $cmpRes = -1; break }
+                        if ($ca -gt $cb) { $cmpRes = 1; break }
+                        $i1++; $i2++
+                    }
+                    return [long]$cmpRes
                 }
                 'strncmp' {
                     Assert-PhpStringBuiltinArity 'strncmp' $callArgs 3 3
@@ -10421,7 +10487,7 @@
                         [void]$sbInfo.Append("phpinfo()`nPHP Version => 8.5.12`n`n")
                     }
                     if (($piFlags -band 8) -ne 0) {
-                        [void]$sbInfo.Append("SimpleXML`n`nSimpleXML support => enabled`nSchema support => enabled`n`nxml`n`nXML Support => active`nXML Namespace Support => active`nlibxml2 Version => 2.11.9`n`nzlib`n`nZLib Support => enabled`nStream Wrapper => compress.zlib://`nStream Filter => zlib.inflate, zlib.deflate`nCompiled Version => 1.3.2`nLinked Version => 1.3.2`n`ngmp`n`ngmp support => enabled`nGMP version => 6.0.0`nMPIR version => 3.0.0`n`nbz2`n`nBZip2 Support => Enabled`nStream Wrapper support => compress.bzip2://`nStream Filter support => bzip2.decompress, bzip2.compress`nBZip2 Version => 1.0.8`n`nzip`n`nZip => enabled`nZip version => 1.22.5`nLibzip version => 1.11.2`nBZIP2 compression => Yes`nAES encryption => Yes`n")
+                        [void]$sbInfo.Append("SimpleXML`n`nSimpleXML support => enabled`nSchema support => enabled`n`nsqlite3`n`nSQLite3 support => enabled`nSQLite Library => " + [AllPhp.Sqlite3Runtime.Sqlite3Db]::LibVersion() + "`n`nxml`n`nXML Support => active`nXML Namespace Support => active`nlibxml2 Version => 2.11.9`n`nzlib`n`nZLib Support => enabled`nStream Wrapper => compress.zlib://`nStream Filter => zlib.inflate, zlib.deflate`nCompiled Version => 1.3.2`nLinked Version => 1.3.2`n`ngmp`n`ngmp support => enabled`nGMP version => 6.0.0`nMPIR version => 3.0.0`n`nbz2`n`nBZip2 Support => Enabled`nStream Wrapper support => compress.bzip2://`nStream Filter support => bzip2.decompress, bzip2.compress`nBZip2 Version => 1.0.8`n`nzip`n`nZip => enabled`nZip version => 1.22.5`nLibzip version => 1.11.2`nBZIP2 compression => Yes`nAES encryption => Yes`n")
                     }
                     Write-PhpBytes ([AllPhp.ByteValues.PhpBytes]::FromUtf8($sbInfo.ToString()))
                     return $true
@@ -12996,6 +13062,11 @@
                             $stRes | Add-Member -NotePropertyName IsClosed -NotePropertyValue $true -Force
                             return $true
                         }
+                        if ($stRes.PSObject.Properties['StreamKind'] -and $stRes.StreamKind -ceq 'sqlite3_blob') {
+                            [void]$stRes.Sqlite3Blob.Close()
+                            $stRes | Add-Member -NotePropertyName IsClosed -NotePropertyValue $true -Force
+                            return $true
+                        }
                         if ($stRes.PSObject.Properties['Filters'] -and $null -ne $stRes.Filters -and $stRes.Filters.Count -gt 0) {
                             $closeBytes = Invoke-PhpStreamFilterChain $stRes ([byte[]]@()) $true 2
                             if ($closeBytes.Length -gt 0) {
@@ -13121,6 +13192,11 @@
                         $stream.StreamPos = $stream.ZipStream.Pos
                         return [long]$srZ
                     }
+                    if ($stream.PSObject.Properties['StreamKind'] -and $stream.StreamKind -ceq 'sqlite3_blob') {
+                        $srBl = $stream.Sqlite3Blob.Seek($offset, [int]$whence)
+                        $stream.StreamPos = $stream.Sqlite3Blob.Position
+                        return [long]$srBl
+                    }
                     $sPath = if ($stream.PSObject.Properties['StreamPath']) { [string]$stream.StreamPath } else { '' }
                     $sLen = [long]0
                     if ($stream.PSObject.Properties['StreamKind'] -and $stream.StreamKind -ceq 'memory') {
@@ -13162,6 +13238,9 @@
                     if ($stream.PSObject.Properties['StreamKind'] -and $stream.StreamKind -ceq 'zip') {
                         return [long]$stream.ZipStream.Pos
                     }
+                    if ($stream.PSObject.Properties['StreamKind'] -and $stream.StreamKind -ceq 'sqlite3_blob') {
+                        return [long]$stream.Sqlite3Blob.Position
+                    }
                     $resId = if ($stream.PSObject.Properties['ResourceId']) { [long]$stream.ResourceId } else { [long]0 }
                     if ($resId -eq 1) { return [long]$state['StdinPos'] }
                     if ($stream.PSObject.Properties['StreamPos']) { return [long]$stream.StreamPos }
@@ -13190,6 +13269,11 @@
                         $okRwZ = $stream.ZipStream.Rewind()
                         $stream.StreamPos = $stream.ZipStream.Pos
                         return [bool]$okRwZ
+                    }
+                    if ($stream.PSObject.Properties['StreamKind'] -and $stream.StreamKind -ceq 'sqlite3_blob') {
+                        $okRwBl = ($stream.Sqlite3Blob.Seek([long]0, 0) -eq 0)
+                        $stream.StreamPos = $stream.Sqlite3Blob.Position
+                        return [bool]$okRwBl
                     }
                     Flush-PhpStreamWriteFilters $stream
                     if ($false) {
@@ -13266,6 +13350,9 @@
                     if ($stream.PSObject.Properties['StreamKind'] -and $stream.StreamKind -ceq 'zip') {
                         return $true
                     }
+                    if ($stream.PSObject.Properties['StreamKind'] -and $stream.StreamKind -ceq 'sqlite3_blob') {
+                        return $true
+                    }
                     Flush-PhpStreamWriteFilters $stream
                     return $true
                 }
@@ -13298,6 +13385,9 @@
                     if ($stream.PSObject.Properties['StreamKind'] -and $stream.StreamKind -ceq 'zip') {
                         return $false
                     }
+                    if ($stream.PSObject.Properties['StreamKind'] -and $stream.StreamKind -ceq 'sqlite3_blob') {
+                        return $false
+                    }
                     $sPathF = if ($stream.PSObject.Properties['StreamPath']) { [string]$stream.StreamPath } else { '' }
                     if (-not [string]::IsNullOrEmpty($sPathF) -and ([IO.File]::Exists($sPathF) -or [IO.Directory]::Exists($sPathF))) {
                         return (New-PhpStatArray $sPathF)
@@ -13322,6 +13412,10 @@
                         return $false
                     }
                     if ($stream.PSObject.Properties['StreamKind'] -and $stream.StreamKind -ceq 'zip') {
+                        Write-PhpDiagnostic 2 "ftruncate(): Can't truncate this stream!"
+                        return $false
+                    }
+                    if ($stream.PSObject.Properties['StreamKind'] -and $stream.StreamKind -ceq 'sqlite3_blob') {
                         Write-PhpDiagnostic 2 "ftruncate(): Can't truncate this stream!"
                         return $false
                     }
@@ -13520,6 +13614,11 @@
                         $stream.StreamPos = $stream.ZipStream.Pos
                         return ([AllPhp.ByteValues.PhpBytes]::FromBytes($zpb))
                     }
+                    if ($stream.PSObject.Properties['StreamKind'] -and $stream.StreamKind -ceq 'sqlite3_blob') {
+                        $blb = $stream.Sqlite3Blob.Read([int]$readLen)
+                        $stream.StreamPos = $stream.Sqlite3Blob.Position
+                        return ([AllPhp.ByteValues.PhpBytes]::FromBytes($blb))
+                    }
                     if (Test-PhpStreamHasReadFilters $stream) {
                         $rfOut = Read-PhpStreamWithFilters $stream ([int]$readLen) $false $false 'fread'
                         if ($null -eq $rfOut) { return $false }
@@ -13597,6 +13696,9 @@
                     }
                     if ($stream.PSObject.Properties['StreamKind'] -and $stream.StreamKind -ceq 'zip') {
                         return [bool]$stream.ZipStream.IsEof
+                    }
+                    if ($stream.PSObject.Properties['StreamKind'] -and $stream.StreamKind -ceq 'sqlite3_blob') {
+                        return [bool]$stream.Sqlite3Blob.Eof()
                     }
                     if (Test-PhpStreamHasReadFilters $stream) {
                         $rfEmpty = (-not $stream.PSObject.Properties['ReadFilterBuf'] -or $null -eq $stream.ReadFilterBuf -or $stream.ReadFilterBuf.Count -eq 0)
@@ -13735,6 +13837,16 @@
                     }
                     if ($stream.PSObject.Properties['StreamKind'] -and $stream.StreamKind -ceq 'zip') {
                         return [long]0
+                    }
+                    if ($stream.PSObject.Properties['StreamKind'] -and $stream.StreamKind -ceq 'sqlite3_blob') {
+                        [string]$blWarn = $null
+                        $blW = $stream.Sqlite3Blob.Write($rawWInput, [ref]$blWarn)
+                        $stream.StreamPos = $stream.Sqlite3Blob.Position
+                        if ($blW -lt 0) {
+                            if (-not [string]::IsNullOrEmpty($blWarn)) { Write-PhpDiagnostic 2 ('fwrite(): ' + $blWarn) }
+                            return $false
+                        }
+                        return [long]$blW
                     }
                     $filteredW = Invoke-PhpStreamFilterChain $stream $rawWInput $false 2
                     $resId = if ($stream.PSObject.Properties['ResourceId']) { [long]$stream.ResourceId } else { [long]0 }
@@ -14678,6 +14790,13 @@
                         }
                         $stream.StreamPos = $stream.ZipStream.Pos
                         return ([AllPhp.ByteValues.PhpBytes]::FromBytes($zpAll))
+                    }
+                    if ($stream.PSObject.Properties['StreamKind'] -and $stream.StreamKind -ceq 'sqlite3_blob') {
+                        if ($reqOffset -ge 0) { [void]$stream.Sqlite3Blob.Seek($reqOffset, 0) }
+                        $remLen = if ($maxLen -ge 0) { [int]$maxLen } else { [int]([Math]::Max(0, $stream.Sqlite3Blob.Length - $stream.Sqlite3Blob.Position)) }
+                        $blAll = $stream.Sqlite3Blob.Read($remLen)
+                        $stream.StreamPos = $stream.Sqlite3Blob.Position
+                        return ([AllPhp.ByteValues.PhpBytes]::FromBytes($blAll))
                     }
                     if (Test-PhpStreamHasReadFilters $stream) {
                         if ($reqOffset -ge 0) {
