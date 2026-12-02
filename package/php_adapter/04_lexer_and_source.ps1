@@ -2047,7 +2047,7 @@
 
 
         # Predefined constants. PHP_EOL is CRLF because the compatibility target is PHP on Windows.
-        if ($null -eq $script:ALLPhpConstantsCacheV7) {
+        if ($null -eq $script:ALLPhpConstantsCacheV9) {
             $cachedConstants = [System.Collections.Generic.Dictionary[string,object]]::new(
                 [AllPhp.ValidTextSymbols.Comparers]::Constant)
             $cachedConstants['PHP_EOL'] = "`r`n"
@@ -2575,14 +2575,22 @@
             $cachedConstants['T_AMPERSAND_NOT_FOLLOWED_BY_VAR_OR_VARARG'] = [long]410
             $cachedConstants['T_BAD_CHARACTER'] = [long]411
             $cachedConstants['HASH_HMAC'] = [long]1
-            $script:ALLPhpConstantsCacheV7 = $cachedConstants
+            $cachedConstants['PHP_SESSION_DISABLED'] = [long]0
+            $cachedConstants['PHP_SESSION_NONE'] = [long]1
+            $cachedConstants['PHP_SESSION_ACTIVE'] = [long]2
+            $cachedConstants['PATHINFO_DIRNAME'] = [long]1
+            $cachedConstants['PATHINFO_BASENAME'] = [long]2
+            $cachedConstants['PATHINFO_EXTENSION'] = [long]4
+            $cachedConstants['PATHINFO_FILENAME'] = [long]8
+            $cachedConstants['PATHINFO_ALL'] = [long]15
+            $script:ALLPhpConstantsCacheV9 = $cachedConstants
         }
-        $phpConstants = $script:ALLPhpConstantsCacheV7
+        $phpConstants = $script:ALLPhpConstantsCacheV9
 
         # Names backed by the builtin dispatcher below. Unlike declarations collected while
         # parsing, these functions exist before execution, even if a call raises an exception.
-        if (($isCli -and $null -eq $script:ALLPhpBuiltinNamesCliV20) -or
-            (-not $isCli -and $null -eq $script:ALLPhpBuiltinNamesNonCliV20)) {
+        if (($isCli -and $null -eq $script:ALLPhpBuiltinNamesCliV22) -or
+            (-not $isCli -and $null -eq $script:ALLPhpBuiltinNamesNonCliV22)) {
             $builtNames = [System.Collections.Generic.HashSet[string]]::new([AllPhp.ValidTextSymbols.Comparers]::Ascii)
             foreach ($builtinName in @(
                 'get_included_files','get_required_files','get_include_path','set_include_path',
@@ -2647,18 +2655,20 @@
                 'bzopen','bzread','bzwrite','bzflush','bzclose','bzerrno','bzerrstr','bzerror','bzcompress','bzdecompress',
                 'zip_open','zip_close','zip_read','zip_entry_open','zip_entry_close','zip_entry_read','zip_entry_name','zip_entry_filesize','zip_entry_compressedsize','zip_entry_compressionmethod',
                 'simplexml_load_file','simplexml_load_string','simplexml_import_dom',
-                'pdo_drivers','tmpfile','clearstatcache',
+                'pdo_drivers','tmpfile','clearstatcache','pathinfo',
+                'headers_list','output_reset_rewrite_vars',
+                'session_name','session_module_name','session_save_path','session_id','session_create_id','session_regenerate_id','session_decode','session_encode','session_destroy','session_unset','session_gc','session_get_cookie_params','session_set_cookie_params','session_write_close','session_commit','session_abort','session_reset','session_status','session_register_shutdown','session_set_save_handler','session_cache_limiter','session_cache_expire','session_start',
                 'all_eval','all_call','__all_inline_exec'
             )) { [void]$builtNames.Add($builtinName) }
             if ($isCli) {
                 [void]$builtNames.Add('exit')
                 [void]$builtNames.Add('die')
-                $script:ALLPhpBuiltinNamesCliV20 = $builtNames
+                $script:ALLPhpBuiltinNamesCliV22 = $builtNames
             } else {
-                $script:ALLPhpBuiltinNamesNonCliV20 = $builtNames
+                $script:ALLPhpBuiltinNamesNonCliV22 = $builtNames
             }
         }
-        if ($isCli) { $phpBuiltinNames = $script:ALLPhpBuiltinNamesCliV20 } else { $phpBuiltinNames = $script:ALLPhpBuiltinNamesNonCliV20 }
+        if ($isCli) { $phpBuiltinNames = $script:ALLPhpBuiltinNamesCliV22 } else { $phpBuiltinNames = $script:ALLPhpBuiltinNamesNonCliV22 }
 
         if ($null -eq $script:ALLPhpNullsafeSentinel) {
             $script:ALLPhpNullsafeSentinel = [pscustomobject]@{ PhpType='nullsafe_short_circuit' }
@@ -2892,11 +2902,11 @@
                 $openRx = [regex]::new($openPattern, [Text.RegularExpressions.RegexOptions]::IgnoreCase)
                 # A close tag ends a line comment, but not a quoted string or
                 # block comment. Those stay whole tokens under the existing rx.
-                if ($null -eq $script:ALLPhpFileTokenRxV9) {
-                    $filePattern = $pattern.Replace('//[^\r\n]*','//(?:(?!\?>)[^\r\n])*').Replace('\#(?!\[)[^\r\n]*','\#(?:(?!\?>)(?!\[)[^\r\n])*')
-                    $script:ALLPhpFileTokenRxV9 = [regex]::new('\G' + $filePattern, [Text.RegularExpressions.RegexOptions]::Compiled)
+                if ($null -eq $script:ALLPhpFileTokenRxV10) {
+                    $filePattern = $pattern.Replace('//[^\r\n]*','//(?:(?!\?>)[^\r\n])*').Replace('\#(?!\[)[^\r\n]*','\#(?!\[)(?:(?!\?>)[^\r\n])*')
+                    $script:ALLPhpFileTokenRxV10 = [regex]::new('\G' + $filePattern, [Text.RegularExpressions.RegexOptions]::Compiled)
                 }
-                $tokenRx = $script:ALLPhpFileTokenRxV9
+                $tokenRx = $script:ALLPhpFileTokenRxV10
             }
             $initialOffset = 0
             if ($FileMode -and -not $StartsInPhp -and $text.StartsWith('#!')) {

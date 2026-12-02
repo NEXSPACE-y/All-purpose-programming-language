@@ -1400,7 +1400,7 @@
             }
             if ($exprKind -ceq 'variable') {
                 $vName = $node.Name
-                if ($vName -cnotin @('GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and $state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0 -and $state.Vars.ContainsKey($vName)) {
+                if ($vName -cnotin @('GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','_SESSION') -and $state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0 -and $state.Vars.ContainsKey($vName)) {
                     $vv = $state.Vars[$vName]
                     if ($vv -is [pscustomobject] -and $vv.PSObject.Properties['PhpType'] -and $vv.PhpType -ceq 'refcell') { return $vv.Value }
                     return $vv
@@ -1421,7 +1421,7 @@
                 if (Is-Truthy (Invoke-PhpExpr $node.Test)) { return (Invoke-PhpExpr $node.Yes) }
                 return (Invoke-PhpExpr $node.No)
             }
-            if ($exprKind -ceq 'index' -and $null -ne $node.Key -and $node.Base.Kind -ceq 'variable' -and $node.Base.Name -cnotin @('GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and $state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0 -and $state.Vars.ContainsKey($node.Base.Name)) {
+            if ($exprKind -ceq 'index' -and $null -ne $node.Key -and $node.Base.Kind -ceq 'variable' -and $node.Base.Name -cnotin @('GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','_SESSION') -and $state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0 -and $state.Vars.ContainsKey($node.Base.Name)) {
                 $idxArr = $state.Vars[$node.Base.Name]
                 if ($idxArr -is [pscustomobject] -and $idxArr.PSObject.Properties['PhpType'] -and $idxArr.PhpType -ceq 'refcell') { $idxArr = $idxArr.Value }
                 if ($idxArr -is [pscustomobject] -and $idxArr.PSObject.Properties['PhpType'] -and $idxArr.PhpType -ceq 'array') {
@@ -2201,6 +2201,9 @@
                             return [long]$state.SourceUnitArtifacts[$state.ActiveSourceUnit].CompilerHaltOffset
                         }
                         if ($state.Constants.ContainsKey($constantName)) {
+                            if ($constantName -ceq 'SID' -and ($isCli -or $PhpDiagnostics) -and $state.ContainsKey('SessionSidDeprecated') -and [bool]$state['SessionSidDeprecated']) {
+                                Write-PhpDiagnostic 8192 'Constant SID is deprecated since 8.4, as GET/POST sessions were deprecated'
+                            }
                             if ($state.ConstantAttributes.ContainsKey($constantName)) {
                                 Invoke-PhpDeprecatedAttributeEmit $state.ConstantAttributes[$constantName] $null ('Constant ' + $constantName) '' ('const:' + $constantName)
                             }
@@ -2872,7 +2875,7 @@
                         $dvNameUpd = Resolve-PhpDynamicVariableName $updTarget
                         $updTarget = [pscustomobject]@{ Kind='dynamic_variable'; NameExpr=[pscustomobject]@{ Kind='literal'; Value=(To-PhpBytes $dvNameUpd) } }
                     }
-                    if ($updTarget.Kind -ceq 'variable' -and $updTarget.Name -cne 'this' -and $updTarget.Name -cnotin @('GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and $state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0 -and $state.Vars.ContainsKey($updTarget.Name)) {
+                    if ($updTarget.Kind -ceq 'variable' -and $updTarget.Name -cne 'this' -and $updTarget.Name -cnotin @('GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','_SESSION') -and $state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0 -and $state.Vars.ContainsKey($updTarget.Name)) {
                         $uCur = $state.Vars[$updTarget.Name]
                         if ($uCur -is [long]) {
                             if ($node.Op -ceq '++' -and $uCur -lt [long]::MaxValue) {
@@ -3365,7 +3368,7 @@
                                         if ($state.Globals.ContainsKey($varName)) { $removedVal = $state.Globals[$varName] }
                                         [void]$state.Globals.Remove($varName)
                                     }
-                                } elseif ($varName -cin @('_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and -not $state.Vars.ContainsKey($varName)) {
+                                } elseif ($varName -cin @('_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','_SESSION') -and -not $state.Vars.ContainsKey($varName)) {
                                     if ($state.Globals.ContainsKey($varName)) { $removedVal = $state.Globals[$varName] }
                                     [void]$state.Globals.Remove($varName)
                                 } elseif ($state.StaticBindings.Contains($varName)) {
@@ -3462,7 +3465,7 @@
                                     $canWarnFalseToArr = $true
                                     $uVarName = if ($walkNode.Kind -ceq 'variable') { $walkNode.Name } else { Resolve-PhpDynamicVariableName $walkNode }
                                     $uVarFound = $false
-                                    if ($state.GlobalBindings.Contains($uVarName) -or ($uVarName -cin @('_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and -not $state.Vars.ContainsKey($uVarName))) {
+                                    if ($state.GlobalBindings.Contains($uVarName) -or ($uVarName -cin @('_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','_SESSION') -and -not $state.Vars.ContainsKey($uVarName))) {
                                         $uVarFound = $state.Globals.ContainsKey($uVarName)
                                         if ($uVarFound) { $array = $state.Globals[$uVarName] }
                                     } elseif ($state.StaticBindings.Contains($uVarName)) {
@@ -3475,7 +3478,7 @@
                                         if ($uVarFound) { $array = $state.Vars[$uVarName] }
                                     }
                                     if (-not $uVarFound) {
-                                        $uVarLabel = if ($uVarName -cin @('_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','GLOBALS')) { 'Undefined global variable $' } else { 'Undefined variable $' }
+                                        $uVarLabel = if ($uVarName -cin @('_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','_SESSION','GLOBALS')) { 'Undefined global variable $' } else { 'Undefined variable $' }
                                         Write-PhpDiagnostic 2 ($uVarLabel + $uVarName)
                                         continue
                                     }
@@ -4526,7 +4529,7 @@
                     foreach ($e in $node.Args) { Write-PhpBytes (Invoke-PhpExpr $e) }
                     return
                 }
-                if ($sk -ceq 'assign' -and $node.Op -ceq '=' -and $node.Target.Kind -ceq 'variable' -and $node.Target.Name -cne 'this' -and $node.Target.Name -cnotin @('_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and $state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0) {
+                if ($sk -ceq 'assign' -and $node.Op -ceq '=' -and $node.Target.Kind -ceq 'variable' -and $node.Target.Name -cne 'this' -and $node.Target.Name -cnotin @('_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','_SESSION') -and $state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0) {
                     $state.Steps++
                     if ($null -ne $node.Line) { $state.Line = $node.Line }
                     $prevA = [long]$state['ObjAllocCount']
@@ -4559,7 +4562,7 @@
                         -not ([bool]$state.GcEnabled -and [long]$state['GcRootBufferCount'] -ge 10000) -and
                         ($state.TrackedObjects.Count -eq 0 -or (-not [bool]$state['HasDestructibleTracked'] -and $state.ActiveWeakMaps.Count -eq 0 -and $state.WeakRefSingletons.Count -eq 0 -and [long]$state['ObjAllocCount'] -eq [long]$state['LastAutoReclaimAlloc'] -and [long]$state['LastGcCollected'] -eq 0))) {
                         $un = $node.Expr.Target.Name
-                        if ($un -cne 'this' -and $un -cnotin @('GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and $state.Vars.ContainsKey($un)) {
+                        if ($un -cne 'this' -and $un -cnotin @('GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','_SESSION') -and $state.Vars.ContainsKey($un)) {
                             $uc = $state.Vars[$un]
                             if ($uc -is [long]) {
                                 if ($node.Expr.Op -ceq '++' -and $uc -lt [long]::MaxValue) {
@@ -5564,7 +5567,7 @@
                     }
                     $hadCompoundOld = $true
                     $fastVarName = if ($targetNode.Kind -ceq 'variable') { $targetNode.Name } else { '' }
-                    if ($node.Op -ceq '.=' -and $targetNode.Kind -ceq 'variable' -and $fastVarName -cne 'this' -and $fastVarName -cnotin @('_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and $state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0 -and $state.Vars.ContainsKey($fastVarName)) {
+                    if ($node.Op -ceq '.=' -and $targetNode.Kind -ceq 'variable' -and $fastVarName -cne 'this' -and $fastVarName -cnotin @('_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','_SESSION') -and $state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0 -and $state.Vars.ContainsKey($fastVarName)) {
                         $curConcatBase = $state.Vars[$fastVarName]
                         if ($curConcatBase -is [AllPhp.ByteValues.PhpBytes] -and ($value -is [AllPhp.ByteValues.PhpBytes] -or $value -is [string])) {
                             $addBytes = if ($value -is [AllPhp.ByteValues.PhpBytes]) { $value } else { [AllPhp.ByteValues.PhpBytes]::FromUtf8($value) }
@@ -5575,7 +5578,7 @@
                             return
                         }
                     }
-                    $fastCanDirect = ($node.Op -ceq '=' -and $targetNode.Kind -ceq 'variable' -and $fastVarName -cne 'this' -and $fastVarName -cnotin @('_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and $state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0 -and -not ($value -is [pscustomobject]))
+                    $fastCanDirect = ($node.Op -ceq '=' -and $targetNode.Kind -ceq 'variable' -and $fastVarName -cne 'this' -and $fastVarName -cnotin @('_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','_SESSION') -and $state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0 -and -not ($value -is [pscustomobject]))
                     if ($targetNode.Kind -ceq 'variable') {
                         if ($state.Vars.ContainsKey($fastVarName)) {
                             $postOldVal = $state.Vars[$fastVarName]
@@ -5609,7 +5612,7 @@
                         }
                     }
                     if ($hadCompoundOld -and $node.Op -ceq '=' -and $targetNode.Kind -ceq 'variable' -and
-                        $fastVarName -cne 'this' -and $fastVarName -cnotin @('_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and
+                        $fastVarName -cne 'this' -and $fastVarName -cnotin @('_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','_SESSION') -and
                         $state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0 -and
                         (Is-PhpArray $postOldVal) -and $postOldVal.PSObject.Properties['AllocatedMemoryBytes'] -and
                         [long]$postOldVal.AllocatedMemoryBytes -gt 0 -and
@@ -5780,7 +5783,7 @@
                             $wBase = $wAssign.Target.Base
                             if ($wBase.Kind -ceq 'variable') {
                                 $wvName = [string]$wBase.Name
-                                if ($wvName -cnotin @('this','GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST')) {
+                                if ($wvName -cnotin @('this','GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','_SESSION')) {
                                     $wvSlot = Get-PhpVariableSlot $wvName
                                     if ($wvSlot.Store.ContainsKey($wvSlot.Key)) {
                                         $candArr = $wvSlot.Store[$wvSlot.Key]
@@ -5929,7 +5932,7 @@
                         $null -ne $node.Test -and $node.Test.Kind -ceq 'update' -and $node.Test.Op -ceq '--' -and
                         -not [bool]$node.Test.Prefix -and $node.Test.Target.Kind -ceq 'variable') {
                         $decVar = [string]$node.Test.Target.Name
-                        if ($decVar -cnotin @('this','GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and
+                        if ($decVar -cnotin @('this','GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','_SESSION') -and
                             $state.Vars.ContainsKey($decVar) -and -not (Is-PhpRefCell $state.Vars[$decVar]) -and ($state.Vars[$decVar] -is [long])) {
                             $decVal = [long]$state.Vars[$decVar]
                             if ($decVal -gt 100 -and ($state.MaxSteps -eq [long]::MaxValue -or ($state.Steps + ($decVal * 3)) -le $state.MaxSteps)) {
@@ -5952,7 +5955,7 @@
                         $state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0) {
                         $fcUpdArr = if ($null -ne $node.Update) { @($node.Update) } else { @() }
                         $fcIName = [string]$node.Test.Left.Name
-                        if ($fcIName -cnotin @('this','GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and
+                        if ($fcIName -cnotin @('this','GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','_SESSION') -and
                             $fcUpdArr.Count -eq 1 -and $fcUpdArr[0].Kind -ceq 'exprstmt' -and $fcUpdArr[0].Expr.Kind -ceq 'update' -and
                             $fcUpdArr[0].Expr.Op -ceq '++' -and $fcUpdArr[0].Expr.Target.Kind -ceq 'variable' -and $fcUpdArr[0].Expr.Target.Name -ceq $fcIName -and
                             $state.Vars.ContainsKey($fcIName) -and -not (Is-PhpRefCell $state.Vars[$fcIName]) -and ($state.Vars[$fcIName] -is [long])) {
@@ -5967,7 +5970,7 @@
                                     }
                                     'variable' {
                                         $vn = [string]$e.Name
-                                        if ([string]::IsNullOrEmpty($vn) -or $vn -ceq $loopVar -or $vn -cin @('this','GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST')) { return $null }
+                                        if ([string]::IsNullOrEmpty($vn) -or $vn -ceq $loopVar -or $vn -cin @('this','GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','_SESSION')) { return $null }
                                         if ($state.Vars.ContainsKey($vn) -and -not (Is-PhpRefCell $state.Vars[$vn]) -and ($state.Vars[$vn] -is [long])) {
                                             return [long]$state.Vars[$vn]
                                         }
@@ -6028,7 +6031,7 @@
                                     }
                                     $getUnsharedArrayVar = {
                                         param([string]$vName)
-                                        if ([string]::IsNullOrEmpty($vName) -or $vName -ceq $fcIName -or $vName -cin @('this','GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST')) { return $null }
+                                        if ([string]::IsNullOrEmpty($vName) -or $vName -ceq $fcIName -or $vName -cin @('this','GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','_SESSION')) { return $null }
                                         if (-not $state.Vars.ContainsKey($vName)) { return $null }
                                         $ao = $state.Vars[$vName]
                                         if ((Is-PhpRefCell $ao) -or -not (Is-PhpArray $ao)) { return $null }
@@ -6047,7 +6050,7 @@
                                             $st0.Value.Arg.Left.Kind -ceq 'variable' -and $st0.Value.Arg.Left.Name -ceq $fcIName) {
                                             $idxVarName = [string]$st0.Target.Name
                                             $chunkSzVal = & $tryEvalPhpConstIntAst $st0.Value.Arg.Right $fcIName
-                                            if ($idxVarName -cne $fcIName -and $idxVarName -cnotin @('this','GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and
+                                            if ($idxVarName -cne $fcIName -and $idxVarName -cnotin @('this','GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','_SESSION') -and
                                                 $null -ne $chunkSzVal -and $chunkSzVal -gt 0) {
                                                 $auxVarName = ''
                                                 $auxKind = ''
@@ -6057,7 +6060,7 @@
                                                     if ($null -ne $stMid -and $stMid.Op -ceq '=' -and $stMid.Target.Kind -ceq 'variable' -and
                                                         $stMid.Value.Kind -ceq 'call') {
                                                         $auxVarName = [string]$stMid.Target.Name
-                                                        if ($auxVarName -cne $fcIName -and $auxVarName -cne $idxVarName -and $auxVarName -cnotin @('this','GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST')) {
+                                                        if ($auxVarName -cne $fcIName -and $auxVarName -cne $idxVarName -and $auxVarName -cnotin @('this','GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','_SESSION')) {
                                                             $mArgs = if ($null -ne $stMid.Value.Args) { @($stMid.Value.Args) } else { @() }
                                                             if ((Test-PhpNameEqual ([string]$stMid.Value.Name) 'base_convert') -and $mArgs.Count -eq 3 -and
                                                                 $mArgs[0].Kind -ceq 'variable' -and $mArgs[0].Name -ceq $fcIName -and
@@ -6253,7 +6256,7 @@
                                             $null -ne $pdAsg.Target.NameExpr -and $pdAsg.Target.NameExpr.Kind -ceq 'variable' -and $pdAsg.Target.NameExpr.Name -ceq $fcIName -and
                                             $null -ne $pdAsg.Value -and $pdAsg.Value.Kind -ceq 'literal' -and -not ($pdAsg.Value.Value -is [pscustomobject])) {
                                             $pdObjName = [string]$pdAsg.Target.Base.Name
-                                            if ($pdObjName -cne $fcIName -and $pdObjName -cnotin @('this','GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and
+                                            if ($pdObjName -cne $fcIName -and $pdObjName -cnotin @('this','GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','_SESSION') -and
                                                 $state.Vars.ContainsKey($pdObjName)) {
                                                 $pdObj = $state.Vars[$pdObjName]
                                                 if (-not (Is-PhpRefCell $pdObj) -and (Is-PhpObject $pdObj) -and
@@ -6309,7 +6312,7 @@
                         ($node.Test.Right.Kind -ceq 'literal' -or $node.Test.Right.Kind -ceq 'variable')) {
                         $appUpdArr = if ($null -ne $node.Update) { @($node.Update) } else { @() }
                         $appIName = [string]$node.Test.Left.Name
-                        if ($appIName -cne 'this' -and $appIName -cnotin @('GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and
+                        if ($appIName -cne 'this' -and $appIName -cnotin @('GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','_SESSION') -and
                             $appUpdArr.Count -eq 1 -and $appUpdArr[0].Kind -ceq 'exprstmt' -and $appUpdArr[0].Expr.Kind -ceq 'update' -and
                             $appUpdArr[0].Expr.Op -ceq '++' -and $appUpdArr[0].Expr.Target.Kind -ceq 'variable' -and $appUpdArr[0].Expr.Target.Name -ceq $appIName -and
                             $state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0 -and
@@ -6333,7 +6336,7 @@
                                     if ($null -ne $appAssign -and $appAssign.Op -ceq '.=' -and $appAssign.Target.Kind -ceq 'variable') {
                                         $appStrName = [string]$appAssign.Target.Name
                                         if ($appStrName -cne $appIName -and $appStrName -cne $appLimVar -and
-                                            $appStrName -cne 'this' -and $appStrName -cnotin @('GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and
+                                            $appStrName -cne 'this' -and $appStrName -cnotin @('GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','_SESSION') -and
                                             $state.Vars.ContainsKey($appStrName) -and ($state.Vars[$appStrName] -is [AllPhp.ByteValues.PhpBytes])) {
                                             $dechexUsable = (-not $state.Functions.ContainsKey('dechex') -and -not ($state.ContainsKey('DisabledFunctions') -and $null -ne $state['DisabledFunctions'] -and $state['DisabledFunctions'].Contains('dechex')))
                                             $tryConstLong = $null
@@ -6779,8 +6782,8 @@
                         $forIName = [string]$node.Test.Left.Name
                         $forRightIsVar = ($node.Test.Right.Kind -ceq 'variable')
                         $forLimVarName = if ($forRightIsVar) { [string]$node.Test.Right.Name } else { '' }
-                        if ($forIName -cne 'this' -and $forIName -cnotin @('GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and
-                            (-not $forRightIsVar -or ($forLimVarName -cne $forIName -and $forLimVarName -cne 'this' -and $forLimVarName -cnotin @('GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST'))) -and
+                        if ($forIName -cne 'this' -and $forIName -cnotin @('GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','_SESSION') -and
+                            (-not $forRightIsVar -or ($forLimVarName -cne $forIName -and $forLimVarName -cne 'this' -and $forLimVarName -cnotin @('GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','_SESSION'))) -and
                             $forUpdArr.Count -eq 1 -and $forUpdArr[0].Kind -ceq 'exprstmt' -and $forUpdArr[0].Expr.Kind -ceq 'update' -and
                             $forUpdArr[0].Expr.Op -ceq '++' -and $forUpdArr[0].Expr.Target.Kind -ceq 'variable' -and $forUpdArr[0].Expr.Target.Name -ceq $forIName -and
                             $state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0 -and
@@ -7722,6 +7725,7 @@
             }
         }
         try {
+            Invoke-PhpSessionStartupInit
             if ($state.Ini.ContainsKey('auto_prepend_file')) {
                 $prepIni = ([string]$state.Ini['auto_prepend_file']).Trim()
                 if (-not [string]::IsNullOrEmpty($prepIni) -and -not ($prepIni -ieq 'none')) {
@@ -7926,6 +7930,9 @@
             Invoke-PhpHeaderCallbackIfNeeded
             Invoke-PhpShutdownFunctions
             Invoke-PhpObjectDestructors
+            if ($state.ContainsKey('Session') -and $null -ne $state['Session'] -and $state['Session'].Status -eq 2) {
+                [void](Invoke-PhpSessionFlushWriteClose $true 'PHP Request Shutdown')
+            }
             Flush-PhpOutputBuffers
         } catch {
             if ($isCli -and (Test-PhpCliExit $_)) {
@@ -7933,10 +7940,15 @@
                 try { Invoke-PhpShutdownFunctions } catch { $shutdownCaught = $_ }
                 $termReason = if ($CliContext.Keys -contains 'TerminationReason') { [string]$CliContext['TerminationReason'] } else { '' }
                 $isFatalBailout = ($termReason -in @('user_error','runtime_fatal','compile_error','function_redeclaration','fatal_error')) -or (($CliContext.Keys -contains 'ExitCode') -and [long]$CliContext['ExitCode'] -eq 255 -and $termReason -cne 'exit')
+                if ($null -eq $shutdownCaught -and -not $isFatalBailout) {
+                    try { Invoke-PhpObjectDestructors } catch { $shutdownCaught = $_ }
+                }
                 if ($null -eq $shutdownCaught) {
-                    if (-not $isFatalBailout) {
-                        Invoke-PhpObjectDestructors
+                    if ($state.ContainsKey('Session') -and $null -ne $state['Session'] -and $state['Session'].Status -eq 2) {
+                        try { [void](Invoke-PhpSessionFlushWriteClose $true 'PHP Request Shutdown') } catch { $shutdownCaught = $_ }
                     }
+                }
+                if ($null -eq $shutdownCaught -or (Test-PhpCliExit $shutdownCaught)) {
                     Flush-PhpOutputBuffers
                     return
                 }
@@ -7986,6 +7998,9 @@
                             if (-not [bool]$state.ShutdownRan) {
                                 try {
                                     Invoke-PhpShutdownFunctions
+                                    if ($state.ContainsKey('Session') -and $null -ne $state['Session'] -and $state['Session'].Status -eq 2) {
+                                        [void](Invoke-PhpSessionFlushWriteClose $true 'PHP Request Shutdown')
+                                    }
                                     Flush-PhpOutputBuffers
                                     return
                                 } catch {
@@ -8056,6 +8071,9 @@
                 return
             }
             if ($null -eq $uncaught -or (-not $PhpDiagnostics -and -not $isCli)) { throw }
+            if ($isCli -and $state.OutputBuffers.Count -gt 0) {
+                Flush-PhpOutputBuffers
+            }
             $fatalBuilder=[AllPhp.ByteValues.PhpByteBuilder]::new()
             $useHtmlFatal = Test-PhpHtmlErrorsEnabled
             if ($uncaught.Class -ieq 'ParseError') {

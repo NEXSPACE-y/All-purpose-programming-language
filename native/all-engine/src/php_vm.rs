@@ -3904,7 +3904,7 @@ impl<'a> Vm<'a> {
                 let ext = String::from_utf8_lossy(&n.to_bytes()?).to_ascii_lowercase();
                 let loaded = matches!(
                     ext.as_str(),
-                    "standard" | "core" | "pcre" | "json" | "spl" | "reflection" | "date"
+                    "core" | "date" | "pcre" | "reflection" | "spl" | "standard" | "json" | "filter" | "hash" | "random" | "ctype" | "tokenizer" | "uri" | "calendar" | "bcmath" | "xmlwriter" | "iconv" | "libxml" | "xmlreader" | "xml" | "zlib" | "gmp" | "bz2" | "zip" | "simplexml" | "sqlite3" | "pdo" | "pdo_sqlite" | "session"
                 );
                 Ok(PhpVal::Bool(loaded))
             }

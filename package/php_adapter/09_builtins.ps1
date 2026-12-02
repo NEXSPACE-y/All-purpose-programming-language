@@ -1782,6 +1782,2190 @@
             $state['LastDirHandle'] = $h
             return $h
         }
+        function Invoke-PhpSerializeValue($v, $serState, [AllPhp.ByteValues.PhpByteBuilder]$buf) {
+            $idxAssigned = $false
+            $myIdx = [long]0
+            if (Is-PhpRefCell $v) {
+                $rHid = [System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($v)
+                if ($serState.RefMap.ContainsKey($rHid)) {
+                    $buf.AppendUtf8('R:' + $serState.RefMap[$rHid] + ';')
+                    return
+                }
+                $serState.Seq++
+                $myIdx = $serState.Seq
+                $serState.RefMap[$rHid] = $myIdx
+                $idxAssigned = $true
+                $v = $v.Value
+            }
+            if ($null -eq $v) {
+                if (-not $idxAssigned) { $serState.Seq++ }
+                $buf.AppendUtf8('N;')
+                return
+            }
+            if ($v -is [bool]) {
+                if (-not $idxAssigned) { $serState.Seq++ }
+                $buf.AppendUtf8('b:' + $(if ($v) { '1' } else { '0' }) + ';')
+                return
+            }
+            if ($v -is [long]) {
+                if (-not $idxAssigned) { $serState.Seq++ }
+                $buf.AppendUtf8('i:' + $v.ToString([Globalization.CultureInfo]::InvariantCulture) + ';')
+                return
+            }
+            if ($v -is [double]) {
+                if (-not $idxAssigned) { $serState.Seq++ }
+                $forceSciSer = ($state.Ini.ContainsKey('serialize_precision') -and ([string]$state.Ini['serialize_precision']).Trim() -ceq '0')
+                $buf.AppendUtf8('d:' + (Format-PhpFloat $v (Get-PhpSerializePrecision) $forceSciSer) + ';')
+                return
+            }
+            if (Is-PhpStringValue $v) {
+                if (-not $idxAssigned) { $serState.Seq++ }
+                $b = To-PhpBytes $v
+                $buf.AppendUtf8('s:' + $b.Length + ':"')
+                $buf.Append($b)
+                $buf.AppendUtf8('";')
+                return
+            }
+            if (Is-PhpArray $v) {
+                $aHid = [System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($v.ReferenceBacking)
+                if ($serState.ArrActive.ContainsKey($aHid)) {
+                    $buf.AppendUtf8('R:' + $serState.ArrActive[$aHid] + ';')
+                    return
+                }
+                if (-not $idxAssigned) {
+                    $serState.Seq++
+                    $myIdx = $serState.Seq
+                }
+                $serState.ArrActive[$aHid] = $myIdx
+                try {
+                    $buf.AppendUtf8('a:' + $v.Items.Count + ':{')
+                    foreach ($k in $v.Items.Keys) {
+                        if ($k.IsInteger) {
+                            $buf.AppendUtf8('i:' + $k.IntegerValue + ';')
+                        } else {
+                            $buf.AppendUtf8('s:' + $k.BytesValue.Length + ':"')
+                            $buf.Append($k.BytesValue)
+                            $buf.AppendUtf8('";')
+                        }
+                        Invoke-PhpSerializeValue $v.Items[$k] $serState $buf
+                    }
+                    $buf.AppendUtf8('}')
+                    return
+                } finally {
+                    [void]$serState.ArrActive.Remove($aHid)
+                }
+            }
+            if ($null -ne $v -and $v.PSObject.Properties['PhpType'] -and $v.PhpType -in @('closure','first_class_callable')) {
+                Throw-PhpError 'Exception' "Serialization of 'Closure' is not allowed"
+            }
+            if (Is-PhpObject $v) {
+                if ($v.Class -ceq 'SensitiveParameterValue') {
+                    Throw-PhpError 'Exception' "Serialization of 'SensitiveParameterValue' is not allowed"
+                }
+                if ($v.Class -in @('Fiber','WeakReference','WeakMap','WeakMapIterator','Generator','Random\Engine\Secure','ReflectionClass','ReflectionObject','ReflectionMethod','ReflectionFunction','ReflectionProperty','ReflectionParameter','ReflectionNamedType','ReflectionUnionType','ReflectionIntersectionType','ReflectionClassConstant','ReflectionConstant','ReflectionAttribute','XMLParser','DeflateContext','InflateContext')) {
+                    Throw-PhpError 'Exception' ("Serialization of '" + $v.Class + "' is not allowed")
+                }
+                if ($v.Class -like '*@anonymous*') {
+                    Throw-PhpError 'Exception' "Serialization of 'class@anonymous' is not allowed"
+                }
+                $oHid = [System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($v)
+                if ($serState.ObjMap.ContainsKey($oHid)) {
+                    $buf.AppendUtf8('r:' + $serState.ObjMap[$oHid] + ';')
+                    return
+                }
+                if (-not $idxAssigned) {
+                    $serState.Seq++
+                    $myIdx = $serState.Seq
+                }
+                $serState.ObjMap[$oHid] = $myIdx
+                if ($v.PSObject.Properties['EnumCase'] -and -not [string]::IsNullOrEmpty([string]$v.EnumCase)) {
+                    $eTag = $v.Class + ':' + $v.EnumCase
+                    $eBytes = [Text.Encoding]::UTF8.GetBytes($eTag)
+                    $buf.AppendUtf8('E:' + $eBytes.Length + ':"' + $eTag + '";')
+                    return
+                }
+                if ($v.Class -ieq '__PHP_Incomplete_Class') {
+                    $origCls = if ($v.Props.ContainsKey('__PHP_Incomplete_Class_Name')) { To-PhpText $v.Props['__PHP_Incomplete_Class_Name'] } else { '__PHP_Incomplete_Class' }
+                    $cBytes = [Text.Encoding]::UTF8.GetBytes($origCls)
+                    $innerBuf = [AllPhp.ByteValues.PhpByteBuilder]::new()
+                    $cnt = 0
+                    foreach ($pk in $v.Props.Keys) {
+                        if ($pk -ceq '__PHP_Incomplete_Class_Name') { continue }
+                        $kBytes = [Text.Encoding]::UTF8.GetBytes([string]$pk)
+                        $innerBuf.AppendUtf8('s:' + $kBytes.Length + ':"' + $pk + '";')
+                        Invoke-PhpSerializeValue $v.Props[$pk] $serState $innerBuf
+                        $cnt++
+                    }
+                    $buf.AppendUtf8('O:' + $cBytes.Length + ':"' + $origCls + '":' + $cnt + ':{')
+                    $buf.Append($innerBuf.ToPhpBytes())
+                    $buf.AppendUtf8('}')
+                    return
+                }
+                if ($v.Class -in @('Uri\Rfc3986\Uri','Uri\WhatWg\Url')) {
+                    $uStr = if ($v.Class -ceq 'Uri\WhatWg\Url') { [string]$v.UriData.ascii_str } else { [string]$v.UriData.raw_str }
+                    $uBytes = [Text.Encoding]::UTF8.GetBytes($uStr)
+                    $cBytes = [Text.Encoding]::UTF8.GetBytes($v.Class)
+                    $buf.AppendUtf8('O:' + $cBytes.Length + ':"' + $v.Class + '":2:{i:0;a:1:{s:3:"uri";s:' + $uBytes.Length + ':"' + $uStr + '";}i:1;a:0:{}}')
+                    return
+                }
+                $serHook = Find-OptionalPhpMethod $v.Class '__serialize'
+                if ($null -ne $serHook) {
+                    $sArr = Invoke-PhpMethod $v '__serialize' @()
+                    if (-not (Is-PhpArray $sArr)) {
+                        Throw-PhpError 'TypeError' ($v.Class + '::__serialize() must return an array')
+                    }
+                    $cBytes = [Text.Encoding]::UTF8.GetBytes($v.Class)
+                    $buf.AppendUtf8('O:' + $cBytes.Length + ':"' + $v.Class + '":' + $sArr.Items.Count + ':{')
+                    foreach ($sk in $sArr.Items.Keys) {
+                        if ($sk.IsInteger) {
+                            $buf.AppendUtf8('i:' + $sk.IntegerValue + ';')
+                        } else {
+                            $buf.AppendUtf8('s:' + $sk.BytesValue.Length + ':"')
+                            $buf.Append($sk.BytesValue)
+                            $buf.AppendUtf8('";')
+                        }
+                        Invoke-PhpSerializeValue $sArr.Items[$sk] $serState $buf
+                    }
+                    $buf.AppendUtf8('}')
+                    return
+                }
+                if ($v.Class -ne 'stdClass' -and $state.PreludeLoaded -and (Test-PhpInstanceOf $v.Class 'Serializable')) {
+                    $sRes = Invoke-PhpMethod $v 'serialize' @()
+                    if ($null -eq $sRes) { $buf.AppendUtf8('N;'); return }
+                    if (-not (Is-PhpStringValue $sRes)) {
+                        Throw-PhpError 'Exception' ($v.Class + '::serialize() must return a string or NULL')
+                    }
+                    $sBytes = To-PhpBytes $sRes
+                    $cBytes = [Text.Encoding]::UTF8.GetBytes($v.Class)
+                    $buf.AppendUtf8('C:' + $cBytes.Length + ':"' + $v.Class + '":' + $sBytes.Length + ':{')
+                    $buf.Append($sBytes)
+                    $buf.AppendUtf8('}')
+                    return
+                }
+                $sleepHook = Find-OptionalPhpMethod $v.Class '__sleep'
+                if ($null -ne $sleepHook) {
+                    $leafBeforeSleep = Resolve-PhpRealObject $v
+                    $skipSerFlagSleep = ((Test-PhpIsUninitializedLazy $leafBeforeSleep) -and (($leafBeforeSleep.LazyState.Options -band 8) -ne 0))
+                    $sleepArr = Invoke-PhpMethod $v '__sleep' @()
+                    if (-not (Is-PhpArray $sleepArr)) {
+                        Write-PhpDiagnostic 2 'serialize(): __sleep should return an array only containing the names of instance-variables to serialize'
+                        $buf.AppendUtf8('N;')
+                        return
+                    }
+                    $serRealObj = Resolve-PhpRealObject $v
+                    if ((Test-PhpIsUninitializedLazy $serRealObj) -and -not $skipSerFlagSleep) {
+                        foreach ($sk in $sleepArr.Items.Keys) {
+                            $rawSv = $sleepArr.Items[$sk]; if (Is-PhpRefCell $rawSv) { $rawSv = $rawSv.Value }
+                            $mName = To-PhpText $rawSv
+                            $declS = if ($serRealObj.Class -ne 'stdClass') { Find-PhpProperty $serRealObj.Class $mName $false } else { $null }
+                            if ($null -eq $declS -or $serRealObj.LazyState.LazyProps.Contains((Get-PhpLazySlotKeyForDeclared $serRealObj.Class $declS))) {
+                                [void](Initialize-PhpLazyObject $serRealObj)
+                                $serRealObj = Resolve-PhpRealObject $v
+                                break
+                            }
+                        }
+                    }
+                    $dumpEntries = Get-PhpObjectDumpEntries $serRealObj
+                    $cBytes = [Text.Encoding]::UTF8.GetBytes($v.Class)
+                    $innerBuf = [AllPhp.ByteValues.PhpByteBuilder]::new()
+                    $writtenCnt = 0
+                    foreach ($sk in $sleepArr.Items.Keys) {
+                        $rawSv = $sleepArr.Items[$sk]; if (Is-PhpRefCell $rawSv) { $rawSv = $rawSv.Value }
+                        $mName = To-PhpText $rawSv
+                        $matchedEntry = $null
+                        if ($mName.StartsWith([string][char]0)) {
+                            foreach ($de in $dumpEntries) {
+                                if (-not $de.Present) { continue }
+                                if ($de.Visibility -ceq 'private' -and $mName -ceq ([string][char]0 + $de.Owner + [char]0 + $de.Name)) {
+                                    $matchedEntry = $de; break
+                                }
+                                if ($de.Visibility -ceq 'protected' -and $mName -ceq ([string][char]0 + '*' + [char]0 + $de.Name)) {
+                                    $matchedEntry = $de; break
+                                }
+                            }
+                        }
+                        if ($null -eq $matchedEntry) {
+                            foreach ($de in $dumpEntries) {
+                                if (-not $de.Present) { continue }
+                                if ($de.Visibility -ceq 'private' -and (Test-PhpNameEqual $de.Owner $v.Class) -and $de.Name -ceq $mName) {
+                                    $matchedEntry = $de; break
+                                }
+                            }
+                        }
+                        if ($null -eq $matchedEntry) {
+                            foreach ($de in $dumpEntries) {
+                                if (-not $de.Present) { continue }
+                                if ($de.Visibility -cne 'private' -and $de.Name -ceq $mName) {
+                                    $matchedEntry = $de; break
+                                }
+                            }
+                        }
+                        if ($null -eq $matchedEntry) {
+                            $isDeclaredUninitProp = $false
+                            if ($serRealObj.Class -ne 'stdClass') {
+                                $declSl = Find-PhpProperty $serRealObj.Class $mName $false
+                                if ($null -ne $declSl) {
+                                    if ($skipSerFlagSleep -and (Test-PhpIsUninitializedLazy $serRealObj) -and $serRealObj.LazyState.LazyProps.Contains((Get-PhpLazySlotKeyForDeclared $serRealObj.Class $declSl))) {
+                                        $isDeclaredUninitProp = $true
+                                    } elseif (-not [string]::IsNullOrEmpty([string]$declSl.TypeName)) {
+                                        $isDeclaredUninitProp = $true
+                                    }
+                                }
+                            }
+                            if (-not $isDeclaredUninitProp) {
+                                Write-PhpDiagnostic 2 ('serialize(): "' + $mName + '" returned as member variable from __sleep() but does not exist')
+                            }
+                            continue
+                        }
+                        $mKey = if ($matchedEntry.Visibility -ceq 'private') {
+                            [string][char]0 + $matchedEntry.Owner + [char]0 + $matchedEntry.Name
+                        } elseif ($matchedEntry.Visibility -ceq 'protected') {
+                            [string][char]0 + '*' + [char]0 + $matchedEntry.Name
+                        } else {
+                            $matchedEntry.Name
+                        }
+                        $mKeyBytes = [Text.Encoding]::UTF8.GetBytes($mKey)
+                        $innerBuf.AppendUtf8('s:' + $mKeyBytes.Length + ':"' + $mKey + '";')
+                        Invoke-PhpSerializeValue $matchedEntry.Value $serState $innerBuf
+                        $writtenCnt++
+                    }
+                    $buf.AppendUtf8('O:' + $cBytes.Length + ':"' + $v.Class + '":' + $writtenCnt + ':{')
+                    $buf.Append($innerBuf.ToPhpBytes())
+                    $buf.AppendUtf8('}')
+                    return
+                }
+                $leafSer = Resolve-PhpRealObject $v
+                if ((Test-PhpIsUninitializedLazy $leafSer) -and (($leafSer.LazyState.Options -band 8) -eq 0)) {
+                    [void](Initialize-PhpLazyObject $leafSer)
+                    $leafSer = Resolve-PhpRealObject $v
+                }
+                $dumpEntries = Get-PhpObjectDumpEntries $leafSer
+                $cBytes = [Text.Encoding]::UTF8.GetBytes($v.Class)
+                $innerBuf = [AllPhp.ByteValues.PhpByteBuilder]::new()
+                $writtenCnt = 0
+                foreach ($de in $dumpEntries) {
+                    if (-not $de.Present) { continue }
+                    $mKey = if ($de.Visibility -ceq 'private') {
+                        [string][char]0 + $de.Owner + [char]0 + $de.Name
+                    } elseif ($de.Visibility -ceq 'protected') {
+                        [string][char]0 + '*' + [char]0 + $de.Name
+                    } else {
+                        $de.Name
+                    }
+                    $mKeyBytes = [Text.Encoding]::UTF8.GetBytes($mKey)
+                    $innerBuf.AppendUtf8('s:' + $mKeyBytes.Length + ':"' + $mKey + '";')
+                    Invoke-PhpSerializeValue $de.Value $serState $innerBuf
+                    $writtenCnt++
+                }
+                $buf.AppendUtf8('O:' + $cBytes.Length + ':"' + $v.Class + '":' + $writtenCnt + ':{')
+                $buf.Append($innerBuf.ToPhpBytes())
+                $buf.AppendUtf8('}')
+                return
+            }
+            if (-not $idxAssigned) { $serState.Seq++ }
+            $buf.AppendUtf8('N;')
+        }
+        function Invoke-PhpUnserializeStream([byte[]]$rawBytes, [int]$startOffset, $unserRefs, $unserRefCells, $delayedUnserHooks, [bool]$emitOffsetError, [string]$callerName, [ref]$endPosRef) {
+            $savedUnserPosNested = $script:unserPos
+            try {
+            $rawLen = $rawBytes.Length
+            $unserFail = { param([int]$off) throw [System.FormatException]::new('ALLPHP_UNSER_ERR:' + $off) }
+            $uFindByte = {
+                param([byte]$bVal, [int]$from)
+                for ($fi = $from; $fi -lt $rawLen; $fi++) {
+                    if ($rawBytes[$fi] -eq $bVal) { return $fi }
+                }
+                return -1
+            }
+            $uAsciiStr = {
+                param([int]$st, [int]$cnt)
+                if ($cnt -le 0) { return '' }
+                return [Text.Encoding]::ASCII.GetString($rawBytes, $st, $cnt)
+            }
+            $uUtf8Str = {
+                param([int]$st, [int]$cnt)
+                if ($cnt -le 0) { return '' }
+                return [Text.Encoding]::UTF8.GetString($rawBytes, $st, $cnt)
+            }
+            $uSliceBytes = {
+                param([int]$st, [int]$cnt)
+                if ($cnt -le 0) { return [AllPhp.ByteValues.PhpBytes]::Empty }
+                $buf = [byte[]]::new($cnt)
+                [Array]::Copy($rawBytes, $st, $buf, 0, $cnt)
+                return [AllPhp.ByteValues.PhpBytes]::FromBytes($buf)
+            }
+            $script:unserPos = $startOffset
+            $invokeUnserCallback = {
+                param([string]$missingClassName)
+                if ($state.Classes.ContainsKey($missingClassName)) { return }
+                $ucbRaw = if ($state.Ini.ContainsKey('unserialize_callback_func')) { ([string]$state.Ini['unserialize_callback_func']).Trim() } else { '' }
+                if ([string]::IsNullOrEmpty($ucbRaw)) { return }
+                $validatedUcb = $null
+                try {
+                    $validatedUcb = Assert-PhpValueCallable $ucbRaw ''
+                } catch {
+                    if (($isCli -and (Test-PhpCliExit $_)) -or ((Test-PhpGeneratorYield $_) -or (Test-PhpGeneratorYieldFrom $_))) { throw }
+                    $ucbThrown = Get-PhpThrown $_
+                    if ($null -ne $ucbThrown -and $ucbThrown.Class -ceq 'Error') {
+                        Remove-PhpCaughtThrown $_
+                        Write-PhpDiagnostic 2 ("unserialize(): defined ($ucbRaw) was not found")
+                        return
+                    }
+                    throw
+                }
+                [void](Invoke-PhpValueCallable $validatedUcb @((To-PhpBytes $missingClassName)) '' (New-PhpInternalCallPolicy) $true)
+            }
+            $unser = {
+                param([bool]$track = $true)
+                if ($script:unserPos -ge $rawLen) { & $unserFail $rawLen }
+                $tag = [char]$rawBytes[$script:unserPos]
+                if ($tag -ceq 'N') {
+                    if ($script:unserPos + 2 -gt $rawLen -or $rawBytes[$script:unserPos + 1] -ne 59) { & $unserFail $script:unserPos }
+                    $script:unserPos += 2
+                    if ($track) { [void]$unserRefs.Add($null) }
+                    return $null
+                }
+                if ($tag -ceq 'b') {
+                    if ($script:unserPos + 4 -gt $rawLen -or $rawBytes[$script:unserPos + 1] -ne 58 -or $rawBytes[$script:unserPos + 3] -ne 59) { & $unserFail $script:unserPos }
+                    $val = ($rawBytes[$script:unserPos + 2] -eq 49)
+                    $script:unserPos += 4
+                    if ($track) { [void]$unserRefs.Add($val) }
+                    return $val
+                }
+                if ($tag -ceq 'i') {
+                    if ($script:unserPos + 2 -gt $rawLen -or $rawBytes[$script:unserPos + 1] -ne 58) { & $unserFail $script:unserPos }
+                    $semi = & $uFindByte 59 ($script:unserPos + 2)
+                    if ($semi -lt 0) { & $unserFail $rawLen }
+                    [long]$num = 0
+                    if (-not [long]::TryParse((& $uAsciiStr ($script:unserPos + 2) ($semi - ($script:unserPos + 2))), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$num)) { & $unserFail $script:unserPos }
+                    $script:unserPos = $semi + 1
+                    if ($track) { [void]$unserRefs.Add($num) }
+                    return $num
+                }
+                if ($tag -ceq 'd') {
+                    if ($script:unserPos + 2 -gt $rawLen -or $rawBytes[$script:unserPos + 1] -ne 58) { & $unserFail $script:unserPos }
+                    $semi = & $uFindByte 59 ($script:unserPos + 2)
+                    if ($semi -lt 0) { & $unserFail $rawLen }
+                    $dSub = & $uAsciiStr ($script:unserPos + 2) ($semi - ($script:unserPos + 2))
+                    $num = if ($dSub -ceq 'INF') { [double]::PositiveInfinity } elseif ($dSub -ceq '-INF') { [double]::NegativeInfinity } elseif ($dSub -ceq 'NAN') { [double]::NaN } else { Parse-PhpExactFloat $dSub }
+                    $script:unserPos = $semi + 1
+                    if ($track) { [void]$unserRefs.Add($num) }
+                    return $num
+                }
+                if ($tag -ceq 's') {
+                    if ($script:unserPos + 2 -gt $rawLen -or $rawBytes[$script:unserPos + 1] -ne 58) { & $unserFail $script:unserPos }
+                    $colon = & $uFindByte 58 ($script:unserPos + 2)
+                    if ($colon -lt 0) { & $unserFail $rawLen }
+                    [int]$len = 0
+                    if (-not [int]::TryParse((& $uAsciiStr ($script:unserPos + 2) ($colon - ($script:unserPos + 2))), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$len) -or $len -lt 0) { & $unserFail $script:unserPos }
+                    $start = $colon + 2
+                    if ($start + $len + 2 -gt $rawLen) { & $unserFail $rawLen }
+                    $val = & $uSliceBytes $start $len
+                    $script:unserPos = $start + $len + 2
+                    if ($track) { [void]$unserRefs.Add($val) }
+                    return $val
+                }
+                if ($tag -ceq 'r') {
+                    if ($script:unserPos + 2 -gt $rawLen -or $rawBytes[$script:unserPos + 1] -ne 58) { & $unserFail $script:unserPos }
+                    $semi = & $uFindByte 59 ($script:unserPos + 2)
+                    if ($semi -lt 0) { & $unserFail $rawLen }
+                    [int]$refIdx = 0
+                    if (-not [int]::TryParse((& $uAsciiStr ($script:unserPos + 2) ($semi - ($script:unserPos + 2))), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$refIdx)) { & $unserFail $script:unserPos }
+                    $script:unserPos = $semi + 1
+                    $rTarget = if ($refIdx -gt 0 -and $refIdx -lt $unserRefs.Count) { $unserRefs[$refIdx] } else { $null }
+                    if (Is-PhpRefCell $rTarget) { $rTarget = $rTarget.Value }
+                    if (Is-PhpArray $rTarget) { return (Copy-PhpValue $rTarget) }
+                    return $rTarget
+                }
+                if ($tag -ceq 'R') {
+                    if ($script:unserPos + 2 -gt $rawLen -or $rawBytes[$script:unserPos + 1] -ne 58) { & $unserFail $script:unserPos }
+                    $semi = & $uFindByte 59 ($script:unserPos + 2)
+                    if ($semi -lt 0) { & $unserFail $rawLen }
+                    [int]$refIdx = 0
+                    if (-not [int]::TryParse((& $uAsciiStr ($script:unserPos + 2) ($semi - ($script:unserPos + 2))), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$refIdx)) { & $unserFail $script:unserPos }
+                    $script:unserPos = $semi + 1
+                    if (-not $unserRefCells.ContainsKey($refIdx)) {
+                        $rTarget = if ($refIdx -gt 0 -and $refIdx -lt $unserRefs.Count) { $unserRefs[$refIdx] } else { $null }
+                        $newRc = if (Is-PhpRefCell $rTarget) { $rTarget } else { [pscustomobject]@{ PhpType='refcell'; Value=$rTarget } }
+                        $unserRefCells[$refIdx] = $newRc
+                    }
+                    return $unserRefCells[$refIdx]
+                }
+                if ($tag -ceq 'E') {
+                    $eStartOff = $script:unserPos
+                    if ($script:unserPos + 2 -gt $rawLen -or $rawBytes[$script:unserPos + 1] -ne 58) { & $unserFail $eStartOff }
+                    $colon = & $uFindByte 58 ($script:unserPos + 2)
+                    if ($colon -lt 0) { & $unserFail $rawLen }
+                    [int]$len = 0
+                    if (-not [int]::TryParse((& $uAsciiStr ($script:unserPos + 2) ($colon - ($script:unserPos + 2))), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$len) -or $len -lt 0) { & $unserFail $eStartOff }
+                    $start = $colon + 2
+                    if ($start + $len + 2 -gt $rawLen) { & $unserFail $rawLen }
+                    $eTag = & $uUtf8Str $start $len
+                    $script:unserPos = $start + $len + 2
+                    $sp = $eTag.IndexOf(':')
+                    if ($sp -lt 0) {
+                        Write-PhpDiagnostic 2 ($callerName + "(): Invalid enum name '" + $eTag + "' (missing colon)")
+                        if ($emitOffsetError) { Write-PhpDiagnostic 2 ($callerName + '(): Error at offset ' + $eStartOff + ' of ' + $rawLen + ' bytes') }
+                        return $false
+                    }
+                    $eCls = $eTag.Substring(0, $sp)
+                    $eCase = $eTag.Substring($sp + 1)
+                    if (-not $state.Classes.ContainsKey($eCls) -and -not $state.Interfaces.ContainsKey($eCls) -and -not $state.Traits.ContainsKey($eCls)) {
+                        [void](Invoke-PhpAutoload $eCls)
+                    }
+                    if (-not $state.Classes.ContainsKey($eCls) -or -not ($state.Classes[$eCls].PSObject.Properties['Enum'] -and [bool]$state.Classes[$eCls].Enum)) {
+                        Write-PhpDiagnostic 2 ($callerName + "(): Class '" + $eCls + "' is not an enum")
+                        if ($emitOffsetError) { Write-PhpDiagnostic 2 ($callerName + '(): Error at offset ' + $eStartOff + ' of ' + $rawLen + ' bytes') }
+                        return $false
+                    }
+                    $eObj = $state.Classes[$eCls]
+                    Ensure-PhpEnumCasesInitialized $eObj
+                    if (-not $eObj.Constants.ContainsKey($eCase)) {
+                        Write-PhpDiagnostic 2 ($callerName + '(): Undefined constant ' + (Format-PhpClassDisplayName $eCls) + '::' + $eCase)
+                        if ($emitOffsetError) { Write-PhpDiagnostic 2 ($callerName + '(): Error at offset ' + $script:unserPos + ' of ' + $rawLen + ' bytes') }
+                        return $false
+                    }
+                    $eEntry = $eObj.Constants[$eCase]
+                    if (-not ($eEntry.PSObject.Properties['IsEnumCase'] -and [bool]$eEntry.IsEnumCase)) {
+                        Write-PhpDiagnostic 2 ($callerName + '(): ' + (Format-PhpClassDisplayName $eCls) + '::' + $eCase + ' is not an enum case')
+                        if ($emitOffsetError) { Write-PhpDiagnostic 2 ($callerName + '(): Error at offset ' + $script:unserPos + ' of ' + $rawLen + ' bytes') }
+                        return $false
+                    }
+                    $eVal = Evaluate-PhpLazyConstantEntry $eEntry $eCase
+                    if (-not (Is-PhpObject $eVal) -or -not $eVal.PSObject.Properties['EnumCase']) {
+                        if ($emitOffsetError) { Write-PhpDiagnostic 2 ($callerName + '(): Error at offset ' + $script:unserPos + ' of ' + $rawLen + ' bytes') }
+                        return $false
+                    }
+                    Ensure-PhpEnumCaseId $eVal
+                    if ($track) { [void]$unserRefs.Add($eVal) }
+                    return $eVal
+                }
+                if ($tag -ceq 'a') {
+                    if ($script:unserPos + 2 -gt $rawLen -or $rawBytes[$script:unserPos + 1] -ne 58) { & $unserFail $script:unserPos }
+                    $colon = & $uFindByte 58 ($script:unserPos + 2)
+                    if ($colon -lt 0) { & $unserFail $rawLen }
+                    [int]$cnt = 0
+                    if (-not [int]::TryParse((& $uAsciiStr ($script:unserPos + 2) ($colon - ($script:unserPos + 2))), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$cnt) -or $cnt -lt 0) { & $unserFail $script:unserPos }
+                    if ($colon + 2 -gt $rawLen -or $rawBytes[$colon + 1] -ne 123) { & $unserFail ($colon + 1) }
+                    if ($cnt -gt 0 -and $state.MemoryLimitBytes -ge 0 -and ($cnt -gt 1024 -or $rawLen -ge 1024)) {
+                        $aAllocSz = [Math]::Max([long]320, [long]$cnt * 128)
+                        Add-PhpMemoryAllocation $aAllocSz
+                    }
+                    $script:unserPos = $colon + 2
+                    $arr = New-PhpArray
+                    if ($track) { [void]$unserRefs.Add($arr) }
+                    for ($i = 0; $i -lt $cnt; $i++) {
+                        $k = & $unser $false
+                        $v = & $unser $true
+                        $kObj = To-PhpKey $k
+                        if ($kObj.IsInteger) { Update-PhpNextIndex $arr ([long]$kObj.IntegerValue) }
+                        $arr.Items[$kObj] = $v
+                        if (Is-PhpRefCell $v) {
+                            $arr.ReferenceCellsKnownAbsent = $false
+                            Register-PhpTrackedArray $arr
+                        }
+                        Add-PhpTraversalEntry $arr $kObj
+                    }
+                    if ($script:unserPos -ge $rawLen -or $rawBytes[$script:unserPos] -ne 125) {
+                        & $unserFail $(if ($script:unserPos -ge $rawLen) { $rawLen } else { $script:unserPos })
+                    }
+                    $script:unserPos++
+                    return $arr
+                }
+                if ($tag -ceq 'C') {
+                    if ($script:unserPos + 2 -gt $rawLen -or $rawBytes[$script:unserPos + 1] -ne 58) { & $unserFail $script:unserPos }
+                    $colon1 = & $uFindByte 58 ($script:unserPos + 2)
+                    if ($colon1 -lt 0) { & $unserFail $rawLen }
+                    [int]$cLen = 0
+                    if (-not [int]::TryParse((& $uAsciiStr ($script:unserPos + 2) ($colon1 - ($script:unserPos + 2))), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$cLen) -or $cLen -lt 0) { & $unserFail $script:unserPos }
+                    if ($colon1 + 2 + $cLen + 2 -gt $rawLen) { & $unserFail $rawLen }
+                    $cName = & $uUtf8Str ($colon1 + 2) $cLen
+                    if ($state.MemoryLimitBytes -ge 0 -and $cName.Length -gt 65536) {
+                        Add-PhpMemoryAllocation ([long]$cName.Length)
+                        if ($cName -cne $cName.ToLowerInvariant()) {
+                            Add-PhpMemoryAllocation ([long]$cName.Length)
+                        }
+                    }
+                    $colon2Start = $colon1 + 2 + $cLen + 2
+                    $colon2 = & $uFindByte 58 $colon2Start
+                    if ($colon2 -lt 0) { & $unserFail $rawLen }
+                    [int]$pLen = 0
+                    if (-not [int]::TryParse((& $uAsciiStr $colon2Start ($colon2 - $colon2Start)), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$pLen) -or $pLen -lt 0) { & $unserFail $colon2Start }
+                    $pStart = $colon2 + 2
+                    if ($pStart + $pLen + 1 -gt $rawLen) { & $unserFail $rawLen }
+                    if ($rawBytes[$pStart + $pLen] -ne 125) { & $unserFail ($pStart + $pLen) }
+                    $payloadBytes = & $uSliceBytes $pStart $pLen
+                    $script:unserPos = $pStart + $pLen + 1
+                    if ($phpPreludeTriggers.Contains($cName)) { Ensure-PhpPrelude }
+                    if ($cName -in @('WeakReference','WeakMap','WeakMapIterator','Closure','Generator','XMLParser','DeflateContext','InflateContext')) {
+                        Throw-PhpError 'Exception' ("Unserialization of '" + $cName + "' is not allowed")
+                    }
+                    if (-not $state.Classes.ContainsKey($cName)) {
+                        [void](Invoke-PhpAutoload $cName)
+                        & $invokeUnserCallback $cName
+                    }
+                    if ($state.Classes.ContainsKey($cName)) {
+                        Ensure-PhpPrelude
+                        $chain = Get-PhpClassChain $cName
+                        $inst = [pscustomobject]@{
+                            PhpType='object'; Id=(New-PhpObjectId); Class=[string]$state.Classes[$cName].Name
+                            Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                            PrivateProps=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                            UnsetProps=[System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+                        }
+                        if ($track) { [void]$unserRefs.Add($inst) }
+                        if (-not $state.ParsingInternalPrelude) { [void]$state.TrackedObjects.Add($inst) }
+                        Initialize-PhpObjectProperties $inst $chain $false
+                        if ($state.PreludeLoaded -and (Test-PhpInstanceOf $inst.Class 'SplDoublyLinkedList')) {
+                            $payloadEnd = $pStart + $pLen
+                            $savedUnserPos = $script:unserPos
+                            $script:unserPos = $pStart
+                            $dllFlags = & $unser $false
+                            $dllList = New-PhpArray
+                            while ($script:unserPos -lt $payloadEnd -and $rawBytes[$script:unserPos] -eq 58) {
+                                $script:unserPos++
+                                $dllEl = & $unser $true
+                                if (Is-PhpRefCell $dllEl) {
+                                    $dKey = Allocate-PhpAppendKey $dllList
+                                    if ($dKey.IsInteger) { Update-PhpNextIndex $dllList ([long]$dKey.IntegerValue) }
+                                    $dllList.Items[$dKey] = $dllEl
+                                    $dllList.ReferenceCellsKnownAbsent = $false
+                                    Add-PhpTraversalEntry $dllList $dKey
+                                    Register-PhpTrackedArray $dllList
+                                } else {
+                                    Set-PhpArrayItem $dllList $null $dllEl $true
+                                }
+                            }
+                            $script:unserPos = $savedUnserPos
+                            Register-PhpTrackedArray $dllList
+                            if (Test-PhpNameEqual $inst.Class 'SplDoublyLinkedList') {
+                                $inst.Props['flags'] = [long]$dllFlags
+                                $inst.Props['dllist'] = $dllList
+                            } else {
+                                $inst.PrivateProps['SplDoublyLinkedList::flags'] = [long]$dllFlags
+                                $inst.PrivateProps['SplDoublyLinkedList::dllist'] = $dllList
+                            }
+                        } elseif ($state.PreludeLoaded -and (Test-PhpNameEqual $inst.Class 'GMP')) {
+                            $payloadEndG = $pStart + $pLen
+                            $savedUnserPosG = $script:unserPos
+                            $script:unserPos = $pStart
+                            if ($script:unserPos -ge $payloadEndG -or $rawBytes[$script:unserPos] -ne 115) {
+                                $script:unserPos = $savedUnserPosG
+                                Throw-PhpError 'Exception' 'Could not unserialize number'
+                            }
+                            $gNumVal = $null
+                            try { $gNumVal = & $unser $false } catch {
+                                $script:unserPos = $savedUnserPosG
+                                Throw-PhpError 'Exception' 'Could not unserialize number'
+                            }
+                            if (-not (Is-PhpStringValue $gNumVal)) {
+                                $script:unserPos = $savedUnserPosG
+                                Throw-PhpError 'Exception' 'Could not unserialize number'
+                            }
+                            if ($script:unserPos -ge $payloadEndG) {
+                                $script:unserPos = $savedUnserPosG
+                                Throw-PhpError 'Exception' 'Could not unserialize properties'
+                            }
+                            $gPropsVal = $null
+                            try { $gPropsVal = & $unser $false } catch {
+                                $script:unserPos = $savedUnserPosG
+                                Throw-PhpError 'Exception' 'Could not unserialize properties'
+                            }
+                            $script:unserPos = $savedUnserPosG
+                            Invoke-PhpGmpUnserializeState $inst $gNumVal $gPropsVal 10 $false
+                        } else {
+                            [void](Invoke-PhpMethod $inst 'unserialize' @($payloadBytes))
+                        }
+                        if ($null -ne (Find-OptionalPhpMethod $inst.Class '__destruct')) {
+                            $inst | Add-Member -NotePropertyName Destructed -NotePropertyValue $false -Force
+                            [void]$state.LiveObjects.Add($inst)
+                        }
+                        return $inst
+                    }
+                    Ensure-PhpPrelude
+                    $inc = [pscustomobject]@{
+                        PhpType='object'; Id=(New-PhpObjectId); Class='__PHP_Incomplete_Class'
+                        Props=[System.Collections.Specialized.OrderedDictionary]::new([System.StringComparer]::Ordinal)
+                    }
+                    if ($track) { [void]$unserRefs.Add($inc) }
+                    $inc.Props['__PHP_Incomplete_Class_Name'] = To-PhpBytes $cName
+                    if (-not $state.ParsingInternalPrelude) { [void]$state.TrackedObjects.Add($inc) }
+                    return $inc
+                }
+                if ($tag -ceq 'O') {
+                    if ($script:unserPos + 2 -gt $rawLen -or $rawBytes[$script:unserPos + 1] -ne 58) { & $unserFail $script:unserPos }
+                    $colon1 = & $uFindByte 58 ($script:unserPos + 2)
+                    if ($colon1 -lt 0) { & $unserFail $rawLen }
+                    [int]$cLen = 0
+                    if (-not [int]::TryParse((& $uAsciiStr ($script:unserPos + 2) ($colon1 - ($script:unserPos + 2))), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$cLen) -or $cLen -lt 0) { & $unserFail $script:unserPos }
+                    if ($colon1 + 2 + $cLen + 2 -ge $rawLen) { & $unserFail $rawLen }
+                    $cName = & $uUtf8Str ($colon1 + 2) $cLen
+                    if ($state.MemoryLimitBytes -ge 0 -and $cName.Length -gt 65536) {
+                        Add-PhpMemoryAllocation ([long]$cName.Length)
+                        if ($cName -cne $cName.ToLowerInvariant()) {
+                            Add-PhpMemoryAllocation ([long]$cName.Length)
+                        }
+                    }
+                    $colon2Start = $colon1 + 2 + $cLen + 2
+                    $colon2 = & $uFindByte 58 $colon2Start
+                    if ($colon2 -lt 0) { & $unserFail $rawLen }
+                    [int]$pCnt = 0
+                    if (-not [int]::TryParse((& $uAsciiStr $colon2Start ($colon2 - $colon2Start)), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$pCnt) -or $pCnt -lt 0) { & $unserFail $colon2Start }
+                    if ($colon2 + 2 -gt $rawLen -or $rawBytes[$colon2 + 1] -ne 123) { & $unserFail ($colon2 + 1) }
+                    if ($state.MemoryLimitBytes -ge 0 -and ($pCnt -gt 1024 -or $rawLen -ge 1024)) {
+                        $oAllocSz = if ($pCnt -gt 0) { [long]$pCnt * 128 } else { [long]64 }
+                        Add-PhpMemoryAllocation $oAllocSz
+                    }
+                    $script:unserPos = $colon2 + 2
+                    if ($phpPreludeTriggers.Contains($cName)) { Ensure-PhpPrelude }
+                    if ($cName -in @('WeakReference','WeakMap','WeakMapIterator','Closure','Generator','XMLParser','DeflateContext','InflateContext')) {
+                        Throw-PhpError 'Exception' ("Unserialization of '" + $cName + "' is not allowed")
+                    }
+                    if ($cName -ine 'stdClass' -and $cName -notin @('Uri\Rfc3986\Uri','Uri\WhatWg\Url') -and -not $state.Classes.ContainsKey($cName)) {
+                        [void](Invoke-PhpAutoload $cName)
+                        & $invokeUnserCallback $cName
+                    }
+                    $preObj = $null
+                    $preSlotIdx = -1
+                    $unserHookPre = $null
+                    $preChain = $null
+                    $preRealCls = ''
+                    if ($cName -ieq 'stdClass') {
+                        $preObj = New-PhpStdObject
+                        if ($track) { [void]$unserRefs.Add($preObj) }
+                    } elseif ($cName -notin @('Uri\Rfc3986\Uri','Uri\WhatWg\Url') -and $state.Classes.ContainsKey($cName)) {
+                        $preRealCls = [string]$state.Classes[$cName].Name
+                        $preChain = Get-PhpClassChain $preRealCls
+                        $unserHookPre = Find-OptionalPhpMethod $preRealCls '__unserialize'
+                        if ($null -eq $unserHookPre) {
+                            $preObj = [pscustomobject]@{
+                                PhpType='object'; Id=(New-PhpObjectId); Class=$preRealCls
+                                Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                                PrivateProps=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                                UnsetProps=[System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+                            }
+                            if ($track) { [void]$unserRefs.Add($preObj) }
+                            if (-not $state.ParsingInternalPrelude) { [void]$state.TrackedObjects.Add($preObj) }
+                            Initialize-PhpObjectProperties $preObj $preChain $false
+                        } elseif ($track) {
+                            $preSlotIdx = $unserRefs.Count
+                            [void]$unserRefs.Add($null)
+                        }
+                    } elseif ($track) {
+                        $preSlotIdx = $unserRefs.Count
+                        [void]$unserRefs.Add($null)
+                    }
+                    $pArr = New-PhpArray
+                    $pValOffsets = [System.Collections.Generic.List[int]]::new()
+                    $pPropEntries = [System.Collections.Generic.List[object]]::new()
+                    for ($oi = 0; $oi -lt $pCnt; $oi++) {
+                        $ok = & $unser $false
+                        $valOff = $script:unserPos
+                        $ov = & $unser $true
+                        if (Is-PhpRefCell $ov) {
+                            $kObj = To-PhpKey $ok
+                            if ($kObj.IsInteger) { Update-PhpNextIndex $pArr ([long]$kObj.IntegerValue) }
+                            $pArr.Items[$kObj] = $ov
+                            $pArr.ReferenceCellsKnownAbsent = $false
+                            Add-PhpTraversalEntry $pArr $kObj
+                        } else {
+                            Set-PhpArrayItem $pArr $ok $ov $false
+                        }
+                        [void]$pValOffsets.Add($valOff)
+                        [void]$pPropEntries.Add([pscustomobject]@{ Key=$ok; Val=$ov; Offset=$valOff })
+                    }
+                    if ($script:unserPos -ge $rawLen -or $rawBytes[$script:unserPos] -ne 125) {
+                        & $unserFail $(if ($script:unserPos -ge $rawLen) { $rawLen } else { $script:unserPos })
+                    }
+                    $script:unserPos++
+                    if ($phpPreludeTriggers.Contains($cName)) { Ensure-PhpPrelude }
+                    if ($cName -in @('Uri\Rfc3986\Uri','Uri\WhatWg\Url')) {
+                        $uObj = [pscustomobject]@{
+                            PhpType = 'object'; Id = (New-PhpObjectId); Class = $cName
+                            Props = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                            PrivateProps = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                            UnsetProps = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+                        }
+                        if (-not $state.ParsingInternalPrelude) { [void]$state.TrackedObjects.Add($uObj) }
+                        if ($preSlotIdx -ge 0) { $unserRefs[$preSlotIdx] = $uObj }
+                        Restore-PhpUriFromSerializedData $uObj $cName $pArr
+                        return $uObj
+                    }
+                    if ($cName -ieq 'stdClass') {
+                        foreach ($pEntry in $pPropEntries) {
+                            $pkStr = Get-PhpHostText (To-PhpBytes $pEntry.Key)
+                            $preObj.Props[$pkStr] = if (Is-PhpRefCell $pEntry.Val) { $pEntry.Val } else { Copy-PhpValue $pEntry.Val }
+                        }
+                        return $preObj
+                    }
+                    if ($null -ne $preObj) {
+                        $inst = $preObj
+                        $realCls = $preRealCls
+                        $chain = $preChain
+                        foreach ($pEntry in $pPropEntries) {
+                            $rawKeyStr = Get-PhpHostText (To-PhpBytes $pEntry.Key)
+                            $uVal = if (Is-PhpRefCell $pEntry.Val) { $pEntry.Val } else { Copy-PhpValue $pEntry.Val }
+                            $uDecl = $null
+                            if ($rawKeyStr.Length -ge 3 -and $rawKeyStr[0] -ceq [char]0) {
+                                $secNul = $rawKeyStr.IndexOf([char]0, 1)
+                                if ($secNul -gt 1) {
+                                    $mOwner = $rawKeyStr.Substring(1, $secNul - 1)
+                                    $mProp = $rawKeyStr.Substring($secNul + 1)
+                                    if ($mOwner -ceq '*') {
+                                        $uDecl = Find-PhpProperty $realCls $mProp $false
+                                    } elseif ($state.Classes.ContainsKey($mOwner)) {
+                                        foreach ($op in $state.Classes[$mOwner].Properties) {
+                                            if (-not $op.Static -and (Test-PhpRawNameEqual $op.Name $mProp)) { $uDecl = $op; break }
+                                        }
+                                    }
+                                    if ($null -ne $uDecl -and (Test-PhpPropertyIsVirtual $uDecl)) {
+                                        Write-PhpDiagnostic 2 ($callerName + '(): Cannot unserialize value for virtual property ' + (Format-PhpClassDisplayName $uDecl.Owner) + '::$' + $uDecl.Name)
+                                        if ($emitOffsetError) { Write-PhpDiagnostic 2 ($callerName + '(): Error at offset ' + $pEntry.Offset + ' of ' + $rawLen + ' bytes') }
+                                        return $false
+                                    }
+                                    if ($null -ne $uDecl -and -not [string]::IsNullOrEmpty([string]$uDecl.TypeName)) {
+                                        $rawUCheck = if (Is-PhpRefCell $uVal) { $uVal.Value } else { $uVal }
+                                        $typedUVal = Convert-PhpTypedValue $rawUCheck ([string]$uDecl.TypeName) ('property ' + $uDecl.Name) $false (New-PhpPropertyTypedContext $uDecl)
+                                        if (Is-PhpRefCell $uVal) { $uVal.Value = $typedUVal } else { $uVal = $typedUVal }
+                                    }
+                                    if ($mOwner -ceq '*') {
+                                        $inst.Props[$mProp] = $uVal
+                                    } else {
+                                        $ownerIdx = -1
+                                        for ($ci = 0; $ci -lt $chain.Count; $ci++) {
+                                            if (Test-PhpNameEqual $chain[$ci].Name $mOwner) { $ownerIdx = $ci; break }
+                                        }
+                                        if ($ownerIdx -gt 0 -or ($ownerIdx -eq 0 -and (Test-PhpPrivateShadowed $chain 0 $mProp))) {
+                                            $inst.PrivateProps[$mOwner + '::' + $mProp] = $uVal
+                                        } else {
+                                            $inst.Props[$mProp] = $uVal
+                                        }
+                                    }
+                                    continue
+                                }
+                            }
+                            $uDecl = Find-PhpProperty $realCls $rawKeyStr $false
+                            if ($null -ne $uDecl -and (Test-PhpPropertyIsVirtual $uDecl)) {
+                                Write-PhpDiagnostic 2 ($callerName + '(): Cannot unserialize value for virtual property ' + (Format-PhpClassDisplayName $uDecl.Owner) + '::$' + $uDecl.Name)
+                                if ($emitOffsetError) { Write-PhpDiagnostic 2 ($callerName + '(): Error at offset ' + $pEntry.Offset + ' of ' + $rawLen + ' bytes') }
+                                return $false
+                            }
+                            if ($null -ne $uDecl -and -not [string]::IsNullOrEmpty([string]$uDecl.TypeName)) {
+                                $rawUCheck = if (Is-PhpRefCell $uVal) { $uVal.Value } else { $uVal }
+                                $typedUVal = Convert-PhpTypedValue $rawUCheck ([string]$uDecl.TypeName) ('property ' + $uDecl.Name) $false (New-PhpPropertyTypedContext $uDecl)
+                                if (Is-PhpRefCell $uVal) { $uVal.Value = $typedUVal } else { $uVal = $typedUVal }
+                            }
+                            if ($null -eq $uDecl -and -not $inst.Props.ContainsKey($rawKeyStr) -and $state.Classes.ContainsKey($realCls) -and [bool]$state.Classes[$realCls].Readonly) {
+                                Throw-PhpError 'Error' ('Cannot create dynamic property ' + (Format-PhpClassDisplayName $realCls) + '::$' + $rawKeyStr) 'ALL PHP: Cannot create dynamic property on readonly class'
+                            }
+                            if ($null -eq $uDecl -and -not $inst.Props.ContainsKey($rawKeyStr) -and $isCli -and -not (Test-PhpInstanceOf $realCls 'stdClass')) {
+                                $allowsDynUnser = $false
+                                foreach ($uChainCls in $chain) {
+                                    if ($uChainCls.PSObject.Properties['Attributes'] -and $null -ne $uChainCls.Attributes) {
+                                        foreach ($uca in @($uChainCls.Attributes)) {
+                                            if (Test-PhpNameEqual ([string]$uca.Name).TrimStart([char]92) 'AllowDynamicProperties') {
+                                                $allowsDynUnser = $true; break
+                                            }
+                                        }
+                                    }
+                                    if ($allowsDynUnser) { break }
+                                }
+                                if (-not $allowsDynUnser) {
+                                    Write-PhpDiagnostic 8192 ('Creation of dynamic property ' + (Format-PhpClassDisplayName $realCls) + '::$' + $rawKeyStr + ' is deprecated')
+                                }
+                            }
+                            $inst.Props[$rawKeyStr] = $uVal
+                        }
+                        $wakeupHook = Find-OptionalPhpMethod $realCls '__wakeup'
+                        if ($null -ne $wakeupHook) {
+                            [void]$delayedUnserHooks.Add([pscustomobject]@{ Kind='wakeup'; Inst=$inst; Arg=$null })
+                        }
+                        if ($null -ne (Find-OptionalPhpMethod $realCls '__destruct')) {
+                            $inst | Add-Member -NotePropertyName Destructed -NotePropertyValue $false -Force
+                            [void]$state.LiveObjects.Add($inst)
+                        }
+                        return $inst
+                    }
+                    if ($state.Classes.ContainsKey($cName)) {
+                        $realCls = $preRealCls
+                        $chain = $preChain
+                        $inst = [pscustomobject]@{
+                            PhpType='object'; Id=(New-PhpObjectId); Class=$realCls
+                            Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                            PrivateProps=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                            UnsetProps=[System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+                        }
+                        if ($preSlotIdx -ge 0) { $unserRefs[$preSlotIdx] = $inst }
+                        if (-not $state.ParsingInternalPrelude) { [void]$state.TrackedObjects.Add($inst) }
+                        Initialize-PhpObjectProperties $inst $chain $false
+                        [void]$delayedUnserHooks.Add([pscustomobject]@{ Kind='unserialize'; Inst=$inst; Arg=$pArr })
+                        if ($null -ne (Find-OptionalPhpMethod $realCls '__destruct')) {
+                            $inst | Add-Member -NotePropertyName Destructed -NotePropertyValue $false -Force
+                            [void]$state.LiveObjects.Add($inst)
+                        }
+                        return $inst
+                    }
+                    Ensure-PhpPrelude
+                    $inc = [pscustomobject]@{
+                        PhpType='object'; Id=(New-PhpObjectId); Class='__PHP_Incomplete_Class'
+                        Props=[System.Collections.Specialized.OrderedDictionary]::new([System.StringComparer]::Ordinal)
+                    }
+                    if ($preSlotIdx -ge 0) { $unserRefs[$preSlotIdx] = $inc }
+                    $inc.Props['__PHP_Incomplete_Class_Name'] = To-PhpBytes $cName
+                    foreach ($pEntry in $pPropEntries) {
+                        $inc.Props[(Get-PhpHostText (To-PhpBytes $pEntry.Key))] = if (Is-PhpRefCell $pEntry.Val) { $pEntry.Val } else { Copy-PhpValue $pEntry.Val }
+                    }
+                    if (-not $state.ParsingInternalPrelude) { [void]$state.TrackedObjects.Add($inc) }
+                    return $inc
+                }
+                & $unserFail $script:unserPos
+            }
+            $res = (& $unser $true)
+            $endPosRef.Value = $script:unserPos
+            return $res
+            } finally {
+                $script:unserPos = $savedUnserPosNested
+            }
+        }
+        function Get-PhpSessionIniDefault([string]$iniName) {
+            switch -Exact -CaseSensitive ($iniName) {
+                'session.save_path' { return '' }
+                'session.name' { return 'PHPSESSID' }
+                'session.save_handler' { return 'files' }
+                'session.auto_start' { return '0' }
+                'session.gc_probability' { return '1' }
+                'session.gc_divisor' { return '100' }
+                'session.gc_maxlifetime' { return '1440' }
+                'session.serialize_handler' { return 'php' }
+                'session.cookie_lifetime' { return '0' }
+                'session.cookie_path' { return '/' }
+                'session.cookie_domain' { return '' }
+                'session.cookie_secure' { return '0' }
+                'session.cookie_partitioned' { return '0' }
+                'session.cookie_httponly' { return '0' }
+                'session.cookie_samesite' { return '' }
+                'session.use_cookies' { return '1' }
+                'session.use_only_cookies' { return '1' }
+                'session.use_strict_mode' { return '0' }
+                'session.referer_check' { return '' }
+                'session.cache_limiter' { return 'nocache' }
+                'session.cache_expire' { return '180' }
+                'session.use_trans_sid' { return '0' }
+                'session.trans_sid_tags' { return 'a=href,area=href,frame=src,form=' }
+                'session.trans_sid_hosts' { return '' }
+                'session.sid_length' { return '32' }
+                'session.sid_bits_per_character' { return '4' }
+                'session.lazy_write' { return '1' }
+                'session.upload_progress.enabled' { return '1' }
+                'session.upload_progress.cleanup' { return '1' }
+                'session.upload_progress.prefix' { return 'upload_progress_' }
+                'session.upload_progress.name' { return 'PHP_SESSION_UPLOAD_PROGRESS' }
+                'session.upload_progress.freq' { return '1%' }
+                'session.upload_progress.min_freq' { return '1' }
+                'url_rewriter.tags' { return 'form=' }
+                'url_rewriter.hosts' { return '' }
+                default { return $null }
+            }
+        }
+        function Get-PhpSessionIniValue([string]$iniName) {
+            if ($state.Ini.ContainsKey($iniName)) { return [string]$state.Ini[$iniName] }
+            return (Get-PhpSessionIniDefault $iniName)
+        }
+        function Test-PhpSessionIniBool([string]$rawVal) {
+            $t = ([string]$rawVal).Trim().ToLowerInvariant()
+            if ($t -in @('1','on','true','yes')) { return $true }
+            if ($t -in @('0','off','false','no','')) { return $false }
+            [long]$n = 0
+            if ([long]::TryParse($t, [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$n)) {
+                return ($n -ne 0)
+            }
+            return $true
+        }
+        function Test-PhpSessionValidName([string]$sname) {
+            if ([string]::IsNullOrEmpty($sname)) { return $false }
+            if ($sname -cmatch '^[0-9]+$') { return $false }
+            foreach ($ch in $sname.ToCharArray()) {
+                $code = [int]$ch
+                if ($code -eq 0 -or $code -eq 61 -or $code -eq 44 -or $code -eq 59 -or $code -eq 46 -or $code -eq 91 -or $code -eq 32 -or $code -eq 9 -or $code -eq 13 -or $code -eq 10 -or $code -eq 11 -or $code -eq 12) {
+                    return $false
+                }
+            }
+            return $true
+        }
+        function Get-PhpSessionState {
+            if (-not $state.ContainsKey('Session') -or $null -eq $state['Session']) {
+                $state['Session'] = @{
+                    Status = [long]1
+                    Id = ''
+                    StartedFile = ''
+                    StartedLine = [long]0
+                    HandlerMode = 'files'
+                    DefaultModule = 'files'
+                    FilesHandler = [AllPhp.SessionCore.SessionFilesHandler]::new()
+                    HandlerFilesInst = $null
+                    UserCallbacks = $null
+                    UserHandlerObj = $null
+                    UserHasCreateSid = $false
+                    UserHasValidateId = $false
+                    UserHasUpdateTimestamp = $false
+                    OriginalEncodedData = $null
+                    InitialSessionSnapshot = $null
+                    ShutdownRegistered = $false
+                    ModuleOpen = $false
+                    InSessionCallback = $false
+                    IsNewSession = $false
+                    LastCookieHeader = ''
+                    StartedAuto = $false
+                    HasSessionVars = $false
+                }
+            }
+            return $state['Session']
+        }
+        function Get-PhpSessionStartedSuffix($sess) {
+            if ($sess.ContainsKey('StartedAuto') -and [bool]$sess['StartedAuto']) {
+                return '(session started automatically)'
+            }
+            return ('(started from ' + $sess.StartedFile + ' on line ' + $sess.StartedLine + ')')
+        }
+        function Get-PhpSessionCurrentModule {
+            $s = Get-PhpSessionState
+            if ($s.HandlerMode -ceq 'user' -and $null -ne $s.UserCallbacks) { return 'user' }
+            if ($state.Ini.ContainsKey('session.save_handler')) {
+                return ([string]$state.Ini['session.save_handler']).Trim()
+            }
+            return 'files'
+        }
+        function Invoke-PhpSessionValidateIniSet([string]$iniName, [string]$newVal, [bool]$isStartup, [string]$caller = 'ini_set') {
+            $sess = Get-PhpSessionState
+            $diagPrefix = if ($isStartup) { 'PHP Startup' } elseif ($caller -ceq 'PHP Request Startup' -or $caller -ceq 'PHP Request Shutdown') { $caller } else { $caller + '()' }
+            if (-not $isStartup) {
+                $activeLocked = ($sess.Status -eq 2 -and $iniName -notin @('session.upload_progress.enabled','session.upload_progress.cleanup','session.upload_progress.prefix','session.upload_progress.name','session.upload_progress.freq','session.upload_progress.min_freq'))
+                if ($activeLocked) {
+                    Write-PhpDiagnostic 2 ($diagPrefix + ': Session ini settings cannot be changed when a session is active ' + (Get-PhpSessionStartedSuffix $sess))
+                    return [pscustomobject]@{ Accepted=$false; Value=$newVal }
+                }
+                $headersLocked = ($state.ContainsKey('OutputStarted') -and [bool]$state['OutputStarted'] -and $iniName -in @('session.save_path','session.name','session.save_handler','session.serialize_handler','session.cookie_lifetime','session.cookie_path','session.cookie_domain','session.cookie_secure','session.cookie_partitioned','session.cookie_httponly','session.cookie_samesite','session.use_cookies','session.use_only_cookies','session.use_strict_mode','session.cache_limiter','session.cache_expire','session.use_trans_sid','session.sid_length','session.sid_bits_per_character','session.lazy_write'))
+                if ($headersLocked) {
+                    Write-PhpDiagnostic 2 ($diagPrefix + ': Session ini settings cannot be changed after headers have already been sent (sent from ' + [string]$state['OutputStartFile'] + ' on line ' + [long]$state['OutputStartLine'] + ')')
+                    return [pscustomobject]@{ Accepted=$false; Value=$newVal }
+                }
+            }
+            switch -Exact -CaseSensitive ($iniName) {
+                'session.name' {
+                    if (-not (Test-PhpSessionValidName $newVal)) {
+                        $savedLineN = $state.Line; $savedScriptN = $state.ScriptName
+                        try {
+                            if ($isStartup) { $state.ScriptName = 'Unknown'; $state.Line = [long]0 }
+                            Write-PhpDiagnostic 2 ($diagPrefix + ': session.name "' + $newVal + '" must not be numeric, empty, contain null bytes or any of the following characters "=,;.[ \t\r\n\013\014"')
+                        } finally {
+                            $state.ScriptName = $savedScriptN; $state.Line = $savedLineN
+                        }
+                        return [pscustomobject]@{ Accepted=$false; Value=$newVal }
+                    }
+                    return [pscustomobject]@{ Accepted=$true; Value=$newVal }
+                }
+                'session.save_handler' {
+                    $modLow = $newVal.Trim()
+                    if ($modLow -ceq 'user') {
+                        if ($isStartup) {
+                            return [pscustomobject]@{ Accepted=$true; Value='files' }
+                        }
+                        Write-PhpDiagnostic 2 ($diagPrefix + ': Session save handler "user" cannot be set by ini_set()')
+                        return [pscustomobject]@{ Accepted=$false; Value=$newVal }
+                    }
+                    if ($modLow -cne 'files') {
+                        if (-not $isStartup) {
+                            Write-PhpDiagnostic 2 ($diagPrefix + ': Cannot find save handler "' + $modLow + '"')
+                            return [pscustomobject]@{ Accepted=$false; Value=$newVal }
+                        }
+                        $sess.DefaultModule = ''
+                        return [pscustomobject]@{ Accepted=$true; Value=$modLow }
+                    }
+                    $sess.HandlerMode = 'files'
+                    $sess.DefaultModule = 'files'
+                    $sess.UserCallbacks = $null
+                    $sess.UserHandlerObj = $null
+                    return [pscustomobject]@{ Accepted=$true; Value='files' }
+                }
+                'session.save_path' {
+                    if (-not $isStartup) {
+                        $chkP = $newVal
+                        if ($chkP.IndexOf(';') -ge 0) { $partsP = $chkP.Split(';'); $chkP = $partsP[$partsP.Length - 1] }
+                        if (-not [string]::IsNullOrEmpty($chkP) -and -not (Test-PhpOpenBasedir $chkP $caller $true)) {
+                            return [pscustomobject]@{ Accepted=$false; Value=$newVal }
+                        }
+                    }
+                    return [pscustomobject]@{ Accepted=$true; Value=$newVal }
+                }
+                'session.serialize_handler' {
+                    if ($newVal -cnotin @('php','php_serialize','php_binary')) {
+                        if (-not $isStartup) {
+                            Write-PhpDiagnostic 2 ($diagPrefix + ': Serialization handler "' + $newVal + '" cannot be found')
+                            return [pscustomobject]@{ Accepted=$false; Value=$newVal }
+                        }
+                    }
+                    return [pscustomobject]@{ Accepted=$true; Value=$newVal }
+                }
+                'session.gc_probability' {
+                    [long]$gv = 0
+                    if (-not [long]::TryParse($newVal.Trim(), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$gv) -or $gv -lt 0) {
+                        Write-PhpDiagnostic 2 ($diagPrefix + ': session.gc_probability must be greater than or equal to 0')
+                        return [pscustomobject]@{ Accepted=$false; Value=$newVal }
+                    }
+                    return [pscustomobject]@{ Accepted=$true; Value=$gv.ToString([Globalization.CultureInfo]::InvariantCulture) }
+                }
+                'session.gc_divisor' {
+                    [long]$gv = 0
+                    if (-not [long]::TryParse($newVal.Trim(), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$gv) -or $gv -le 0) {
+                        Write-PhpDiagnostic 2 ($diagPrefix + ': session.gc_divisor must be greater than 0')
+                        return [pscustomobject]@{ Accepted=$false; Value=$newVal }
+                    }
+                    return [pscustomobject]@{ Accepted=$true; Value=$gv.ToString([Globalization.CultureInfo]::InvariantCulture) }
+                }
+                'session.gc_maxlifetime' {
+                    [long]$gv = 0
+                    if (-not [long]::TryParse($newVal.Trim(), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$gv) -or $gv -lt 0) {
+                        Write-PhpDiagnostic 2 ($diagPrefix + ': session.gc_maxlifetime must be greater than or equal to 0')
+                        return [pscustomobject]@{ Accepted=$false; Value=$newVal }
+                    }
+                    return [pscustomobject]@{ Accepted=$true; Value=$gv.ToString([Globalization.CultureInfo]::InvariantCulture) }
+                }
+                'session.use_trans_sid' {
+                    $on = Test-PhpSessionIniBool $newVal
+                    if ($on) {
+                        $savedLineTs = $state.Line; $savedScriptTs = $state.ScriptName
+                        try {
+                            if ($isStartup) { $state.ScriptName = 'Unknown'; $state.Line = [long]0 }
+                            Write-PhpDiagnostic 8192 ($diagPrefix + ': Enabling session.use_trans_sid INI setting is deprecated')
+                        } finally {
+                            $state.ScriptName = $savedScriptTs; $state.Line = $savedLineTs
+                        }
+                    }
+                    return [pscustomobject]@{ Accepted=$true; Value=$(if ($on) { '1' } else { '0' }) }
+                }
+                'session.use_only_cookies' {
+                    $on = Test-PhpSessionIniBool $newVal
+                    if (-not $on) {
+                        $savedLineUc = $state.Line; $savedScriptUc = $state.ScriptName
+                        try {
+                            if ($isStartup) { $state.ScriptName = 'Unknown'; $state.Line = [long]0 }
+                            Write-PhpDiagnostic 8192 ($diagPrefix + ': Disabling session.use_only_cookies INI setting is deprecated')
+                        } finally {
+                            $state.ScriptName = $savedScriptUc; $state.Line = $savedLineUc
+                        }
+                    }
+                    return [pscustomobject]@{ Accepted=$true; Value=$(if ($on) { '1' } else { '0' }) }
+                }
+                'session.sid_length' {
+                    [long]$sl = 0
+                    if (-not [long]::TryParse($newVal.Trim(), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$sl) -or $sl -lt 22 -or $sl -gt 256) {
+                        Write-PhpDiagnostic 2 ($diagPrefix + ': session.sid_length must be between 22 and 256')
+                        return [pscustomobject]@{ Accepted=$false; Value=$newVal }
+                    }
+                    if ($sl -ne 32) {
+                        $savedLineSl = $state.Line; $savedScriptSl = $state.ScriptName
+                        try {
+                            if ($isStartup) { $state.ScriptName = 'Unknown'; $state.Line = [long]0 }
+                            Write-PhpDiagnostic 8192 ($diagPrefix + ': session.sid_length INI setting is deprecated')
+                        } finally {
+                            $state.ScriptName = $savedScriptSl; $state.Line = $savedLineSl
+                        }
+                    }
+                    return [pscustomobject]@{ Accepted=$true; Value=$sl.ToString([Globalization.CultureInfo]::InvariantCulture) }
+                }
+                'session.sid_bits_per_character' {
+                    [long]$sb = 0
+                    if (-not [long]::TryParse($newVal.Trim(), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$sb) -or $sb -lt 4 -or $sb -gt 6) {
+                        Write-PhpDiagnostic 2 ($diagPrefix + ': session.sid_bits_per_character must be between 4 and 6')
+                        return [pscustomobject]@{ Accepted=$false; Value=$newVal }
+                    }
+                    if ($sb -ne 4) {
+                        $savedLineSb = $state.Line; $savedScriptSb = $state.ScriptName
+                        try {
+                            if ($isStartup) { $state.ScriptName = 'Unknown'; $state.Line = [long]0 }
+                            Write-PhpDiagnostic 8192 ($diagPrefix + ': session.sid_bits_per_character INI setting is deprecated')
+                        } finally {
+                            $state.ScriptName = $savedScriptSb; $state.Line = $savedLineSb
+                        }
+                    }
+                    return [pscustomobject]@{ Accepted=$true; Value=$sb.ToString([Globalization.CultureInfo]::InvariantCulture) }
+                }
+                { $_ -in @('session.trans_sid_hosts','session.trans_sid_tags','session.referer_check') } {
+                    $emitDep = ($iniName -ceq 'session.trans_sid_tags' -and $newVal -cne 'a=href,area=href,frame=src,form=') -or
+                               ($iniName -ceq 'session.trans_sid_hosts' -and $newVal -cne '') -or
+                               ($iniName -ceq 'session.referer_check' -and $newVal -cne '')
+                    if ($emitDep) {
+                        $savedLineDp = $state.Line; $savedScriptDp = $state.ScriptName
+                        try {
+                            if ($isStartup) { $state.ScriptName = 'Unknown'; $state.Line = [long]0 }
+                            Write-PhpDiagnostic 8192 ($diagPrefix + ': Usage of ' + $iniName + ' INI setting is deprecated')
+                        } finally {
+                            $state.ScriptName = $savedScriptDp; $state.Line = $savedLineDp
+                        }
+                    }
+                    return [pscustomobject]@{ Accepted=$true; Value=$newVal }
+                }
+                'session.upload_progress.freq' {
+                    $fTrim = $newVal.Trim()
+                    $isPct = $fTrim.EndsWith('%')
+                    $numPart = if ($isPct) { $fTrim.Substring(0, $fTrim.Length - 1).Trim() } else { $fTrim }
+                    [long]$fVal = 0
+                    if ([long]::TryParse($numPart, [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$fVal)) {
+                        if ($fVal -lt 0) {
+                            $savedLineUf = $state.Line; $savedScriptUf = $state.ScriptName
+                            try {
+                                if ($isStartup) { $state.ScriptName = 'Unknown'; $state.Line = [long]0 }
+                                Write-PhpDiagnostic 2 ($diagPrefix + ': session.upload_progress.freq must be greater than or equal to 0')
+                            } finally {
+                                $state.ScriptName = $savedScriptUf; $state.Line = $savedLineUf
+                            }
+                            return [pscustomobject]@{ Accepted=$false; Value=$newVal }
+                        }
+                        if ($isPct -and $fVal -gt 100) {
+                            $savedLineUf2 = $state.Line; $savedScriptUf2 = $state.ScriptName
+                            try {
+                                if ($isStartup) { $state.ScriptName = 'Unknown'; $state.Line = [long]0 }
+                                Write-PhpDiagnostic 2 ($diagPrefix + ': session.upload_progress.freq must be less than or equal to 100%')
+                            } finally {
+                                $state.ScriptName = $savedScriptUf2; $state.Line = $savedLineUf2
+                            }
+                            return [pscustomobject]@{ Accepted=$false; Value=$newVal }
+                        }
+                    }
+                    return [pscustomobject]@{ Accepted=$true; Value=$newVal }
+                }
+                'session.auto_start' {
+                    if (-not $isStartup) {
+                        return [pscustomobject]@{ Accepted=$false; Value=$newVal }
+                    }
+                    $on = Test-PhpSessionIniBool $newVal
+                    return [pscustomobject]@{ Accepted=$true; Value=$(if ($on) { '1' } else { '0' }) }
+                }
+                { $_ -in @('session.use_cookies','session.use_strict_mode','session.cookie_secure','session.cookie_partitioned','session.cookie_httponly','session.lazy_write') } {
+                    $on = Test-PhpSessionIniBool $newVal
+                    return [pscustomobject]@{ Accepted=$true; Value=$(if ($on) { '1' } else { '0' }) }
+                }
+                default {
+                    return [pscustomobject]@{ Accepted=$true; Value=$newVal }
+                }
+            }
+        }
+        function Invoke-PhpSessionModuleCallback($cb, [object[]]$cbArgs, [string]$caller, [string]$expectedKind, [bool]$emitInvalidRetWarn = $true) {
+            $sess = Get-PhpSessionState
+            $prevInCb = [bool]$sess.InSessionCallback
+            $sess.InSessionCallback = $true
+            try {
+            [object[]]$preparedArgs = Prepare-PhpCallbackValues $cb $cbArgs $caller
+            $retVal = Invoke-PhpValueCallable $cb $preparedArgs $caller (New-PhpInternalCallPolicy) $true
+            if ($expectedKind -ceq 'bool') {
+                if ($retVal -is [bool]) { return $retVal }
+                $cbPfx = if ($caller -ceq 'PHP Request Startup' -or $caller -ceq 'PHP Request Shutdown') { $caller + ': ' } else { $caller + '(): ' }
+                if ($retVal -is [long]) {
+                    if ($retVal -eq 0 -or $retVal -eq -1) {
+                        Write-PhpDiagnostic 8192 ($cbPfx + 'Session callback must have a return value of type bool, int returned')
+                        if ($retVal -eq 0) { return $true }
+                        return $false
+                    }
+                    Throw-PhpError 'TypeError' 'Session callback must have a return value of type bool, int returned'
+                }
+                $rType = Get-PhpBuiltinTypeName $retVal
+                Throw-PhpError 'TypeError' ('Session callback must have a return value of type bool, ' + $rType + ' returned')
+            }
+            if ($expectedKind -ceq 'string|false') {
+                if ($retVal -is [bool] -and -not $retVal) { return $false }
+                if (Is-PhpStringValue $retVal) { return (To-PhpBytes $retVal) }
+                return $false
+            }
+            if ($expectedKind -ceq 'int|false') {
+                if ($retVal -is [bool]) {
+                    if ($retVal) { return [long]1 }
+                    return $false
+                }
+                if ($retVal -is [long]) { return $retVal }
+                return $false
+            }
+            if ($expectedKind -ceq 'string') {
+                if (-not (Is-PhpStringValue $retVal)) {
+                    Throw-PhpError 'TypeError' ('Return value of create_sid must be of type string, ' + (Get-PhpBuiltinTypeName $retVal) + ' returned')
+                }
+                return (Get-PhpHostText (To-PhpBytes $retVal))
+            }
+            return $retVal
+            } finally {
+                $sess.InSessionCallback = $prevInCb
+            }
+        }
+        function Invoke-PhpSessionModuleOpen([string]$savePath, [string]$sessName, [string]$caller) {
+            $sess = Get-PhpSessionState
+            if ($sess.HandlerMode -ceq 'user' -and $null -ne $sess.UserCallbacks) {
+                $ok = Invoke-PhpSessionModuleCallback $sess.UserCallbacks['open'] @((To-PhpBytes $savePath), (To-PhpBytes $sessName)) $caller 'bool'
+                $sess.ModuleOpen = [bool]$ok
+                return [bool]$ok
+            }
+            $mod = Get-PhpSessionCurrentModule
+            if ($mod -cne 'files') {
+                return $false
+            }
+            $r = $sess.FilesHandler.Open($savePath, $sessName)
+            if (-not $r.Ok) {
+                if (-not [string]::IsNullOrEmpty($r.Error)) { Write-PhpDiagnostic 2 ($caller + '(): ' + $r.Error) }
+                $sess.ModuleOpen = $false
+                return $false
+            }
+            $sess.ModuleOpen = $true
+            return $true
+        }
+        function Invoke-PhpSessionModuleClose([string]$caller) {
+            $sess = Get-PhpSessionState
+            $res = $true
+            if ($sess.HandlerMode -ceq 'user' -and $null -ne $sess.UserCallbacks) {
+                if ($sess.ModuleOpen) {
+                    $res = [bool](Invoke-PhpSessionModuleCallback $sess.UserCallbacks['close'] @() $caller 'bool')
+                }
+            } else {
+                $sess.FilesHandler.Close()
+            }
+            $sess.ModuleOpen = $false
+            return $res
+        }
+        function Invoke-PhpSessionModuleCreateSid([string]$caller) {
+            $sess = Get-PhpSessionState
+            if ($sess.HandlerMode -ceq 'user' -and $null -ne $sess.UserCallbacks -and $null -ne $sess.UserCallbacks['create_sid']) {
+                $cb = $sess.UserCallbacks['create_sid']
+                $prevInCb = [bool]$sess.InSessionCallback
+                $sess.InSessionCallback = $true
+                try {
+                    [object[]]$preparedArgs = Prepare-PhpCallbackValues $cb @() $caller
+                    $retVal = Invoke-PhpValueCallable $cb $preparedArgs $caller (New-PhpInternalCallPolicy) $true
+                } finally {
+                    $sess.InSessionCallback = $prevInCb
+                }
+                if (-not (Is-PhpStringValue $retVal)) {
+                    Throw-PhpError 'Error' 'Session id must be a string'
+                }
+                return (Get-PhpHostText (To-PhpBytes $retVal))
+            }
+            [int]$sidLen = 32
+            [int]$sidBits = 4
+            [void][int]::TryParse((Get-PhpSessionIniValue 'session.sid_length'), [ref]$sidLen)
+            [void][int]::TryParse((Get-PhpSessionIniValue 'session.sid_bits_per_character'), [ref]$sidBits)
+            return [AllPhp.SessionCore.SessionFilesHandler]::CreateSid($sidLen, $sidBits)
+        }
+        function Invoke-PhpSessionModuleValidateId([string]$sid, [string]$caller) {
+            $sess = Get-PhpSessionState
+            if ($sess.HandlerMode -ceq 'user' -and $null -ne $sess.UserCallbacks) {
+                if ($null -ne $sess.UserCallbacks['validate_sid']) {
+                    return [bool](Invoke-PhpSessionModuleCallback $sess.UserCallbacks['validate_sid'] @((To-PhpBytes $sid)) $caller 'bool')
+                }
+                return $true
+            }
+            return $sess.FilesHandler.ValidateId($sid)
+        }
+        function Invoke-PhpSessionModuleRead([string]$sid, [string]$caller, [ref]$errOut) {
+            $sess = Get-PhpSessionState
+            $errOut.Value = ''
+            if ($sess.HandlerMode -ceq 'user' -and $null -ne $sess.UserCallbacks) {
+                $ret = Invoke-PhpSessionModuleCallback $sess.UserCallbacks['read'] @((To-PhpBytes $sid)) $caller 'string|false'
+                if ($ret -is [bool] -and -not $ret) {
+                    $errOut.Value = 'user (path: ' + (Get-PhpSessionIniValue 'session.save_path') + ')'
+                    return $null
+                }
+                return $ret
+            }
+            $sp = Get-PhpSessionIniValue 'session.save_path'
+            $readPfx = if ($caller -ceq 'PHP Request Startup' -or $caller -ceq 'PHP Request Shutdown') { $caller + ': ' } else { $caller + '(): ' }
+            $r = $sess.FilesHandler.Read($sid)
+            if (-not $r.Ok) {
+                if (-not [string]::IsNullOrEmpty($r.Error)) {
+                    Write-PhpDiagnostic 2 ($readPfx + $r.Error)
+                }
+                $errOut.Value = 'files (path: ' + $sp + ')'
+                return $null
+            }
+            return ([AllPhp.ByteValues.PhpBytes]::FromBytes($r.Data))
+        }
+        function Get-PhpSessionCallbackDisplayName($cb) {
+            if (Is-PhpStringValue $cb) { return (Get-PhpHostText (To-PhpBytes $cb)) }
+            if (Is-PhpArray $cb -and $cb.Items.Count -ge 2) {
+                $c0 = $cb.Items[[AllPhp.ByteValues.PhpKey]::FromInteger([long]0)]
+                $c1 = $cb.Items[[AllPhp.ByteValues.PhpKey]::FromInteger([long]1)]
+                $clsD = if (Is-PhpObject $c0) { $c0.Class } else { Get-PhpHostText (To-PhpBytes $c0) }
+                return ($clsD + '::' + (Get-PhpHostText (To-PhpBytes $c1)))
+            }
+            return 'Closure::__invoke'
+        }
+        function Invoke-PhpSessionModuleWrite([string]$sid, [AllPhp.ByteValues.PhpBytes]$dataBytes, [string]$caller) {
+            $sess = Get-PhpSessionState
+            $writePfx = if ($caller -ceq 'PHP Request Startup' -or $caller -ceq 'PHP Request Shutdown') { $caller + ': ' } else { $caller + '(): ' }
+            if ($sess.HandlerMode -ceq 'user' -and $null -ne $sess.UserCallbacks) {
+                $ok = [bool](Invoke-PhpSessionModuleCallback $sess.UserCallbacks['write'] @((To-PhpBytes $sid), $dataBytes) $caller 'bool')
+                if (-not $ok) {
+                    $sp = Get-PhpSessionIniValue 'session.save_path'
+                    $cbDisp = Get-PhpSessionCallbackDisplayName $sess.UserCallbacks['write']
+                    Write-PhpDiagnostic 2 ($writePfx + 'Failed to write session data using user defined save handler. (session.save_path: ' + $sp + ', handler: ' + $cbDisp + ')')
+                }
+                return $ok
+            }
+            $r = $sess.FilesHandler.Write($sid, $dataBytes.ToArray())
+            if (-not $r.Ok) {
+                $sp = Get-PhpSessionIniValue 'session.save_path'
+                Write-PhpDiagnostic 2 ($writePfx + 'Failed to write session data (files). Please verify that the current setting of session.save_path is correct (' + $sp + ')')
+                return $false
+            }
+            return $true
+        }
+        function Invoke-PhpSessionModuleUpdateTimestamp([string]$sid, [AllPhp.ByteValues.PhpBytes]$dataBytes, [string]$caller) {
+            $sess = Get-PhpSessionState
+            if ($sess.HandlerMode -ceq 'user' -and $null -ne $sess.UserCallbacks) {
+                if ($null -ne $sess.UserCallbacks['update_timestamp']) {
+                    return [bool](Invoke-PhpSessionModuleCallback $sess.UserCallbacks['update_timestamp'] @((To-PhpBytes $sid), $dataBytes) $caller 'bool')
+                }
+                return (Invoke-PhpSessionModuleWrite $sid $dataBytes $caller)
+            }
+            $r = $sess.FilesHandler.UpdateTimestamp($sid, $dataBytes.ToArray())
+            return [bool]$r.Ok
+        }
+        function Invoke-PhpSessionModuleDestroy([string]$sid, [string]$caller) {
+            $sess = Get-PhpSessionState
+            if ($sess.HandlerMode -ceq 'user' -and $null -ne $sess.UserCallbacks) {
+                return [bool](Invoke-PhpSessionModuleCallback $sess.UserCallbacks['destroy'] @((To-PhpBytes $sid)) $caller 'bool')
+            }
+            $r = $sess.FilesHandler.Destroy($sid)
+            return [bool]$r.Ok
+        }
+        function Invoke-PhpSessionModuleGc([long]$maxLife, [string]$caller) {
+            $sess = Get-PhpSessionState
+            if ($sess.HandlerMode -ceq 'user' -and $null -ne $sess.UserCallbacks) {
+                $res = Invoke-PhpSessionModuleCallback $sess.UserCallbacks['gc'] @($maxLife) $caller 'int|false'
+                if ($res -is [bool] -and -not $res) { return $false }
+                return [long]$res
+            }
+            $del = $sess.FilesHandler.Gc($maxLife)
+            if ($del -lt 0) { return $false }
+            return [long]$del
+        }
+        function Invoke-PhpSessionSerializeData([string]$caller) {
+            $callPfx = if ($caller -ceq 'PHP Request Startup' -or $caller -ceq 'PHP Request Shutdown') { $caller + ': ' } else { $caller + '(): ' }
+            $handler = (Get-PhpSessionIniValue 'session.serialize_handler').Trim()
+            $sessArr = if ($state.Globals.ContainsKey('_SESSION') -and (Is-PhpArray $state.Globals['_SESSION'])) { $state.Globals['_SESSION'] } else { New-PhpArray }
+            if ($handler -ceq 'php_serialize') {
+                $serState = @{ Seq=[long]0; ObjMap=[System.Collections.Generic.Dictionary[int,long]]::new(); RefMap=[System.Collections.Generic.Dictionary[int,long]]::new(); ArrActive=[System.Collections.Generic.Dictionary[int,long]]::new() }
+                $buf = [AllPhp.ByteValues.PhpByteBuilder]::new()
+                $prevSerState = if ($state.ContainsKey('ActiveSerializeState')) { $state['ActiveSerializeState'] } else { $null }
+                $state['ActiveSerializeState'] = $serState
+                try {
+                    Invoke-PhpSerializeValue $sessArr $serState $buf
+                } finally {
+                    $state['ActiveSerializeState'] = $prevSerState
+                }
+                return $buf.ToPhpBytes()
+            }
+            if ($handler -ceq 'php_binary') {
+                $serState = @{ Seq=[long]0; ObjMap=[System.Collections.Generic.Dictionary[int,long]]::new(); RefMap=[System.Collections.Generic.Dictionary[int,long]]::new(); ArrActive=[System.Collections.Generic.Dictionary[int,long]]::new() }
+                $buf = [AllPhp.ByteValues.PhpByteBuilder]::new()
+                $prevSerState = if ($state.ContainsKey('ActiveSerializeState')) { $state['ActiveSerializeState'] } else { $null }
+                $state['ActiveSerializeState'] = $serState
+                try {
+                    foreach ($k in $sessArr.Items.Keys) {
+                        if ($k.IsInteger) {
+                            Write-PhpDiagnostic 2 ($callPfx + 'Skipping numeric key ' + $k.IntegerValue)
+                            continue
+                        }
+                        $kb = $k.BytesValue.ToArray()
+                        if ($kb.Length -gt 127) {
+                            Write-PhpDiagnostic 2 ($callPfx + 'Failed to write session data. Key too long')
+                            return $null
+                        }
+                        $buf.Append([AllPhp.ByteValues.PhpBytes]::FromBytes([byte[]]@([byte]$kb.Length)))
+                        $buf.Append($k.BytesValue)
+                        Invoke-PhpSerializeValue $sessArr.Items[$k] $serState $buf
+                    }
+                } finally {
+                    $state['ActiveSerializeState'] = $prevSerState
+                }
+                return $buf.ToPhpBytes()
+            }
+            if ($handler -ceq 'php') {
+                $serState = @{ Seq=[long]0; ObjMap=[System.Collections.Generic.Dictionary[int,long]]::new(); RefMap=[System.Collections.Generic.Dictionary[int,long]]::new(); ArrActive=[System.Collections.Generic.Dictionary[int,long]]::new() }
+                $buf = [AllPhp.ByteValues.PhpByteBuilder]::new()
+                $prevSerState = if ($state.ContainsKey('ActiveSerializeState')) { $state['ActiveSerializeState'] } else { $null }
+                $state['ActiveSerializeState'] = $serState
+                try {
+                    foreach ($k in $sessArr.Items.Keys) {
+                        if ($k.IsInteger) {
+                            Write-PhpDiagnostic 2 ($callPfx + 'Skipping numeric key ' + $k.IntegerValue)
+                            continue
+                        }
+                        $kb = $k.BytesValue.ToArray()
+                        if ([Array]::IndexOf($kb, [byte]124) -ge 0 -or ($kb.Length -gt 0 -and $kb[0] -eq 33)) {
+                            $kDisp = [Text.Encoding]::UTF8.GetString($kb)
+                            Write-PhpDiagnostic 2 ($callPfx + 'Failed to write session data. Data contains invalid key "' + $kDisp + '"')
+                            return $null
+                        }
+                        $buf.Append($k.BytesValue)
+                        $buf.AppendUtf8('|')
+                        Invoke-PhpSerializeValue $sessArr.Items[$k] $serState $buf
+                    }
+                } finally {
+                    $state['ActiveSerializeState'] = $prevSerState
+                }
+                return $buf.ToPhpBytes()
+            }
+            Write-PhpDiagnostic 2 ($caller + '(): Cannot find serialization handler "' + $handler + '"')
+            return $null
+        }
+        function Invoke-PhpSessionDestroyInternal([string]$caller) {
+            $sess = Get-PhpSessionState
+            $ok = Invoke-PhpSessionModuleDestroy $sess.Id $caller
+            [void](Invoke-PhpSessionModuleClose $caller)
+            $sess.Status = [long]1
+            $sess.Id = ''
+            $sess.StartedAuto = $false
+            $sess.HasSessionVars = $false
+            $sess.OriginalEncodedData = $null
+            $sess.InitialSessionSnapshot = $null
+            return $ok
+        }
+        function Invoke-PhpSessionUnserializeData([AllPhp.ByteValues.PhpBytes]$rawPhpBytes, [string]$caller) {
+            $handler = (Get-PhpSessionIniValue 'session.serialize_handler').Trim()
+            $rawBytes = if ($null -ne $rawPhpBytes) { $rawPhpBytes.ToArray() } else { [byte[]]@() }
+            $rawLen = $rawBytes.Length
+            $newArr = New-PhpArray
+            if ($rawLen -eq 0) {
+                $state.Globals['_SESSION'] = $newArr
+                return $true
+            }
+            $savedUnserBuiltin = $state.ActiveBuiltinFrame
+            if ($null -ne $savedUnserBuiltin) { [void]$state.CallStack.Add($savedUnserBuiltin); $state.ActiveBuiltinFrame = $null }
+            try {
+                $unserRefs = [System.Collections.Generic.List[object]]::new()
+                [void]$unserRefs.Add($null)
+                $unserRefCells = [System.Collections.Generic.Dictionary[int,object]]::new()
+                $delayedUnserHooks = [System.Collections.Generic.List[object]]::new()
+                if ($handler -ceq 'php_serialize') {
+                    $endPos = 0
+                    try {
+                        $uRoot = Invoke-PhpUnserializeStream $rawBytes 0 $unserRefs $unserRefCells $delayedUnserHooks $false $caller ([ref]$endPos)
+                        if ($endPos -ne $rawLen -or -not (Is-PhpArray $uRoot)) {
+                            Write-PhpDiagnostic 2 ($caller + '(): Failed to decode session object. Session has been destroyed')
+                            $state.Globals['_SESSION'] = New-PhpArray
+                            [void](Invoke-PhpSessionDestroyInternal $caller)
+                            return $false
+                        }
+                        if ($delayedUnserHooks.Count -gt 0) {
+                            foreach ($dHook in $delayedUnserHooks) {
+                                if ($dHook.Kind -ceq 'wakeup') { [void](Invoke-PhpMethod $dHook.Inst '__wakeup' @()) }
+                                else { [void](Invoke-PhpMethod $dHook.Inst '__unserialize' @($dHook.Arg)) }
+                            }
+                        }
+                        $state.Globals['_SESSION'] = $uRoot
+                        return $true
+                    } catch {
+                        if ($_.Exception -is [System.FormatException] -and $_.Exception.Message -like 'ALLPHP_UNSER_ERR:*') {
+                            $unserPfx = if ($caller -ceq 'PHP Request Startup' -or $caller -ceq 'PHP Request Shutdown') { $caller + ': ' } else { $caller + '(): ' }
+                            Write-PhpDiagnostic 2 ($unserPfx + 'Failed to decode session object. Session has been destroyed')
+                            $state.Globals['_SESSION'] = New-PhpArray
+                            [void](Invoke-PhpSessionDestroyInternal $caller)
+                            return $false
+                        }
+                        throw
+                    }
+                }
+                if ($handler -ceq 'php_binary') {
+                    $pos = 0
+                    try {
+                        while ($pos -lt $rawLen) {
+                            $nameByte = [int]$rawBytes[$pos]
+                            $hasVal = (($nameByte -band 0x80) -eq 0)
+                            $keyLen = ($nameByte -band 0x7F)
+                            $pos++
+                            if ($pos + $keyLen -gt $rawLen) { throw [System.FormatException]::new('ALLPHP_UNSER_ERR:' + $pos) }
+                            $keyBytes = [byte[]]::new($keyLen)
+                            if ($keyLen -gt 0) { [Array]::Copy($rawBytes, $pos, $keyBytes, 0, $keyLen) }
+                            $pos += $keyLen
+                            if (-not $hasVal) { continue }
+                            $endPos = $pos
+                            $val = Invoke-PhpUnserializeStream $rawBytes $pos $unserRefs $unserRefCells $delayedUnserHooks $false $caller ([ref]$endPos)
+                            $pos = $endPos
+                            $kObj = [AllPhp.ByteValues.PhpKey]::FromString([AllPhp.ByteValues.PhpBytes]::FromBytes($keyBytes))
+                            $newArr.Items[$kObj] = $val
+                            if (Is-PhpRefCell $val) { $newArr.ReferenceCellsKnownAbsent = $false; Register-PhpTrackedArray $newArr }
+                            Add-PhpTraversalEntry $newArr $kObj
+                        }
+                        if ($delayedUnserHooks.Count -gt 0) {
+                            foreach ($dHook in $delayedUnserHooks) {
+                                if ($dHook.Kind -ceq 'wakeup') { [void](Invoke-PhpMethod $dHook.Inst '__wakeup' @()) }
+                                else { [void](Invoke-PhpMethod $dHook.Inst '__unserialize' @($dHook.Arg)) }
+                            }
+                        }
+                        $state.Globals['_SESSION'] = $newArr
+                        return $true
+                    } catch {
+                        if ($_.Exception -is [System.FormatException] -and $_.Exception.Message -like 'ALLPHP_UNSER_ERR:*') {
+                            Write-PhpDiagnostic 2 ($caller + '(): Failed to decode session object. Session has been destroyed')
+                            $state.Globals['_SESSION'] = New-PhpArray
+                            [void](Invoke-PhpSessionDestroyInternal $caller)
+                            return $false
+                        }
+                        throw
+                    }
+                }
+                if ($handler -ceq 'php') {
+                    $pos = 0
+                    try {
+                        while ($pos -lt $rawLen) {
+                            $pipeIdx = [Array]::IndexOf($rawBytes, [byte]124, $pos)
+                            if ($pipeIdx -lt 0) { throw [System.FormatException]::new('ALLPHP_UNSER_ERR:' + $pos) }
+                            $keyLen = $pipeIdx - $pos
+                            if ($keyLen -eq 0 -or $rawBytes[$pos] -eq 33) { throw [System.FormatException]::new('ALLPHP_UNSER_ERR:' + $pos) }
+                            $keyBytes = [byte[]]::new($keyLen)
+                            [Array]::Copy($rawBytes, $pos, $keyBytes, 0, $keyLen)
+                            $pos = $pipeIdx + 1
+                            $endPos = $pos
+                            $val = Invoke-PhpUnserializeStream $rawBytes $pos $unserRefs $unserRefCells $delayedUnserHooks $false $caller ([ref]$endPos)
+                            $pos = $endPos
+                            $kObj = [AllPhp.ByteValues.PhpKey]::FromString([AllPhp.ByteValues.PhpBytes]::FromBytes($keyBytes))
+                            $newArr.Items[$kObj] = $val
+                            if (Is-PhpRefCell $val) { $newArr.ReferenceCellsKnownAbsent = $false; Register-PhpTrackedArray $newArr }
+                            Add-PhpTraversalEntry $newArr $kObj
+                        }
+                        if ($delayedUnserHooks.Count -gt 0) {
+                            foreach ($dHook in $delayedUnserHooks) {
+                                if ($dHook.Kind -ceq 'wakeup') { [void](Invoke-PhpMethod $dHook.Inst '__wakeup' @()) }
+                                else { [void](Invoke-PhpMethod $dHook.Inst '__unserialize' @($dHook.Arg)) }
+                            }
+                        }
+                        $state.Globals['_SESSION'] = $newArr
+                        return $true
+                    } catch {
+                        if ($_.Exception -is [System.FormatException] -and $_.Exception.Message -like 'ALLPHP_UNSER_ERR:*') {
+                            Write-PhpDiagnostic 2 ($caller + '(): Failed to decode session object. Session has been destroyed')
+                            $state.Globals['_SESSION'] = New-PhpArray
+                            [void](Invoke-PhpSessionDestroyInternal $caller)
+                            return $false
+                        }
+                        throw
+                    }
+                }
+                Write-PhpDiagnostic 2 ($caller + '(): Cannot find serialization handler "' + $handler + '"')
+                return $false
+            } finally {
+                if ($null -ne $savedUnserBuiltin) {
+                    if ($state.CallStack.Count -gt 0) { $state.CallStack.RemoveAt($state.CallStack.Count - 1) }
+                    $state.ActiveBuiltinFrame = $savedUnserBuiltin
+                }
+            }
+        }
+        function Ensure-PhpUrlRewriterObBuffer {
+            foreach ($obItem in $state.OutputBuffers) {
+                if ($obItem.PSObject.Properties['IsUrlRewriter'] -and [bool]$obItem.IsUrlRewriter) { return }
+            }
+            $hIdx = [long]$state.OutputBuffers.Count
+            [void]$state.OutputBuffers.Add([pscustomobject]@{
+                Builder=[AllPhp.ByteValues.PhpByteBuilder]::new(); Callback=$null
+                Name='URL-Rewriter'; HandlerType=[long]1; HandlerIndex=$hIdx
+                ChunkSize=[long]0; BufferSize=[long]16384; Flags=[long]112; Started=$false; Disabled=$false
+                IsUrlRewriter=$true
+            })
+        }
+        function Invoke-PhpSessionUrlRewriteBuffer([AllPhp.ByteValues.PhpBytes]$rawBytes) {
+            if ($null -eq $rawBytes -or $rawBytes.Length -eq 0) { return $rawBytes }
+            $vars = if ($state.ContainsKey('UrlRewriterVars')) { $state['UrlRewriterVars'] } else { $null }
+            if ($null -eq $vars -or $vars.Count -eq 0) { return $rawBytes }
+            $sess = Get-PhpSessionState
+            $vNames = [System.Collections.Generic.List[string]]::new()
+            $vValues = [System.Collections.Generic.List[string]]::new()
+            $hasTransSid = ($vars.Contains('__TRANSSID__'))
+            foreach ($kStr in @($vars.Keys)) {
+                if ([string]$kStr -ceq '__TRANSSID__') { continue }
+                [void]$vNames.Add([string]$kStr)
+                [void]$vValues.Add([string]$vars[$kStr])
+            }
+            $httpHostFallback = ''
+            if ($state.Globals.ContainsKey('_SERVER') -and (Is-PhpArray $state.Globals['_SERVER'])) {
+                $hhKey = [AllPhp.ByteValues.PhpKey]::FromString((To-PhpBytes 'HTTP_HOST'))
+                if ($state.Globals['_SERVER'].Items.Contains($hhKey)) {
+                    $hhVal = $state.Globals['_SERVER'].Items[$hhKey]; if (Is-PhpRefCell $hhVal) { $hhVal = $hhVal.Value }
+                    if (Is-PhpStringValue $hhVal) { $httpHostFallback = (Get-PhpHostText (To-PhpBytes $hhVal)).Trim() }
+                }
+            }
+            if ($hasTransSid) {
+                $tEntry = $vars['__TRANSSID__']
+                $tagsSpec = Get-PhpSessionIniValue 'session.trans_sid_tags'
+                $hostsSpec = Get-PhpSessionIniValue 'session.trans_sid_hosts'
+                if ([string]::IsNullOrWhiteSpace($hostsSpec) -and -not [string]::IsNullOrEmpty($httpHostFallback)) { $hostsSpec = $httpHostFallback }
+                $namesAll = [System.Collections.Generic.List[string]]::new()
+                $valsAll = [System.Collections.Generic.List[string]]::new()
+                [void]$namesAll.Add([string]$tEntry.Name)
+                [void]$valsAll.Add([string]$tEntry.Value)
+                for ($i = 0; $i -lt $vNames.Count; $i++) { [void]$namesAll.Add($vNames[$i]); [void]$valsAll.Add($vValues[$i]) }
+                $argSep = if ($state.Ini.ContainsKey('arg_separator.output')) { [string]$state.Ini['arg_separator.output'] } else { '&' }
+                $rew = [AllPhp.SessionCore.SessionUrlRewriter]::RewriteHtml($rawBytes.ToArray(), $namesAll.ToArray(), $valsAll.ToArray(), $tagsSpec, $argSep, $hostsSpec)
+                return ([AllPhp.ByteValues.PhpBytes]::FromBytes($rew))
+            }
+            $tagsSpec2 = Get-PhpSessionIniValue 'url_rewriter.tags'
+            $hostsSpec2 = Get-PhpSessionIniValue 'url_rewriter.hosts'
+            if ([string]::IsNullOrWhiteSpace($hostsSpec2) -and -not [string]::IsNullOrEmpty($httpHostFallback)) { $hostsSpec2 = $httpHostFallback }
+            $argSep2 = if ($state.Ini.ContainsKey('arg_separator.output')) { [string]$state.Ini['arg_separator.output'] } else { '&' }
+            $rew2 = [AllPhp.SessionCore.SessionUrlRewriter]::RewriteHtml($rawBytes.ToArray(), $vNames.ToArray(), $vValues.ToArray(), $tagsSpec2, $argSep2, $hostsSpec2)
+            return ([AllPhp.ByteValues.PhpBytes]::FromBytes($rew2))
+        }
+        function Record-PhpSessionHeaders([bool]$isRegenerate = $false) {
+            $sess = Get-PhpSessionState
+            if (-not $state.ContainsKey('SentHeaders')) { $state['SentHeaders'] = [System.Collections.Generic.List[string]]::new() }
+            $sh = $state['SentHeaders']
+            $useCookies = Test-PhpSessionIniBool (Get-PhpSessionIniValue 'session.use_cookies')
+            if ($useCookies) {
+                $sName = Get-PhpSessionIniValue 'session.name'
+                $cPath = Get-PhpSessionIniValue 'session.cookie_path'
+                $cDom = Get-PhpSessionIniValue 'session.cookie_domain'
+                $cSec = Test-PhpSessionIniBool (Get-PhpSessionIniValue 'session.cookie_secure')
+                $cPart = Test-PhpSessionIniBool (Get-PhpSessionIniValue 'session.cookie_partitioned')
+                $cHttp = Test-PhpSessionIniBool (Get-PhpSessionIniValue 'session.cookie_httponly')
+                $cSame = (Get-PhpSessionIniValue 'session.cookie_samesite').Trim()
+                [long]$cLife = 0
+                [void][long]::TryParse((Get-PhpSessionIniValue 'session.cookie_lifetime'), [ref]$cLife)
+                $sb = [System.Text.StringBuilder]::new()
+                [void]$sb.Append('Set-Cookie: ' + $sName + '=' + $sess.Id)
+                if ($cLife -gt 0) {
+                    $exp = [DateTimeOffset]::UtcNow.AddSeconds($cLife).ToString('r')
+                    [void]$sb.Append('; expires=' + $exp + '; Max-Age=' + $cLife)
+                }
+                if (-not [string]::IsNullOrEmpty($cPath)) { [void]$sb.Append('; path=' + $cPath) }
+                if (-not [string]::IsNullOrEmpty($cDom)) { [void]$sb.Append('; domain=' + $cDom) }
+                if ($cSec) { [void]$sb.Append('; secure') }
+                if ($cHttp) { [void]$sb.Append('; HttpOnly') }
+                if (-not [string]::IsNullOrEmpty($cSame)) { [void]$sb.Append('; SameSite=' + $cSame) }
+                if ($cPart) { [void]$sb.Append('; Partitioned') }
+                $hdrLine = $sb.ToString()
+                if ($hdrLine.IndexOf([char]13) -ge 0 -or $hdrLine.IndexOf([char]10) -ge 0) {
+                    Write-PhpDiagnostic 2 'Header may not contain more than a single header, new line detected'
+                    return $false
+                }
+                for ($hi = $sh.Count - 1; $hi -ge 0; $hi--) {
+                    if ($sh[$hi].StartsWith(('Set-Cookie: ' + $sName + '='), [System.StringComparison]::Ordinal)) {
+                        $sh.RemoveAt($hi); break
+                    }
+                }
+                [void]$sh.Add($hdrLine)
+            }
+            if (-not $isRegenerate) {
+                $cl = (Get-PhpSessionIniValue 'session.cache_limiter').Trim().ToLowerInvariant()
+                if ($cl -ceq 'nocache') {
+                    [void]$sh.Add('Expires: Thu, 19 Nov 1981 08:52:00 GMT')
+                    [void]$sh.Add('Cache-Control: no-store, no-cache, must-revalidate')
+                    [void]$sh.Add('Pragma: no-cache')
+                } elseif ($cl -ceq 'public') {
+                    [long]$ce = 180
+                    [void][long]::TryParse((Get-PhpSessionIniValue 'session.cache_expire'), [ref]$ce)
+                    $maxAge = $ce * 60
+                    [void]$sh.Add(('Expires: ' + [DateTimeOffset]::UtcNow.AddSeconds($maxAge).ToString('r')))
+                    [void]$sh.Add(('Cache-Control: public, max-age=' + $maxAge))
+                } elseif ($cl -ceq 'private') {
+                    [long]$ce = 180
+                    [void][long]::TryParse((Get-PhpSessionIniValue 'session.cache_expire'), [ref]$ce)
+                    $maxAge = $ce * 60
+                    [void]$sh.Add('Expires: Thu, 19 Nov 1981 08:52:00 GMT')
+                    [void]$sh.Add(('Cache-Control: private, max-age=' + $maxAge))
+                } elseif ($cl -ceq 'private_no_expire') {
+                    [long]$ce = 180
+                    [void][long]::TryParse((Get-PhpSessionIniValue 'session.cache_expire'), [ref]$ce)
+                    $maxAge = $ce * 60
+                    [void]$sh.Add(('Cache-Control: private, max-age=' + $maxAge))
+                }
+            }
+            return $true
+        }
+        function Invoke-PhpSessionFlushWriteClose([bool]$isShutdown, [string]$caller) {
+            $sess = Get-PhpSessionState
+            if ($sess.Status -ne 2) { return $false }
+            $sess.Status = [long]1
+            $prevCallerLine = $state.Line; $prevCallerScript = $state.ScriptName
+            if ($isShutdown) { $state.ScriptName = 'Unknown'; $state.Line = [long]0 }
+            $wroteOk = $true
+            $prevInCb = [bool]$sess.InSessionCallback
+            $sess.InSessionCallback = $true
+            try {
+                $enc = Invoke-PhpSessionSerializeData $caller
+                if ($null -ne $enc) {
+                    $lazy = Test-PhpSessionIniBool (Get-PhpSessionIniValue 'session.lazy_write')
+                    $unchanged = ($lazy -and -not [bool]$sess.IsNewSession -and $null -ne $sess.OriginalEncodedData -and $enc.Equals($sess.OriginalEncodedData))
+                    if ($unchanged) {
+                        $wroteOk = Invoke-PhpSessionModuleUpdateTimestamp $sess.Id $enc $caller
+                    } else {
+                        $wroteOk = Invoke-PhpSessionModuleWrite $sess.Id $enc $caller
+                    }
+                } else {
+                    $wroteOk = $false
+                }
+                [void](Invoke-PhpSessionModuleClose $caller)
+                return $wroteOk
+            } finally {
+                $sess.InSessionCallback = $prevInCb
+                $sess.IsNewSession = $false
+                $sess.OriginalEncodedData = $null
+                $sess.InitialSessionSnapshot = $null
+                if ($isShutdown) { $state.ScriptName = $prevCallerScript; $state.Line = $prevCallerLine }
+            }
+        }
+        function Invoke-PhpSessionHandlerOp([string]$op, $evalArgs) {
+            $self = $evalArgs[1]
+            $sess = Get-PhpSessionState
+            if ($sess.DefaultModule -cne 'files') {
+                Throw-PhpError 'Error' 'Cannot call default session handler'
+            }
+            if ($sess.Status -ne 2 -and -not [bool]$sess.InSessionCallback) {
+                Throw-PhpError 'Error' 'Session is not active'
+            }
+            if ($null -eq $sess.HandlerFilesInst) {
+                $sess.HandlerFilesInst = [AllPhp.SessionCore.SessionFilesHandler]::new()
+            }
+            $fh = $sess.HandlerFilesInst
+            switch -Exact -CaseSensitive ($op) {
+                'SessionHandler::open' {
+                    $pBytes = if ($evalArgs.Count -ge 3) { To-PhpBytes $evalArgs[2] } else { [AllPhp.ByteValues.PhpBytes]::Empty }
+                    $nBytes = if ($evalArgs.Count -ge 4) { To-PhpBytes $evalArgs[3] } else { [AllPhp.ByteValues.PhpBytes]::Empty }
+                    $pStr = Get-PhpHostText $pBytes
+                    $nStr = Get-PhpHostText $nBytes
+                    $obCheckPath = $pStr
+                    if ($obCheckPath.IndexOf(';') -ge 0) {
+                        $parts = $obCheckPath.Split(';')
+                        $obCheckPath = $parts[$parts.Length - 1]
+                    }
+                    if (-not [string]::IsNullOrEmpty($obCheckPath) -and -not (Test-PhpOpenBasedir $obCheckPath 'SessionHandler::open' $true)) {
+                        return $false
+                    }
+                    $r = $fh.Open($pStr, $nStr)
+                    if (-not $r.Ok) {
+                        if (-not [string]::IsNullOrEmpty($r.Error)) { Write-PhpDiagnostic 2 ('SessionHandler::open(): ' + $r.Error) }
+                        return $false
+                    }
+                    return $true
+                }
+                'SessionHandler::close' {
+                    if (-not $fh.IsOpen) {
+                        Write-PhpDiagnostic 2 'SessionHandler::close(): Parent session handler is not open'
+                        return $false
+                    }
+                    $fh.Close()
+                    return $true
+                }
+                'SessionHandler::read' {
+                    if (-not $fh.IsOpen) {
+                        Write-PhpDiagnostic 2 'SessionHandler::read(): Parent session handler is not open'
+                        return $false
+                    }
+                    $sid = Get-PhpHostText (To-PhpBytes $evalArgs[2])
+                    if (-not [AllPhp.SessionCore.SessionFilesHandler]::IsValidSid($sid)) {
+                        Write-PhpDiagnostic 2 'SessionHandler::read(): Session ID is too long or contains illegal characters. Only the A-Z, a-z, 0-9, "-", and "," characters are allowed'
+                        return $false
+                    }
+                    $r = $fh.Read($sid)
+                    if (-not $r.Ok) {
+                        if (-not [string]::IsNullOrEmpty($r.Error)) { Write-PhpDiagnostic 2 ('SessionHandler::read(): ' + $r.Error) }
+                        return $false
+                    }
+                    return ([AllPhp.ByteValues.PhpBytes]::FromBytes($r.Data))
+                }
+                'SessionHandler::write' {
+                    if (-not $fh.IsOpen) {
+                        Write-PhpDiagnostic 2 'SessionHandler::write(): Parent session handler is not open'
+                        return $false
+                    }
+                    $sid = Get-PhpHostText (To-PhpBytes $evalArgs[2])
+                    if (-not [AllPhp.SessionCore.SessionFilesHandler]::IsValidSid($sid)) {
+                        Write-PhpDiagnostic 2 'SessionHandler::write(): Session ID is too long or contains illegal characters. Only the A-Z, a-z, 0-9, "-", and "," characters are allowed'
+                        return $false
+                    }
+                    $dBytes = To-PhpBytes $evalArgs[3]
+                    $r = $fh.Write($sid, $dBytes.ToArray())
+                    if (-not $r.Ok) {
+                        if (-not [string]::IsNullOrEmpty($r.Error)) { Write-PhpDiagnostic 2 ('SessionHandler::write(): ' + $r.Error) }
+                        return $false
+                    }
+                    return $true
+                }
+                'SessionHandler::destroy' {
+                    if (-not $fh.IsOpen) {
+                        Write-PhpDiagnostic 2 'SessionHandler::destroy(): Parent session handler is not open'
+                        return $false
+                    }
+                    $sid = Get-PhpHostText (To-PhpBytes $evalArgs[2])
+                    if (-not [AllPhp.SessionCore.SessionFilesHandler]::IsValidSid($sid)) {
+                        Write-PhpDiagnostic 2 'SessionHandler::destroy(): Session ID is too long or contains illegal characters. Only the A-Z, a-z, 0-9, "-", and "," characters are allowed'
+                        return $false
+                    }
+                    $r = $fh.Destroy($sid)
+                    if (-not $r.Ok) {
+                        if (-not [string]::IsNullOrEmpty($r.Error)) { Write-PhpDiagnostic 2 ('SessionHandler::destroy(): ' + $r.Error) }
+                        return $false
+                    }
+                    return $true
+                }
+                'SessionHandler::gc' {
+                    if (-not $fh.IsOpen) {
+                        Write-PhpDiagnostic 2 'SessionHandler::gc(): Parent session handler is not open'
+                        return $false
+                    }
+                    $maxL = [long]$evalArgs[2]
+                    $del = $fh.Gc($maxL)
+                    if ($del -lt 0) { return $false }
+                    return [long]$del
+                }
+                'SessionHandler::create_sid' {
+                    [int]$sidLen = 32; [int]$sidBits = 4
+                    [void][int]::TryParse((Get-PhpSessionIniValue 'session.sid_length'), [ref]$sidLen)
+                    [void][int]::TryParse((Get-PhpSessionIniValue 'session.sid_bits_per_character'), [ref]$sidBits)
+                    return (To-PhpBytes ([AllPhp.SessionCore.SessionFilesHandler]::CreateSid($sidLen, $sidBits)))
+                }
+            }
+            return $false
+        }
+        function Invoke-PhpSessionSetSaveHandlerCore($callArgs, [string]$caller) {
+            Ensure-PhpPrelude
+            $sess = Get-PhpSessionState
+            if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 9) {
+                Throw-PhpError 'ArgumentCountError' ($caller + '() expects between 1 and 9 arguments, ' + $callArgs.Count + ' given')
+            }
+            $firstArg = $callArgs[0]
+            if (Is-PhpObject $firstArg) {
+                if ($callArgs.Count -gt 2) {
+                    Throw-PhpError 'ArgumentCountError' ($caller + '() expects at most 2 arguments when providing a SessionHandlerInterface object, ' + $callArgs.Count + ' given')
+                }
+                if (-not (Test-PhpInstanceOf $firstArg.Class 'SessionHandlerInterface')) {
+                    Throw-PhpError 'TypeError' ($caller + '(): Argument #1 ($open) must be of type SessionHandlerInterface, ' + (Format-PhpClassDisplayName $firstArg.Class) + ' given')
+                }
+                $regShutdown = if ($callArgs.Count -ge 2) { ConvertTo-PhpBuiltinBoolean $callArgs[1] $caller 2 'register_shutdown' } else { $true }
+                if ($sess.Status -eq 2) {
+                    Write-PhpDiagnostic 2 ($caller + '(): Session save handler cannot be changed when a session is active ' + (Get-PhpSessionStartedSuffix $sess))
+                    return $false
+                }
+                if ($state.ContainsKey('OutputStarted') -and [bool]$state['OutputStarted']) {
+                    Write-PhpDiagnostic 2 ($caller + '(): Session save handler cannot be changed after headers have already been sent (sent from ' + [string]$state['OutputStartFile'] + ' on line ' + [long]$state['OutputStartLine'] + ')')
+                    return $false
+                }
+                $mkMethCb = {
+                    param($obj, [string]$mName)
+                    if ($null -eq (Find-OptionalPhpMethod $obj.Class $mName)) { return $null }
+                    $arr = New-PhpArray
+                    Set-PhpArrayItem $arr ([long]0) $obj $false
+                    Set-PhpArrayItem $arr ([long]1) (To-PhpBytes $mName) $false
+                    return $arr
+                }
+                $cbMap = @{
+                    'open' = (& $mkMethCb $firstArg 'open')
+                    'close' = (& $mkMethCb $firstArg 'close')
+                    'read' = (& $mkMethCb $firstArg 'read')
+                    'write' = (& $mkMethCb $firstArg 'write')
+                    'destroy' = (& $mkMethCb $firstArg 'destroy')
+                    'gc' = (& $mkMethCb $firstArg 'gc')
+                    'create_sid' = (& $mkMethCb $firstArg 'create_sid')
+                    'validate_sid' = (& $mkMethCb $firstArg 'validateId')
+                    'update_timestamp' = (& $mkMethCb $firstArg 'updateTimestamp')
+                }
+                $curMod = Get-PhpSessionCurrentModule
+                if ($curMod -cne 'user') { $sess.DefaultModule = $curMod }
+                $sess.HandlerMode = 'user'
+                $sess.UserHandlerObj = $firstArg
+                $sess.UserCallbacks = $cbMap
+                $state.Ini['session.save_handler'] = 'user'
+                if ($regShutdown -and -not $sess.ShutdownRegistered) {
+                    $sess.ShutdownRegistered = $true
+                    [void]$state.ShutdownFunctions.Add([pscustomobject]@{ Callback=(To-PhpBytes 'session_write_close'); Args=@() })
+                }
+                return $true
+            }
+            if ($callArgs.Count -lt 6) {
+                if ($callArgs.Count -le 2) {
+                    Throw-PhpError 'TypeError' ($caller + '(): Argument #1 ($open) must be of type SessionHandlerInterface|callable, ' + (Get-PhpBuiltinTypeName $firstArg) + ' given')
+                }
+                Throw-PhpError 'ArgumentCountError' ($caller + '() expects at least 6 arguments, ' + $callArgs.Count + ' given')
+            }
+            Write-PhpDiagnostic 8192 ($caller + '(): Providing individual callbacks instead of an object implementing SessionHandlerInterface is deprecated')
+            $cbNames = @('open','close','read','write','destroy','gc','create_sid','validate_sid','update_timestamp')
+            $cbMap2 = @{}
+            for ($ci = 0; $ci -lt 9; $ci++) {
+                $cname = $cbNames[$ci]
+                if ($ci -lt $callArgs.Count -and $null -ne $callArgs[$ci]) {
+                    $cbMap2[$cname] = Assert-PhpValueCallable $callArgs[$ci] $caller ($ci + 1) $cname
+                } else {
+                    if ($ci -lt 6) {
+                        Throw-PhpError 'TypeError' ($caller + '(): Argument #' + ($ci + 1) + ' ($' + $cname + ') must be a valid callback')
+                    }
+                    $cbMap2[$cname] = $null
+                }
+            }
+            if ($sess.Status -eq 2) {
+                Write-PhpDiagnostic 2 ($caller + '(): Session save handler cannot be changed when a session is active ' + (Get-PhpSessionStartedSuffix $sess))
+                return $false
+            }
+            if ($state.ContainsKey('OutputStarted') -and [bool]$state['OutputStarted']) {
+                Write-PhpDiagnostic 2 ($caller + '(): Session save handler cannot be changed after headers have already been sent (sent from ' + [string]$state['OutputStartFile'] + ' on line ' + [long]$state['OutputStartLine'] + ')')
+                return $false
+            }
+            $curMod2 = Get-PhpSessionCurrentModule
+            if ($curMod2 -cne 'user') { $sess.DefaultModule = $curMod2 }
+            $sess.HandlerMode = 'user'
+            $sess.UserHandlerObj = $null
+            $sess.UserCallbacks = $cbMap2
+            $state.Ini['session.save_handler'] = 'user'
+            if (-not $sess.ShutdownRegistered) {
+                $sess.ShutdownRegistered = $true
+                [void]$state.ShutdownFunctions.Add([pscustomobject]@{ Callback=(To-PhpBytes 'session_write_close'); Args=@() })
+            }
+            return $true
+        }
+        function Invoke-PhpSessionStartCore($optArg, [bool]$isAutoStart, [string]$caller) {
+            Ensure-PhpPrelude
+            $sess = Get-PhpSessionState
+            $callPfx = if ($caller -ceq 'PHP Request Startup' -or $caller -ceq 'PHP Request Shutdown') { $caller + ': ' } else { $caller + '(): ' }
+            if ($sess.Status -eq 2) {
+                Write-PhpDiagnostic 8 ($callPfx + 'Ignoring session_start() because a session is already active ' + (Get-PhpSessionStartedSuffix $sess))
+                return $true
+            }
+            $savedIniOverrides = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+            $readAndClose = $false
+            if ($null -ne $optArg) {
+                if (-not (Is-PhpArray $optArg)) {
+                    Throw-PhpError 'TypeError' ($caller + '(): Argument #1 ($options) must be of type array, ' + (Get-PhpBuiltinTypeName $optArg) + ' given')
+                }
+                foreach ($ok in $optArg.Items.Keys) {
+                    if ($ok.IsInteger) {
+                        Throw-PhpError 'ValueError' ($caller + '(): Argument #1 ($options) must be of type array with keys as string')
+                    }
+                    $oKeyStr = Get-PhpHostText $ok.BytesValue
+                    $oVal = $optArg.Items[$ok]; if (Is-PhpRefCell $oVal) { $oVal = $oVal.Value }
+                    if ($oKeyStr -ceq 'read_and_close') {
+                        if ($oVal -is [bool]) {
+                            $readAndClose = $oVal
+                        } elseif ($oVal -is [long]) {
+                            $readAndClose = ($oVal -gt 0)
+                        } elseif (Is-PhpStringValue $oVal) {
+                            $rcText = (To-PhpText $oVal).Trim()
+                            [long]$rcInt = 0
+                            if ($rcText -ceq '') {
+                                Throw-PhpError 'TypeError' ($caller + '(): Option "read_and_close" value must be of type compatible with int, "" given')
+                            } elseif (-not [long]::TryParse($rcText, [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$rcInt)) {
+                                Throw-PhpError 'TypeError' ($caller + '(): Option "read_and_close" value must be of type compatible with int, "' + $rcText + '" given')
+                            }
+                            $readAndClose = ($rcInt -gt 0)
+                        } else {
+                            Throw-PhpError 'TypeError' ($caller + '(): Option "read_and_close" must be of type string|int|bool, ' + (Get-PhpBuiltinTypeName $oVal) + ' given')
+                        }
+                        continue
+                    }
+                    if (-not ($oVal -is [bool] -or $oVal -is [long] -or (Is-PhpStringValue $oVal))) {
+                        Throw-PhpError 'TypeError' ($caller + '(): Option "' + $oKeyStr + '" must be of type string|int|bool, ' + (Get-PhpBuiltinTypeName $oVal) + ' given')
+                    }
+                    $iniFull = 'session.' + $oKeyStr
+                    $defVal = Get-PhpSessionIniDefault $iniFull
+                    if ($null -eq $defVal) {
+                        Write-PhpDiagnostic 2 ($callPfx + 'Setting option "' + $oKeyStr + '" failed')
+                        continue
+                    }
+                    $hadPrev = $state.Ini.ContainsKey($iniFull)
+                    $prevIniVal = if ($hadPrev) { $state.Ini[$iniFull] } else { $null }
+                    $oStrVal = if ($oVal -is [bool]) { if ($oVal) { '1' } else { '0' } } elseif ($null -eq $oVal) { '' } else { To-PhpText $oVal }
+                    $vRes = Invoke-PhpSessionValidateIniSet $iniFull $oStrVal $false $caller
+                    if (-not $vRes.Accepted) {
+                        Write-PhpDiagnostic 2 ($callPfx + 'Setting option "' + $oKeyStr + '" failed')
+                        continue
+                    }
+                    if (-not $savedIniOverrides.ContainsKey($iniFull)) {
+                        $savedIniOverrides[$iniFull] = [pscustomobject]@{ Had=$hadPrev; Val=$prevIniVal }
+                    }
+                    $state.Ini[$iniFull] = $vRes.Value
+                }
+            }
+            $headersOut = ($state.ContainsKey('OutputStarted') -and [bool]$state['OutputStarted'])
+            $useCookies = Test-PhpSessionIniBool (Get-PhpSessionIniValue 'session.use_cookies')
+            $cacheLimiter = (Get-PhpSessionIniValue 'session.cache_limiter').Trim()
+            if ($headersOut) {
+                if ($useCookies) {
+                    Write-PhpDiagnostic 2 ($callPfx + 'Session cannot be started after headers have already been sent (sent from ' + [string]$state['OutputStartFile'] + ' on line ' + [long]$state['OutputStartLine'] + ')')
+                    return $false
+                }
+                if (-not [string]::IsNullOrEmpty($cacheLimiter)) {
+                    Write-PhpDiagnostic 2 ($callPfx + 'Session cache limiter cannot be sent after headers have already been sent (sent from ' + [string]$state['OutputStartFile'] + ' on line ' + [long]$state['OutputStartLine'] + ')')
+                }
+            }
+            $cPart = Test-PhpSessionIniBool (Get-PhpSessionIniValue 'session.cookie_partitioned')
+            $cSec = Test-PhpSessionIniBool (Get-PhpSessionIniValue 'session.cookie_secure')
+            if ($cPart -and -not $cSec) {
+                Write-PhpDiagnostic 2 ($callPfx + 'Partitioned session cookie cannot be used without also configuring it as secure')
+                return $false
+            }
+            $serH = (Get-PhpSessionIniValue 'session.serialize_handler').Trim()
+            if ($serH -cnotin @('php','php_serialize','php_binary')) {
+                Write-PhpDiagnostic 2 ($callPfx + 'Cannot find session serialization handler "' + $serH + '" - session startup failed')
+                return $false
+            }
+            $modName = Get-PhpSessionCurrentModule
+            $savePath = Get-PhpSessionIniValue 'session.save_path'
+            $sessName = Get-PhpSessionIniValue 'session.name'
+            if ($sess.HandlerMode -cne 'user' -and ($modName -cne 'files')) {
+                Write-PhpDiagnostic 2 ($callPfx + 'Cannot find session save handler "' + $modName + '" - session startup failed')
+                return $false
+            }
+            if (-not (Invoke-PhpSessionModuleOpen $savePath $sessName $caller)) {
+                Write-PhpDiagnostic 2 ($callPfx + 'Failed to initialize storage module: ' + $modName + ' (path: ' + $savePath + ')')
+                return $false
+            }
+            $sid = $sess.Id
+            $fromRequest = $false
+            $isNewSid = $false
+            if ([string]::IsNullOrEmpty($sid)) {
+                if ($useCookies -and $state.Globals.ContainsKey('_COOKIE') -and (Is-PhpArray $state.Globals['_COOKIE'])) {
+                    $cArr = $state.Globals['_COOKIE']
+                    $ckKey = [AllPhp.ByteValues.PhpKey]::FromString((To-PhpBytes $sessName))
+                    if ($cArr.Items.Contains($ckKey)) {
+                        $cv = $cArr.Items[$ckKey]; if (Is-PhpRefCell $cv) { $cv = $cv.Value }
+                        if (Is-PhpStringValue $cv) { $sid = Get-PhpHostText (To-PhpBytes $cv); $fromRequest = $true }
+                    }
+                }
+                if ([string]::IsNullOrEmpty($sid) -and -not (Test-PhpSessionIniBool (Get-PhpSessionIniValue 'session.use_only_cookies'))) {
+                    foreach ($srcName in @('_GET','_POST')) {
+                        if ($state.Globals.ContainsKey($srcName) -and (Is-PhpArray $state.Globals[$srcName])) {
+                            $sArr = $state.Globals[$srcName]
+                            $skKey = [AllPhp.ByteValues.PhpKey]::FromString((To-PhpBytes $sessName))
+                            if ($sArr.Items.Contains($skKey)) {
+                                $sv = $sArr.Items[$skKey]; if (Is-PhpRefCell $sv) { $sv = $sv.Value }
+                                if (Is-PhpStringValue $sv) { $sid = Get-PhpHostText (To-PhpBytes $sv); $fromRequest = $true; break }
+                            }
+                        }
+                    }
+                }
+            }
+            if (-not [string]::IsNullOrEmpty($sid)) {
+                if ($sess.HandlerMode -cne 'user' -and -not [AllPhp.SessionCore.SessionFilesHandler]::IsValidSid($sid)) {
+                    Write-PhpDiagnostic 2 ($callPfx + 'Session ID is too long or contains illegal characters. Only the A-Z, a-z, 0-9, "-", and "," characters are allowed')
+                    $sid = ''
+                } elseif (Test-PhpSessionIniBool (Get-PhpSessionIniValue 'session.use_strict_mode')) {
+                    if (-not (Invoke-PhpSessionModuleValidateId $sid $caller)) {
+                        $sid = ''
+                    }
+                }
+            }
+            if ([string]::IsNullOrEmpty($sid)) {
+                $newSid = Invoke-PhpSessionModuleCreateSid $caller
+                if ($null -eq $newSid) {
+                    [void](Invoke-PhpSessionModuleClose $caller)
+                    return $false
+                }
+                $sid = $newSid
+                $isNewSid = $true
+            }
+            $sess.Id = $sid
+            $state.Globals['_SESSION'] = New-PhpArray
+            $readErrMod = ''
+            $rawData = Invoke-PhpSessionModuleRead $sid $caller ([ref]$readErrMod)
+            if ($null -eq $rawData) {
+                [void](Invoke-PhpSessionModuleClose $caller)
+                Write-PhpDiagnostic 2 ($callPfx + 'Failed to read session data: ' + $readErrMod)
+                $sess.Id = ''
+                return $false
+            }
+            $sess.Status = [long]2
+            $sess.HasSessionVars = $true
+            $sess.IsNewSession = $isNewSid
+            $sess.StartedAuto = $isAutoStart
+            $sess.StartedFile = if ($isAutoStart) { 'Unknown' } else { [string]$state.ScriptName }
+            $sess.StartedLine = if ($isAutoStart) { [long]0 } else { [long]$state.Line }
+            $sess.OriginalEncodedData = $rawData
+            $decOk = Invoke-PhpSessionUnserializeData $rawData $caller
+            if (-not $decOk) {
+                return $false
+            }
+            $sess.InitialSessionSnapshot = Copy-PhpValue $state.Globals['_SESSION']
+            $useOnlyCookies = Test-PhpSessionIniBool (Get-PhpSessionIniValue 'session.use_only_cookies')
+            $sidConstVal = if (-not $useCookies -and -not $useOnlyCookies) {
+                [Uri]::EscapeDataString($sessName) + '=' + [Uri]::EscapeDataString($sid)
+            } else { '' }
+            $hadUserSid = ($state.Constants.ContainsKey('SID') -and (-not $state.ContainsKey('SessionSidDeprecated') -or -not [bool]$state['SessionSidDeprecated']))
+            $state['SessionSidDeprecated'] = (-not $hadUserSid)
+            $state.Constants['SID'] = To-PhpBytes $sidConstVal
+            if (-not (Record-PhpSessionHeaders $false)) {
+                [void](Invoke-PhpSessionModuleClose $caller)
+                $sess.Status = [long]1
+                $sess.OriginalEncodedData = $null
+                $sess.InitialSessionSnapshot = $null
+                return $false
+            }
+            if ((Test-PhpSessionIniBool (Get-PhpSessionIniValue 'session.use_trans_sid')) -and -not $useOnlyCookies) {
+                if (-not $state.ContainsKey('UrlRewriterVars') -or $null -eq $state['UrlRewriterVars']) {
+                    $state['UrlRewriterVars'] = [System.Collections.Specialized.OrderedDictionary]::new([System.StringComparer]::Ordinal)
+                }
+                $state['UrlRewriterVars']['__TRANSSID__'] = [pscustomobject]@{ Name=$sessName; Value=$sid }
+                Ensure-PhpUrlRewriterObBuffer
+            }
+            [long]$gcProb = 1; [long]$gcDiv = 100; [long]$gcMax = 1440
+            [void][long]::TryParse((Get-PhpSessionIniValue 'session.gc_probability'), [ref]$gcProb)
+            [void][long]::TryParse((Get-PhpSessionIniValue 'session.gc_divisor'), [ref]$gcDiv)
+            [void][long]::TryParse((Get-PhpSessionIniValue 'session.gc_maxlifetime'), [ref]$gcMax)
+            if ($gcProb -gt 0 -and $gcDiv -gt 0) {
+                $rng = [System.Random]::new()
+                if (($rng.NextDouble() * [double]$gcDiv) -lt [double]$gcProb) {
+                    [void](Invoke-PhpSessionModuleGc $gcMax $caller)
+                }
+            }
+            if ($readAndClose) {
+                [void](Invoke-PhpSessionModuleClose $caller)
+                $sess.Status = [long]1
+                $sess.OriginalEncodedData = $null
+                $sess.InitialSessionSnapshot = $null
+            }
+            return $true
+        }
+        function Invoke-PhpSessionStartupInit {
+            $savedStartOut = ($state.ContainsKey('OutputStarted') -and [bool]$state['OutputStarted'])
+            $savedStartFile = if ($state.ContainsKey('OutputStartFile')) { [string]$state['OutputStartFile'] } else { '' }
+            $savedStartLine = if ($state.ContainsKey('OutputStartLine')) { [long]$state['OutputStartLine'] } else { [long]0 }
+            $savedHeadersSent = [bool]$state['HeadersSent']
+            $savedHcbRan = [bool]$state['HeaderCallbackRan']
+            try {
+                if ($state.Ini.ContainsKey('session.save_handler') -and ([string]$state.Ini['session.save_handler']).Trim() -ceq 'user') {
+                    Write-PhpBytesDirect (To-PhpBytes "Fatal error: PHP Startup: Session save handler `"user`" cannot be set by ini_set() in Unknown on line 0`n") $false
+                    $state.Ini['session.save_handler'] = 'files'
+                }
+                $sessIniKeys = @(
+                    'session.name','session.save_handler','session.serialize_handler','session.gc_probability',
+                    'session.gc_divisor','session.gc_maxlifetime','session.use_only_cookies','session.use_trans_sid',
+                    'session.sid_length','session.sid_bits_per_character','session.trans_sid_hosts','session.trans_sid_tags',
+                    'session.referer_check','session.upload_progress.freq'
+                )
+                foreach ($ik in $sessIniKeys) {
+                    if ($state.Ini.ContainsKey($ik)) {
+                        $rawV = [string]$state.Ini[$ik]
+                        $vr = Invoke-PhpSessionValidateIniSet $ik $rawV $true 'PHP Startup'
+                        if ($vr.Accepted) { $state.Ini[$ik] = $vr.Value }
+                        else {
+                            $defIk = Get-PhpSessionIniDefault $ik
+                            if ($null -ne $defIk) { $state.Ini[$ik] = $defIk }
+                        }
+                    }
+                }
+                $state['OutputStarted'] = $savedStartOut
+                $state['OutputStartFile'] = $savedStartFile
+                $state['OutputStartLine'] = $savedStartLine
+                $state['HeadersSent'] = $savedHeadersSent
+                $state['HeaderCallbackRan'] = $savedHcbRan
+                if (Test-PhpSessionIniBool (Get-PhpSessionIniValue 'session.auto_start')) {
+                    $savedAutoScript = $state.ScriptName; $savedAutoLine = $state.Line
+                    try {
+                        $state.ScriptName = 'Unknown'; $state.Line = [long]0
+                        [void](Invoke-PhpSessionStartCore $null $true 'PHP Request Startup')
+                    } finally {
+                        $state.ScriptName = $savedAutoScript; $state.Line = $savedAutoLine
+                    }
+                }
+            } finally {
+                $state['OutputStarted'] = $savedStartOut
+                $state['OutputStartFile'] = $savedStartFile
+                $state['OutputStartLine'] = $savedStartLine
+                $state['HeadersSent'] = $savedHeadersSent
+                $state['HeaderCallbackRan'] = $savedHcbRan
+            }
+        }
         function Invoke-PhpFunction([string]$name, $callArgs, $callPolicy=$null) {
             if ($null -ne $state -and $state.ContainsKey('PendingOomBytes') -and [long]$state['PendingOomBytes'] -gt 0) {
                 Test-PhpPendingOom
@@ -2784,6 +4968,9 @@
                             return [long]$state.SourceUnitArtifacts[$state.ActiveSourceUnit].CompilerHaltOffset
                         }
                         if ($state.Constants.ContainsKey($constName)) {
+                            if ($constName -ceq 'SID' -and ($isCli -or $PhpDiagnostics) -and $state.ContainsKey('SessionSidDeprecated') -and [bool]$state['SessionSidDeprecated']) {
+                                Write-PhpDiagnostic 8192 'Constant SID is deprecated since 8.4, as GET/POST sessions were deprecated'
+                            }
                             if ($state.ConstantAttributes.ContainsKey($constName)) {
                                 Invoke-PhpDeprecatedAttributeEmit $state.ConstantAttributes[$constName] $null ('Constant ' + $constName) '' ('const:' + $constName)
                             }
@@ -2903,6 +5090,14 @@
                         $state.Ini['bcmath.scale'] = [string]$bcSc
                         return $previous
                     }
+                    $sessIniDef = Get-PhpSessionIniDefault $iniName
+                    if ($null -ne $sessIniDef) {
+                        $previous = if ($state.Ini.ContainsKey($iniName)) { $state.Ini[$iniName] } else { $sessIniDef }
+                        $sValRes = Invoke-PhpSessionValidateIniSet $iniName $newVal $false 'ini_set'
+                        if (-not $sValRes.Accepted) { return $false }
+                        $state.Ini[$iniName] = $sValRes.Value
+                        return $previous
+                    }
                     $state.Ini[$iniName] = $newVal
                     if ($iniName -ceq 'error_reporting') { $state.ErrorReporting = To-PhpInt (To-Number $callArgs[1]) }
                     elseif ($iniName -ceq 'zlib.output_compression') {
@@ -2950,6 +5145,8 @@
                     if ($iniName -ceq 'zlib.output_compression_level') { return (To-PhpBytes '-1') }
                     if ($iniName -ceq 'sqlite3.defensive') { return (To-PhpBytes '1') }
                     if ($iniName -ceq 'sqlite3.extension_dir') { return [AllPhp.ByteValues.PhpBytes]::Empty }
+                    $sessDefGet = Get-PhpSessionIniDefault $iniName
+                    if ($null -ne $sessDefGet) { return (To-PhpBytes $sessDefGet) }
                     return $false
                 }
                 'ini_restore' {
@@ -2957,6 +5154,16 @@
                         Throw-PhpError 'ArgumentCountError' ('ini_restore() expects exactly 1 argument, ' + $callArgs.Count + ' given')
                     }
                     $iniName = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'ini_restore' 1 'option')
+                    if ($null -ne (Get-PhpSessionIniDefault $iniName)) {
+                        $sessR = Get-PhpSessionState
+                        if ($sessR.Status -eq 2) {
+                            Write-PhpDiagnostic 2 ('ini_restore(): Session ini settings cannot be changed when a session is active (started from ' + $sessR.StartedFile + ' on line ' + $sessR.StartedLine + ')')
+                            return $null
+                        }
+                        if ($iniName -ceq 'session.save_handler') {
+                            $sessR.HandlerMode = 'files'; $sessR.DefaultModule = 'files'; $sessR.UserCallbacks = $null; $sessR.UserHandlerObj = $null
+                        }
+                    }
                     $snap = if ($state.ContainsKey('InitialIniSnapshot')) { $state['InitialIniSnapshot'] } else { $null }
                     if ($null -ne $snap -and $snap.ContainsKey($iniName)) {
                         $restVal = [string]$snap[$iniName]
@@ -3169,14 +5376,14 @@
                 'extension_loaded' {
                     if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('extension_loaded() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
                     $extName = (Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'extension_loaded' 1 'extension')).ToLowerInvariant()
-                    return ($extName -in @('bcmath','bz2','calendar','core','ctype','date','filter','gmp','hash','iconv','json','libxml','pcre','pdo','pdo_sqlite','random','reflection','simplexml','spl','sqlite3','standard','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib'))
+                    return ($extName -in @('bcmath','bz2','calendar','core','ctype','date','filter','gmp','hash','iconv','json','libxml','pcre','pdo','pdo_sqlite','random','reflection','session','simplexml','spl','sqlite3','standard','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib'))
                 }
                 'get_loaded_extensions' {
                     if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('get_loaded_extensions() expects at most 1 argument, ' + $callArgs.Count + ' given') }
                     $zendExt = if ($callArgs.Count -eq 1) { ConvertTo-PhpBuiltinBoolean $callArgs[0] 'get_loaded_extensions' 1 'zend_extensions' } else { $false }
                     $arr = New-PhpArray
                     if (-not $zendExt) {
-                        foreach ($en in @('Core','bcmath','bz2','calendar','ctype','date','filter','gmp','hash','iconv','json','libxml','pcre','PDO','pdo_sqlite','random','Reflection','SimpleXML','SPL','sqlite3','standard','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib')) {
+                        foreach ($en in @('Core','bcmath','bz2','calendar','ctype','date','filter','gmp','hash','iconv','json','libxml','pcre','PDO','pdo_sqlite','random','Reflection','session','SimpleXML','SPL','sqlite3','standard','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib')) {
                             Set-PhpArrayItem $arr $null (To-PhpBytes $en) $true
                         }
                     }
@@ -7912,299 +10119,23 @@
                     $savedSerBuiltin = $state.ActiveBuiltinFrame
                     if ($null -ne $savedSerBuiltin) { [void]$state.CallStack.Add($savedSerBuiltin); $state.ActiveBuiltinFrame = $null }
                     try {
-                    $serState = @{
-                        Seq = [long]0
-                        ObjMap = [System.Collections.Generic.Dictionary[int,long]]::new()
-                        RefMap = [System.Collections.Generic.Dictionary[int,long]]::new()
-                        ArrActive = [System.Collections.Generic.Dictionary[int,long]]::new()
-                    }
-                    $outBuf = [AllPhp.ByteValues.PhpByteBuilder]::new()
-                    $ser = {
-                        param($v, [AllPhp.ByteValues.PhpByteBuilder]$buf)
-                        $idxAssigned = $false
-                        $myIdx = [long]0
-                        if (Is-PhpRefCell $v) {
-                            $rHid = [System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($v)
-                            if ($serState.RefMap.ContainsKey($rHid)) {
-                                $buf.AppendUtf8('R:' + $serState.RefMap[$rHid] + ';')
-                                return
-                            }
-                            $serState.Seq++
-                            $myIdx = $serState.Seq
-                            $serState.RefMap[$rHid] = $myIdx
-                            $idxAssigned = $true
-                            $v = $v.Value
-                        }
-                        if ($null -eq $v) {
-                            if (-not $idxAssigned) { $serState.Seq++ }
-                            $buf.AppendUtf8('N;')
-                            return
-                        }
-                        if ($v -is [bool]) {
-                            if (-not $idxAssigned) { $serState.Seq++ }
-                            $buf.AppendUtf8('b:' + $(if ($v) { '1' } else { '0' }) + ';')
-                            return
-                        }
-                        if ($v -is [long]) {
-                            if (-not $idxAssigned) { $serState.Seq++ }
-                            $buf.AppendUtf8('i:' + $v.ToString([Globalization.CultureInfo]::InvariantCulture) + ';')
-                            return
-                        }
-                        if ($v -is [double]) {
-                            if (-not $idxAssigned) { $serState.Seq++ }
-                            $forceSciSer = ($state.Ini.ContainsKey('serialize_precision') -and ([string]$state.Ini['serialize_precision']).Trim() -ceq '0')
-                            $buf.AppendUtf8('d:' + (Format-PhpFloat $v (Get-PhpSerializePrecision) $forceSciSer) + ';')
-                            return
-                        }
-                        if (Is-PhpStringValue $v) {
-                            if (-not $idxAssigned) { $serState.Seq++ }
-                            $b = To-PhpBytes $v
-                            $buf.AppendUtf8('s:' + $b.Length + ':"')
-                            $buf.Append($b)
-                            $buf.AppendUtf8('";')
-                            return
-                        }
-                        if (Is-PhpArray $v) {
-                            $aHid = [System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($v.ReferenceBacking)
-                            if ($serState.ArrActive.ContainsKey($aHid)) {
-                                $buf.AppendUtf8('R:' + $serState.ArrActive[$aHid] + ';')
-                                return
-                            }
-                            if (-not $idxAssigned) {
-                                $serState.Seq++
-                                $myIdx = $serState.Seq
-                            }
-                            $serState.ArrActive[$aHid] = $myIdx
-                            try {
-                                $buf.AppendUtf8('a:' + $v.Items.Count + ':{')
-                                foreach ($k in $v.Items.Keys) {
-                                    if ($k.IsInteger) {
-                                        $buf.AppendUtf8('i:' + $k.IntegerValue + ';')
-                                    } else {
-                                        $buf.AppendUtf8('s:' + $k.BytesValue.Length + ':"')
-                                        $buf.Append($k.BytesValue)
-                                        $buf.AppendUtf8('";')
-                                    }
-                                    & $ser $v.Items[$k] $buf
-                                }
-                                $buf.AppendUtf8('}')
-                                return
-                            } finally {
-                                [void]$serState.ArrActive.Remove($aHid)
+                        $prevSerState = if ($state.ContainsKey('ActiveSerializeState')) { $state['ActiveSerializeState'] } else { $null }
+                        $serState = if ($null -ne $prevSerState) { $prevSerState } else {
+                            @{
+                                Seq = [long]0
+                                ObjMap = [System.Collections.Generic.Dictionary[int,long]]::new()
+                                RefMap = [System.Collections.Generic.Dictionary[int,long]]::new()
+                                ArrActive = [System.Collections.Generic.Dictionary[int,long]]::new()
                             }
                         }
-                        if ($null -ne $v -and $v.PSObject.Properties['PhpType'] -and $v.PhpType -in @('closure','first_class_callable')) {
-                            Throw-PhpError 'Exception' "Serialization of 'Closure' is not allowed"
+                        $state['ActiveSerializeState'] = $serState
+                        $outBuf = [AllPhp.ByteValues.PhpByteBuilder]::new()
+                        try {
+                            Invoke-PhpSerializeValue $callArgs[0] $serState $outBuf
+                        } finally {
+                            $state['ActiveSerializeState'] = $prevSerState
                         }
-                        if (Is-PhpObject $v) {
-                            if ($v.Class -ceq 'SensitiveParameterValue') {
-                                Throw-PhpError 'Exception' "Serialization of 'SensitiveParameterValue' is not allowed"
-                            }
-                            if ($v.Class -in @('Fiber','WeakReference','WeakMap','WeakMapIterator','Generator','Random\Engine\Secure','ReflectionClass','ReflectionObject','ReflectionMethod','ReflectionFunction','ReflectionProperty','ReflectionParameter','ReflectionNamedType','ReflectionUnionType','ReflectionIntersectionType','ReflectionClassConstant','ReflectionConstant','ReflectionAttribute','XMLParser','DeflateContext','InflateContext')) {
-                                Throw-PhpError 'Exception' ("Serialization of '" + $v.Class + "' is not allowed")
-                            }
-                            if ($v.Class -like '*@anonymous*') {
-                                Throw-PhpError 'Exception' "Serialization of 'class@anonymous' is not allowed"
-                            }
-                            $oHid = [System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($v)
-                            if ($serState.ObjMap.ContainsKey($oHid)) {
-                                $buf.AppendUtf8('r:' + $serState.ObjMap[$oHid] + ';')
-                                return
-                            }
-                            if (-not $idxAssigned) {
-                                $serState.Seq++
-                                $myIdx = $serState.Seq
-                            }
-                            $serState.ObjMap[$oHid] = $myIdx
-                            if ($v.PSObject.Properties['EnumCase'] -and -not [string]::IsNullOrEmpty([string]$v.EnumCase)) {
-                                $eTag = $v.Class + ':' + $v.EnumCase
-                                $eBytes = [Text.Encoding]::UTF8.GetBytes($eTag)
-                                $buf.AppendUtf8('E:' + $eBytes.Length + ':"' + $eTag + '";')
-                                return
-                            }
-                            if ($v.Class -ieq '__PHP_Incomplete_Class') {
-                                $origCls = if ($v.Props.ContainsKey('__PHP_Incomplete_Class_Name')) { To-PhpText $v.Props['__PHP_Incomplete_Class_Name'] } else { '__PHP_Incomplete_Class' }
-                                $cBytes = [Text.Encoding]::UTF8.GetBytes($origCls)
-                                $innerBuf = [AllPhp.ByteValues.PhpByteBuilder]::new()
-                                $cnt = 0
-                                foreach ($pk in $v.Props.Keys) {
-                                    if ($pk -ceq '__PHP_Incomplete_Class_Name') { continue }
-                                    $kBytes = [Text.Encoding]::UTF8.GetBytes([string]$pk)
-                                    $innerBuf.AppendUtf8('s:' + $kBytes.Length + ':"' + $pk + '";')
-                                    & $ser $v.Props[$pk] $innerBuf
-                                    $cnt++
-                                }
-                                $buf.AppendUtf8('O:' + $cBytes.Length + ':"' + $origCls + '":' + $cnt + ':{')
-                                $buf.Append($innerBuf.ToPhpBytes())
-                                $buf.AppendUtf8('}')
-                                return
-                            }
-                            if ($v.Class -in @('Uri\Rfc3986\Uri','Uri\WhatWg\Url')) {
-                                $uStr = if ($v.Class -ceq 'Uri\WhatWg\Url') { [string]$v.UriData.ascii_str } else { [string]$v.UriData.raw_str }
-                                $uBytes = [Text.Encoding]::UTF8.GetBytes($uStr)
-                                $cBytes = [Text.Encoding]::UTF8.GetBytes($v.Class)
-                                $buf.AppendUtf8('O:' + $cBytes.Length + ':"' + $v.Class + '":2:{i:0;a:1:{s:3:"uri";s:' + $uBytes.Length + ':"' + $uStr + '";}i:1;a:0:{}}')
-                                return
-                            }
-                            $serHook = Find-OptionalPhpMethod $v.Class '__serialize'
-                            if ($null -ne $serHook) {
-                                $sArr = Invoke-PhpMethod $v '__serialize' @()
-                                if (-not (Is-PhpArray $sArr)) {
-                                    Throw-PhpError 'TypeError' ($v.Class + '::__serialize() must return an array')
-                                }
-                                $cBytes = [Text.Encoding]::UTF8.GetBytes($v.Class)
-                                $buf.AppendUtf8('O:' + $cBytes.Length + ':"' + $v.Class + '":' + $sArr.Items.Count + ':{')
-                                foreach ($sk in $sArr.Items.Keys) {
-                                    if ($sk.IsInteger) {
-                                        $buf.AppendUtf8('i:' + $sk.IntegerValue + ';')
-                                    } else {
-                                        $buf.AppendUtf8('s:' + $sk.BytesValue.Length + ':"')
-                                        $buf.Append($sk.BytesValue)
-                                        $buf.AppendUtf8('";')
-                                    }
-                                    & $ser $sArr.Items[$sk] $buf
-                                }
-                                $buf.AppendUtf8('}')
-                                return
-                            }
-                            if ($v.Class -ne 'stdClass' -and $state.PreludeLoaded -and (Test-PhpInstanceOf $v.Class 'Serializable')) {
-                                $sRes = Invoke-PhpMethod $v 'serialize' @()
-                                if ($null -eq $sRes) { $buf.AppendUtf8('N;'); return }
-                                if (-not (Is-PhpStringValue $sRes)) {
-                                    Throw-PhpError 'Exception' ($v.Class + '::serialize() must return a string or NULL')
-                                }
-                                $sBytes = To-PhpBytes $sRes
-                                $cBytes = [Text.Encoding]::UTF8.GetBytes($v.Class)
-                                $buf.AppendUtf8('C:' + $cBytes.Length + ':"' + $v.Class + '":' + $sBytes.Length + ':{')
-                                $buf.Append($sBytes)
-                                $buf.AppendUtf8('}')
-                                return
-                            }
-                            $sleepHook = Find-OptionalPhpMethod $v.Class '__sleep'
-                            if ($null -ne $sleepHook) {
-                                $leafBeforeSleep = Resolve-PhpRealObject $v
-                                $skipSerFlagSleep = ((Test-PhpIsUninitializedLazy $leafBeforeSleep) -and (($leafBeforeSleep.LazyState.Options -band 8) -ne 0))
-                                $sleepArr = Invoke-PhpMethod $v '__sleep' @()
-                                if (-not (Is-PhpArray $sleepArr)) {
-                                    Write-PhpDiagnostic 2 'serialize(): __sleep should return an array only containing the names of instance-variables to serialize'
-                                    $buf.AppendUtf8('N;')
-                                    return
-                                }
-                                $serRealObj = Resolve-PhpRealObject $v
-                                if ((Test-PhpIsUninitializedLazy $serRealObj) -and -not $skipSerFlagSleep) {
-                                    foreach ($sk in $sleepArr.Items.Keys) {
-                                        $rawSv = $sleepArr.Items[$sk]; if (Is-PhpRefCell $rawSv) { $rawSv = $rawSv.Value }
-                                        $mName = To-PhpText $rawSv
-                                        $declS = if ($serRealObj.Class -ne 'stdClass') { Find-PhpProperty $serRealObj.Class $mName $false } else { $null }
-                                        if ($null -eq $declS -or $serRealObj.LazyState.LazyProps.Contains((Get-PhpLazySlotKeyForDeclared $serRealObj.Class $declS))) {
-                                            [void](Initialize-PhpLazyObject $serRealObj)
-                                            $serRealObj = Resolve-PhpRealObject $v
-                                            break
-                                        }
-                                    }
-                                }
-                                $dumpEntries = Get-PhpObjectDumpEntries $serRealObj
-                                $cBytes = [Text.Encoding]::UTF8.GetBytes($v.Class)
-                                $innerBuf = [AllPhp.ByteValues.PhpByteBuilder]::new()
-                                $writtenCnt = 0
-                                foreach ($sk in $sleepArr.Items.Keys) {
-                                    $rawSv = $sleepArr.Items[$sk]; if (Is-PhpRefCell $rawSv) { $rawSv = $rawSv.Value }
-                                    $mName = To-PhpText $rawSv
-                                    $matchedEntry = $null
-                                    if ($mName.StartsWith([string][char]0)) {
-                                        foreach ($de in $dumpEntries) {
-                                            if (-not $de.Present) { continue }
-                                            if ($de.Visibility -ceq 'private' -and $mName -ceq ([string][char]0 + $de.Owner + [char]0 + $de.Name)) {
-                                                $matchedEntry = $de; break
-                                            }
-                                            if ($de.Visibility -ceq 'protected' -and $mName -ceq ([string][char]0 + '*' + [char]0 + $de.Name)) {
-                                                $matchedEntry = $de; break
-                                            }
-                                        }
-                                    }
-                                    if ($null -eq $matchedEntry) {
-                                        foreach ($de in $dumpEntries) {
-                                            if (-not $de.Present) { continue }
-                                            if ($de.Visibility -ceq 'private' -and (Test-PhpNameEqual $de.Owner $v.Class) -and $de.Name -ceq $mName) {
-                                                $matchedEntry = $de; break
-                                            }
-                                        }
-                                    }
-                                    if ($null -eq $matchedEntry) {
-                                        foreach ($de in $dumpEntries) {
-                                            if (-not $de.Present) { continue }
-                                            if ($de.Visibility -cne 'private' -and $de.Name -ceq $mName) {
-                                                $matchedEntry = $de; break
-                                            }
-                                        }
-                                    }
-                                    if ($null -eq $matchedEntry) {
-                                        $isDeclaredUninitProp = $false
-                                        if ($serRealObj.Class -ne 'stdClass') {
-                                            $declSl = Find-PhpProperty $serRealObj.Class $mName $false
-                                            if ($null -ne $declSl) {
-                                                if ($skipSerFlagSleep -and (Test-PhpIsUninitializedLazy $serRealObj) -and $serRealObj.LazyState.LazyProps.Contains((Get-PhpLazySlotKeyForDeclared $serRealObj.Class $declSl))) {
-                                                    $isDeclaredUninitProp = $true
-                                                } elseif (-not [string]::IsNullOrEmpty([string]$declSl.TypeName)) {
-                                                    $isDeclaredUninitProp = $true
-                                                }
-                                            }
-                                        }
-                                        if (-not $isDeclaredUninitProp) {
-                                            Write-PhpDiagnostic 2 ('serialize(): "' + $mName + '" returned as member variable from __sleep() but does not exist')
-                                        }
-                                        continue
-                                    }
-                                    $mKey = if ($matchedEntry.Visibility -ceq 'private') {
-                                        [string][char]0 + $matchedEntry.Owner + [char]0 + $matchedEntry.Name
-                                    } elseif ($matchedEntry.Visibility -ceq 'protected') {
-                                        [string][char]0 + '*' + [char]0 + $matchedEntry.Name
-                                    } else {
-                                        $matchedEntry.Name
-                                    }
-                                    $mKeyBytes = [Text.Encoding]::UTF8.GetBytes($mKey)
-                                    $innerBuf.AppendUtf8('s:' + $mKeyBytes.Length + ':"' + $mKey + '";')
-                                    & $ser $matchedEntry.Value $innerBuf
-                                    $writtenCnt++
-                                }
-                                $buf.AppendUtf8('O:' + $cBytes.Length + ':"' + $v.Class + '":' + $writtenCnt + ':{')
-                                $buf.Append($innerBuf.ToPhpBytes())
-                                $buf.AppendUtf8('}')
-                                return
-                            }
-                            $leafSer = Resolve-PhpRealObject $v
-                            if ((Test-PhpIsUninitializedLazy $leafSer) -and (($leafSer.LazyState.Options -band 8) -eq 0)) {
-                                [void](Initialize-PhpLazyObject $leafSer)
-                                $leafSer = Resolve-PhpRealObject $v
-                            }
-                            $dumpEntries = Get-PhpObjectDumpEntries $leafSer
-                            $cBytes = [Text.Encoding]::UTF8.GetBytes($v.Class)
-                            $innerBuf = [AllPhp.ByteValues.PhpByteBuilder]::new()
-                            $writtenCnt = 0
-                            foreach ($de in $dumpEntries) {
-                                if (-not $de.Present) { continue }
-                                $mKey = if ($de.Visibility -ceq 'private') {
-                                    [string][char]0 + $de.Owner + [char]0 + $de.Name
-                                } elseif ($de.Visibility -ceq 'protected') {
-                                    [string][char]0 + '*' + [char]0 + $de.Name
-                                } else {
-                                    $de.Name
-                                }
-                                $mKeyBytes = [Text.Encoding]::UTF8.GetBytes($mKey)
-                                $innerBuf.AppendUtf8('s:' + $mKeyBytes.Length + ':"' + $mKey + '";')
-                                & $ser $de.Value $innerBuf
-                                $writtenCnt++
-                            }
-                            $buf.AppendUtf8('O:' + $cBytes.Length + ':"' + $v.Class + '":' + $writtenCnt + ':{')
-                            $buf.Append($innerBuf.ToPhpBytes())
-                            $buf.AppendUtf8('}')
-                            return
-                        }
-                        if (-not $idxAssigned) { $serState.Seq++ }
-                        $buf.AppendUtf8('N;')
-                    }
-                    & $ser $callArgs[0] $outBuf
-                    return $outBuf.ToPhpBytes()
+                        return $outBuf.ToPhpBytes()
                     } finally {
                         if ($null -ne $savedSerBuiltin) {
                             if ($state.CallStack.Count -gt 0) { $state.CallStack.RemoveAt($state.CallStack.Count - 1) }
@@ -8221,581 +10152,31 @@
                     $savedUnserBuiltin = $state.ActiveBuiltinFrame
                     if ($null -ne $savedUnserBuiltin) { [void]$state.CallStack.Add($savedUnserBuiltin); $state.ActiveBuiltinFrame = $null }
                     try {
-                    $unserFail = { param([int]$off) throw [System.FormatException]::new('ALLPHP_UNSER_ERR:' + $off) }
-                    $uFindByte = {
-                        param([byte]$bVal, [int]$from)
-                        for ($fi = $from; $fi -lt $rawLen; $fi++) {
-                            if ($rawBytes[$fi] -eq $bVal) { return $fi }
-                        }
-                        return -1
-                    }
-                    $uAsciiStr = {
-                        param([int]$st, [int]$cnt)
-                        if ($cnt -le 0) { return '' }
-                        return [Text.Encoding]::ASCII.GetString($rawBytes, $st, $cnt)
-                    }
-                    $uUtf8Str = {
-                        param([int]$st, [int]$cnt)
-                        if ($cnt -le 0) { return '' }
-                        return [Text.Encoding]::UTF8.GetString($rawBytes, $st, $cnt)
-                    }
-                    $uSliceBytes = {
-                        param([int]$st, [int]$cnt)
-                        if ($cnt -le 0) { return [AllPhp.ByteValues.PhpBytes]::Empty }
-                        $buf = [byte[]]::new($cnt)
-                        [Array]::Copy($rawBytes, $st, $buf, 0, $cnt)
-                        return [AllPhp.ByteValues.PhpBytes]::FromBytes($buf)
-                    }
-                    $script:unserPos = 0
-                    $invokeUnserCallback = {
-                        param([string]$missingClassName)
-                        if ($state.Classes.ContainsKey($missingClassName)) { return }
-                        $ucbRaw = if ($state.Ini.ContainsKey('unserialize_callback_func')) { ([string]$state.Ini['unserialize_callback_func']).Trim() } else { '' }
-                        if ([string]::IsNullOrEmpty($ucbRaw)) { return }
-                        $validatedUcb = $null
+                        $unserRefs = [System.Collections.Generic.List[object]]::new()
+                        [void]$unserRefs.Add($null)
+                        $unserRefCells = [System.Collections.Generic.Dictionary[int,object]]::new()
+                        $delayedUnserHooks = [System.Collections.Generic.List[object]]::new()
+                        $endPos = 0
                         try {
-                            $validatedUcb = Assert-PhpValueCallable $ucbRaw ''
+                            $uRootVal = Invoke-PhpUnserializeStream $rawBytes 0 $unserRefs $unserRefCells $delayedUnserHooks $true 'unserialize' ([ref]$endPos)
+                            if ($delayedUnserHooks.Count -gt 0) {
+                                foreach ($dHook in $delayedUnserHooks) {
+                                    if ($dHook.Kind -ceq 'wakeup') {
+                                        [void](Invoke-PhpMethod $dHook.Inst '__wakeup' @())
+                                    } else {
+                                        [void](Invoke-PhpMethod $dHook.Inst '__unserialize' @($dHook.Arg))
+                                    }
+                                }
+                            }
+                            return $uRootVal
                         } catch {
-                            if (($isCli -and (Test-PhpCliExit $_)) -or ((Test-PhpGeneratorYield $_) -or (Test-PhpGeneratorYieldFrom $_))) { throw }
-                            $ucbThrown = Get-PhpThrown $_
-                            if ($null -ne $ucbThrown -and $ucbThrown.Class -ceq 'Error') {
-                                Remove-PhpCaughtThrown $_
-                                Write-PhpDiagnostic 2 ("unserialize(): defined ($ucbRaw) was not found")
-                                return
+                            if ($_.Exception -is [System.FormatException] -and $_.Exception.Message -like 'ALLPHP_UNSER_ERR:*') {
+                                $errOff = [int]$_.Exception.Message.Substring(17)
+                                Write-PhpDiagnostic 2 ('unserialize(): Error at offset ' + $errOff + ' of ' + $rawLen + ' bytes')
+                                return $false
                             }
                             throw
                         }
-                        [void](Invoke-PhpValueCallable $validatedUcb @((To-PhpBytes $missingClassName)) '' (New-PhpInternalCallPolicy) $true)
-                    }
-                    $unserRefs = [System.Collections.Generic.List[object]]::new()
-                    [void]$unserRefs.Add($null)
-                    $unserRefCells = [System.Collections.Generic.Dictionary[int,object]]::new()
-                    $delayedUnserHooks = [System.Collections.Generic.List[object]]::new()
-                    $unser = {
-                        param([bool]$track = $true)
-                        if ($script:unserPos -ge $rawLen) { & $unserFail $rawLen }
-                        $tag = [char]$rawBytes[$script:unserPos]
-                        if ($tag -ceq 'N') {
-                            if ($script:unserPos + 2 -gt $rawLen -or $rawBytes[$script:unserPos + 1] -ne 59) { & $unserFail $script:unserPos }
-                            $script:unserPos += 2
-                            if ($track) { [void]$unserRefs.Add($null) }
-                            return $null
-                        }
-                        if ($tag -ceq 'b') {
-                            if ($script:unserPos + 4 -gt $rawLen -or $rawBytes[$script:unserPos + 1] -ne 58 -or $rawBytes[$script:unserPos + 3] -ne 59) { & $unserFail $script:unserPos }
-                            $val = ($rawBytes[$script:unserPos + 2] -eq 49)
-                            $script:unserPos += 4
-                            if ($track) { [void]$unserRefs.Add($val) }
-                            return $val
-                        }
-                        if ($tag -ceq 'i') {
-                            if ($script:unserPos + 2 -gt $rawLen -or $rawBytes[$script:unserPos + 1] -ne 58) { & $unserFail $script:unserPos }
-                            $semi = & $uFindByte 59 ($script:unserPos + 2)
-                            if ($semi -lt 0) { & $unserFail $rawLen }
-                            [long]$num = 0
-                            if (-not [long]::TryParse((& $uAsciiStr ($script:unserPos + 2) ($semi - ($script:unserPos + 2))), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$num)) { & $unserFail $script:unserPos }
-                            $script:unserPos = $semi + 1
-                            if ($track) { [void]$unserRefs.Add($num) }
-                            return $num
-                        }
-                        if ($tag -ceq 'd') {
-                            if ($script:unserPos + 2 -gt $rawLen -or $rawBytes[$script:unserPos + 1] -ne 58) { & $unserFail $script:unserPos }
-                            $semi = & $uFindByte 59 ($script:unserPos + 2)
-                            if ($semi -lt 0) { & $unserFail $rawLen }
-                            $dSub = & $uAsciiStr ($script:unserPos + 2) ($semi - ($script:unserPos + 2))
-                            $num = if ($dSub -ceq 'INF') { [double]::PositiveInfinity } elseif ($dSub -ceq '-INF') { [double]::NegativeInfinity } elseif ($dSub -ceq 'NAN') { [double]::NaN } else { Parse-PhpExactFloat $dSub }
-                            $script:unserPos = $semi + 1
-                            if ($track) { [void]$unserRefs.Add($num) }
-                            return $num
-                        }
-                        if ($tag -ceq 's') {
-                            if ($script:unserPos + 2 -gt $rawLen -or $rawBytes[$script:unserPos + 1] -ne 58) { & $unserFail $script:unserPos }
-                            $colon = & $uFindByte 58 ($script:unserPos + 2)
-                            if ($colon -lt 0) { & $unserFail $rawLen }
-                            [int]$len = 0
-                            if (-not [int]::TryParse((& $uAsciiStr ($script:unserPos + 2) ($colon - ($script:unserPos + 2))), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$len) -or $len -lt 0) { & $unserFail $script:unserPos }
-                            $start = $colon + 2
-                            if ($start + $len + 2 -gt $rawLen) { & $unserFail $rawLen }
-                            $val = & $uSliceBytes $start $len
-                            $script:unserPos = $start + $len + 2
-                            if ($track) { [void]$unserRefs.Add($val) }
-                            return $val
-                        }
-                        if ($tag -ceq 'r') {
-                            if ($script:unserPos + 2 -gt $rawLen -or $rawBytes[$script:unserPos + 1] -ne 58) { & $unserFail $script:unserPos }
-                            $semi = & $uFindByte 59 ($script:unserPos + 2)
-                            if ($semi -lt 0) { & $unserFail $rawLen }
-                            [int]$refIdx = 0
-                            if (-not [int]::TryParse((& $uAsciiStr ($script:unserPos + 2) ($semi - ($script:unserPos + 2))), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$refIdx)) { & $unserFail $script:unserPos }
-                            $script:unserPos = $semi + 1
-                            $rTarget = if ($refIdx -gt 0 -and $refIdx -lt $unserRefs.Count) { $unserRefs[$refIdx] } else { $null }
-                            if (Is-PhpRefCell $rTarget) { $rTarget = $rTarget.Value }
-                            if (Is-PhpArray $rTarget) { return (Copy-PhpValue $rTarget) }
-                            return $rTarget
-                        }
-                        if ($tag -ceq 'R') {
-                            if ($script:unserPos + 2 -gt $rawLen -or $rawBytes[$script:unserPos + 1] -ne 58) { & $unserFail $script:unserPos }
-                            $semi = & $uFindByte 59 ($script:unserPos + 2)
-                            if ($semi -lt 0) { & $unserFail $rawLen }
-                            [int]$refIdx = 0
-                            if (-not [int]::TryParse((& $uAsciiStr ($script:unserPos + 2) ($semi - ($script:unserPos + 2))), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$refIdx)) { & $unserFail $script:unserPos }
-                            $script:unserPos = $semi + 1
-                            if (-not $unserRefCells.ContainsKey($refIdx)) {
-                                $rTarget = if ($refIdx -gt 0 -and $refIdx -lt $unserRefs.Count) { $unserRefs[$refIdx] } else { $null }
-                                $newRc = if (Is-PhpRefCell $rTarget) { $rTarget } else { [pscustomobject]@{ PhpType='refcell'; Value=$rTarget } }
-                                $unserRefCells[$refIdx] = $newRc
-                            }
-                            return $unserRefCells[$refIdx]
-                        }
-                        if ($tag -ceq 'E') {
-                            $eStartOff = $script:unserPos
-                            if ($script:unserPos + 2 -gt $rawLen -or $rawBytes[$script:unserPos + 1] -ne 58) { & $unserFail $eStartOff }
-                            $colon = & $uFindByte 58 ($script:unserPos + 2)
-                            if ($colon -lt 0) { & $unserFail $rawLen }
-                            [int]$len = 0
-                            if (-not [int]::TryParse((& $uAsciiStr ($script:unserPos + 2) ($colon - ($script:unserPos + 2))), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$len) -or $len -lt 0) { & $unserFail $eStartOff }
-                            $start = $colon + 2
-                            if ($start + $len + 2 -gt $rawLen) { & $unserFail $rawLen }
-                            $eTag = & $uUtf8Str $start $len
-                            $script:unserPos = $start + $len + 2
-                            $sp = $eTag.IndexOf(':')
-                            if ($sp -lt 0) {
-                                Write-PhpDiagnostic 2 ("unserialize(): Invalid enum name '" + $eTag + "' (missing colon)")
-                                Write-PhpDiagnostic 2 ('unserialize(): Error at offset ' + $eStartOff + ' of ' + $rawLen + ' bytes')
-                                return $false
-                            }
-                            $eCls = $eTag.Substring(0, $sp)
-                            $eCase = $eTag.Substring($sp + 1)
-                            if (-not $state.Classes.ContainsKey($eCls) -and -not $state.Interfaces.ContainsKey($eCls) -and -not $state.Traits.ContainsKey($eCls)) {
-                                [void](Invoke-PhpAutoload $eCls)
-                            }
-                            if (-not $state.Classes.ContainsKey($eCls) -or -not ($state.Classes[$eCls].PSObject.Properties['Enum'] -and [bool]$state.Classes[$eCls].Enum)) {
-                                Write-PhpDiagnostic 2 ("unserialize(): Class '" + $eCls + "' is not an enum")
-                                Write-PhpDiagnostic 2 ('unserialize(): Error at offset ' + $eStartOff + ' of ' + $rawLen + ' bytes')
-                                return $false
-                            }
-                            $eObj = $state.Classes[$eCls]
-                            Ensure-PhpEnumCasesInitialized $eObj
-                            if (-not $eObj.Constants.ContainsKey($eCase)) {
-                                Write-PhpDiagnostic 2 ('unserialize(): Undefined constant ' + (Format-PhpClassDisplayName $eCls) + '::' + $eCase)
-                                Write-PhpDiagnostic 2 ('unserialize(): Error at offset ' + $script:unserPos + ' of ' + $rawLen + ' bytes')
-                                return $false
-                            }
-                            $eEntry = $eObj.Constants[$eCase]
-                            if (-not ($eEntry.PSObject.Properties['IsEnumCase'] -and [bool]$eEntry.IsEnumCase)) {
-                                Write-PhpDiagnostic 2 ('unserialize(): ' + (Format-PhpClassDisplayName $eCls) + '::' + $eCase + ' is not an enum case')
-                                Write-PhpDiagnostic 2 ('unserialize(): Error at offset ' + $script:unserPos + ' of ' + $rawLen + ' bytes')
-                                return $false
-                            }
-                            $eVal = Evaluate-PhpLazyConstantEntry $eEntry $eCase
-                            if (-not (Is-PhpObject $eVal) -or -not $eVal.PSObject.Properties['EnumCase']) {
-                                Write-PhpDiagnostic 2 ('unserialize(): Error at offset ' + $script:unserPos + ' of ' + $rawLen + ' bytes')
-                                return $false
-                            }
-                            Ensure-PhpEnumCaseId $eVal
-                            if ($track) { [void]$unserRefs.Add($eVal) }
-                            return $eVal
-                        }
-                        if ($tag -ceq 'a') {
-                            if ($script:unserPos + 2 -gt $rawLen -or $rawBytes[$script:unserPos + 1] -ne 58) { & $unserFail $script:unserPos }
-                            $colon = & $uFindByte 58 ($script:unserPos + 2)
-                            if ($colon -lt 0) { & $unserFail $rawLen }
-                            [int]$cnt = 0
-                            if (-not [int]::TryParse((& $uAsciiStr ($script:unserPos + 2) ($colon - ($script:unserPos + 2))), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$cnt) -or $cnt -lt 0) { & $unserFail $script:unserPos }
-                            if ($colon + 2 -gt $rawLen -or $rawBytes[$colon + 1] -ne 123) { & $unserFail ($colon + 1) }
-                            if ($cnt -gt 0 -and $state.MemoryLimitBytes -ge 0 -and ($cnt -gt 1024 -or $rawLen -ge 1024)) {
-                                $aAllocSz = [Math]::Max([long]320, [long]$cnt * 128)
-                                Add-PhpMemoryAllocation $aAllocSz
-                            }
-                            $script:unserPos = $colon + 2
-                            $arr = New-PhpArray
-                            if ($track) { [void]$unserRefs.Add($arr) }
-                            for ($i = 0; $i -lt $cnt; $i++) {
-                                $k = & $unser $false
-                                $v = & $unser $true
-                                $kObj = To-PhpKey $k
-                                if ($kObj.IsInteger) { Update-PhpNextIndex $arr ([long]$kObj.IntegerValue) }
-                                $arr.Items[$kObj] = $v
-                                if (Is-PhpRefCell $v) {
-                                    $arr.ReferenceCellsKnownAbsent = $false
-                                    Register-PhpTrackedArray $arr
-                                }
-                                Add-PhpTraversalEntry $arr $kObj
-                            }
-                            if ($script:unserPos -ge $rawLen -or $rawBytes[$script:unserPos] -ne 125) {
-                                & $unserFail $(if ($script:unserPos -ge $rawLen) { $rawLen } else { $script:unserPos })
-                            }
-                            $script:unserPos++
-                            return $arr
-                        }
-                        if ($tag -ceq 'C') {
-                            if ($script:unserPos + 2 -gt $rawLen -or $rawBytes[$script:unserPos + 1] -ne 58) { & $unserFail $script:unserPos }
-                            $colon1 = & $uFindByte 58 ($script:unserPos + 2)
-                            if ($colon1 -lt 0) { & $unserFail $rawLen }
-                            [int]$cLen = 0
-                            if (-not [int]::TryParse((& $uAsciiStr ($script:unserPos + 2) ($colon1 - ($script:unserPos + 2))), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$cLen) -or $cLen -lt 0) { & $unserFail $script:unserPos }
-                            if ($colon1 + 2 + $cLen + 2 -gt $rawLen) { & $unserFail $rawLen }
-                            $cName = & $uUtf8Str ($colon1 + 2) $cLen
-                            if ($state.MemoryLimitBytes -ge 0 -and $cName.Length -gt 65536) {
-                                Add-PhpMemoryAllocation ([long]$cName.Length)
-                                if ($cName -cne $cName.ToLowerInvariant()) {
-                                    Add-PhpMemoryAllocation ([long]$cName.Length)
-                                }
-                            }
-                            $colon2Start = $colon1 + 2 + $cLen + 2
-                            $colon2 = & $uFindByte 58 $colon2Start
-                            if ($colon2 -lt 0) { & $unserFail $rawLen }
-                            [int]$pLen = 0
-                            if (-not [int]::TryParse((& $uAsciiStr $colon2Start ($colon2 - $colon2Start)), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$pLen) -or $pLen -lt 0) { & $unserFail $colon2Start }
-                            $pStart = $colon2 + 2
-                            if ($pStart + $pLen + 1 -gt $rawLen) { & $unserFail $rawLen }
-                            if ($rawBytes[$pStart + $pLen] -ne 125) { & $unserFail ($pStart + $pLen) }
-                            $payloadBytes = & $uSliceBytes $pStart $pLen
-                            $script:unserPos = $pStart + $pLen + 1
-                            if ($phpPreludeTriggers.Contains($cName)) { Ensure-PhpPrelude }
-                            if ($cName -in @('WeakReference','WeakMap','WeakMapIterator','Closure','Generator','XMLParser','DeflateContext','InflateContext')) {
-                                Throw-PhpError 'Exception' ("Unserialization of '" + $cName + "' is not allowed")
-                            }
-                            if (-not $state.Classes.ContainsKey($cName)) {
-                                [void](Invoke-PhpAutoload $cName)
-                                & $invokeUnserCallback $cName
-                            }
-                            if ($state.Classes.ContainsKey($cName)) {
-                                Ensure-PhpPrelude
-                                $chain = Get-PhpClassChain $cName
-                                $inst = [pscustomobject]@{
-                                    PhpType='object'; Id=(New-PhpObjectId); Class=[string]$state.Classes[$cName].Name
-                                    Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
-                                    PrivateProps=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
-                                    UnsetProps=[System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
-                                }
-                                if ($track) { [void]$unserRefs.Add($inst) }
-                                if (-not $state.ParsingInternalPrelude) { [void]$state.TrackedObjects.Add($inst) }
-                                Initialize-PhpObjectProperties $inst $chain $false
-                                if ($state.PreludeLoaded -and (Test-PhpInstanceOf $inst.Class 'SplDoublyLinkedList')) {
-                                    $payloadEnd = $pStart + $pLen
-                                    $savedUnserPos = $script:unserPos
-                                    $script:unserPos = $pStart
-                                    $dllFlags = & $unser $false
-                                    $dllList = New-PhpArray
-                                    while ($script:unserPos -lt $payloadEnd -and $rawBytes[$script:unserPos] -eq 58) {
-                                        $script:unserPos++
-                                        $dllEl = & $unser $true
-                                        if (Is-PhpRefCell $dllEl) {
-                                            $dKey = Allocate-PhpAppendKey $dllList
-                                            if ($dKey.IsInteger) { Update-PhpNextIndex $dllList ([long]$dKey.IntegerValue) }
-                                            $dllList.Items[$dKey] = $dllEl
-                                            $dllList.ReferenceCellsKnownAbsent = $false
-                                            Add-PhpTraversalEntry $dllList $dKey
-                                            Register-PhpTrackedArray $dllList
-                                        } else {
-                                            Set-PhpArrayItem $dllList $null $dllEl $true
-                                        }
-                                    }
-                                    $script:unserPos = $savedUnserPos
-                                    Register-PhpTrackedArray $dllList
-                                    if (Test-PhpNameEqual $inst.Class 'SplDoublyLinkedList') {
-                                        $inst.Props['flags'] = [long]$dllFlags
-                                        $inst.Props['dllist'] = $dllList
-                                    } else {
-                                        $inst.PrivateProps['SplDoublyLinkedList::flags'] = [long]$dllFlags
-                                        $inst.PrivateProps['SplDoublyLinkedList::dllist'] = $dllList
-                                    }
-                                } elseif ($state.PreludeLoaded -and (Test-PhpNameEqual $inst.Class 'GMP')) {
-                                    $payloadEndG = $pStart + $pLen
-                                    $savedUnserPosG = $script:unserPos
-                                    $script:unserPos = $pStart
-                                    if ($script:unserPos -ge $payloadEndG -or $rawBytes[$script:unserPos] -ne 115) {
-                                        $script:unserPos = $savedUnserPosG
-                                        Throw-PhpError 'Exception' 'Could not unserialize number'
-                                    }
-                                    $gNumVal = $null
-                                    try { $gNumVal = & $unser $false } catch {
-                                        $script:unserPos = $savedUnserPosG
-                                        Throw-PhpError 'Exception' 'Could not unserialize number'
-                                    }
-                                    if (-not (Is-PhpStringValue $gNumVal)) {
-                                        $script:unserPos = $savedUnserPosG
-                                        Throw-PhpError 'Exception' 'Could not unserialize number'
-                                    }
-                                    if ($script:unserPos -ge $payloadEndG) {
-                                        $script:unserPos = $savedUnserPosG
-                                        Throw-PhpError 'Exception' 'Could not unserialize properties'
-                                    }
-                                    $gPropsVal = $null
-                                    try { $gPropsVal = & $unser $false } catch {
-                                        $script:unserPos = $savedUnserPosG
-                                        Throw-PhpError 'Exception' 'Could not unserialize properties'
-                                    }
-                                    $script:unserPos = $savedUnserPosG
-                                    Invoke-PhpGmpUnserializeState $inst $gNumVal $gPropsVal 10 $false
-                                } else {
-                                    [void](Invoke-PhpMethod $inst 'unserialize' @($payloadBytes))
-                                }
-                                if ($null -ne (Find-OptionalPhpMethod $inst.Class '__destruct')) {
-                                    $inst | Add-Member -NotePropertyName Destructed -NotePropertyValue $false -Force
-                                    [void]$state.LiveObjects.Add($inst)
-                                }
-                                return $inst
-                            }
-                            Ensure-PhpPrelude
-                            $inc = [pscustomobject]@{
-                                PhpType='object'; Id=(New-PhpObjectId); Class='__PHP_Incomplete_Class'
-                                Props=[System.Collections.Specialized.OrderedDictionary]::new([System.StringComparer]::Ordinal)
-                            }
-                            if ($track) { [void]$unserRefs.Add($inc) }
-                            $inc.Props['__PHP_Incomplete_Class_Name'] = To-PhpBytes $cName
-                            if (-not $state.ParsingInternalPrelude) { [void]$state.TrackedObjects.Add($inc) }
-                            return $inc
-                        }
-                        if ($tag -ceq 'O') {
-                            if ($script:unserPos + 2 -gt $rawLen -or $rawBytes[$script:unserPos + 1] -ne 58) { & $unserFail $script:unserPos }
-                            $colon1 = & $uFindByte 58 ($script:unserPos + 2)
-                            if ($colon1 -lt 0) { & $unserFail $rawLen }
-                            [int]$cLen = 0
-                            if (-not [int]::TryParse((& $uAsciiStr ($script:unserPos + 2) ($colon1 - ($script:unserPos + 2))), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$cLen) -or $cLen -lt 0) { & $unserFail $script:unserPos }
-                            if ($colon1 + 2 + $cLen + 2 -ge $rawLen) { & $unserFail $rawLen }
-                            $cName = & $uUtf8Str ($colon1 + 2) $cLen
-                            if ($state.MemoryLimitBytes -ge 0 -and $cName.Length -gt 65536) {
-                                Add-PhpMemoryAllocation ([long]$cName.Length)
-                                if ($cName -cne $cName.ToLowerInvariant()) {
-                                    Add-PhpMemoryAllocation ([long]$cName.Length)
-                                }
-                            }
-                            $colon2Start = $colon1 + 2 + $cLen + 2
-                            $colon2 = & $uFindByte 58 $colon2Start
-                            if ($colon2 -lt 0) { & $unserFail $rawLen }
-                            [int]$pCnt = 0
-                            if (-not [int]::TryParse((& $uAsciiStr $colon2Start ($colon2 - $colon2Start)), [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$pCnt) -or $pCnt -lt 0) { & $unserFail $colon2Start }
-                            if ($colon2 + 2 -gt $rawLen -or $rawBytes[$colon2 + 1] -ne 123) { & $unserFail ($colon2 + 1) }
-                            if ($state.MemoryLimitBytes -ge 0 -and ($pCnt -gt 1024 -or $rawLen -ge 1024)) {
-                                $oAllocSz = if ($pCnt -gt 0) { [long]$pCnt * 128 } else { [long]64 }
-                                Add-PhpMemoryAllocation $oAllocSz
-                            }
-                            $script:unserPos = $colon2 + 2
-                            if ($phpPreludeTriggers.Contains($cName)) { Ensure-PhpPrelude }
-                            if ($cName -in @('WeakReference','WeakMap','WeakMapIterator','Closure','Generator','XMLParser','DeflateContext','InflateContext')) {
-                                Throw-PhpError 'Exception' ("Unserialization of '" + $cName + "' is not allowed")
-                            }
-                            if ($cName -ine 'stdClass' -and $cName -notin @('Uri\Rfc3986\Uri','Uri\WhatWg\Url') -and -not $state.Classes.ContainsKey($cName)) {
-                                [void](Invoke-PhpAutoload $cName)
-                                & $invokeUnserCallback $cName
-                            }
-                            $preObj = $null
-                            $preSlotIdx = -1
-                            $unserHookPre = $null
-                            $preChain = $null
-                            $preRealCls = ''
-                            if ($cName -ieq 'stdClass') {
-                                $preObj = New-PhpStdObject
-                                if ($track) { [void]$unserRefs.Add($preObj) }
-                            } elseif ($cName -notin @('Uri\Rfc3986\Uri','Uri\WhatWg\Url') -and $state.Classes.ContainsKey($cName)) {
-                                $preRealCls = [string]$state.Classes[$cName].Name
-                                $preChain = Get-PhpClassChain $preRealCls
-                                $unserHookPre = Find-OptionalPhpMethod $preRealCls '__unserialize'
-                                if ($null -eq $unserHookPre) {
-                                    $preObj = [pscustomobject]@{
-                                        PhpType='object'; Id=(New-PhpObjectId); Class=$preRealCls
-                                        Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
-                                        PrivateProps=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
-                                        UnsetProps=[System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
-                                    }
-                                    if ($track) { [void]$unserRefs.Add($preObj) }
-                                    if (-not $state.ParsingInternalPrelude) { [void]$state.TrackedObjects.Add($preObj) }
-                                    Initialize-PhpObjectProperties $preObj $preChain $false
-                                } elseif ($track) {
-                                    $preSlotIdx = $unserRefs.Count
-                                    [void]$unserRefs.Add($null)
-                                }
-                            } elseif ($track) {
-                                $preSlotIdx = $unserRefs.Count
-                                [void]$unserRefs.Add($null)
-                            }
-                            $pArr = New-PhpArray
-                            $pValOffsets = [System.Collections.Generic.List[int]]::new()
-                            $pPropEntries = [System.Collections.Generic.List[object]]::new()
-                            for ($oi = 0; $oi -lt $pCnt; $oi++) {
-                                $ok = & $unser $false
-                                $valOff = $script:unserPos
-                                $ov = & $unser $true
-                                if (Is-PhpRefCell $ov) {
-                                    $kObj = To-PhpKey $ok
-                                    if ($kObj.IsInteger) { Update-PhpNextIndex $pArr ([long]$kObj.IntegerValue) }
-                                    $pArr.Items[$kObj] = $ov
-                                    $pArr.ReferenceCellsKnownAbsent = $false
-                                    Add-PhpTraversalEntry $pArr $kObj
-                                } else {
-                                    Set-PhpArrayItem $pArr $ok $ov $false
-                                }
-                                [void]$pValOffsets.Add($valOff)
-                                [void]$pPropEntries.Add([pscustomobject]@{ Key=$ok; Val=$ov; Offset=$valOff })
-                            }
-                            if ($script:unserPos -ge $rawLen -or $rawBytes[$script:unserPos] -ne 125) {
-                                & $unserFail $(if ($script:unserPos -ge $rawLen) { $rawLen } else { $script:unserPos })
-                            }
-                            $script:unserPos++
-                            if ($phpPreludeTriggers.Contains($cName)) { Ensure-PhpPrelude }
-                            if ($cName -in @('Uri\Rfc3986\Uri','Uri\WhatWg\Url')) {
-                                $uObj = [pscustomobject]@{
-                                    PhpType = 'object'; Id = (New-PhpObjectId); Class = $cName
-                                    Props = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
-                                    PrivateProps = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
-                                    UnsetProps = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
-                                }
-                                if (-not $state.ParsingInternalPrelude) { [void]$state.TrackedObjects.Add($uObj) }
-                                if ($preSlotIdx -ge 0) { $unserRefs[$preSlotIdx] = $uObj }
-                                Restore-PhpUriFromSerializedData $uObj $cName $pArr
-                                return $uObj
-                            }
-                            if ($cName -ieq 'stdClass') {
-                                foreach ($pEntry in $pPropEntries) {
-                                    $pkStr = Get-PhpHostText (To-PhpBytes $pEntry.Key)
-                                    $preObj.Props[$pkStr] = if (Is-PhpRefCell $pEntry.Val) { $pEntry.Val } else { Copy-PhpValue $pEntry.Val }
-                                }
-                                return $preObj
-                            }
-                            if ($null -ne $preObj) {
-                                $inst = $preObj
-                                $realCls = $preRealCls
-                                $chain = $preChain
-                                foreach ($pEntry in $pPropEntries) {
-                                    $rawKeyStr = Get-PhpHostText (To-PhpBytes $pEntry.Key)
-                                    $uVal = if (Is-PhpRefCell $pEntry.Val) { $pEntry.Val } else { Copy-PhpValue $pEntry.Val }
-                                    $uDecl = $null
-                                    if ($rawKeyStr.Length -ge 3 -and $rawKeyStr[0] -ceq [char]0) {
-                                        $secNul = $rawKeyStr.IndexOf([char]0, 1)
-                                        if ($secNul -gt 1) {
-                                            $mOwner = $rawKeyStr.Substring(1, $secNul - 1)
-                                            $mProp = $rawKeyStr.Substring($secNul + 1)
-                                            if ($mOwner -ceq '*') {
-                                                $uDecl = Find-PhpProperty $realCls $mProp $false
-                                            } elseif ($state.Classes.ContainsKey($mOwner)) {
-                                                foreach ($op in $state.Classes[$mOwner].Properties) {
-                                                    if (-not $op.Static -and (Test-PhpRawNameEqual $op.Name $mProp)) { $uDecl = $op; break }
-                                                }
-                                            }
-                                            if ($null -ne $uDecl -and (Test-PhpPropertyIsVirtual $uDecl)) {
-                                                Write-PhpDiagnostic 2 ('unserialize(): Cannot unserialize value for virtual property ' + (Format-PhpClassDisplayName $uDecl.Owner) + '::$' + $uDecl.Name)
-                                                Write-PhpDiagnostic 2 ('unserialize(): Error at offset ' + $pEntry.Offset + ' of ' + $rawLen + ' bytes')
-                                                return $false
-                                            }
-                                            if ($null -ne $uDecl -and -not [string]::IsNullOrEmpty([string]$uDecl.TypeName)) {
-                                                $rawUCheck = if (Is-PhpRefCell $uVal) { $uVal.Value } else { $uVal }
-                                                $typedUVal = Convert-PhpTypedValue $rawUCheck ([string]$uDecl.TypeName) ('property ' + $uDecl.Name) $false (New-PhpPropertyTypedContext $uDecl)
-                                                if (Is-PhpRefCell $uVal) { $uVal.Value = $typedUVal } else { $uVal = $typedUVal }
-                                            }
-                                            if ($mOwner -ceq '*') {
-                                                $inst.Props[$mProp] = $uVal
-                                            } else {
-                                                $ownerIdx = -1
-                                                for ($ci = 0; $ci -lt $chain.Count; $ci++) {
-                                                    if (Test-PhpNameEqual $chain[$ci].Name $mOwner) { $ownerIdx = $ci; break }
-                                                }
-                                                if ($ownerIdx -gt 0 -or ($ownerIdx -eq 0 -and (Test-PhpPrivateShadowed $chain 0 $mProp))) {
-                                                    $inst.PrivateProps[$mOwner + '::' + $mProp] = $uVal
-                                                } else {
-                                                    $inst.Props[$mProp] = $uVal
-                                                }
-                                            }
-                                            continue
-                                        }
-                                    }
-                                    $uDecl = Find-PhpProperty $realCls $rawKeyStr $false
-                                    if ($null -ne $uDecl -and (Test-PhpPropertyIsVirtual $uDecl)) {
-                                        Write-PhpDiagnostic 2 ('unserialize(): Cannot unserialize value for virtual property ' + (Format-PhpClassDisplayName $uDecl.Owner) + '::$' + $uDecl.Name)
-                                        Write-PhpDiagnostic 2 ('unserialize(): Error at offset ' + $pEntry.Offset + ' of ' + $rawLen + ' bytes')
-                                        return $false
-                                    }
-                                    if ($null -ne $uDecl -and -not [string]::IsNullOrEmpty([string]$uDecl.TypeName)) {
-                                        $rawUCheck = if (Is-PhpRefCell $uVal) { $uVal.Value } else { $uVal }
-                                        $typedUVal = Convert-PhpTypedValue $rawUCheck ([string]$uDecl.TypeName) ('property ' + $uDecl.Name) $false (New-PhpPropertyTypedContext $uDecl)
-                                        if (Is-PhpRefCell $uVal) { $uVal.Value = $typedUVal } else { $uVal = $typedUVal }
-                                    }
-                                    if ($null -eq $uDecl -and -not $inst.Props.ContainsKey($rawKeyStr) -and $state.Classes.ContainsKey($realCls) -and [bool]$state.Classes[$realCls].Readonly) {
-                                        Throw-PhpError 'Error' ('Cannot create dynamic property ' + (Format-PhpClassDisplayName $realCls) + '::$' + $rawKeyStr) 'ALL PHP: Cannot create dynamic property on readonly class'
-                                    }
-                                    if ($null -eq $uDecl -and -not $inst.Props.ContainsKey($rawKeyStr) -and $isCli -and -not (Test-PhpInstanceOf $realCls 'stdClass')) {
-                                        $allowsDynUnser = $false
-                                        foreach ($uChainCls in $chain) {
-                                            if ($uChainCls.PSObject.Properties['Attributes'] -and $null -ne $uChainCls.Attributes) {
-                                                foreach ($uca in @($uChainCls.Attributes)) {
-                                                    if (Test-PhpNameEqual ([string]$uca.Name).TrimStart([char]92) 'AllowDynamicProperties') {
-                                                        $allowsDynUnser = $true; break
-                                                    }
-                                                }
-                                            }
-                                            if ($allowsDynUnser) { break }
-                                        }
-                                        if (-not $allowsDynUnser) {
-                                            Write-PhpDiagnostic 8192 ('Creation of dynamic property ' + (Format-PhpClassDisplayName $realCls) + '::$' + $rawKeyStr + ' is deprecated')
-                                        }
-                                    }
-                                    $inst.Props[$rawKeyStr] = $uVal
-                                }
-                                $wakeupHook = Find-OptionalPhpMethod $realCls '__wakeup'
-                                if ($null -ne $wakeupHook) {
-                                    [void]$delayedUnserHooks.Add([pscustomobject]@{ Kind='wakeup'; Inst=$inst; Arg=$null })
-                                }
-                                if ($null -ne (Find-OptionalPhpMethod $realCls '__destruct')) {
-                                    $inst | Add-Member -NotePropertyName Destructed -NotePropertyValue $false -Force
-                                    [void]$state.LiveObjects.Add($inst)
-                                }
-                                return $inst
-                            }
-                            if ($state.Classes.ContainsKey($cName)) {
-                                $realCls = $preRealCls
-                                $chain = $preChain
-                                $inst = [pscustomobject]@{
-                                    PhpType='object'; Id=(New-PhpObjectId); Class=$realCls
-                                    Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
-                                    PrivateProps=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
-                                    UnsetProps=[System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
-                                }
-                                if ($preSlotIdx -ge 0) { $unserRefs[$preSlotIdx] = $inst }
-                                if (-not $state.ParsingInternalPrelude) { [void]$state.TrackedObjects.Add($inst) }
-                                Initialize-PhpObjectProperties $inst $chain $false
-                                [void]$delayedUnserHooks.Add([pscustomobject]@{ Kind='unserialize'; Inst=$inst; Arg=$pArr })
-                                if ($null -ne (Find-OptionalPhpMethod $realCls '__destruct')) {
-                                    $inst | Add-Member -NotePropertyName Destructed -NotePropertyValue $false -Force
-                                    [void]$state.LiveObjects.Add($inst)
-                                }
-                                return $inst
-                            }
-                            Ensure-PhpPrelude
-                            $inc = [pscustomobject]@{
-                                PhpType='object'; Id=(New-PhpObjectId); Class='__PHP_Incomplete_Class'
-                                Props=[System.Collections.Specialized.OrderedDictionary]::new([System.StringComparer]::Ordinal)
-                            }
-                            if ($preSlotIdx -ge 0) { $unserRefs[$preSlotIdx] = $inc }
-                            $inc.Props['__PHP_Incomplete_Class_Name'] = To-PhpBytes $cName
-                            foreach ($pEntry in $pPropEntries) {
-                                $inc.Props[(Get-PhpHostText (To-PhpBytes $pEntry.Key))] = if (Is-PhpRefCell $pEntry.Val) { $pEntry.Val } else { Copy-PhpValue $pEntry.Val }
-                            }
-                            if (-not $state.ParsingInternalPrelude) { [void]$state.TrackedObjects.Add($inc) }
-                            return $inc
-                        }
-                        & $unserFail $script:unserPos
-                    }
-                    try {
-                        $uRootVal = (& $unser)
-                        if ($delayedUnserHooks.Count -gt 0) {
-                            foreach ($dHook in $delayedUnserHooks) {
-                                if ($dHook.Kind -ceq 'wakeup') {
-                                    [void](Invoke-PhpMethod $dHook.Inst '__wakeup' @())
-                                } else {
-                                    [void](Invoke-PhpMethod $dHook.Inst '__unserialize' @($dHook.Arg))
-                                }
-                            }
-                        }
-                        return $uRootVal
-                    } catch {
-                        if ($_.Exception -is [System.FormatException] -and $_.Exception.Message -like 'ALLPHP_UNSER_ERR:*') {
-                            $errOff = [int]$_.Exception.Message.Substring(17)
-                            Write-PhpDiagnostic 2 ('unserialize(): Error at offset ' + $errOff + ' of ' + $rawLen + ' bytes')
-                            return $false
-                        }
-                        throw
-                    }
                     } finally {
                         if ($null -ne $savedUnserBuiltin) {
                             if ($state.CallStack.Count -gt 0) { $state.CallStack.RemoveAt($state.CallStack.Count - 1) }
@@ -9496,9 +10877,23 @@
                 }
                 'output_add_rewrite_var' {
                     Assert-PhpStringBuiltinArity 'output_add_rewrite_var' $callArgs 2 2
-                    $rvName = ConvertTo-PhpBuiltinBytes $callArgs[0] 'output_add_rewrite_var' 1 'name'
-                    $rvVal = ConvertTo-PhpBuiltinBytes $callArgs[1] 'output_add_rewrite_var' 2 'value'
+                    $rvName = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'output_add_rewrite_var' 1 'name')
+                    $rvVal = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'output_add_rewrite_var' 2 'value')
                     Add-PhpMemoryAllocation (($rvName.Length + $rvVal.Length) * 2)
+                    if (-not $state.ContainsKey('UrlRewriterVars') -or $null -eq $state['UrlRewriterVars']) {
+                        $state['UrlRewriterVars'] = [System.Collections.Specialized.OrderedDictionary]::new([System.StringComparer]::Ordinal)
+                    }
+                    $state['UrlRewriterVars'][$rvName] = $rvVal
+                    Ensure-PhpUrlRewriterObBuffer
+                    return $true
+                }
+                'output_reset_rewrite_vars' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('output_reset_rewrite_vars() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    if ($state.ContainsKey('UrlRewriterVars') -and $null -ne $state['UrlRewriterVars']) {
+                        $transBackup = if ($state['UrlRewriterVars'].Contains('__TRANSSID__')) { $state['UrlRewriterVars']['__TRANSSID__'] } else { $null }
+                        $state['UrlRewriterVars'].Clear()
+                        if ($null -ne $transBackup) { $state['UrlRewriterVars']['__TRANSSID__'] = $transBackup }
+                    }
                     return $true
                 }
                 'phpcredits' {
@@ -9968,10 +11363,25 @@
                     $out = New-PhpArray
                     if ($categorize) {
                         $core = New-PhpArray
-                        foreach ($k in $phpConstants.Keys) { Set-PhpArrayItem $core $k (ConvertTo-PhpOwnedValue $phpConstants[$k]) $false }
+                        $sessCat = New-PhpArray
+                        $hasSessConst = ($state.Constants.ContainsKey('SID') -and $state.ContainsKey('SessionSidDeprecated'))
+                        foreach ($k in $phpConstants.Keys) {
+                            if ($k -ceq 'PHP_SESSION_DISABLED' -or $k -ceq 'PHP_SESSION_NONE' -or $k -ceq 'PHP_SESSION_ACTIVE') {
+                                Set-PhpArrayItem $sessCat $k (ConvertTo-PhpOwnedValue $phpConstants[$k]) $false
+                            } else {
+                                Set-PhpArrayItem $core $k (ConvertTo-PhpOwnedValue $phpConstants[$k]) $false
+                            }
+                        }
                         $user = New-PhpArray
-                        foreach ($k in $state.Constants.Keys) { Set-PhpArrayItem $user $k (ConvertTo-PhpOwnedValue $state.Constants[$k]) $false }
+                        foreach ($k in $state.Constants.Keys) {
+                            if ($hasSessConst -and $k -ceq 'SID') {
+                                Set-PhpArrayItem $sessCat $k (ConvertTo-PhpOwnedValue $state.Constants[$k]) $false
+                            } else {
+                                Set-PhpArrayItem $user $k (ConvertTo-PhpOwnedValue $state.Constants[$k]) $false
+                            }
+                        }
                         Set-PhpArrayItem $out 'Core' $core $false
+                        if ($sessCat.Items.Count -gt 0) { Set-PhpArrayItem $out 'session' $sessCat $false }
                         Set-PhpArrayItem $out 'user' $user $false
                     } else {
                         foreach ($k in $phpConstants.Keys) { Set-PhpArrayItem $out $k (ConvertTo-PhpOwnedValue $phpConstants[$k]) $false }
@@ -10127,11 +11537,456 @@
                 }
                 'header' {
                     Assert-PhpStringBuiltinArity 'header' $callArgs 1 3
-                    [void](ConvertTo-PhpBuiltinBytes $callArgs[0] 'header' 1 'header')
+                    $hdrStr = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'header' 1 'header')
+                    $hdrReplace = if ($callArgs.Count -ge 2) { ConvertTo-PhpBuiltinBoolean $callArgs[1] 'header' 2 'replace' } else { $true }
                     if ($state.ContainsKey('OutputStarted') -and [bool]$state['OutputStarted']) {
                         Write-PhpDiagnostic 2 ('Cannot modify header information - headers already sent by (output started at ' + [string]$state['OutputStartFile'] + ':' + [long]$state['OutputStartLine'] + ')')
+                    } else {
+                        if (-not $state.ContainsKey('SentHeaders') -or $null -eq $state['SentHeaders']) { $state['SentHeaders'] = [System.Collections.Generic.List[string]]::new() }
+                        if ($hdrReplace) {
+                            $colIdx = $hdrStr.IndexOf(':')
+                            if ($colIdx -gt 0) {
+                                $hPfx = $hdrStr.Substring(0, $colIdx + 1)
+                                for ($hi = $state['SentHeaders'].Count - 1; $hi -ge 0; $hi--) {
+                                    if ($state['SentHeaders'][$hi].StartsWith($hPfx, [System.StringComparison]::OrdinalIgnoreCase)) {
+                                        $state['SentHeaders'].RemoveAt($hi)
+                                    }
+                                }
+                            }
+                        }
+                        [void]$state['SentHeaders'].Add($hdrStr)
                     }
                     return $null
+                }
+                'headers_list' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('headers_list() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    $out = New-PhpArray
+                    if ($state.ContainsKey('SentHeaders') -and $null -ne $state['SentHeaders']) {
+                        foreach ($hl in $state['SentHeaders']) {
+                            Set-PhpArrayItem $out $null (To-PhpBytes ([string]$hl)) $true
+                        }
+                    }
+                    return $out
+                }
+                'session_status' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('session_status() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    $sess = Get-PhpSessionState
+                    if ($sess.HandlerMode -cne 'user' -and (Get-PhpSessionCurrentModule) -cne 'files') { return [long]0 }
+                    return [long]$sess.Status
+                }
+                'session_start' {
+                    if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('session_start() expects at most 1 argument, ' + $callArgs.Count + ' given') }
+                    $opts = if ($callArgs.Count -eq 1) { $callArgs[0] } else { $null }
+                    $savedSessBuiltin = $state.ActiveBuiltinFrame
+                    if ($null -ne $savedSessBuiltin) { [void]$state.CallStack.Add($savedSessBuiltin); $state.ActiveBuiltinFrame = $null }
+                    try {
+                        return (Invoke-PhpSessionStartCore $opts $false 'session_start')
+                    } finally {
+                        if ($null -ne $savedSessBuiltin) {
+                            if ($state.CallStack.Count -gt 0) { $state.CallStack.RemoveAt($state.CallStack.Count - 1) }
+                            $state.ActiveBuiltinFrame = $savedSessBuiltin
+                        }
+                    }
+                }
+                'session_name' {
+                    if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('session_name() expects at most 1 argument, ' + $callArgs.Count + ' given') }
+                    $prev = Get-PhpSessionIniValue 'session.name'
+                    if ($callArgs.Count -eq 1 -and $null -ne $callArgs[0]) {
+                        $newNameBytes = ConvertTo-PhpBuiltinBytes $callArgs[0] 'session_name' 1 'name'
+                        if ([Array]::IndexOf($newNameBytes.ToArray(), [byte]0) -ge 0) {
+                            Throw-PhpError 'ValueError' 'session_name(): Argument #1 ($name) must not contain any null bytes'
+                        }
+                        $newName = Get-PhpHostText $newNameBytes
+                        $sess = Get-PhpSessionState
+                        if ($sess.Status -eq 2) {
+                            Write-PhpDiagnostic 2 ('session_name(): Session name cannot be changed when a session is active ' + (Get-PhpSessionStartedSuffix $sess))
+                            return $false
+                        }
+                        $needHdrCheck = (Test-PhpSessionIniBool (Get-PhpSessionIniValue 'session.use_cookies')) -or -not [string]::IsNullOrEmpty((Get-PhpSessionIniValue 'session.cache_limiter').Trim())
+                        if ($needHdrCheck -and $state.ContainsKey('OutputStarted') -and [bool]$state['OutputStarted']) {
+                            Write-PhpDiagnostic 2 ('session_name(): Session name cannot be changed after headers have already been sent (sent from ' + [string]$state['OutputStartFile'] + ' on line ' + [long]$state['OutputStartLine'] + ')')
+                            return $false
+                        }
+                        $vr = Invoke-PhpSessionValidateIniSet 'session.name' $newName $false 'session_name'
+                        if ($vr.Accepted) { $state.Ini['session.name'] = $vr.Value }
+                    }
+                    return (To-PhpBytes $prev)
+                }
+                'session_module_name' {
+                    if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('session_module_name() expects at most 1 argument, ' + $callArgs.Count + ' given') }
+                    $prev = Get-PhpSessionCurrentModule
+                    if ($callArgs.Count -eq 1 -and $null -ne $callArgs[0]) {
+                        $newMod = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'session_module_name' 1 'module')
+                        $sess = Get-PhpSessionState
+                        if ($sess.Status -eq 2) {
+                            Write-PhpDiagnostic 2 ('session_module_name(): Session save handler module cannot be changed when a session is active ' + (Get-PhpSessionStartedSuffix $sess))
+                            return $false
+                        }
+                        $needHdrCheck = (Test-PhpSessionIniBool (Get-PhpSessionIniValue 'session.use_cookies')) -or -not [string]::IsNullOrEmpty((Get-PhpSessionIniValue 'session.cache_limiter').Trim())
+                        if ($needHdrCheck -and $state.ContainsKey('OutputStarted') -and [bool]$state['OutputStarted']) {
+                            Write-PhpDiagnostic 2 ('session_module_name(): Session save handler module cannot be changed after headers have already been sent (sent from ' + [string]$state['OutputStartFile'] + ' on line ' + [long]$state['OutputStartLine'] + ')')
+                            return $false
+                        }
+                        if ($newMod -ceq 'user') {
+                            Throw-PhpError 'ValueError' 'session_module_name(): Argument #1 ($module) cannot be "user"'
+                        }
+                        if ($newMod -cne 'files') {
+                            Write-PhpDiagnostic 2 ('session_module_name(): Session handler module "' + $newMod + '" cannot be found')
+                            return $false
+                        }
+                        $sess.HandlerMode = 'files'; $sess.DefaultModule = 'files'; $sess.UserCallbacks = $null; $sess.UserHandlerObj = $null
+                        $state.Ini['session.save_handler'] = 'files'
+                    }
+                    return (To-PhpBytes $prev)
+                }
+                'session_save_path' {
+                    if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('session_save_path() expects at most 1 argument, ' + $callArgs.Count + ' given') }
+                    $prev = Get-PhpSessionIniValue 'session.save_path'
+                    if ($callArgs.Count -eq 1 -and $null -ne $callArgs[0]) {
+                        $newPath = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'session_save_path' 1 'path')
+                        $sess = Get-PhpSessionState
+                        if ($sess.Status -eq 2) {
+                            Write-PhpDiagnostic 2 ('session_save_path(): Session save path cannot be changed when a session is active ' + (Get-PhpSessionStartedSuffix $sess))
+                            return $false
+                        }
+                        $needHdrCheck = (Test-PhpSessionIniBool (Get-PhpSessionIniValue 'session.use_cookies')) -or -not [string]::IsNullOrEmpty((Get-PhpSessionIniValue 'session.cache_limiter').Trim())
+                        if ($needHdrCheck -and $state.ContainsKey('OutputStarted') -and [bool]$state['OutputStarted']) {
+                            Write-PhpDiagnostic 2 ('session_save_path(): Session save path cannot be changed after headers have already been sent (sent from ' + [string]$state['OutputStartFile'] + ' on line ' + [long]$state['OutputStartLine'] + ')')
+                            return $false
+                        }
+                        $chkP = $newPath
+                        if ($chkP.IndexOf(';') -ge 0) { $partsP = $chkP.Split(';'); $chkP = $partsP[$partsP.Length - 1] }
+                        if (-not [string]::IsNullOrEmpty($chkP) -and -not (Test-PhpOpenBasedir $chkP 'session_save_path' $true)) {
+                            return $false
+                        }
+                        $state.Ini['session.save_path'] = $newPath
+                    }
+                    return (To-PhpBytes $prev)
+                }
+                'session_id' {
+                    if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('session_id() expects at most 1 argument, ' + $callArgs.Count + ' given') }
+                    $sess = Get-PhpSessionState
+                    $latin1Enc = [System.Text.Encoding]::GetEncoding(28591)
+                    $prevBytes = [AllPhp.ByteValues.PhpBytes]::FromBytes($latin1Enc.GetBytes([string]$sess.Id))
+                    if ($callArgs.Count -eq 1 -and $null -ne $callArgs[0]) {
+                        $newIdBytes = ConvertTo-PhpBuiltinBytes $callArgs[0] 'session_id' 1 'id'
+                        $rawB = $newIdBytes.ToArray()
+                        $nulIdx = [Array]::IndexOf($rawB, [byte]0)
+                        if ($nulIdx -eq 0) {
+                            $rawB = [byte[]]@()
+                        } elseif ($nulIdx -gt 0) {
+                            $subB = New-Object byte[] $nulIdx
+                            [Array]::Copy($rawB, 0, $subB, 0, $nulIdx)
+                            $rawB = $subB
+                        }
+                        $newId = $latin1Enc.GetString($rawB)
+                        if ($sess.Status -eq 2) {
+                            Write-PhpDiagnostic 2 ('session_id(): Session ID cannot be changed when a session is active ' + (Get-PhpSessionStartedSuffix $sess))
+                            return $false
+                        }
+                        $needHdrCheck = (Test-PhpSessionIniBool (Get-PhpSessionIniValue 'session.use_cookies')) -or -not [string]::IsNullOrEmpty((Get-PhpSessionIniValue 'session.cache_limiter').Trim())
+                        if ($needHdrCheck -and $state.ContainsKey('OutputStarted') -and [bool]$state['OutputStarted']) {
+                            Write-PhpDiagnostic 2 ('session_id(): Session ID cannot be changed after headers have already been sent (sent from ' + [string]$state['OutputStartFile'] + ' on line ' + [long]$state['OutputStartLine'] + ')')
+                            return $false
+                        }
+                        $sess.Id = $newId
+                    }
+                    return $prevBytes
+                }
+                'session_create_id' {
+                    if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('session_create_id() expects at most 1 argument, ' + $callArgs.Count + ' given') }
+                    $prefix = ''
+                    if ($callArgs.Count -eq 1) {
+                        $pBytes = ConvertTo-PhpBuiltinBytes $callArgs[0] 'session_create_id' 1 'prefix'
+                        if ([Array]::IndexOf($pBytes.ToArray(), [byte]0) -ge 0) {
+                            Throw-PhpError 'ValueError' 'session_create_id(): Argument #1 ($prefix) must not contain any null bytes'
+                        }
+                        $prefix = Get-PhpHostText $pBytes
+                        if ($prefix.Length -gt 256) {
+                            Throw-PhpError 'ValueError' 'session_create_id(): Argument #1 ($prefix) cannot be longer than 256 characters'
+                        }
+                        if (-not [AllPhp.SessionCore.SessionFilesHandler]::IsValidPrefix($prefix)) {
+                            Write-PhpDiagnostic 2 'session_create_id(): Prefix cannot contain special characters. Only the A-Z, a-z, 0-9, "-", and "," characters are allowed'
+                            return $false
+                        }
+                    }
+                    $sess = Get-PhpSessionState
+                    $hasValidate = ($sess.HandlerMode -ceq 'user' -and $null -ne $sess.UserCallbacks -and $null -ne $sess.UserCallbacks['validate_sid']) -or ($sess.HandlerMode -cne 'user' -and $sess.Status -eq 2)
+                    $cand = ''
+                    $createdOk = $false
+                    for ($tryIdx = 0; $tryIdx -lt 3; $tryIdx++) {
+                        $newSid = Invoke-PhpSessionModuleCreateSid 'session_create_id'
+                        if ([string]::IsNullOrEmpty($newSid)) { return $false }
+                        $cand = $prefix + $newSid
+                        if (-not $hasValidate -or -not (Invoke-PhpSessionModuleValidateId $cand 'session_create_id')) {
+                            $createdOk = $true
+                            break
+                        }
+                    }
+                    if (-not $createdOk) {
+                        Write-PhpDiagnostic 2 'session_create_id(): Failed to create new ID'
+                        return $false
+                    }
+                    return (To-PhpBytes $cand)
+                }
+                'session_regenerate_id' {
+                    if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('session_regenerate_id() expects at most 1 argument, ' + $callArgs.Count + ' given') }
+                    $savedRegenBuiltin = $state.ActiveBuiltinFrame
+                    if ($null -ne $savedRegenBuiltin) { [void]$state.CallStack.Add($savedRegenBuiltin); $state.ActiveBuiltinFrame = $null }
+                    try {
+                    $delOld = if ($callArgs.Count -eq 1) { ConvertTo-PhpBuiltinBoolean $callArgs[0] 'session_regenerate_id' 1 'delete_old_session' } else { $false }
+                    $sess = Get-PhpSessionState
+                    if ($sess.Status -ne 2) {
+                        Write-PhpDiagnostic 2 'session_regenerate_id(): Session ID cannot be regenerated when there is no active session'
+                        return $false
+                    }
+                    $useCookies = Test-PhpSessionIniBool (Get-PhpSessionIniValue 'session.use_cookies')
+                    if ($state.ContainsKey('OutputStarted') -and [bool]$state['OutputStarted'] -and $useCookies) {
+                        Write-PhpDiagnostic 2 ('session_regenerate_id(): Session ID cannot be regenerated after headers have already been sent (sent from ' + [string]$state['OutputStartFile'] + ' on line ' + [long]$state['OutputStartLine'] + ')')
+                        return $false
+                    }
+                    $oldId = $sess.Id
+                    if ($delOld) {
+                        [void](Invoke-PhpSessionModuleDestroy $oldId 'session_regenerate_id')
+                    } elseif ($sess.HandlerMode -cne 'user') {
+                        [void](Invoke-PhpSessionModuleClose 'session_regenerate_id')
+                    }
+                    $newSid = Invoke-PhpSessionModuleCreateSid 'session_regenerate_id'
+                    if ($null -eq $newSid) { return $false }
+                    if ($sess.HandlerMode -cne 'user') {
+                        $nullMod = ''
+                        [void](Invoke-PhpSessionModuleOpen (Get-PhpSessionIniValue 'session.save_path') (Get-PhpSessionIniValue 'session.name') 'session_regenerate_id')
+                        [void](Invoke-PhpSessionModuleRead $newSid 'session_regenerate_id' ([ref]$nullMod))
+                    }
+                    $sess.Id = $newSid
+                    $sess.OriginalEncodedData = $null
+                    $sessName = Get-PhpSessionIniValue 'session.name'
+                    $useOnlyCookies = Test-PhpSessionIniBool (Get-PhpSessionIniValue 'session.use_only_cookies')
+                    $sidConstVal = if (-not $useCookies -and -not $useOnlyCookies) {
+                        [Uri]::EscapeDataString($sessName) + '=' + [Uri]::EscapeDataString($newSid)
+                    } else { '' }
+                    if (-not $state.ContainsKey('SessionSidDeprecated')) {
+                        $hadUserSid = $state.Constants.ContainsKey('SID')
+                        $state['SessionSidDeprecated'] = (-not $hadUserSid)
+                    }
+                    $state.Constants['SID'] = To-PhpBytes $sidConstVal
+                    if (-not (Record-PhpSessionHeaders $true)) { return $false }
+                    if ($state.ContainsKey('UrlRewriterVars') -and $null -ne $state['UrlRewriterVars'] -and $state['UrlRewriterVars'].Contains('__TRANSSID__')) {
+                        $state['UrlRewriterVars']['__TRANSSID__'] = [pscustomobject]@{ Name=$sessName; Value=$newSid }
+                    }
+                    return $true
+                    } finally {
+                        if ($null -ne $savedRegenBuiltin) {
+                            if ($state.CallStack.Count -gt 0) { $state.CallStack.RemoveAt($state.CallStack.Count - 1) }
+                            $state.ActiveBuiltinFrame = $savedRegenBuiltin
+                        }
+                    }
+                }
+                'session_encode' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('session_encode() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    $sess = Get-PhpSessionState
+                    if ($sess.Status -ne 2 -and -not [bool]$sess.HasSessionVars) {
+                        Write-PhpDiagnostic 2 'session_encode(): Cannot encode non-existent session'
+                        return $false
+                    }
+                    $enc = Invoke-PhpSessionSerializeData 'session_encode'
+                    if ($null -eq $enc -or $enc.Length -eq 0) { return $false }
+                    return $enc
+                }
+                'session_decode' {
+                    Assert-PhpStringBuiltinArity 'session_decode' $callArgs 1 1
+                    $dBytes = ConvertTo-PhpBuiltinBytes $callArgs[0] 'session_decode' 1 'data'
+                    $sess = Get-PhpSessionState
+                    if ($sess.Status -ne 2) {
+                        Write-PhpDiagnostic 2 'session_decode(): Session data cannot be decoded when there is no active session'
+                        return $false
+                    }
+                    return (Invoke-PhpSessionUnserializeData $dBytes 'session_decode')
+                }
+                'session_destroy' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('session_destroy() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    $sess = Get-PhpSessionState
+                    if ($sess.Status -ne 2) {
+                        Write-PhpDiagnostic 2 'session_destroy(): Trying to destroy uninitialized session'
+                        return $false
+                    }
+                    return (Invoke-PhpSessionDestroyInternal 'session_destroy')
+                }
+                'session_unset' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('session_unset() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    $sess = Get-PhpSessionState
+                    if ($sess.Status -ne 2) { return $false }
+                    if ($state.Globals.ContainsKey('_SESSION') -and (Is-PhpArray $state.Globals['_SESSION'])) {
+                        $state.Globals['_SESSION'].Items.Clear()
+                        $state.Globals['_SESSION'].NextIndex = [long]0
+                        if ($state.Globals['_SESSION'].PSObject.Properties['TraversalOrder'] -and $null -ne $state.Globals['_SESSION'].TraversalOrder) {
+                            $state.Globals['_SESSION'].TraversalOrder.Clear()
+                        }
+                    }
+                    return $true
+                }
+                'session_gc' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('session_gc() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    $sess = Get-PhpSessionState
+                    if ($sess.Status -ne 2) {
+                        Write-PhpDiagnostic 2 'session_gc(): Session cannot be garbage collected when there is no active session'
+                        return $false
+                    }
+                    [long]$gcMax = 1440
+                    [void][long]::TryParse((Get-PhpSessionIniValue 'session.gc_maxlifetime'), [ref]$gcMax)
+                    return (Invoke-PhpSessionModuleGc $gcMax 'session_gc')
+                }
+                { $_ -in @('session_write_close','session_commit') } {
+                    $fnC = $name.ToLowerInvariant()
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ($fnC + '() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    return (Invoke-PhpSessionFlushWriteClose $false $fnC)
+                }
+                'session_abort' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('session_abort() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    $sess = Get-PhpSessionState
+                    if ($sess.Status -ne 2) { return $false }
+                    [void](Invoke-PhpSessionModuleClose 'session_abort')
+                    $sess.Status = [long]1
+                    if ($null -ne $sess.InitialSessionSnapshot) {
+                        $state.Globals['_SESSION'] = Copy-PhpValue $sess.InitialSessionSnapshot
+                    }
+                    $sess.OriginalEncodedData = $null
+                    $sess.InitialSessionSnapshot = $null
+                    return $true
+                }
+                'session_reset' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('session_reset() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    $sess = Get-PhpSessionState
+                    if ($sess.Status -ne 2) { return $false }
+                    if ($null -ne $sess.InitialSessionSnapshot) {
+                        $state.Globals['_SESSION'] = Copy-PhpValue $sess.InitialSessionSnapshot
+                    }
+                    return $true
+                }
+                'session_register_shutdown' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('session_register_shutdown() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    $sess = Get-PhpSessionState
+                    if (-not $sess.ShutdownRegistered) {
+                        $sess.ShutdownRegistered = $true
+                        [void]$state.ShutdownFunctions.Add([pscustomobject]@{ Callback=(To-PhpBytes 'session_write_close'); Args=@() })
+                    }
+                    return $null
+                }
+                'session_set_save_handler' {
+                    return (Invoke-PhpSessionSetSaveHandlerCore $callArgs 'session_set_save_handler')
+                }
+                'session_cache_limiter' {
+                    if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('session_cache_limiter() expects at most 1 argument, ' + $callArgs.Count + ' given') }
+                    $prev = Get-PhpSessionIniValue 'session.cache_limiter'
+                    if ($callArgs.Count -eq 1 -and $null -ne $callArgs[0]) {
+                        $newLim = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'session_cache_limiter' 1 'value')
+                        $sess = Get-PhpSessionState
+                        if ($sess.Status -eq 2) {
+                            Write-PhpDiagnostic 2 ('session_cache_limiter(): Session cache limiter cannot be changed when a session is active (started from ' + $sess.StartedFile + ' on line ' + $sess.StartedLine + ')')
+                            return $false
+                        }
+                        if ($state.ContainsKey('OutputStarted') -and [bool]$state['OutputStarted']) {
+                            Write-PhpDiagnostic 2 ('session_cache_limiter(): Session cache limiter cannot be changed after headers have already been sent (sent from ' + [string]$state['OutputStartFile'] + ' on line ' + [long]$state['OutputStartLine'] + ')')
+                            return $false
+                        }
+                        $state.Ini['session.cache_limiter'] = $newLim
+                    }
+                    return (To-PhpBytes $prev)
+                }
+                'session_cache_expire' {
+                    if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('session_cache_expire() expects at most 1 argument, ' + $callArgs.Count + ' given') }
+                    [long]$prevExp = 180
+                    [void][long]::TryParse((Get-PhpSessionIniValue 'session.cache_expire'), [ref]$prevExp)
+                    if ($callArgs.Count -eq 1 -and $null -ne $callArgs[0]) {
+                        $newExp = ConvertTo-PhpBuiltinInteger $callArgs[0] 'session_cache_expire' 1 'value'
+                        $sess = Get-PhpSessionState
+                        if ($sess.Status -eq 2) {
+                            Write-PhpDiagnostic 2 ('session_cache_expire(): Session cache expiration cannot be changed when a session is active (started from ' + $sess.StartedFile + ' on line ' + $sess.StartedLine + ')')
+                            return $false
+                        }
+                        if ($state.ContainsKey('OutputStarted') -and [bool]$state['OutputStarted']) {
+                            Write-PhpDiagnostic 2 ('session_cache_expire(): Session cache expiration cannot be changed after headers have already been sent (sent from ' + [string]$state['OutputStartFile'] + ' on line ' + [long]$state['OutputStartLine'] + ')')
+                            return $false
+                        }
+                        $state.Ini['session.cache_expire'] = $newExp.ToString([Globalization.CultureInfo]::InvariantCulture)
+                    }
+                    return $prevExp
+                }
+                'session_get_cookie_params' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('session_get_cookie_params() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    [long]$cLife = 0
+                    [void][long]::TryParse((Get-PhpSessionIniValue 'session.cookie_lifetime'), [ref]$cLife)
+                    $out = New-PhpArray
+                    Set-PhpArrayItem $out 'lifetime' $cLife $false
+                    Set-PhpArrayItem $out 'path' (To-PhpBytes (Get-PhpSessionIniValue 'session.cookie_path')) $false
+                    Set-PhpArrayItem $out 'domain' (To-PhpBytes (Get-PhpSessionIniValue 'session.cookie_domain')) $false
+                    Set-PhpArrayItem $out 'secure' (Test-PhpSessionIniBool (Get-PhpSessionIniValue 'session.cookie_secure')) $false
+                    Set-PhpArrayItem $out 'partitioned' (Test-PhpSessionIniBool (Get-PhpSessionIniValue 'session.cookie_partitioned')) $false
+                    Set-PhpArrayItem $out 'httponly' (Test-PhpSessionIniBool (Get-PhpSessionIniValue 'session.cookie_httponly')) $false
+                    Set-PhpArrayItem $out 'samesite' (To-PhpBytes (Get-PhpSessionIniValue 'session.cookie_samesite')) $false
+                    return $out
+                }
+                'session_set_cookie_params' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 5) {
+                        Throw-PhpError 'ArgumentCountError' ('session_set_cookie_params() expects between 1 and 5 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    if ((Is-PhpArray $callArgs[0]) -and ($callArgs.Count -gt 1)) {
+                        Throw-PhpError 'ValueError' 'session_set_cookie_params(): Cannot pass arguments after the options array'
+                    }
+                    $sess = Get-PhpSessionState
+                    if (-not (Test-PhpSessionIniBool (Get-PhpSessionIniValue 'session.use_cookies'))) {
+                        Write-PhpDiagnostic 2 'session_set_cookie_params(): Session cookies cannot be used when session.use_cookies is disabled'
+                        return $false
+                    }
+                    if ($sess.Status -eq 2) {
+                        Write-PhpDiagnostic 2 ('session_set_cookie_params(): Session cookie parameters cannot be changed when a session is active ' + (Get-PhpSessionStartedSuffix $sess))
+                        return $false
+                    }
+                    if ($state.ContainsKey('OutputStarted') -and [bool]$state['OutputStarted']) {
+                        Write-PhpDiagnostic 2 ('session_set_cookie_params(): Session cookie parameters cannot be changed after headers have already been sent (sent from ' + [string]$state['OutputStartFile'] + ' on line ' + [long]$state['OutputStartLine'] + ')')
+                        return $false
+                    }
+                    if (Is-PhpArray $callArgs[0]) {
+                        $optA = $callArgs[0]
+                        $validKeyCnt = 0
+                        foreach ($ok in $optA.Items.Keys) {
+                            $ks = Get-PhpKeyHostText $ok
+                            if ($ks -in @('lifetime','path','domain','secure','partitioned','httponly','samesite')) { $validKeyCnt++ }
+                        }
+                        if ($validKeyCnt -eq 0) {
+                            Throw-PhpError 'ValueError' 'session_set_cookie_params(): Argument #1 ($lifetime_or_options) must contain at least 1 valid key'
+                        }
+                        foreach ($ok in $optA.Items.Keys) {
+                            $ks = Get-PhpKeyHostText $ok
+                            $ov = $optA.Items[$ok]; if (Is-PhpRefCell $ov) { $ov = $ov.Value }
+                            switch -Exact -CaseSensitive ($ks) {
+                                'lifetime' { $state.Ini['session.cookie_lifetime'] = ([long]$ov).ToString([Globalization.CultureInfo]::InvariantCulture) }
+                                'path' { $state.Ini['session.cookie_path'] = To-PhpText $ov }
+                                'domain' { $state.Ini['session.cookie_domain'] = To-PhpText $ov }
+                                'secure' { $state.Ini['session.cookie_secure'] = if (Is-Truthy $ov) { '1' } else { '0' } }
+                                'partitioned' { $state.Ini['session.cookie_partitioned'] = if (Is-Truthy $ov) { '1' } else { '0' } }
+                                'httponly' { $state.Ini['session.cookie_httponly'] = if (Is-Truthy $ov) { '1' } else { '0' } }
+                                'samesite' { $state.Ini['session.cookie_samesite'] = To-PhpText $ov }
+                                default { Write-PhpDiagnostic 2 ('session_set_cookie_params(): Unrecognized key "' + $ks + '" found in the options array') }
+                            }
+                        }
+                        return $true
+                    }
+                    $lt = ConvertTo-PhpBuiltinInteger $callArgs[0] 'session_set_cookie_params' 1 'lifetime_or_options'
+                    $state.Ini['session.cookie_lifetime'] = $lt.ToString([Globalization.CultureInfo]::InvariantCulture)
+                    if ($callArgs.Count -ge 2 -and $null -ne $callArgs[1]) {
+                        $state.Ini['session.cookie_path'] = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'session_set_cookie_params' 2 'path')
+                    }
+                    if ($callArgs.Count -ge 3 -and $null -ne $callArgs[2]) {
+                        $state.Ini['session.cookie_domain'] = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[2] 'session_set_cookie_params' 3 'domain')
+                    }
+                    if ($callArgs.Count -ge 4 -and $null -ne $callArgs[3]) {
+                        $state.Ini['session.cookie_secure'] = if (ConvertTo-PhpBuiltinBoolean $callArgs[3] 'session_set_cookie_params' 4 'secure') { '1' } else { '0' }
+                    }
+                    if ($callArgs.Count -ge 5 -and $null -ne $callArgs[4]) {
+                        $state.Ini['session.cookie_httponly'] = if (ConvertTo-PhpBuiltinBoolean $callArgs[4] 'session_set_cookie_params' 5 'httponly') { '1' } else { '0' }
+                    }
+                    return $true
                 }
                 'headers_sent' {
                     if ($callArgs.Count -gt 2) {
@@ -13188,6 +15043,43 @@
                         $basePart = $basePart.Substring(0, $basePart.Length - $bSuffix.Length)
                     }
                     return (To-PhpBytes $basePart)
+                }
+                'pathinfo' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 2) {
+                        Throw-PhpError 'ArgumentCountError' ('pathinfo() expects between 1 and 2 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    $piPath = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'pathinfo' 1 'path')
+                    $piFlags = if ($callArgs.Count -ge 2) { ConvertTo-PhpBuiltinInteger $callArgs[1] 'pathinfo' 2 'flags' } else { [long]15 }
+                    $isFullAll = ($piFlags -eq 15)
+                    $trimmedP = $piPath.TrimEnd([char[]]@('\','/'))
+                    $sepPos = $piPath.LastIndexOfAny([char[]]@('\','/'))
+                    $dirPart = ''
+                    $basePart = $piPath
+                    if ($sepPos -ge 0) {
+                        $basePart = $piPath.Substring($sepPos + 1)
+                        if ($sepPos -eq 0) { $dirPart = $piPath.Substring(0, 1) }
+                        else { $dirPart = $piPath.Substring(0, $sepPos) }
+                    } elseif ($piPath.Length -ge 2 -and $piPath[1] -eq ':') {
+                        $dirPart = $piPath.Substring(0, 2)
+                        $basePart = $piPath.Substring(2)
+                    } else {
+                        $dirPart = '.'
+                        $basePart = $piPath
+                    }
+                    $dotPos = $basePart.LastIndexOf('.')
+                    $hasExt = ($dotPos -ge 0)
+                    $extPart = if ($hasExt) { $basePart.Substring($dotPos + 1) } else { '' }
+                    $fnamePart = if ($hasExt) { $basePart.Substring(0, $dotPos) } else { $basePart }
+                    if ($piFlags -eq 1) { return (To-PhpBytes $dirPart) }
+                    if ($piFlags -eq 2) { return (To-PhpBytes $basePart) }
+                    if ($piFlags -eq 4) { return (To-PhpBytes $extPart) }
+                    if ($piFlags -eq 8) { return (To-PhpBytes $fnamePart) }
+                    $piArr = New-PhpArray
+                    if (($piFlags -band 1) -ne 0) { Set-PhpArrayItem $piArr 'dirname' (To-PhpBytes $dirPart) $false }
+                    if (($piFlags -band 2) -ne 0) { Set-PhpArrayItem $piArr 'basename' (To-PhpBytes $basePart) $false }
+                    if (($piFlags -band 4) -ne 0 -and $hasExt) { Set-PhpArrayItem $piArr 'extension' (To-PhpBytes $extPart) $false }
+                    if (($piFlags -band 8) -ne 0) { Set-PhpArrayItem $piArr 'filename' (To-PhpBytes $fnamePart) $false }
+                    return $piArr
                 }
                 'fseek' {
                     if ($callArgs.Count -lt 2 -or $callArgs.Count -gt 3) {

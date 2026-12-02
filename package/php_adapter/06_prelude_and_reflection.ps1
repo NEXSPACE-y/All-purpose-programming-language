@@ -2412,8 +2412,46 @@ class PDOStatementIterator implements Iterator {
         return __all_internal_dispatch('PDOStatementIterator::valid', $this);
     }
 }
+interface SessionHandlerInterface {
+    public function open(string $path, string $name);
+    public function close();
+    public function read(string $id);
+    public function write(string $id, string $data);
+    public function destroy(string $id);
+    public function gc(int $max_lifetime);
+}
+interface SessionIdInterface {
+    public function create_sid();
+}
+interface SessionUpdateTimestampHandlerInterface {
+    public function validateId(string $id);
+    public function updateTimestamp(string $id, string $data);
+}
+class SessionHandler implements SessionHandlerInterface, SessionIdInterface {
+    public function open(string $path, string $name) {
+        return __all_internal_dispatch('SessionHandler::open', $this, $path, $name);
+    }
+    public function close() {
+        return __all_internal_dispatch('SessionHandler::close', $this);
+    }
+    public function read(string $id) {
+        return __all_internal_dispatch('SessionHandler::read', $this, $id);
+    }
+    public function write(string $id, string $data) {
+        return __all_internal_dispatch('SessionHandler::write', $this, $id, $data);
+    }
+    public function destroy(string $id) {
+        return __all_internal_dispatch('SessionHandler::destroy', $this, $id);
+    }
+    public function gc(int $max_lifetime) {
+        return __all_internal_dispatch('SessionHandler::gc', $this, $max_lifetime);
+    }
+    public function create_sid() {
+        return __all_internal_dispatch('SessionHandler::create_sid', $this);
+    }
+}
 '@
-        if ($null -eq $script:ALLPhpPreludeTriggersV18) {
+        if ($null -eq $script:ALLPhpPreludeTriggersV19) {
             $triggers = [System.Collections.Generic.HashSet[string]]::new(
                 [AllPhp.ValidTextSymbols.Comparers]::Ascii)
             foreach ($word in @('try','catch','throw','Throwable','Stringable','Exception','Error','ErrorException',
@@ -2421,12 +2459,12 @@ class PDOStatementIterator implements Iterator {
                 'DomainException','InvalidArgumentException','LengthException','OutOfRangeException',
                 'OutOfBoundsException','OverflowException','RangeException','UnderflowException',
                 'UnexpectedValueException','JsonException','TypeError','ArgumentCountError','ValueError',
-                'ArithmeticError','DivisionByZeroError','AssertionError','UnhandledMatchError','Traversable','Iterator','EmptyIterator','OuterIterator','RecursiveIterator','IteratorAggregate','Countable','JsonSerializable','ArrayAccess','Serializable','__PHP_Incomplete_Class','Attribute','AllowDynamicProperties','Deprecated','NoDiscard','Override','DelayedTargetValidation','ReturnTypeWillChange','SensitiveParameter','SensitiveParameterValue','WeakReference','WeakMap','WeakMapIterator','MultipleIterator','Random\Engine','Random\CryptoSafeEngine','Random\RandomError','Random\BrokenRandomEngineError','Random\RandomException','Random\Engine\Mt19937','Random\Engine\PcgOneseq128XslRr64','Random\Engine\Xoshiro256StarStar','Random\Engine\Secure','Random\IntervalBoundary','Random\Randomizer','Filter\FilterException','Filter\FilterFailedException','FilterException','FilterFailedException','Generator','ClosedGeneratorException','Fiber','FiberError','ReflectionException','ReflectionType','ReflectionNamedType','ReflectionUnionType','ReflectionIntersectionType','ReflectionAttribute','ReflectionParameter','ReflectionProperty','ReflectionFunction','ReflectionMethod','ReflectionClass','ReflectionObject','ReflectionConstant','ReflectionClassConstant','UnitEnum','BackedEnum','PropertyHookType','RoundingMode','ReflectionEnum','ReflectionEnumUnitCase','ReflectionEnumBackedCase','SplObjectStorage','ArrayIterator','ArrayObject','IteratorIterator','InfiniteIterator','LimitIterator','SplFileInfo','RecursiveDirectoryIterator','FilterIterator','CallbackFilterIterator','RegexIterator','RecursiveArrayIterator','RecursiveIteratorIterator','SplDoublyLinkedList','SplStack','SplFixedArray','SplObserver','SplSubject','ReflectionReference','php_user_filter','Closure','DateTimeInterface','DateInterval','DateTimeZone','DateTime','DateTimeImmutable','Uri\UriComparisonMode','Uri\UriError','Uri\UriException','Uri\InvalidUriException','Uri\Rfc3986\Uri','Uri\WhatWg\UrlValidationErrorType','Uri\WhatWg\UrlValidationError','Uri\WhatWg\InvalidUrlException','Uri\WhatWg\Url','Directory','PhpToken','HashContext','BcMath\Number','BcMath','Number','XMLWriter','XmlWriter','XMLReader','XmlReader','XMLParser','XmlParser','DeflateContext','InflateContext','LibXMLError','libxml_get_errors','libxml_get_last_error','xml_parser_create','xml_parser_create_ns','deflate_init','inflate_init','xmlwriter_open_uri','xmlwriter_open_memory','GMP','gmp_init','gmp_import','gmp_export','gmp_intval','gmp_strval','gmp_add','gmp_sub','gmp_mul','gmp_div','gmp_div_q','gmp_div_r','gmp_div_qr','gmp_mod','gmp_divexact','gmp_pow','gmp_powm','gmp_sqrt','gmp_sqrtrem','gmp_root','gmp_rootrem','gmp_gcd','gmp_gcdext','gmp_lcm','gmp_invert','gmp_random_bits','gmp_random_range','ZipArchive','zip_open','SimpleXMLElement','SimpleXMLIterator','simplexml_load_string','simplexml_load_file','simplexml_import_dom','SQLite3','SQLite3Stmt','SQLite3Result','SQLite3Exception','PDO','PDOStatement','PDOException','PDORow','Pdo\Sqlite','PDO\Sqlite','Sqlite','pdo_drivers','dir','yield')) {
+                'ArithmeticError','DivisionByZeroError','AssertionError','UnhandledMatchError','Traversable','Iterator','EmptyIterator','OuterIterator','RecursiveIterator','IteratorAggregate','Countable','JsonSerializable','ArrayAccess','Serializable','__PHP_Incomplete_Class','Attribute','AllowDynamicProperties','Deprecated','NoDiscard','Override','DelayedTargetValidation','ReturnTypeWillChange','SensitiveParameter','SensitiveParameterValue','WeakReference','WeakMap','WeakMapIterator','MultipleIterator','Random\Engine','Random\CryptoSafeEngine','Random\RandomError','Random\BrokenRandomEngineError','Random\RandomException','Random\Engine\Mt19937','Random\Engine\PcgOneseq128XslRr64','Random\Engine\Xoshiro256StarStar','Random\Engine\Secure','Random\IntervalBoundary','Random\Randomizer','Filter\FilterException','Filter\FilterFailedException','FilterException','FilterFailedException','Generator','ClosedGeneratorException','Fiber','FiberError','ReflectionException','ReflectionType','ReflectionNamedType','ReflectionUnionType','ReflectionIntersectionType','ReflectionAttribute','ReflectionParameter','ReflectionProperty','ReflectionFunction','ReflectionMethod','ReflectionClass','ReflectionObject','ReflectionConstant','ReflectionClassConstant','UnitEnum','BackedEnum','PropertyHookType','RoundingMode','ReflectionEnum','ReflectionEnumUnitCase','ReflectionEnumBackedCase','SplObjectStorage','ArrayIterator','ArrayObject','IteratorIterator','InfiniteIterator','LimitIterator','SplFileInfo','RecursiveDirectoryIterator','FilterIterator','CallbackFilterIterator','RegexIterator','RecursiveArrayIterator','RecursiveIteratorIterator','SplDoublyLinkedList','SplStack','SplFixedArray','SplObserver','SplSubject','ReflectionReference','php_user_filter','Closure','DateTimeInterface','DateInterval','DateTimeZone','DateTime','DateTimeImmutable','Uri\UriComparisonMode','Uri\UriError','Uri\UriException','Uri\InvalidUriException','Uri\Rfc3986\Uri','Uri\WhatWg\UrlValidationErrorType','Uri\WhatWg\UrlValidationError','Uri\WhatWg\InvalidUrlException','Uri\WhatWg\Url','Directory','PhpToken','HashContext','BcMath\Number','BcMath','Number','XMLWriter','XmlWriter','XMLReader','XmlReader','XMLParser','XmlParser','DeflateContext','InflateContext','LibXMLError','libxml_get_errors','libxml_get_last_error','xml_parser_create','xml_parser_create_ns','deflate_init','inflate_init','xmlwriter_open_uri','xmlwriter_open_memory','GMP','gmp_init','gmp_import','gmp_export','gmp_intval','gmp_strval','gmp_add','gmp_sub','gmp_mul','gmp_div','gmp_div_q','gmp_div_r','gmp_div_qr','gmp_mod','gmp_divexact','gmp_pow','gmp_powm','gmp_sqrt','gmp_sqrtrem','gmp_root','gmp_rootrem','gmp_gcd','gmp_gcdext','gmp_lcm','gmp_invert','gmp_random_bits','gmp_random_range','ZipArchive','zip_open','SimpleXMLElement','SimpleXMLIterator','simplexml_load_string','simplexml_load_file','simplexml_import_dom','SQLite3','SQLite3Stmt','SQLite3Result','SQLite3Exception','PDO','PDOStatement','PDOException','PDORow','Pdo\Sqlite','PDO\Sqlite','Sqlite','pdo_drivers','SessionHandler','SessionHandlerInterface','SessionIdInterface','SessionUpdateTimestampHandlerInterface','session_set_save_handler','session_start','session_module_name','dir','yield')) {
                 [void]$triggers.Add($word)
             }
-            $script:ALLPhpPreludeTriggersV18 = $triggers
+            $script:ALLPhpPreludeTriggersV19 = $triggers
         }
-        $phpPreludeTriggers = $script:ALLPhpPreludeTriggersV18
+        $phpPreludeTriggers = $script:ALLPhpPreludeTriggersV19
         function Ensure-PhpSplObserverInterfaces {
             $newIfaceMethod = {
                 param([string]$ownerName, [string]$mName, $mParams)
@@ -2469,8 +2507,8 @@ class PDOStatementIterator implements Iterator {
         function Ensure-PhpPrelude {
             if ($state.PreludeLoaded) { return }
             $state.PreludeLoaded = $true
-            if ($null -ne $script:ALLPhpPreludeClassesCacheV17 -and $null -ne $script:ALLPhpPreludeInterfacesCacheV17) {
-                foreach ($kv in $script:ALLPhpPreludeInterfacesCacheV17.GetEnumerator()) {
+            if ($null -ne $script:ALLPhpPreludeClassesCacheV18 -and $null -ne $script:ALLPhpPreludeInterfacesCacheV18) {
+                foreach ($kv in $script:ALLPhpPreludeInterfacesCacheV18.GetEnumerator()) {
                     if (-not $state.Interfaces.ContainsKey($kv.Key)) {
                         $ifaceCached = $kv.Value
                         if (-not $ifaceCached.PSObject.Properties['IsInternalPrelude']) {
@@ -2479,7 +2517,7 @@ class PDOStatementIterator implements Iterator {
                         $state.Interfaces[$kv.Key] = $ifaceCached
                     }
                 }
-                foreach ($kv in $script:ALLPhpPreludeClassesCacheV17.GetEnumerator()) {
+                foreach ($kv in $script:ALLPhpPreludeClassesCacheV18.GetEnumerator()) {
                     if (-not $state.Classes.ContainsKey($kv.Key)) {
                         $cVal = $kv.Value
                         if ($cVal.PSObject.Properties['Enum'] -and [bool]$cVal.Enum) {
@@ -2552,7 +2590,7 @@ class PDOStatementIterator implements Iterator {
                     }
                 }
             }
-            if ($null -eq $script:ALLPhpPreludeAstPrivateThrowableSourceLoaderV17) {
+            if ($null -eq $script:ALLPhpPreludeAstPrivateThrowableSourceLoaderV18) {
                 $preCachePath = $null
                 try {
                     $sha = [System.Security.Cryptography.SHA256]::Create()
@@ -2562,7 +2600,7 @@ class PDOStatementIterator implements Iterator {
                         $sha.Dispose()
                     }
                     $hash16 = ([System.BitConverter]::ToString($hashBytes)).Replace('-', '').ToLowerInvariant().Substring(0, 16)
-                    $preCachePath = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), ('all_php_prelude_ast_v17_' + $hash16 + '.clixml'))
+                    $preCachePath = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), ('all_php_prelude_ast_v18_' + $hash16 + '.clixml'))
                     if ([System.IO.File]::Exists($preCachePath)) {
                         $loadedPayload = $null
                         for ($tryPre = 0; $tryPre -lt 5; $tryPre++) {
@@ -2576,14 +2614,14 @@ class PDOStatementIterator implements Iterator {
                         if ($null -ne $loadedPayload -and $loadedPayload -is [psobject] -and $loadedPayload.PSObject.Properties['Format'] -and $loadedPayload.Format -ceq 'allphp-ast-v2' -and $loadedPayload.PSObject.Properties['Nodes']) {
                             $restoredNodes = @($loadedPayload.Nodes)
                             & $convertPreludePhpBytes $restoredNodes $false
-                            $script:ALLPhpPreludeAstPrivateThrowableSourceLoaderV17 = $restoredNodes
+                            $script:ALLPhpPreludeAstPrivateThrowableSourceLoaderV18 = $restoredNodes
                         }
                     }
                 } catch {
-                    $script:ALLPhpPreludeAstPrivateThrowableSourceLoaderV17 = $null
+                    $script:ALLPhpPreludeAstPrivateThrowableSourceLoaderV18 = $null
                 }
             }
-            if ($null -eq $script:ALLPhpPreludeAstPrivateThrowableSourceLoaderV17) {
+            if ($null -eq $script:ALLPhpPreludeAstPrivateThrowableSourceLoaderV18) {
                 $savedTokens = $state.Tokens
                 $savedLines = $state.TokenLines
                 $savedPos = $state.Pos
@@ -2611,7 +2649,7 @@ class PDOStatementIterator implements Iterator {
                             & $convertPreludePhpBytes $arrNodes $false
                         }
                     }
-                    $script:ALLPhpPreludeAstPrivateThrowableSourceLoaderV17 = $arrNodes
+                    $script:ALLPhpPreludeAstPrivateThrowableSourceLoaderV18 = $arrNodes
                 } finally {
                     $state.Tokens = $savedTokens
                     $state.TokenLines = $savedLines
@@ -2630,7 +2668,7 @@ class PDOStatementIterator implements Iterator {
             foreach ($k in $state.Interfaces.Keys) { [void]$preIfaces.Add($k) }
             $state.ParsingInternalPrelude = $true
             try {
-                foreach ($node in $script:ALLPhpPreludeAstPrivateThrowableSourceLoaderV17) { Invoke-PhpStatement $node }
+                foreach ($node in $script:ALLPhpPreludeAstPrivateThrowableSourceLoaderV18) { Invoke-PhpStatement $node }
             } finally {
                 $state.ParsingInternalPrelude = $savedExecPrelude
             }
@@ -2651,8 +2689,8 @@ class PDOStatementIterator implements Iterator {
                     $ifaceCache[$k] = $state.Interfaces[$k]
                 }
             }
-            $script:ALLPhpPreludeClassesCacheV17 = $clsCache
-            $script:ALLPhpPreludeInterfacesCacheV17 = $ifaceCache
+            $script:ALLPhpPreludeClassesCacheV18 = $clsCache
+            $script:ALLPhpPreludeInterfacesCacheV18 = $ifaceCache
             Ensure-PhpSplObserverInterfaces
         }
         # ---- Phase 8-4: PHP 8.4 Lazy Objects Runtime ----
@@ -3592,7 +3630,7 @@ class PDOStatementIterator implements Iterator {
                     'literal' { }
                     'variable' {
                         $vn = [string]$cur.Name
-                        if ($vn -ceq 'this' -or $vn -cin @('GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST')) { return $false }
+                        if ($vn -ceq 'this' -or $vn -cin @('GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','_SESSION')) { return $false }
                         if (-not $inF -and ($vn -ceq $iterVarName -or $preLoopVarNames.Contains($vn))) { return $false }
                     }
                     'array' {
@@ -5599,7 +5637,7 @@ class PDOStatementIterator implements Iterator {
             $ssp.SetVariable('phpTwo63', $phpTwo63)
             $ssp.SetVariable('phpNumericStringRx', $phpNumericStringRx)
             $ssp.SetVariable('phpLeadingNumericRx', $phpLeadingNumericRx)
-            foreach ($svName in @('ALLPhpConstantsCacheV7','ALLPhpFileTokenRxV9','ALLPhpTokenRxV9','ALLPhpNameRxV3','ALLPhpReservedNamesV3','ALLPhpBuiltinNamesCliV20','ALLPhpBuiltinNamesNonCliV20','ALLPhpPreludeAstPrivateThrowableSourceLoaderV17','ALLPhpPreludeClassesCacheV17','ALLPhpPreludeInterfacesCacheV17','ALLPhpPreludeTriggersV18','ALLPhpNullsafeSentinel','gotoScopeNextId','LastSubtypeMissingClass','unserPos')) {
+            foreach ($svName in @('ALLPhpConstantsCacheV9','ALLPhpFileTokenRxV10','ALLPhpTokenRxV9','ALLPhpNameRxV3','ALLPhpReservedNamesV3','ALLPhpBuiltinNamesCliV22','ALLPhpBuiltinNamesNonCliV22','ALLPhpPreludeAstPrivateThrowableSourceLoaderV18','ALLPhpPreludeClassesCacheV18','ALLPhpPreludeInterfacesCacheV18','ALLPhpPreludeTriggersV19','ALLPhpNullsafeSentinel','gotoScopeNextId','LastSubtypeMissingClass','unserPos')) {
                 $svVal = Get-Variable -Scope Script -Name $svName -ValueOnly -ErrorAction SilentlyContinue
                 if ($null -ne $svVal) { $ssp.SetVariable($svName, $svVal) }
             }
@@ -14142,6 +14180,9 @@ class PDOStatementIterator implements Iterator {
                 }
                 { $_ -is [string] -and ($_.StartsWith('PDO::', [System.StringComparison]::Ordinal) -or $_.StartsWith('PDORow::', [System.StringComparison]::Ordinal) -or $_.StartsWith('PDOStatement::', [System.StringComparison]::Ordinal) -or $_.StartsWith('PDOStatementIterator::', [System.StringComparison]::Ordinal) -or $_.StartsWith('Pdo\Sqlite::', [System.StringComparison]::Ordinal)) } {
                     return (Invoke-PhpPdoOp $op $evalArgs)
+                }
+                { $_ -is [string] -and $_.StartsWith('SessionHandler::', [System.StringComparison]::Ordinal) } {
+                    return (Invoke-PhpSessionHandlerOp $op $evalArgs)
                 }
                 'Fiber::__construct' {
                     if ($self.PSObject.Properties['FiberState'] -and $null -ne $self.FiberState) {

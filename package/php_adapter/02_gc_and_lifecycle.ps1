@@ -87,6 +87,9 @@
             $bytes.WriteTo($raw);$raw.Flush()
         }
         function Invoke-PhpObHandler($ob, [AllPhp.ByteValues.PhpBytes]$raw, [long]$flags, [string]$caller = '') {
+            if ($ob.PSObject.Properties['IsUrlRewriter'] -and [bool]$ob.IsUrlRewriter -and -not ($ob.PSObject.Properties['Disabled'] -and [bool]$ob.Disabled)) {
+                return [pscustomobject]@{ Bytes=(Invoke-PhpSessionUrlRewriteBuffer $raw); HadSideOutput=$false }
+            }
             if ($null -eq $ob.Callback -or ($ob.PSObject.Properties['Disabled'] -and [bool]$ob.Disabled)) { return $raw }
             $callFlags = $flags
             if (-not $ob.Started) {

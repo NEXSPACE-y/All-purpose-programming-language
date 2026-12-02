@@ -1301,6 +1301,32 @@
                 'pdo_drivers' { @() }
                 'tmpfile' { @() }
                 'clearstatcache' { @((New-PhpBuiltinSigParam 'clear_realpath_cache' $true $false $false $true $false 'bool'), (New-PhpBuiltinSigParam 'filename' $true $false $false $true '' 'string')) }
+                'pathinfo' { @((New-PhpBuiltinSigParam 'path' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'flags' $true $false $false $true ([long]15) 'int')) }
+                'headers_list' { @() }
+                'output_reset_rewrite_vars' { @() }
+                'session_name' { @((New-PhpBuiltinSigParam 'name' $true $false $false $true $null '?string')) }
+                'session_module_name' { @((New-PhpBuiltinSigParam 'module' $true $false $false $true $null '?string')) }
+                'session_save_path' { @((New-PhpBuiltinSigParam 'path' $true $false $false $true $null '?string')) }
+                'session_id' { @((New-PhpBuiltinSigParam 'id' $true $false $false $true $null '?string')) }
+                'session_create_id' { @((New-PhpBuiltinSigParam 'prefix' $true $false $false $true ([AllPhp.ByteValues.PhpBytes]::Empty) 'string')) }
+                'session_regenerate_id' { @((New-PhpBuiltinSigParam 'delete_old_session' $true $false $false $true $false 'bool')) }
+                'session_decode' { @((New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string')) }
+                'session_encode' { @() }
+                'session_destroy' { @() }
+                'session_unset' { @() }
+                'session_gc' { @() }
+                'session_get_cookie_params' { @() }
+                'session_set_cookie_params' { @((New-PhpBuiltinSigParam 'lifetime_or_options' $false $false $false $true $null 'array|int'), (New-PhpBuiltinSigParam 'path' $true $false $false $true $null '?string'), (New-PhpBuiltinSigParam 'domain' $true $false $false $true $null '?string'), (New-PhpBuiltinSigParam 'secure' $true $false $false $true $null '?bool'), (New-PhpBuiltinSigParam 'httponly' $true $false $false $true $null '?bool')) }
+                'session_write_close' { @() }
+                'session_commit' { @() }
+                'session_abort' { @() }
+                'session_reset' { @() }
+                'session_status' { @() }
+                'session_register_shutdown' { @() }
+                'session_set_save_handler' { @((New-PhpBuiltinSigParam 'open' $false $false $false $true $null), (New-PhpBuiltinSigParam 'close' $true $false $false $true $null), (New-PhpBuiltinSigParam 'read' $true $false $false $true $null), (New-PhpBuiltinSigParam 'write' $true $false $false $true $null), (New-PhpBuiltinSigParam 'destroy' $true $false $false $true $null), (New-PhpBuiltinSigParam 'gc' $true $false $false $true $null), (New-PhpBuiltinSigParam 'create_sid' $true $false $false $true $null '?callable'), (New-PhpBuiltinSigParam 'validate_sid' $true $false $false $true $null '?callable'), (New-PhpBuiltinSigParam 'update_timestamp' $true $false $false $true $null '?callable')) }
+                'session_cache_limiter' { @((New-PhpBuiltinSigParam 'value' $true $false $false $true $null '?string')) }
+                'session_cache_expire' { @((New-PhpBuiltinSigParam 'value' $true $false $false $true $null '?int')) }
+                'session_start' { @((New-PhpBuiltinSigParam 'options' $true $false $false $true (New-PhpArray) 'array')) }
                 'sin' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'float')) }
                 'iterator_to_array' { @((New-PhpBuiltinSigParam 'iterator' $false $false $false $true $null 'Traversable|array'), (New-PhpBuiltinSigParam 'preserve_keys' $true $false $false $true $true 'bool')) }
                 'assert' { @((New-PhpBuiltinSigParam 'assertion'), (New-PhpBuiltinSigParam 'description' $true $false $false $true $null)) }

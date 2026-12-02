@@ -2130,7 +2130,7 @@
         function Get-PhpVariableSlot([string]$name) {
             # CLI-provided server data is a superglobal, including inside user
             # function frames. Existing non-host runs retain their prior setup.
-            if ($name -cin @('_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and $state.Globals.ContainsKey($name)) {
+            if (($name -ceq '_SESSION' -and -not $state.Vars.ContainsKey($name)) -or ($name -cin @('_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and $state.Globals.ContainsKey($name))) {
                 return [pscustomobject]@{ Store=$state.Globals; Key=$name }
             }
             if ($state.GlobalBindings.Contains($name)) {
@@ -2166,7 +2166,7 @@
                     Throw-PhpError 'Error' 'Using $this when not in object context' 'ALL PHP: Using $this when not in object context'
                 }
                 if (($PhpDiagnostics -or $isCli) -and $state.QuietDepth -eq 0) {
-                    $undefLabel = if ($name -cin @('_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','GLOBALS')) { 'Undefined global variable $' } else { 'Undefined variable $' }
+                    $undefLabel = if ($name -cin @('_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','_SESSION','GLOBALS')) { 'Undefined global variable $' } else { 'Undefined variable $' }
                     Write-PhpDiagnostic 2 ($undefLabel + $name)
                     return $null
                 }
