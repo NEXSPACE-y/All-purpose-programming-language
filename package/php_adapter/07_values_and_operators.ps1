@@ -678,7 +678,7 @@
             }
             if ($callbackFunction.Length -gt 0) {
                 $nullableSuffix = if ($callbackFunction -cin @('set_exception_handler','set_error_handler','libxml_set_external_entity_loader')) { ' or null' } else { '' }
-                $cbArgDesc = if ($callbackFunction -cin @('array_walk','array_walk_recursive')) { 'Argument #2 ($callback)' } elseif ($callbackFunction -ceq 'libxml_set_external_entity_loader') { 'Argument #1 ($resolver_function)' } else { 'Argument #1 ($callback)' }
+                $cbArgDesc = if ($callbackFunction -cin @('array_walk','array_walk_recursive','readline_callback_handler_install')) { 'Argument #2 ($callback)' } elseif ($callbackFunction -ceq 'libxml_set_external_entity_loader') { 'Argument #1 ($resolver_function)' } else { 'Argument #1 ($callback)' }
                 Throw-PhpError 'TypeError' ($callbackFunction+'(): '+$cbArgDesc+' must be a valid callback'+$nullableSuffix+', '+$callbackReason) $legacyText
             }
             Throw-PhpError 'Error' $message $legacyText

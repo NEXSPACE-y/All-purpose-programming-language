@@ -3897,14 +3897,30 @@ impl<'a> Vm<'a> {
             "function_exists" => {
                 let [n] = expect_1(args, "function_exists")?;
                 let fn_low = String::from_utf8_lossy(&n.to_bytes()?).to_ascii_lowercase();
-                Ok(PhpVal::Bool(self.functions.contains_key(&fn_low) || is_fast_vm_builtin(&fn_low)))
+                let is_rl = matches!(
+                    fn_low.as_str(),
+                    "readline"
+                        | "readline_info"
+                        | "readline_add_history"
+                        | "readline_clear_history"
+                        | "readline_list_history"
+                        | "readline_read_history"
+                        | "readline_write_history"
+                        | "readline_completion_function"
+                        | "readline_callback_handler_install"
+                        | "readline_callback_read_char"
+                        | "readline_callback_handler_remove"
+                        | "readline_redisplay"
+                        | "readline_on_new_line"
+                );
+                Ok(PhpVal::Bool(is_rl || self.functions.contains_key(&fn_low) || is_fast_vm_builtin(&fn_low)))
             }
             "extension_loaded" => {
                 let [n] = expect_1(args, "extension_loaded")?;
                 let ext = String::from_utf8_lossy(&n.to_bytes()?).to_ascii_lowercase();
                 let loaded = matches!(
                     ext.as_str(),
-                    "core" | "date" | "pcre" | "reflection" | "spl" | "standard" | "json" | "filter" | "hash" | "random" | "ctype" | "tokenizer" | "uri" | "calendar" | "bcmath" | "xmlwriter" | "iconv" | "libxml" | "xmlreader" | "xml" | "zlib" | "gmp" | "bz2" | "zip" | "simplexml" | "sqlite3" | "pdo" | "pdo_sqlite" | "session"
+                    "core" | "date" | "pcre" | "reflection" | "spl" | "standard" | "json" | "filter" | "hash" | "random" | "ctype" | "tokenizer" | "uri" | "calendar" | "bcmath" | "xmlwriter" | "iconv" | "libxml" | "xmlreader" | "xml" | "zlib" | "gmp" | "bz2" | "zip" | "simplexml" | "sqlite3" | "pdo" | "pdo_sqlite" | "session" | "readline"
                 );
                 Ok(PhpVal::Bool(loaded))
             }

@@ -5637,7 +5637,7 @@ class SessionHandler implements SessionHandlerInterface, SessionIdInterface {
             $ssp.SetVariable('phpTwo63', $phpTwo63)
             $ssp.SetVariable('phpNumericStringRx', $phpNumericStringRx)
             $ssp.SetVariable('phpLeadingNumericRx', $phpLeadingNumericRx)
-            foreach ($svName in @('ALLPhpConstantsCacheV9','ALLPhpFileTokenRxV10','ALLPhpTokenRxV9','ALLPhpNameRxV3','ALLPhpReservedNamesV3','ALLPhpBuiltinNamesCliV22','ALLPhpBuiltinNamesNonCliV22','ALLPhpPreludeAstPrivateThrowableSourceLoaderV18','ALLPhpPreludeClassesCacheV18','ALLPhpPreludeInterfacesCacheV18','ALLPhpPreludeTriggersV19','ALLPhpNullsafeSentinel','gotoScopeNextId','LastSubtypeMissingClass','unserPos')) {
+            foreach ($svName in @('ALLPhpConstantsCacheV10','ALLPhpFileTokenRxV10','ALLPhpTokenRxV9','ALLPhpNameRxV3','ALLPhpReservedNamesV3','ALLPhpBuiltinNamesCliV23','ALLPhpBuiltinNamesNonCliV23','ALLPhpPreludeAstPrivateThrowableSourceLoaderV18','ALLPhpPreludeClassesCacheV18','ALLPhpPreludeInterfacesCacheV18','ALLPhpPreludeTriggersV19','ALLPhpNullsafeSentinel','gotoScopeNextId','LastSubtypeMissingClass','unserPos')) {
                 $svVal = Get-Variable -Scope Script -Name $svName -ValueOnly -ErrorAction SilentlyContinue
                 if ($null -ne $svVal) { $ssp.SetVariable($svName, $svVal) }
             }

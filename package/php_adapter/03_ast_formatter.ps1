@@ -1327,6 +1327,19 @@
                 'session_cache_limiter' { @((New-PhpBuiltinSigParam 'value' $true $false $false $true $null '?string')) }
                 'session_cache_expire' { @((New-PhpBuiltinSigParam 'value' $true $false $false $true $null '?int')) }
                 'session_start' { @((New-PhpBuiltinSigParam 'options' $true $false $false $true (New-PhpArray) 'array')) }
+                'readline' { @((New-PhpBuiltinSigParam 'prompt' $true $false $false $true $null '?string')) }
+                'readline_info' { @((New-PhpBuiltinSigParam 'var_name' $true $false $false $true $null '?string'), (New-PhpBuiltinSigParam 'value' $true $false $false $true $null 'int|string|bool|null')) }
+                'readline_add_history' { @((New-PhpBuiltinSigParam 'prompt' $false $false $false $true $null 'string')) }
+                'readline_clear_history' { @() }
+                'readline_list_history' { @() }
+                'readline_read_history' { @((New-PhpBuiltinSigParam 'filename' $true $false $false $true $null '?string')) }
+                'readline_write_history' { @((New-PhpBuiltinSigParam 'filename' $true $false $false $true $null '?string')) }
+                'readline_completion_function' { @((New-PhpBuiltinSigParam 'callback' $false $false $false $true $null 'callable')) }
+                'readline_callback_handler_install' { @((New-PhpBuiltinSigParam 'prompt' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'callback' $false $false $false $true $null 'callable')) }
+                'readline_callback_read_char' { @() }
+                'readline_callback_handler_remove' { @() }
+                'readline_redisplay' { @() }
+                'readline_on_new_line' { @() }
                 'sin' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'float')) }
                 'iterator_to_array' { @((New-PhpBuiltinSigParam 'iterator' $false $false $false $true $null 'Traversable|array'), (New-PhpBuiltinSigParam 'preserve_keys' $true $false $false $true $true 'bool')) }
                 'assert' { @((New-PhpBuiltinSigParam 'assertion'), (New-PhpBuiltinSigParam 'description' $true $false $false $true $null)) }

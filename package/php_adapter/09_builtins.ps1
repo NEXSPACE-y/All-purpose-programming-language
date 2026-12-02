@@ -2721,6 +2721,31 @@
             }
             return $state['Session']
         }
+        function Get-PhpReadlineState {
+            if (-not $state.ContainsKey('Readline') -or $null -eq $state['Readline']) {
+                $state['Readline'] = @{
+                    LineBuffer = ''
+                    Point = [long]0
+                    End = [long]0
+                    Mark = [long]0
+                    Done = [long]0
+                    PendingInput = [long]0
+                    Prompt = ''
+                    TerminalName = ''
+                    CompletionAppendChar = ' '
+                    CompletionSuppressAppend = $false
+                    LibraryVersion = '8.2'
+                    ReadlineName = 'other'
+                    AttemptedCompletionOver = [long]0
+                    History = [System.Collections.Generic.List[string]]::new()
+                    CompletionCallback = $null
+                    CallbackInstalled = $false
+                    CallbackPrompt = ''
+                    CallbackFn = $null
+                }
+            }
+            return $state['Readline']
+        }
         function Get-PhpSessionStartedSuffix($sess) {
             if ($sess.ContainsKey('StartedAuto') -and [bool]$sess['StartedAuto']) {
                 return '(session started automatically)'
@@ -5376,14 +5401,14 @@
                 'extension_loaded' {
                     if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('extension_loaded() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
                     $extName = (Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'extension_loaded' 1 'extension')).ToLowerInvariant()
-                    return ($extName -in @('bcmath','bz2','calendar','core','ctype','date','filter','gmp','hash','iconv','json','libxml','pcre','pdo','pdo_sqlite','random','reflection','session','simplexml','spl','sqlite3','standard','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib'))
+                    return ($extName -in @('bcmath','bz2','calendar','core','ctype','date','filter','gmp','hash','iconv','json','libxml','pcre','pdo','pdo_sqlite','random','readline','reflection','session','simplexml','spl','sqlite3','standard','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib'))
                 }
                 'get_loaded_extensions' {
                     if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('get_loaded_extensions() expects at most 1 argument, ' + $callArgs.Count + ' given') }
                     $zendExt = if ($callArgs.Count -eq 1) { ConvertTo-PhpBuiltinBoolean $callArgs[0] 'get_loaded_extensions' 1 'zend_extensions' } else { $false }
                     $arr = New-PhpArray
                     if (-not $zendExt) {
-                        foreach ($en in @('Core','bcmath','bz2','calendar','ctype','date','filter','gmp','hash','iconv','json','libxml','pcre','PDO','pdo_sqlite','random','Reflection','session','SimpleXML','SPL','sqlite3','standard','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib')) {
+                        foreach ($en in @('Core','bcmath','bz2','calendar','ctype','date','filter','gmp','hash','iconv','json','libxml','pcre','PDO','pdo_sqlite','random','readline','Reflection','session','SimpleXML','SPL','sqlite3','standard','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib')) {
                             Set-PhpArrayItem $arr $null (To-PhpBytes $en) $true
                         }
                     }
@@ -5905,6 +5930,8 @@
                         'sqlite3' { @() }
                         'pdo' { @('pdo_drivers') }
                         'pdo_sqlite' { @() }
+                        'session' { @('session_name','session_module_name','session_save_path','session_id','session_create_id','session_regenerate_id','session_decode','session_encode','session_destroy','session_unset','session_gc','session_get_cookie_params','session_set_cookie_params','session_write_close','session_commit','session_abort','session_reset','session_status','session_register_shutdown','session_set_save_handler','session_cache_limiter','session_cache_expire','session_start') }
+                        'readline' { @('readline','readline_info','readline_add_history','readline_clear_history','readline_list_history','readline_read_history','readline_write_history','readline_completion_function','readline_callback_handler_install','readline_callback_read_char','readline_callback_handler_remove','readline_redisplay','readline_on_new_line') }
                         default { $null }
                     }
                     if ($null -eq $modList) { return $false }
@@ -11987,6 +12014,199 @@
                         $state.Ini['session.cookie_httponly'] = if (ConvertTo-PhpBuiltinBoolean $callArgs[4] 'session_set_cookie_params' 5 'httponly') { '1' } else { '0' }
                     }
                     return $true
+                }
+                'readline' {
+                    if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('readline() expects at most 1 argument, ' + $callArgs.Count + ' given') }
+                    $rl = Get-PhpReadlineState
+                    if ($callArgs.Count -eq 1 -and $null -ne $callArgs[0]) {
+                        $pBytes = ConvertTo-PhpBuiltinBytes $callArgs[0] 'readline' 1 'prompt'
+                        $rl.Prompt = Get-PhpHostText $pBytes
+                        if ($pBytes.Length -gt 0) { Write-PhpBytes $pBytes }
+                    }
+                    $inArr = if ($state.ContainsKey('StdinBytes') -and $null -ne $state['StdinBytes']) { [byte[]]$state['StdinBytes'] } else { [byte[]]@() }
+                    $curPos = if ($state.ContainsKey('StdinPos')) { [int]$state['StdinPos'] } else { 0 }
+                    if ($curPos -ge $inArr.Length) {
+                        return $false
+                    }
+                    $endIdx = $curPos
+                    $foundNl = $false
+                    while ($endIdx -lt $inArr.Length) {
+                        if ($inArr[$endIdx] -eq [byte]10) {
+                            $foundNl = $true
+                            break
+                        }
+                        $endIdx++
+                    }
+                    $sliceEnd = $endIdx
+                    if ($sliceEnd -gt $curPos -and $inArr[$sliceEnd - 1] -eq [byte]13) { $sliceEnd-- }
+                    $takeLen = $sliceEnd - $curPos
+                    $outB = New-Object byte[] $takeLen
+                    if ($takeLen -gt 0) { [Array]::Copy($inArr, $curPos, $outB, 0, $takeLen) }
+                    $state['StdinPos'] = [long]($(if ($foundNl) { $endIdx + 1 } else { $inArr.Length }))
+                    $linePhpB = [AllPhp.ByteValues.PhpBytes]::FromBytes($outB)
+                    $rl.LineBuffer = Get-PhpHostText $linePhpB
+                    $rl.Point = [long]$takeLen
+                    $rl.End = [long]$takeLen
+                    return $linePhpB
+                }
+                'readline_info' {
+                    if ($callArgs.Count -gt 2) { Throw-PhpError 'ArgumentCountError' ('readline_info() expects at most 2 arguments, ' + $callArgs.Count + ' given') }
+                    $rl = Get-PhpReadlineState
+                    if ($callArgs.Count -eq 0 -or ($callArgs.Count -eq 1 -and $null -eq $callArgs[0])) {
+                        $infoArr = New-PhpArray
+                        Set-PhpArrayItem $infoArr 'line_buffer' (To-PhpBytes $rl.LineBuffer) $false
+                        Set-PhpArrayItem $infoArr 'point' ([long]$rl.Point) $false
+                        Set-PhpArrayItem $infoArr 'end' ([long]$rl.End) $false
+                        Set-PhpArrayItem $infoArr 'mark' ([long]$rl.Mark) $false
+                        Set-PhpArrayItem $infoArr 'done' ([long]$rl.Done) $false
+                        Set-PhpArrayItem $infoArr 'pending_input' ([long]$rl.PendingInput) $false
+                        Set-PhpArrayItem $infoArr 'prompt' (To-PhpBytes $rl.Prompt) $false
+                        Set-PhpArrayItem $infoArr 'terminal_name' (To-PhpBytes $rl.TerminalName) $false
+                        Set-PhpArrayItem $infoArr 'completion_append_character' (To-PhpBytes $rl.CompletionAppendChar) $false
+                        Set-PhpArrayItem $infoArr 'completion_suppress_append' ([bool]$rl.CompletionSuppressAppend) $false
+                        Set-PhpArrayItem $infoArr 'library_version' (To-PhpBytes $rl.LibraryVersion) $false
+                        Set-PhpArrayItem $infoArr 'readline_name' (To-PhpBytes $rl.ReadlineName) $false
+                        Set-PhpArrayItem $infoArr 'attempted_completion_over' ([long]$rl.AttemptedCompletionOver) $false
+                        return $infoArr
+                    }
+                    $varName = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'readline_info' 1 'var_name')
+                    $getRlVal = {
+                        param([string]$vn)
+                        switch -Exact -CaseSensitive ($vn) {
+                            'line_buffer' { return (To-PhpBytes $rl.LineBuffer) }
+                            'point' { return [long]$rl.Point }
+                            'end' { return [long]$rl.End }
+                            'mark' { return [long]$rl.Mark }
+                            'done' { return [long]$rl.Done }
+                            'pending_input' { return [long]$rl.PendingInput }
+                            'prompt' { return (To-PhpBytes $rl.Prompt) }
+                            'terminal_name' { return (To-PhpBytes $rl.TerminalName) }
+                            'completion_append_character' { return (To-PhpBytes $rl.CompletionAppendChar) }
+                            'completion_suppress_append' { return [bool]$rl.CompletionSuppressAppend }
+                            'library_version' { return (To-PhpBytes $rl.LibraryVersion) }
+                            'readline_name' { return (To-PhpBytes $rl.ReadlineName) }
+                            'attempted_completion_over' { return [long]$rl.AttemptedCompletionOver }
+                            default { return $null }
+                        }
+                    }
+                    $oldVal = & $getRlVal $varName
+                    if ($callArgs.Count -eq 2 -and $null -ne $callArgs[1]) {
+                        $nv = $callArgs[1]
+                        switch -Exact -CaseSensitive ($varName) {
+                            'line_buffer' { $rl.LineBuffer = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $nv 'readline_info' 2 'value') }
+                            'readline_name' { $rl.ReadlineName = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $nv 'readline_info' 2 'value') }
+                            'attempted_completion_over' { $rl.AttemptedCompletionOver = ConvertTo-PhpBuiltinInteger $nv 'readline_info' 2 'value' }
+                            'done' { $rl.Done = ConvertTo-PhpBuiltinInteger $nv 'readline_info' 2 'value' }
+                            'pending_input' { $rl.PendingInput = ConvertTo-PhpBuiltinInteger $nv 'readline_info' 2 'value' }
+                            'mark' { $rl.Mark = ConvertTo-PhpBuiltinInteger $nv 'readline_info' 2 'value' }
+                            'completion_suppress_append' { $rl.CompletionSuppressAppend = ConvertTo-PhpBuiltinBoolean $nv 'readline_info' 2 'value' }
+                            'completion_append_character' {
+                                $cb = (ConvertTo-PhpBuiltinBytes $nv 'readline_info' 2 'value').ToArray()
+                                if ($cb.Length -eq 0 -or $cb[0] -eq 0) { $rl.CompletionAppendChar = '' }
+                                else { $rl.CompletionAppendChar = [char]$cb[0] }
+                            }
+                        }
+                    }
+                    return $oldVal
+                }
+                'readline_add_history' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('readline_add_history() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $rl = Get-PhpReadlineState
+                    $entry = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'readline_add_history' 1 'prompt')
+                    [void]$rl.History.Add($entry)
+                    return $true
+                }
+                'readline_clear_history' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('readline_clear_history() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    $rl = Get-PhpReadlineState
+                    $rl.History.Clear()
+                    return $true
+                }
+                'readline_list_history' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('readline_list_history() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    $rl = Get-PhpReadlineState
+                    $outH = New-PhpArray
+                    foreach ($item in $rl.History) {
+                        Set-PhpArrayItem $outH $null (To-PhpBytes $item) $true
+                    }
+                    return $outH
+                }
+                'readline_read_history' {
+                    if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('readline_read_history() expects at most 1 argument, ' + $callArgs.Count + ' given') }
+                    $rl = Get-PhpReadlineState
+                    if ($callArgs.Count -eq 0 -or $null -eq $callArgs[0]) { return $true }
+                    $fnStr = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'readline_read_history' 1 'filename')
+                    if ([string]::IsNullOrEmpty($fnStr)) { return $true }
+                    if (-not (Test-PhpOpenBasedir $fnStr 'readline_read_history' $true)) { return $false }
+                    $resolved = Resolve-PhpFilesystemPath $fnStr $false
+                    if (-not [System.IO.File]::Exists($resolved)) { return $false }
+                    try {
+                        $txt = [System.IO.File]::ReadAllText($resolved, [System.Text.UTF8Encoding]::new($false))
+                        if ($txt.Length -gt 0) {
+                            $lines = $txt -split "`r?`n"
+                            $limit = $lines.Length
+                            if ($limit -gt 0 -and $lines[$limit - 1] -ceq '') { $limit-- }
+                            for ($li = 0; $li -lt $limit; $li++) {
+                                [void]$rl.History.Add($lines[$li])
+                            }
+                        }
+                        return $true
+                    } catch {
+                        return $false
+                    }
+                }
+                'readline_write_history' {
+                    if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('readline_write_history() expects at most 1 argument, ' + $callArgs.Count + ' given') }
+                    $rl = Get-PhpReadlineState
+                    if ($callArgs.Count -eq 0 -or $null -eq $callArgs[0]) { return $false }
+                    $fnStr = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'readline_write_history' 1 'filename')
+                    if ([string]::IsNullOrEmpty($fnStr)) { return $false }
+                    if (-not (Test-PhpOpenBasedir $fnStr 'readline_write_history' $true)) { return $false }
+                    $resolved = Resolve-PhpFilesystemPath $fnStr $true
+                    try {
+                        $content = if ($rl.History.Count -gt 0) { ([string]::Join("`n", $rl.History) + "`n") } else { '' }
+                        [System.IO.File]::WriteAllText($resolved, $content, [System.Text.UTF8Encoding]::new($false))
+                        return $true
+                    } catch {
+                        return $false
+                    }
+                }
+                'readline_completion_function' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('readline_completion_function() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $rl = Get-PhpReadlineState
+                    $rl.CompletionCallback = Assert-PhpValueCallable $callArgs[0] 'readline_completion_function'
+                    return $true
+                }
+                'readline_callback_handler_install' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ('readline_callback_handler_install() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $rl = Get-PhpReadlineState
+                    $pBytes = ConvertTo-PhpBuiltinBytes $callArgs[0] 'readline_callback_handler_install' 1 'prompt'
+                    $cbFn = Assert-PhpValueCallable $callArgs[1] 'readline_callback_handler_install'
+                    $rl.CallbackInstalled = $true
+                    $rl.CallbackPrompt = Get-PhpHostText $pBytes
+                    $rl.CallbackFn = $cbFn
+                    if ($pBytes.Length -gt 0) { Write-PhpBytes $pBytes }
+                    return $true
+                }
+                'readline_callback_handler_remove' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('readline_callback_handler_remove() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    $rl = Get-PhpReadlineState
+                    if (-not [bool]$rl.CallbackInstalled) { return $false }
+                    $rl.CallbackInstalled = $false
+                    $rl.CallbackFn = $null
+                    return $true
+                }
+                'readline_callback_read_char' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('readline_callback_read_char() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    return $null
+                }
+                'readline_redisplay' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('readline_redisplay() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    return $null
+                }
+                'readline_on_new_line' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('readline_on_new_line() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    return $null
                 }
                 'headers_sent' {
                     if ($callArgs.Count -gt 2) {

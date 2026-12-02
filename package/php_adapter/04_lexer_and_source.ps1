@@ -2047,7 +2047,7 @@
 
 
         # Predefined constants. PHP_EOL is CRLF because the compatibility target is PHP on Windows.
-        if ($null -eq $script:ALLPhpConstantsCacheV9) {
+        if ($null -eq $script:ALLPhpConstantsCacheV10) {
             $cachedConstants = [System.Collections.Generic.Dictionary[string,object]]::new(
                 [AllPhp.ValidTextSymbols.Comparers]::Constant)
             $cachedConstants['PHP_EOL'] = "`r`n"
@@ -2583,14 +2583,15 @@
             $cachedConstants['PATHINFO_EXTENSION'] = [long]4
             $cachedConstants['PATHINFO_FILENAME'] = [long]8
             $cachedConstants['PATHINFO_ALL'] = [long]15
-            $script:ALLPhpConstantsCacheV9 = $cachedConstants
+            $cachedConstants['READLINE_LIB'] = 'readline'
+            $script:ALLPhpConstantsCacheV10 = $cachedConstants
         }
-        $phpConstants = $script:ALLPhpConstantsCacheV9
+        $phpConstants = $script:ALLPhpConstantsCacheV10
 
         # Names backed by the builtin dispatcher below. Unlike declarations collected while
         # parsing, these functions exist before execution, even if a call raises an exception.
-        if (($isCli -and $null -eq $script:ALLPhpBuiltinNamesCliV22) -or
-            (-not $isCli -and $null -eq $script:ALLPhpBuiltinNamesNonCliV22)) {
+        if (($isCli -and $null -eq $script:ALLPhpBuiltinNamesCliV23) -or
+            (-not $isCli -and $null -eq $script:ALLPhpBuiltinNamesNonCliV23)) {
             $builtNames = [System.Collections.Generic.HashSet[string]]::new([AllPhp.ValidTextSymbols.Comparers]::Ascii)
             foreach ($builtinName in @(
                 'get_included_files','get_required_files','get_include_path','set_include_path',
@@ -2658,17 +2659,18 @@
                 'pdo_drivers','tmpfile','clearstatcache','pathinfo',
                 'headers_list','output_reset_rewrite_vars',
                 'session_name','session_module_name','session_save_path','session_id','session_create_id','session_regenerate_id','session_decode','session_encode','session_destroy','session_unset','session_gc','session_get_cookie_params','session_set_cookie_params','session_write_close','session_commit','session_abort','session_reset','session_status','session_register_shutdown','session_set_save_handler','session_cache_limiter','session_cache_expire','session_start',
+                'readline','readline_info','readline_add_history','readline_clear_history','readline_list_history','readline_read_history','readline_write_history','readline_completion_function','readline_callback_handler_install','readline_callback_read_char','readline_callback_handler_remove','readline_redisplay','readline_on_new_line',
                 'all_eval','all_call','__all_inline_exec'
             )) { [void]$builtNames.Add($builtinName) }
             if ($isCli) {
                 [void]$builtNames.Add('exit')
                 [void]$builtNames.Add('die')
-                $script:ALLPhpBuiltinNamesCliV22 = $builtNames
+                $script:ALLPhpBuiltinNamesCliV23 = $builtNames
             } else {
-                $script:ALLPhpBuiltinNamesNonCliV22 = $builtNames
+                $script:ALLPhpBuiltinNamesNonCliV23 = $builtNames
             }
         }
-        if ($isCli) { $phpBuiltinNames = $script:ALLPhpBuiltinNamesCliV22 } else { $phpBuiltinNames = $script:ALLPhpBuiltinNamesNonCliV22 }
+        if ($isCli) { $phpBuiltinNames = $script:ALLPhpBuiltinNamesCliV23 } else { $phpBuiltinNames = $script:ALLPhpBuiltinNamesNonCliV23 }
 
         if ($null -eq $script:ALLPhpNullsafeSentinel) {
             $script:ALLPhpNullsafeSentinel = [pscustomobject]@{ PhpType='nullsafe_short_circuit' }
