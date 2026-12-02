@@ -2057,6 +2057,361 @@ class SQLite3Result {
         return __all_internal_dispatch('SQLite3Result::finalize', $this);
     }
 }
+class PDOException extends RuntimeException {
+    public ?array $errorInfo = null;
+}
+#[AllowDynamicProperties]
+class PDORow implements ArrayAccess {
+    public string $queryString = '';
+    public function __construct() {
+        __all_internal_dispatch('PDORow::__construct', $this);
+    }
+    public function __get(string $name): mixed {
+        return __all_internal_dispatch('PDORow::__get', $this, $name);
+    }
+    public function __isset(string $name): bool {
+        return __all_internal_dispatch('PDORow::__isset', $this, $name);
+    }
+    public function __set(string $name, mixed $value): void {
+        __all_internal_dispatch('PDORow::__set', $this, $name, $value);
+    }
+    public function __unset(string $name): void {
+        __all_internal_dispatch('PDORow::__unset', $this, $name);
+    }
+    public function offsetExists(mixed $offset): bool {
+        return __all_internal_dispatch('PDORow::offsetExists', $this, $offset);
+    }
+    public function offsetGet(mixed $offset): mixed {
+        return __all_internal_dispatch('PDORow::offsetGet', $this, $offset);
+    }
+    public function offsetSet(mixed $offset, mixed $value): void {
+        __all_internal_dispatch('PDORow::offsetSet', $this, $offset, $value);
+    }
+    public function offsetUnset(mixed $offset): void {
+        __all_internal_dispatch('PDORow::offsetUnset', $this, $offset);
+    }
+}
+class PDO {
+    public const int PARAM_BOOL = 5;
+    public const int PARAM_NULL = 0;
+    public const int PARAM_INT = 1;
+    public const int PARAM_STR = 2;
+    public const int PARAM_LOB = 3;
+    public const int PARAM_STMT = 4;
+    public const int PARAM_INPUT_OUTPUT = 2147483648;
+    public const int PARAM_STR_NATL = 1073741824;
+    public const int PARAM_STR_CHAR = 536870912;
+    public const int PARAM_EVT_ALLOC = 0;
+    public const int PARAM_EVT_FREE = 1;
+    public const int PARAM_EVT_EXEC_PRE = 2;
+    public const int PARAM_EVT_EXEC_POST = 3;
+    public const int PARAM_EVT_FETCH_PRE = 4;
+    public const int PARAM_EVT_FETCH_POST = 5;
+    public const int PARAM_EVT_NORMALIZE = 6;
+    public const int FETCH_DEFAULT = 0;
+    public const int FETCH_LAZY = 1;
+    public const int FETCH_ASSOC = 2;
+    public const int FETCH_NUM = 3;
+    public const int FETCH_BOTH = 4;
+    public const int FETCH_OBJ = 5;
+    public const int FETCH_BOUND = 6;
+    public const int FETCH_COLUMN = 7;
+    public const int FETCH_CLASS = 8;
+    public const int FETCH_INTO = 9;
+    public const int FETCH_FUNC = 10;
+    public const int FETCH_NAMED = 11;
+    public const int FETCH_KEY_PAIR = 12;
+    public const int FETCH_GROUP = 65536;
+    public const int FETCH_UNIQUE = 196608;
+    public const int FETCH_CLASSTYPE = 262144;
+    public const int FETCH_SERIALIZE = 524288;
+    public const int FETCH_PROPS_LATE = 1048576;
+    public const int ATTR_AUTOCOMMIT = 0;
+    public const int ATTR_PREFETCH = 1;
+    public const int ATTR_TIMEOUT = 2;
+    public const int ATTR_ERRMODE = 3;
+    public const int ATTR_SERVER_VERSION = 4;
+    public const int ATTR_CLIENT_VERSION = 5;
+    public const int ATTR_SERVER_INFO = 6;
+    public const int ATTR_CONNECTION_STATUS = 7;
+    public const int ATTR_CASE = 8;
+    public const int ATTR_CURSOR_NAME = 9;
+    public const int ATTR_CURSOR = 10;
+    public const int ATTR_ORACLE_NULLS = 11;
+    public const int ATTR_PERSISTENT = 12;
+    public const int ATTR_STATEMENT_CLASS = 13;
+    public const int ATTR_FETCH_TABLE_NAMES = 14;
+    public const int ATTR_FETCH_CATALOG_NAMES = 15;
+    public const int ATTR_DRIVER_NAME = 16;
+    public const int ATTR_STRINGIFY_FETCHES = 17;
+    public const int ATTR_MAX_COLUMN_LEN = 18;
+    public const int ATTR_DEFAULT_FETCH_MODE = 19;
+    public const int ATTR_EMULATE_PREPARES = 20;
+    public const int ATTR_DEFAULT_STR_PARAM = 21;
+    public const int ERRMODE_SILENT = 0;
+    public const int ERRMODE_WARNING = 1;
+    public const int ERRMODE_EXCEPTION = 2;
+    public const int CASE_NATURAL = 0;
+    public const int CASE_UPPER = 1;
+    public const int CASE_LOWER = 2;
+    public const int NULL_NATURAL = 0;
+    public const int NULL_EMPTY_STRING = 1;
+    public const int NULL_TO_STRING = 2;
+    public const string ERR_NONE = '00000';
+    public const int FETCH_ORI_NEXT = 0;
+    public const int FETCH_ORI_PRIOR = 1;
+    public const int FETCH_ORI_FIRST = 2;
+    public const int FETCH_ORI_LAST = 3;
+    public const int FETCH_ORI_ABS = 4;
+    public const int FETCH_ORI_REL = 5;
+    public const int CURSOR_FWDONLY = 0;
+    public const int CURSOR_SCROLL = 1;
+    public const int SQLITE_DETERMINISTIC = 2048;
+    public const int SQLITE_ATTR_OPEN_FLAGS = 1000;
+    public const int SQLITE_OPEN_READONLY = 1;
+    public const int SQLITE_OPEN_READWRITE = 2;
+    public const int SQLITE_OPEN_CREATE = 4;
+    public const int SQLITE_ATTR_READONLY_STATEMENT = 1001;
+    public const int SQLITE_ATTR_EXTENDED_RESULT_CODES = 1002;
+    public const int SQLITE_ATTR_BUSY_STATEMENT = 1003;
+    public function __construct(string $dsn, ?string $username = null, #[SensitiveParameter] ?string $password = null, ?array $options = null) {
+        __all_internal_dispatch('PDO::__construct', $this, $dsn, $username, $password, $options);
+    }
+    public function __destruct() {
+        __all_internal_dispatch('PDO::__destruct', $this);
+    }
+    public function __clone(): void {
+        throw new Error('Trying to clone an uncloneable object of class ' . static::class);
+    }
+    public function __sleep(): array {
+        throw new Exception('Serialization of \'' . static::class . '\' is not allowed');
+    }
+    public function __wakeup(): void {
+        throw new Exception('Unserialization of \'' . static::class . '\' is not allowed');
+    }
+    public static function connect(string $dsn, ?string $username = null, ?string $password = null, ?array $options = null): static {
+        return __all_internal_dispatch('PDO::connect', static::class, $dsn, $username, $password, $options);
+    }
+    public function beginTransaction(): bool {
+        return __all_internal_dispatch('PDO::beginTransaction', $this);
+    }
+    public function commit(): bool {
+        return __all_internal_dispatch('PDO::commit', $this);
+    }
+    public function rollBack(): bool {
+        return __all_internal_dispatch('PDO::rollBack', $this);
+    }
+    public function inTransaction(): bool {
+        return __all_internal_dispatch('PDO::inTransaction', $this);
+    }
+    public function errorCode(): ?string {
+        return __all_internal_dispatch('PDO::errorCode', $this);
+    }
+    public function errorInfo(): array {
+        return __all_internal_dispatch('PDO::errorInfo', $this);
+    }
+    public function exec(string $statement): int|false {
+        return __all_internal_dispatch('PDO::exec', $this, $statement);
+    }
+    public function getAttribute(int $attribute): mixed {
+        return __all_internal_dispatch('PDO::getAttribute', $this, $attribute);
+    }
+    public function setAttribute(int $attribute, mixed $value): bool {
+        return __all_internal_dispatch('PDO::setAttribute', $this, $attribute, $value);
+    }
+    public static function getAvailableDrivers(): array {
+        return __all_internal_dispatch('PDO::getAvailableDrivers');
+    }
+    public function lastInsertId(?string $name = null): string|false {
+        return __all_internal_dispatch('PDO::lastInsertId', $this, $name);
+    }
+    public function prepare(string $query, array $options = []): PDOStatement|false {
+        return __all_internal_dispatch('PDO::prepare', $this, $query, $options);
+    }
+    public function query(string $query, ?int $fetchMode = null, mixed ...$fetchModeArgs): PDOStatement|false {
+        return __all_internal_dispatch('PDO::query', $this, $query, $fetchMode, $fetchModeArgs);
+    }
+    public function quote(string $string, int $type = 2): string|false {
+        return __all_internal_dispatch('PDO::quote', $this, $string, $type);
+    }
+    public function sqliteCreateFunction(string $function_name, mixed $callback, int $num_args = -1, int $flags = 0): bool {
+        return __all_internal_dispatch('PDO::sqliteCreateFunction', $this, $function_name, $callback, $num_args, $flags);
+    }
+    public function sqliteCreateAggregate(string $function_name, mixed $step_callback, mixed $finalize_callback, int $num_args = -1): bool {
+        return __all_internal_dispatch('PDO::sqliteCreateAggregate', $this, $function_name, $step_callback, $finalize_callback, $num_args);
+    }
+    public function sqliteCreateCollation(string $name, mixed $callback): bool {
+        return __all_internal_dispatch('PDO::sqliteCreateCollation', $this, $name, $callback);
+    }
+    public function sqliteOpenBlob(string $table, string $column, int $rowid, ?string $dbname = 'main', int $flags = 1) {
+        return __all_internal_dispatch('PDO::sqliteOpenBlob', $this, $table, $column, $rowid, $dbname, $flags);
+    }
+}
+class Pdo\Sqlite extends PDO {
+    public const int DETERMINISTIC = 2048;
+    public const int OPEN_READONLY = 1;
+    public const int OPEN_READWRITE = 2;
+    public const int OPEN_CREATE = 4;
+    public const int ATTR_OPEN_FLAGS = 1000;
+    public const int ATTR_READONLY_STATEMENT = 1001;
+    public const int ATTR_EXTENDED_RESULT_CODES = 1002;
+    public const int ATTR_BUSY_STATEMENT = 1003;
+    public const int ATTR_EXPLAIN_STATEMENT = 1004;
+    public const int ATTR_TRANSACTION_MODE = 1005;
+    public const int TRANSACTION_MODE_DEFERRED = 0;
+    public const int TRANSACTION_MODE_IMMEDIATE = 1;
+    public const int TRANSACTION_MODE_EXCLUSIVE = 2;
+    public const int EXPLAIN_MODE_PREPARED = 0;
+    public const int EXPLAIN_MODE_EXPLAIN = 1;
+    public const int EXPLAIN_MODE_EXPLAIN_QUERY_PLAN = 2;
+    public const int OK = 0;
+    public const int DENY = 1;
+    public const int IGNORE = 2;
+    public const int CREATE_INDEX = 1;
+    public const int CREATE_TABLE = 2;
+    public const int CREATE_TEMP_INDEX = 3;
+    public const int CREATE_TEMP_TABLE = 4;
+    public const int CREATE_TEMP_TRIGGER = 5;
+    public const int CREATE_TEMP_VIEW = 6;
+    public const int CREATE_TRIGGER = 7;
+    public const int CREATE_VIEW = 8;
+    public const int DELETE = 9;
+    public const int DROP_INDEX = 10;
+    public const int DROP_TABLE = 11;
+    public const int DROP_TEMP_INDEX = 12;
+    public const int DROP_TEMP_TABLE = 13;
+    public const int DROP_TEMP_TRIGGER = 14;
+    public const int DROP_TEMP_VIEW = 15;
+    public const int DROP_TRIGGER = 16;
+    public const int DROP_VIEW = 17;
+    public const int INSERT = 18;
+    public const int PRAGMA = 19;
+    public const int READ = 20;
+    public const int SELECT = 21;
+    public const int TRANSACTION = 22;
+    public const int UPDATE = 23;
+    public const int ATTACH = 24;
+    public const int DETACH = 25;
+    public const int ALTER_TABLE = 26;
+    public const int REINDEX = 27;
+    public const int ANALYZE = 28;
+    public const int CREATE_VTABLE = 29;
+    public const int DROP_VTABLE = 30;
+    public const int FUNCTION = 31;
+    public const int SAVEPOINT = 32;
+    public const int RECURSIVE = 33;
+    public const int COPY = 0;
+    public function createFunction(string $function_name, mixed $callback, int $num_args = -1, int $flags = 0): bool {
+        return __all_internal_dispatch('Pdo\Sqlite::createFunction', $this, $function_name, $callback, $num_args, $flags);
+    }
+    public function createAggregate(string $name, mixed $step, mixed $finalize, int $numArgs = -1): bool {
+        return __all_internal_dispatch('Pdo\Sqlite::createAggregate', $this, $name, $step, $finalize, $numArgs);
+    }
+    public function createCollation(string $name, mixed $callback): bool {
+        return __all_internal_dispatch('Pdo\Sqlite::createCollation', $this, $name, $callback);
+    }
+    public function openBlob(string $table, string $column, int $rowid, ?string $dbname = 'main', int $flags = 1) {
+        return __all_internal_dispatch('Pdo\Sqlite::openBlob', $this, $table, $column, $rowid, $dbname, $flags);
+    }
+    public function loadExtension(string $name): bool {
+        return __all_internal_dispatch('Pdo\Sqlite::loadExtension', $this, $name);
+    }
+    public function setAuthorizer(?callable $callback): bool {
+        return __all_internal_dispatch('Pdo\Sqlite::setAuthorizer', $this, $callback);
+    }
+}
+class PDOStatement implements IteratorAggregate {
+    public string $queryString;
+    public function bindColumn(string|int $column, mixed &$var, int $type = 2, int $maxLength = 0, mixed $driverOptions = null): bool {
+        return __all_internal_dispatch('PDOStatement::bindColumn', $this, $column, $type, $var);
+    }
+    public function bindParam(string|int $param, mixed &$var, int $type = 2, int $maxLength = 0, mixed $driverOptions = null): bool {
+        return __all_internal_dispatch('PDOStatement::bindParam', $this, $param, $type, $var);
+    }
+    public function bindValue(string|int $param, mixed $value, int $type = 2): bool {
+        return __all_internal_dispatch('PDOStatement::bindValue', $this, $param, $value, $type);
+    }
+    public function closeCursor(): bool {
+        return __all_internal_dispatch('PDOStatement::closeCursor', $this);
+    }
+    public function columnCount(): int {
+        return __all_internal_dispatch('PDOStatement::columnCount', $this);
+    }
+    public function debugDumpParams(): ?bool {
+        return __all_internal_dispatch('PDOStatement::debugDumpParams', $this);
+    }
+    public function errorCode(): ?string {
+        return __all_internal_dispatch('PDOStatement::errorCode', $this);
+    }
+    public function errorInfo(): array {
+        return __all_internal_dispatch('PDOStatement::errorInfo', $this);
+    }
+    public function execute(?array $params = null): bool {
+        return __all_internal_dispatch('PDOStatement::execute', $this, $params);
+    }
+    public function fetch(int $mode = 0, int $cursorOrientation = 0, int $cursorOffset = 0): mixed {
+        return __all_internal_dispatch('PDOStatement::fetch', $this, $mode, $cursorOrientation, $cursorOffset);
+    }
+    public function fetchAll(int $mode = 0, mixed ...$args): array {
+        return __all_internal_dispatch('PDOStatement::fetchAll', $this, $mode, $args);
+    }
+    public function fetchColumn(int $column = 0): mixed {
+        return __all_internal_dispatch('PDOStatement::fetchColumn', $this, $column);
+    }
+    public function fetchObject(?string $class = 'stdClass', array $constructorArgs = []): object|false {
+        return __all_internal_dispatch('PDOStatement::fetchObject', $this, $class, $constructorArgs);
+    }
+    public function getAttribute(int $name): mixed {
+        return __all_internal_dispatch('PDOStatement::getAttribute', $this, $name);
+    }
+    public function setAttribute(int $attribute, mixed $value): bool {
+        return __all_internal_dispatch('PDOStatement::setAttribute', $this, $attribute, $value);
+    }
+    public function getColumnMeta(int $column): array|false {
+        return __all_internal_dispatch('PDOStatement::getColumnMeta', $this, $column);
+    }
+    public function nextRowset(): bool {
+        return false;
+    }
+    public function rowCount(): int {
+        return __all_internal_dispatch('PDOStatement::rowCount', $this);
+    }
+    public function setFetchMode(int $mode, mixed ...$args): bool {
+        return __all_internal_dispatch('PDOStatement::setFetchMode', $this, $mode, $args);
+    }
+    public function getIterator(): Iterator {
+        return new PDOStatementIterator($this);
+    }
+    public function __clone(): void {
+        throw new Error('Trying to clone an uncloneable object of class ' . static::class);
+    }
+    public function __sleep(): array {
+        throw new Exception('Serialization of \'' . static::class . '\' is not allowed');
+    }
+    public function __wakeup(): void {
+        throw new Exception('Unserialization of \'' . static::class . '\' is not allowed');
+    }
+}
+class PDOStatementIterator implements Iterator {
+    public function __construct(PDOStatement $stmt) {
+        __all_internal_dispatch('PDOStatementIterator::__construct', $this, $stmt);
+    }
+    public function current(): mixed {
+        return __all_internal_dispatch('PDOStatementIterator::current', $this);
+    }
+    public function key(): mixed {
+        return __all_internal_dispatch('PDOStatementIterator::key', $this);
+    }
+    public function next(): void {
+        __all_internal_dispatch('PDOStatementIterator::next', $this);
+    }
+    public function rewind(): void {
+        __all_internal_dispatch('PDOStatementIterator::rewind', $this);
+    }
+    public function valid(): bool {
+        return __all_internal_dispatch('PDOStatementIterator::valid', $this);
+    }
+}
 '@
         if ($null -eq $script:ALLPhpPreludeTriggersV18) {
             $triggers = [System.Collections.Generic.HashSet[string]]::new(
@@ -2066,7 +2421,7 @@ class SQLite3Result {
                 'DomainException','InvalidArgumentException','LengthException','OutOfRangeException',
                 'OutOfBoundsException','OverflowException','RangeException','UnderflowException',
                 'UnexpectedValueException','JsonException','TypeError','ArgumentCountError','ValueError',
-                'ArithmeticError','DivisionByZeroError','AssertionError','UnhandledMatchError','Traversable','Iterator','EmptyIterator','OuterIterator','RecursiveIterator','IteratorAggregate','Countable','JsonSerializable','ArrayAccess','Serializable','__PHP_Incomplete_Class','Attribute','AllowDynamicProperties','Deprecated','NoDiscard','Override','DelayedTargetValidation','ReturnTypeWillChange','SensitiveParameter','SensitiveParameterValue','WeakReference','WeakMap','WeakMapIterator','MultipleIterator','Random\Engine','Random\CryptoSafeEngine','Random\RandomError','Random\BrokenRandomEngineError','Random\RandomException','Random\Engine\Mt19937','Random\Engine\PcgOneseq128XslRr64','Random\Engine\Xoshiro256StarStar','Random\Engine\Secure','Random\IntervalBoundary','Random\Randomizer','Filter\FilterException','Filter\FilterFailedException','FilterException','FilterFailedException','Generator','ClosedGeneratorException','Fiber','FiberError','ReflectionException','ReflectionType','ReflectionNamedType','ReflectionUnionType','ReflectionIntersectionType','ReflectionAttribute','ReflectionParameter','ReflectionProperty','ReflectionFunction','ReflectionMethod','ReflectionClass','ReflectionObject','ReflectionConstant','ReflectionClassConstant','UnitEnum','BackedEnum','PropertyHookType','RoundingMode','ReflectionEnum','ReflectionEnumUnitCase','ReflectionEnumBackedCase','SplObjectStorage','ArrayIterator','ArrayObject','IteratorIterator','InfiniteIterator','LimitIterator','SplFileInfo','RecursiveDirectoryIterator','FilterIterator','CallbackFilterIterator','RegexIterator','RecursiveArrayIterator','RecursiveIteratorIterator','SplDoublyLinkedList','SplStack','SplFixedArray','SplObserver','SplSubject','ReflectionReference','php_user_filter','Closure','DateTimeInterface','DateInterval','DateTimeZone','DateTime','DateTimeImmutable','Uri\UriComparisonMode','Uri\UriError','Uri\UriException','Uri\InvalidUriException','Uri\Rfc3986\Uri','Uri\WhatWg\UrlValidationErrorType','Uri\WhatWg\UrlValidationError','Uri\WhatWg\InvalidUrlException','Uri\WhatWg\Url','Directory','PhpToken','HashContext','BcMath\Number','BcMath','Number','XMLWriter','XmlWriter','XMLReader','XmlReader','XMLParser','XmlParser','DeflateContext','InflateContext','LibXMLError','libxml_get_errors','libxml_get_last_error','xml_parser_create','xml_parser_create_ns','deflate_init','inflate_init','xmlwriter_open_uri','xmlwriter_open_memory','GMP','gmp_init','gmp_import','gmp_export','gmp_intval','gmp_strval','gmp_add','gmp_sub','gmp_mul','gmp_div','gmp_div_q','gmp_div_r','gmp_div_qr','gmp_mod','gmp_divexact','gmp_pow','gmp_powm','gmp_sqrt','gmp_sqrtrem','gmp_root','gmp_rootrem','gmp_gcd','gmp_gcdext','gmp_lcm','gmp_invert','gmp_random_bits','gmp_random_range','ZipArchive','zip_open','SimpleXMLElement','SimpleXMLIterator','simplexml_load_string','simplexml_load_file','simplexml_import_dom','SQLite3','SQLite3Stmt','SQLite3Result','SQLite3Exception','dir','yield')) {
+                'ArithmeticError','DivisionByZeroError','AssertionError','UnhandledMatchError','Traversable','Iterator','EmptyIterator','OuterIterator','RecursiveIterator','IteratorAggregate','Countable','JsonSerializable','ArrayAccess','Serializable','__PHP_Incomplete_Class','Attribute','AllowDynamicProperties','Deprecated','NoDiscard','Override','DelayedTargetValidation','ReturnTypeWillChange','SensitiveParameter','SensitiveParameterValue','WeakReference','WeakMap','WeakMapIterator','MultipleIterator','Random\Engine','Random\CryptoSafeEngine','Random\RandomError','Random\BrokenRandomEngineError','Random\RandomException','Random\Engine\Mt19937','Random\Engine\PcgOneseq128XslRr64','Random\Engine\Xoshiro256StarStar','Random\Engine\Secure','Random\IntervalBoundary','Random\Randomizer','Filter\FilterException','Filter\FilterFailedException','FilterException','FilterFailedException','Generator','ClosedGeneratorException','Fiber','FiberError','ReflectionException','ReflectionType','ReflectionNamedType','ReflectionUnionType','ReflectionIntersectionType','ReflectionAttribute','ReflectionParameter','ReflectionProperty','ReflectionFunction','ReflectionMethod','ReflectionClass','ReflectionObject','ReflectionConstant','ReflectionClassConstant','UnitEnum','BackedEnum','PropertyHookType','RoundingMode','ReflectionEnum','ReflectionEnumUnitCase','ReflectionEnumBackedCase','SplObjectStorage','ArrayIterator','ArrayObject','IteratorIterator','InfiniteIterator','LimitIterator','SplFileInfo','RecursiveDirectoryIterator','FilterIterator','CallbackFilterIterator','RegexIterator','RecursiveArrayIterator','RecursiveIteratorIterator','SplDoublyLinkedList','SplStack','SplFixedArray','SplObserver','SplSubject','ReflectionReference','php_user_filter','Closure','DateTimeInterface','DateInterval','DateTimeZone','DateTime','DateTimeImmutable','Uri\UriComparisonMode','Uri\UriError','Uri\UriException','Uri\InvalidUriException','Uri\Rfc3986\Uri','Uri\WhatWg\UrlValidationErrorType','Uri\WhatWg\UrlValidationError','Uri\WhatWg\InvalidUrlException','Uri\WhatWg\Url','Directory','PhpToken','HashContext','BcMath\Number','BcMath','Number','XMLWriter','XmlWriter','XMLReader','XmlReader','XMLParser','XmlParser','DeflateContext','InflateContext','LibXMLError','libxml_get_errors','libxml_get_last_error','xml_parser_create','xml_parser_create_ns','deflate_init','inflate_init','xmlwriter_open_uri','xmlwriter_open_memory','GMP','gmp_init','gmp_import','gmp_export','gmp_intval','gmp_strval','gmp_add','gmp_sub','gmp_mul','gmp_div','gmp_div_q','gmp_div_r','gmp_div_qr','gmp_mod','gmp_divexact','gmp_pow','gmp_powm','gmp_sqrt','gmp_sqrtrem','gmp_root','gmp_rootrem','gmp_gcd','gmp_gcdext','gmp_lcm','gmp_invert','gmp_random_bits','gmp_random_range','ZipArchive','zip_open','SimpleXMLElement','SimpleXMLIterator','simplexml_load_string','simplexml_load_file','simplexml_import_dom','SQLite3','SQLite3Stmt','SQLite3Result','SQLite3Exception','PDO','PDOStatement','PDOException','PDORow','Pdo\Sqlite','PDO\Sqlite','Sqlite','pdo_drivers','dir','yield')) {
                 [void]$triggers.Add($word)
             }
             $script:ALLPhpPreludeTriggersV18 = $triggers
@@ -7559,7 +7914,15 @@ class SQLite3Result {
                         }
                     }
                     try {
-                        $ret = Invoke-PhpValueCallable $entry.Fn $phpArgs 'SQLite3::createFunction' $null $true
+                        $savedCbCtx = $state.ClassContext
+                        if ($entry.PSObject.Properties['CallerScope'] -and -not [string]::IsNullOrEmpty([string]$entry.CallerScope)) {
+                            $state.ClassContext = [string]$entry.CallerScope
+                        }
+                        try {
+                            $ret = Invoke-PhpValueCallable $entry.Fn $phpArgs 'SQLite3::createFunction' $null $true
+                        } finally {
+                            $state.ClassContext = $savedCbCtx
+                        }
                         return (Convert-PhpToSqlite3Val $ret 0 $false)
                     } catch {
                         $th = Get-PhpThrown $_
@@ -7671,7 +8034,12 @@ class SQLite3Result {
                     $pa = [AllPhp.ByteValues.PhpBytes]::FromBytes($a)
                     $pb = [AllPhp.ByteValues.PhpBytes]::FromBytes($b)
                     try {
-                        $ret = Invoke-PhpValueCallable $entry.Fn @($pa, $pb) 'SQLite3::createCollation' $null $true
+                        $cbCaller = if ($entry.Kind -ceq 'pdo_collation') { 'PDO::query' } else { 'SQLite3::createCollation' }
+                        $ret = Invoke-PhpValueCallable $entry.Fn @($pa, $pb) $cbCaller $null $true
+                        if ($entry.Kind -ceq 'pdo_collation' -and -not ($ret -is [int] -or $ret -is [long])) {
+                            $gotT = Get-PhpBuiltinTypeName $ret
+                            Throw-PhpError 'TypeError' ('PDO::query(): Return value of the collation callback must be of type int, ' + $gotT + ' returned')
+                        }
                         $iv = [long](Convert-PhpCast $ret 'int')
                         if ($iv -lt 0) { return -1 }
                         if ($iv -gt 0) { return 1 }
@@ -8299,6 +8667,1710 @@ class SQLite3Result {
                     'SQLite3Result::reset' { return [bool]$sr.Reset() }
                 }
                 return $false
+            }
+            return $false
+        }
+        function New-PhpPdoExceptionObject([string]$message, [string]$sqlState = 'HY000', $errorInfoArr = $null, $prevEx = $null) {
+            Ensure-PhpPrelude
+            $obj = [pscustomobject]@{
+                PhpType = 'object'; Id = (New-PhpObjectId); Class = 'PDOException'
+                Props = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                PrivateProps = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                UnsetProps = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+            }
+            if (-not $state.ParsingInternalPrelude) { [void]$state.TrackedObjects.Add($obj) }
+            $obj.Props['message'] = if ($null -eq $message) { [AllPhp.ByteValues.PhpBytes]::Empty } else { To-PhpBytes $message }
+            $obj.Props['code'] = To-PhpBytes $sqlState
+            $obj.Props['errorInfo'] = $errorInfoArr
+            Set-PhpThrowablePrivateProp $obj 'string' ([AllPhp.ByteValues.PhpBytes]::Empty)
+            Set-PhpThrowablePrivateProp $obj 'previous' $prevEx
+            Initialize-PhpThrowable $obj
+            return $obj
+        }
+        function New-PhpPdoErrorInfoArray([string]$sqlState, $driverCode, $driverMsg) {
+            $arr = New-PhpArray
+            Set-PhpArrayItem $arr ([long]0) (To-PhpBytes $sqlState) $false
+            Set-PhpArrayItem $arr ([long]1) $(if ($null -eq $driverCode) { $null } else { [long]$driverCode }) $false
+            Set-PhpArrayItem $arr ([long]2) $(if ($null -eq $driverMsg) { $null } else { To-PhpBytes ([string]$driverMsg) }) $false
+            return $arr
+        }
+        function Get-PhpPdoDriverCode($pdoState, $resObj) {
+            if ($null -ne $pdoState -and [bool]$pdoState.Attributes[1002]) {
+                return [long]$resObj.ExtendedErrorCode
+            }
+            return [long]$resObj.ErrorCode
+        }
+        function Assert-PhpPdoCallable($cb, [string]$funcLabel, [int]$argNum, [string]$argName) {
+            $callerScope = ''
+            if ($null -ne $state.CallStack -and $state.CallStack.Count -ge 2) {
+                for ($si = $state.CallStack.Count - 2; $si -ge 0; $si--) {
+                    $fn = [string]$state.CallStack[$si].Name
+                    if ([string]::IsNullOrEmpty($fn)) { continue }
+                    $idxArrow = $fn.IndexOf('->')
+                    $idxColon = $fn.IndexOf('::')
+                    $sepIdx = if ($idxArrow -gt 0 -and ($idxColon -lt 0 -or $idxArrow -lt $idxColon)) { $idxArrow } else { $idxColon }
+                    if ($sepIdx -gt 0) {
+                        $ownerPart = $fn.Substring(0, $sepIdx)
+                        if ($ownerPart -cne 'PDO' -and $ownerPart -cne 'Pdo\Sqlite' -and $ownerPart -cne 'PDOStatement') {
+                            $callerScope = $ownerPart
+                            break
+                        }
+                    } else {
+                        break
+                    }
+                }
+            }
+            $savedCtx = $state.ClassContext
+            if (-not [string]::IsNullOrEmpty($callerScope)) { $state.ClassContext = $callerScope }
+            try {
+                $validated = Assert-PhpValueCallable $cb 'Closure::fromCallable'
+                return [pscustomobject]@{ Callable = $validated; CallerScope = $callerScope }
+            } catch {
+                $th = Get-PhpThrown $_
+                if ($null -ne $th -and $th.PSObject.Properties['Props'] -and $th.Props.ContainsKey('message')) {
+                    Remove-PhpCaughtThrown $_
+                    $rawMsg = Get-PhpHostText $th.Props['message']
+                    $pfx = 'Failed to create closure from callable: '
+                    $reason = if ($rawMsg.StartsWith($pfx, [System.StringComparison]::Ordinal)) { $rawMsg.Substring($pfx.Length) } else { $rawMsg }
+                    Throw-PhpError 'TypeError' ($funcLabel + '(): Argument #' + $argNum + ' ($' + $argName + ') must be a valid callback, ' + $reason)
+                }
+                throw
+            } finally {
+                $state.ClassContext = $savedCtx
+            }
+        }
+        function Resolve-PhpPdoStatementClassSpec($val, [string]$callerName, [string]$argDesc) {
+            if (-not (Is-PhpArray $val)) {
+                Throw-PhpError 'TypeError' ($callerName + '(): ' + $argDesc + ' PDO::ATTR_STATEMENT_CLASS value must be of type array, ' + (Get-PhpBuiltinTypeName $val) + ' given')
+            }
+            if ($val.Items.Count -lt 1) {
+                Throw-PhpError 'TypeError' ($callerName + '(): ' + $argDesc + ' PDO::ATTR_STATEMENT_CLASS class must be a valid class')
+            }
+            $items = @($val.Items.Values)
+            if (-not (Is-PhpStringValue $items[0])) {
+                Throw-PhpError 'TypeError' ($callerName + '(): ' + $argDesc + ' PDO::ATTR_STATEMENT_CLASS class must be a valid class')
+            }
+            $cls = (Get-PhpHostText $items[0]).TrimStart('\')
+            $resolvedStmtCls = if ([string]::IsNullOrEmpty($cls)) { '' } else { Resolve-PhpClass $cls }
+            if (-not [string]::IsNullOrEmpty($resolvedStmtCls) -and -not $state.Classes.ContainsKey($resolvedStmtCls)) {
+                [void](Invoke-PhpAutoload $resolvedStmtCls)
+                $resolvedStmtCls = Resolve-PhpClass $cls
+            }
+            if ([string]::IsNullOrEmpty($resolvedStmtCls) -or -not $state.Classes.ContainsKey($resolvedStmtCls)) {
+                Throw-PhpError 'TypeError' ($callerName + '(): ' + $argDesc + ' PDO::ATTR_STATEMENT_CLASS class must be a valid class')
+            }
+            if (-not (Test-PhpInstanceOf $resolvedStmtCls 'PDOStatement') -and $resolvedStmtCls -cne 'PDOStatement') {
+                Throw-PhpError 'TypeError' ($callerName + '(): ' + $argDesc + ' PDO::ATTR_STATEMENT_CLASS class must be derived from PDOStatement')
+            }
+            $canonCls = [string]$state.Classes[$resolvedStmtCls].Name
+            if ($canonCls -cne 'PDOStatement') {
+                $ctorM = Find-OptionalPhpMethod $canonCls '__construct'
+                if ($null -ne $ctorM -and $ctorM.Owner -cne 'PDOStatement' -and [string]$ctorM.Visibility -ceq 'public') {
+                    Throw-PhpError 'TypeError' ($callerName + '(): ' + $argDesc + ' User-supplied statement class cannot have a public constructor')
+                }
+            }
+            $cArgs = @()
+            $cArgsArr = $null
+            if ($items.Count -ge 2 -and $null -ne $items[1]) {
+                if (-not (Is-PhpArray $items[1])) {
+                    if ($callerName -ceq 'PDO::prepare') {
+                        Throw-PhpError 'TypeError' ('PDO::ATTR_STATEMENT_CLASS constructor_args must be of type ?array, ' + (Get-PhpBuiltinTypeName $items[1]) + ' given')
+                    }
+                    Throw-PhpError 'TypeError' ($callerName + '(): ' + $argDesc + ' PDO::ATTR_STATEMENT_CLASS constructor_args must be of type ?array, ' + (Get-PhpBuiltinTypeName $items[1]) + ' given')
+                }
+                $cArgsArr = $items[1]
+                $cArgs = @($items[1].Items.Values)
+            }
+            return @($canonCls, $cArgs, $cArgsArr)
+        }
+        function Invoke-PhpPdoSetError($pdoState, $stmtState, [string]$sqlState, $driverCode, [string]$driverMsg, [string]$opDisp, [bool]$forceException = $false) {
+            $errInfoArr = New-PhpPdoErrorInfoArray $sqlState $driverCode $driverMsg
+            if ($null -ne $pdoState) {
+                $pdoState.LastSqlState = $sqlState
+                $pdoState.LastDriverCode = $driverCode
+                $pdoState.LastDriverMsg = $driverMsg
+            }
+            if ($null -ne $stmtState) {
+                $stmtState.LastSqlState = $sqlState
+                $stmtState.LastDriverCode = $driverCode
+                $stmtState.LastDriverMsg = $driverMsg
+            }
+            $prefix = if ($sqlState -ceq '23000') { 'Integrity constraint violation' } else { 'General error' }
+            $fullMsg = if ([string]::IsNullOrEmpty($driverMsg)) {
+                "SQLSTATE[$sqlState]: $prefix"
+            } elseif ($null -ne $driverCode) {
+                "SQLSTATE[$sqlState]: $prefix`: $driverCode $driverMsg"
+            } else {
+                "SQLSTATE[$sqlState]: $prefix`: $driverMsg"
+            }
+            $errMode = if ($forceException) { 2 } elseif ($null -ne $pdoState) { [int]$pdoState.Attributes[3] } else { 2 }
+            if ($errMode -eq 2) {
+                Throw-PhpObject (New-PhpPdoExceptionObject $fullMsg $sqlState $errInfoArr)
+            }
+            if ($errMode -eq 1) {
+                Write-PhpDiagnostic 2 ($opDisp + '(): ' + $fullMsg)
+                if ($opDisp -cin @('PDOStatement::fetch', 'PDOStatement::fetchAll') -and $null -eq $driverCode -and -not [string]::IsNullOrEmpty($driverMsg)) {
+                    Write-PhpDiagnostic 2 ($opDisp + '(): SQLSTATE[' + $sqlState + ']: ' + $prefix)
+                }
+            }
+            return $false
+        }
+        function Clear-PhpPdoError($pdoState, $stmtState = $null) {
+            if ($null -ne $pdoState) {
+                $pdoState.LastSqlState = '00000'
+                $pdoState.LastDriverCode = $null
+                $pdoState.LastDriverMsg = $null
+            }
+            if ($null -ne $stmtState) {
+                $stmtState.LastSqlState = '00000'
+                $stmtState.LastDriverCode = $null
+                $stmtState.LastDriverMsg = $null
+            }
+        }
+        function Resolve-PhpPdoDsn([string]$dsn) {
+            if ($dsn.StartsWith('uri:', [System.StringComparison]::OrdinalIgnoreCase)) {
+                Write-PhpDiagnostic 8192 'Looking up the DSN from a URI is deprecated due to possible security concerns with DSNs coming from remote URIs'
+                $u = $dsn.Substring(4)
+                if ($u.StartsWith('file://', [System.StringComparison]::OrdinalIgnoreCase)) { $u = $u.Substring(7) }
+                elseif ($u.StartsWith('file:', [System.StringComparison]::OrdinalIgnoreCase)) { $u = $u.Substring(5) }
+                $resolvedUri = Resolve-PhpFilesystemPath $u $false
+                if (-not (Test-PhpOpenBasedir $resolvedUri 'PDO::__construct' $false)) {
+                    $obVal = if ($state.Ini.ContainsKey('open_basedir')) { [string]$state.Ini['open_basedir'] } else { '' }
+                    $prevEx = New-PhpPdoExceptionObject ("PDO::__construct(): open_basedir restriction in effect. File($resolvedUri) is not within the allowed path(s): ($obVal)") 'HY000' $null
+                    Throw-PhpObject (New-PhpPdoExceptionObject ('open_basedir prohibits opening ' + $u) 'HY000' $null $prevEx)
+                }
+                if (-not [IO.File]::Exists($resolvedUri)) {
+                    Throw-PhpObject (New-PhpPdoExceptionObject 'invalid data source name' 'HY000' $null)
+                }
+                $lines = [IO.File]::ReadAllLines($resolvedUri)
+                $dsn = if ($lines.Length -gt 0) { $lines[0].Trim() } else { '' }
+            }
+            $colIdx = $dsn.IndexOf(':')
+            if ($colIdx -lt 0) {
+                Throw-PhpObject (New-PhpPdoExceptionObject 'PDO::__construct(): Argument #1 ($dsn) must be a valid data source name' 'HY000' $null)
+            }
+            if ($colIdx -eq 0) {
+                Throw-PhpObject (New-PhpPdoExceptionObject 'invalid data source name' 'HY000' $null)
+            }
+            $drv = $dsn.Substring(0, $colIdx).ToLowerInvariant()
+            $rest = $dsn.Substring($colIdx + 1)
+            if ($drv -cne 'sqlite' -and $drv -cne 'sqlite2') {
+                Throw-PhpObject (New-PhpPdoExceptionObject 'could not find driver' '00000' $null)
+            }
+            if ($drv -ceq 'sqlite2') {
+                Throw-PhpObject (New-PhpPdoExceptionObject 'could not find driver' '00000' $null)
+            }
+            $openTarget = $rest
+            $obValStr = if ($state.Ini.ContainsKey('open_basedir')) { [string]$state.Ini['open_basedir'] } else { '' }
+            if (-not [string]::IsNullOrEmpty($rest) -and $rest -cne ':memory:') {
+                if ($rest.StartsWith('file:', [System.StringComparison]::OrdinalIgnoreCase)) {
+                    $uPath = $rest.Substring(5)
+                    $qIdx = $uPath.IndexOf('?')
+                    $queryPart = ''
+                    if ($qIdx -ge 0) {
+                        $queryPart = $uPath.Substring($qIdx)
+                        $uPath = $uPath.Substring(0, $qIdx)
+                    }
+                    $hIdx = $uPath.IndexOf('#')
+                    if ($hIdx -ge 0) { $uPath = $uPath.Substring(0, $hIdx) }
+                    if ($uPath.StartsWith('///', [System.StringComparison]::Ordinal)) {
+                        $uPath = $uPath.Substring(2)
+                        if ($uPath.Length -ge 3 -and $uPath[0] -eq '/' -and [char]::IsLetter($uPath[1]) -and $uPath[2] -eq ':') {
+                            $uPath = $uPath.Substring(1)
+                        }
+                    } elseif ($uPath.StartsWith('//localhost/', [System.StringComparison]::OrdinalIgnoreCase)) {
+                        $uPath = $uPath.Substring(11)
+                    } elseif ($uPath.StartsWith('//', [System.StringComparison]::Ordinal)) {
+                        $uPath = $uPath.Substring(2)
+                    }
+                    $decodedUriPath = [Uri]::UnescapeDataString($uPath)
+                    $isMemUri = ($decodedUriPath -ceq ':memory:' -or $queryPart.IndexOf('mode=memory', [System.StringComparison]::OrdinalIgnoreCase) -ge 0)
+                    if (-not $isMemUri -and -not [string]::IsNullOrEmpty($decodedUriPath)) {
+                        $resolvedUriCheck = Resolve-PhpFilesystemPath $decodedUriPath $false
+                        if (-not (Test-PhpOpenBasedir $resolvedUriCheck 'PDO::__construct' $false)) {
+                            Throw-PhpObject (New-PhpPdoExceptionObject ('open_basedir prohibits opening ' + $rest) 'HY000' $null)
+                        }
+                    }
+                } else {
+                    $openTarget = Resolve-PhpFilesystemPath $rest $false
+                    if (-not (Test-PhpOpenBasedir $openTarget 'PDO::__construct' $false)) {
+                        $prevEx = New-PhpPdoExceptionObject ("PDO::__construct(): open_basedir restriction in effect. File($openTarget) is not within the allowed path(s): ($obValStr)") 'HY000' $null
+                        Throw-PhpObject (New-PhpPdoExceptionObject ('open_basedir prohibits opening ' + $rest) 'HY000' $null $prevEx)
+                    }
+                }
+            }
+            return [pscustomobject]@{ Driver = 'sqlite'; Path = $openTarget; RawPath = $rest }
+        }
+        function New-PhpObjectUninit([string]$clsName) {
+            Ensure-PhpPrelude
+            $resolvedCls = Resolve-PhpClass $clsName
+            if ([string]::IsNullOrEmpty($resolvedCls) -or -not $state.Classes.ContainsKey($resolvedCls)) {
+                Throw-PhpError 'Error' ('Class "' + $clsName + '" not found')
+            }
+            if ([bool]$state.Classes[$resolvedCls].Abstract) {
+                Throw-PhpError 'Error' ('Cannot instantiate abstract class ' + (Format-PhpClassDisplayName $resolvedCls))
+            }
+            $chain = Get-PhpClassChain $resolvedCls
+            $obj = [pscustomobject]@{
+                PhpType = 'object'; Id = (New-PhpObjectId); Class = $resolvedCls
+                Props = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                PrivateProps = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+            }
+            if (-not $state.ParsingInternalPrelude) { [void]$state.TrackedObjects.Add($obj) }
+            Initialize-PhpObjectProperties $obj $chain $false
+            return $obj
+        }
+        function Set-PhpPdoObjColumnProperty($obj, [string]$propName, $val, [bool]$forFetchInto = $false) {
+            if ($null -eq $obj) { return }
+            $cls = [string]$obj.Class
+            if ($cls -cne 'stdClass' -and $cls -cne 'PDORow') {
+                $propInfo = Find-PhpProperty $cls $propName $false
+                if ($forFetchInto -and $null -ne $propInfo) {
+                    if ($propInfo.Visibility -ceq 'private' -and $state.ClassContext -cne $propInfo.Owner) {
+                        Throw-PhpError 'Error' ('Cannot access private property ' + $cls + '::$' + $propName)
+                    }
+                    if ($propInfo.Visibility -ceq 'protected') {
+                        $inRel = (-not [string]::IsNullOrEmpty([string]$state.ClassContext)) -and ((Test-PhpInstanceOf $state.ClassContext $propInfo.Owner) -or (Test-PhpInstanceOf $propInfo.Owner $state.ClassContext))
+                        if (-not $inRel) {
+                            Throw-PhpError 'Error' ('Cannot access protected property ' + $cls + '::$' + $propName)
+                        }
+                    }
+                }
+                if ($null -ne $propInfo -and $null -ne $val -and $propInfo.PSObject.Properties['TypeName'] -and -not [string]::IsNullOrEmpty([string]$propInfo.TypeName)) {
+                    $tn = ([string]$propInfo.TypeName).TrimStart('?').ToLowerInvariant()
+                    switch ($tn) {
+                        'int' { $val = [long](Convert-PhpCast $val 'int') }
+                        'float' { $val = [double](Convert-PhpCast $val 'float') }
+                        'bool' { $val = [bool](Is-Truthy $val) }
+                        'string' { $val = Convert-PhpCast $val 'string' }
+                    }
+                }
+                if ($null -eq $propInfo) {
+                    $mSet = Find-OptionalPhpMethod $cls '__set'
+                    if ($null -ne $mSet) {
+                        [void](Invoke-PhpMethod $obj '__set' @((To-PhpBytes $propName), $val))
+                        return
+                    }
+                }
+            }
+            $obj.Props[$propName] = $val
+        }
+        function Convert-PhpPdoParamToSqlite3Val($val, [long]$rawType) {
+            if (Is-PhpRefCell $val) { $val = $val.Value }
+            $t = [int]($rawType -band 0xFF)
+            if ($t -eq 0) { return [AllPhp.Sqlite3Runtime.Sqlite3Val]::MakeNull() }
+            if ($null -eq $val) { return [AllPhp.Sqlite3Runtime.Sqlite3Val]::MakeNull() }
+            if ($t -eq 5) {
+                $iv = if (Is-Truthy $val) { [long]1 } else { [long]0 }
+                return [AllPhp.Sqlite3Runtime.Sqlite3Val]::MakeInt($iv)
+            }
+            if ($t -eq 1) {
+                $iv = if ($val -is [bool]) { if ($val) { [long]1 } else { [long]0 } } else { [long](Convert-PhpCast $val 'int') }
+                return [AllPhp.Sqlite3Runtime.Sqlite3Val]::MakeInt($iv)
+            }
+            if ($t -eq 3) {
+                if ($val -is [psobject] -and $val.PSObject.Properties['ResourceType'] -and $val.ResourceType -ceq 'stream') {
+                    $streamBytes = Invoke-PhpBuiltinFunction 'stream_get_contents' @($val)
+                    return [AllPhp.Sqlite3Runtime.Sqlite3Val]::MakeBlob((Convert-PhpToSqlite3Bytes $streamBytes))
+                }
+                return [AllPhp.Sqlite3Runtime.Sqlite3Val]::MakeBlob((Convert-PhpToSqlite3Bytes $val))
+            }
+            return [AllPhp.Sqlite3Runtime.Sqlite3Val]::MakeText((Convert-PhpToSqlite3Bytes $val))
+        }
+        function Convert-PhpPdoCellValue($sv, $pdoState) {
+            $oracleNulls = if ($null -ne $pdoState) { [int]$pdoState.Attributes[11] } else { 0 }
+            $stringify = if ($null -ne $pdoState) { [bool]$pdoState.Attributes[17] } else { $false }
+            if ($null -eq $sv -or $sv.Kind -eq [AllPhp.Sqlite3Runtime.Sqlite3ValKind]::Null) {
+                if ($oracleNulls -eq 2) { return [AllPhp.ByteValues.PhpBytes]::Empty }
+                return $null
+            }
+            if ($sv.Kind -eq [AllPhp.Sqlite3Runtime.Sqlite3ValKind]::Int64) {
+                $iv = [long]$sv.IntVal
+                if ($stringify) { return (To-PhpBytes ([string]$iv)) }
+                return $iv
+            }
+            if ($sv.Kind -eq [AllPhp.Sqlite3Runtime.Sqlite3ValKind]::Double) {
+                $dv = [double]$sv.DoubleVal
+                if ($stringify) { return (To-PhpBytes (Convert-PhpCast $dv 'string')) }
+                return $dv
+            }
+            $pb = [AllPhp.ByteValues.PhpBytes]::FromBytes($sv.BytesVal)
+            if ($oracleNulls -eq 1 -and $pb.Length -eq 0) { return $null }
+            return $pb
+        }
+        function Format-PhpPdoColName([string]$colName, $pdoState, $st, [int]$colIdx) {
+            $outName = $colName
+            if ($null -ne $pdoState -and [bool]$pdoState.Attributes[14] -and $null -ne $st) {
+                $tbl = $st.ColumnTableAt($colIdx)
+                if (-not [string]::IsNullOrEmpty($tbl)) { $outName = $tbl + '.' + $outName }
+            }
+            $caseMode = if ($null -ne $pdoState) { [int]$pdoState.Attributes[8] } else { 0 }
+            if ($caseMode -eq 1) { return $outName.ToUpperInvariant() }
+            if ($caseMode -eq 2) { return $outName.ToLowerInvariant() }
+            return $outName
+        }
+        function Apply-PhpPdoBoundColumns($stmtState, $pdoState, $row) {
+            if ($null -eq $stmtState.BoundColumns -or $stmtState.BoundColumns.Count -eq 0) { return }
+            $nCols = if ($null -ne $row.Values) { $row.Values.Count } else { 0 }
+            $st = $stmtState.Stmt
+            foreach ($bc in $stmtState.BoundColumns.Values) {
+                if ($null -eq $bc.RefCell) { continue }
+                $targetIdx = -1
+                if ($bc.IsNumeric) {
+                    $idx1 = [int]$bc.ColKey
+                    if ($idx1 -ge 1 -and $idx1 -le $nCols) { $targetIdx = $idx1 - 1 }
+                } else {
+                    $want = [string]$bc.ColKey
+                    for ($ci = 0; $ci -lt $nCols; $ci++) {
+                        $rawNm = if ($null -ne $row.ColNames -and $ci -lt $row.ColNames.Length) { [string]$row.ColNames[$ci] } else { [string]$ci }
+                        $fmtNm = Format-PhpPdoColName $rawNm $pdoState $st $ci
+                        if ($fmtNm -ceq $want -or $rawNm -ceq $want) { $targetIdx = $ci; break }
+                    }
+                }
+                if ($targetIdx -lt 0) { continue }
+                $pv = Convert-PhpPdoCellValue $row.Values[$targetIdx] $pdoState
+                if ($null -ne $pv) {
+                    $bt = [int]($bc.Type -band 0xFF)
+                    if ($bt -eq 1) { $pv = [long](Convert-PhpCast $pv 'int') }
+                    elseif ($bt -eq 5) { $pv = [bool](Is-Truthy $pv) }
+                    elseif ($bt -eq 2) { $pv = Convert-PhpCast $pv 'string' }
+                }
+                $bc.RefCell.Value = $pv
+            }
+        }
+        function Build-PhpPdoRowValue($stmtObj, $stmtState, $row, [int]$rawMode, $explicitFetchArgs) {
+            $pdoState = $stmtState.DbState
+            $st = $stmtState.Stmt
+            Apply-PhpPdoBoundColumns $stmtState $pdoState $row
+            $baseMode = $rawMode -band 0xFFFF
+            if ($baseMode -eq 0) {
+                $defM = if ($null -ne $stmtState.DefaultFetchMode) { [int]$stmtState.DefaultFetchMode } else { [int]$pdoState.Attributes[19] }
+                $rawMode = $defM -bor ($rawMode -band 0xFFFF0000)
+                $baseMode = $rawMode -band 0xFFFF
+                if ($baseMode -eq 0) { $baseMode = 4 }
+            }
+            $nCols = if ($null -ne $row.Values) { $row.Values.Count } else { 0 }
+            [object[]]$expArr = @()
+            if ($null -ne $explicitFetchArgs) {
+                if ($explicitFetchArgs -is [System.Array]) { $expArr = [object[]]$explicitFetchArgs }
+                else { $expArr = [object[]]@($explicitFetchArgs) }
+            }
+            [object[]]$stmtArr = @()
+            if ($null -ne $stmtState.FetchArgs) {
+                if ($stmtState.FetchArgs -is [System.Array]) { $stmtArr = [object[]]$stmtState.FetchArgs }
+                else { $stmtArr = [object[]]@($stmtState.FetchArgs) }
+            }
+            [object[]]$fArgs = $stmtArr
+            if ($expArr.Length -gt 0) { $fArgs = $expArr }
+            switch ($baseMode) {
+                2 {
+                    $arr = New-PhpArray
+                    for ($i = 0; $i -lt $nCols; $i++) {
+                        $rawNm = if ($null -ne $row.ColNames -and $i -lt $row.ColNames.Length) { [string]$row.ColNames[$i] } else { [string]$i }
+                        $cn = Format-PhpPdoColName $rawNm $pdoState $st $i
+                        Set-PhpArrayItem $arr $cn (Convert-PhpPdoCellValue $row.Values[$i] $pdoState) $false
+                    }
+                    return $arr
+                }
+                3 {
+                    $arr = New-PhpArray
+                    for ($i = 0; $i -lt $nCols; $i++) {
+                        Set-PhpArrayItem $arr ([long]$i) (Convert-PhpPdoCellValue $row.Values[$i] $pdoState) $false
+                    }
+                    return $arr
+                }
+                4 {
+                    $arr = New-PhpArray
+                    for ($i = 0; $i -lt $nCols; $i++) {
+                        $pv = Convert-PhpPdoCellValue $row.Values[$i] $pdoState
+                        $rawNm = if ($null -ne $row.ColNames -and $i -lt $row.ColNames.Length) { [string]$row.ColNames[$i] } else { [string]$i }
+                        $cn = Format-PhpPdoColName $rawNm $pdoState $st $i
+                        Set-PhpArrayItem $arr $cn $pv $false
+                        $numK = To-PhpKey ([long]$i)
+                        if (-not $arr.Items.Contains($numK)) {
+                            Set-PhpArrayItem $arr ([long]$i) $pv $false
+                        }
+                    }
+                    return $arr
+                }
+                11 {
+                    $arr = New-PhpArray
+                    for ($i = 0; $i -lt $nCols; $i++) {
+                        $pv = Convert-PhpPdoCellValue $row.Values[$i] $pdoState
+                        $rawNm = if ($null -ne $row.ColNames -and $i -lt $row.ColNames.Length) { [string]$row.ColNames[$i] } else { [string]$i }
+                        $cn = Format-PhpPdoColName $rawNm $pdoState $st $i
+                        $keyObj = To-PhpKey $cn
+                        if ($arr.Items.Contains($keyObj)) {
+                            $ex = $arr.Items[$keyObj]
+                            if (Is-PhpArray $ex) {
+                                Set-PhpArrayItem $ex $null $pv $true
+                            } else {
+                                $sub = New-PhpArray
+                                Set-PhpArrayItem $sub $null $ex $true
+                                Set-PhpArrayItem $sub $null $pv $true
+                                $arr.Items[$keyObj] = $sub
+                            }
+                        } else {
+                            Set-PhpArrayItem $arr $cn $pv $false
+                        }
+                    }
+                    return $arr
+                }
+                5 {
+                    $obj = New-PhpStdObject
+                    for ($i = 0; $i -lt $nCols; $i++) {
+                        $rawNm = if ($null -ne $row.ColNames -and $i -lt $row.ColNames.Length) { [string]$row.ColNames[$i] } else { [string]$i }
+                        $cn = Format-PhpPdoColName $rawNm $pdoState $st $i
+                        Set-PhpPdoObjColumnProperty $obj $cn (Convert-PhpPdoCellValue $row.Values[$i] $pdoState)
+                    }
+                    return $obj
+                }
+                1 {
+                    $obj = if ($null -ne $stmtState.LazyRow) { $stmtState.LazyRow } else { New-PhpObjectUninit 'PDORow' }
+                    $stmtState.LazyRow = $obj
+                    $qStr = if ($stmtObj.Props.ContainsKey('queryString')) { $stmtObj.Props['queryString'] } else { [AllPhp.ByteValues.PhpBytes]::Empty }
+                    $obj.Props.Clear()
+                    $obj.Props['queryString'] = $qStr
+                    $colVals = @()
+                    $colNames = @()
+                    for ($i = 0; $i -lt $nCols; $i++) {
+                        $rawNm = if ($null -ne $row.ColNames -and $i -lt $row.ColNames.Length) { [string]$row.ColNames[$i] } else { [string]$i }
+                        $cn = Format-PhpPdoColName $rawNm $pdoState $st $i
+                        $cv = Convert-PhpPdoCellValue $row.Values[$i] $pdoState
+                        $colVals += ,$cv
+                        $colNames += ,$cn
+                        if ($cn -cne 'queryString') {
+                            $obj.Props[$cn] = $cv
+                        }
+                    }
+                    $obj | Add-Member -NotePropertyName PdoRowCols -NotePropertyValue ([pscustomobject]@{ Values = $colVals; Names = $colNames }) -Force
+                    return $obj
+                }
+                6 { return $true }
+                7 {
+                    $colIdx = if ($null -ne $fArgs -and $fArgs.Count -gt 0 -and $null -ne $fArgs[0]) { [int](Convert-PhpCast $fArgs[0] 'int') } else { 0 }
+                    if ($colIdx -lt 0 -or $colIdx -ge $nCols) { return $false }
+                    return (Convert-PhpPdoCellValue $row.Values[$colIdx] $pdoState)
+                }
+                8 {
+                    $startCol = 0
+                    $clsName = 'stdClass'
+                    if ($null -ne $fArgs -and $fArgs.Count -gt 0 -and $null -ne $fArgs[0]) {
+                        $clsName = if (Is-PhpStringValue $fArgs[0]) { Get-PhpHostText $fArgs[0] } else { Get-PhpHostText (ConvertTo-PhpBuiltinBytes $fArgs[0] 'PDOStatement::fetch' 1 'class') }
+                    }
+                    $ctorPhpArr = $null
+                    $ctorArgsList = @()
+                    if ($null -ne $fArgs -and $fArgs.Count -ge 2 -and (Is-PhpArray $fArgs[1])) {
+                        $ctorPhpArr = $fArgs[1]
+                        $ctorArgsList = @($fArgs[1].Items.Values)
+                    }
+                    if (($rawMode -band 262144) -ne 0 -and $nCols -gt 0) {
+                        $origFallback = $clsName
+                        $c0 = Convert-PhpPdoCellValue $row.Values[0] $pdoState
+                        if ($null -ne $c0) {
+                            $candCls = if (Is-PhpStringValue $c0) { Get-PhpHostText $c0 } else { Get-PhpHostText (To-PhpBytes $c0) }
+                            $candTrim = $candCls.TrimStart('\')
+                            $candRes = if ([string]::IsNullOrEmpty($candTrim)) { '' } else { Resolve-PhpClass $candTrim }
+                            if ([string]::IsNullOrEmpty($candRes) -or -not $state.Classes.ContainsKey($candRes)) {
+                                [void](Invoke-PhpAutoload $candTrim)
+                                $candRes = Resolve-PhpClass $candTrim
+                            }
+                            $clsName = if (-not [string]::IsNullOrEmpty($candRes) -and $state.Classes.ContainsKey($candRes)) { [string]$state.Classes[$candRes].Name } else { $origFallback }
+                        }
+                        $startCol = 1
+                    }
+                    $obj = New-PhpObjectUninit $clsName
+                    if (($rawMode -band 524288) -ne 0) {
+                        $serVal = if ($startCol -lt $nCols) { Convert-PhpPdoCellValue $row.Values[$startCol] $pdoState } else { [AllPhp.ByteValues.PhpBytes]::Empty }
+                        [void](Invoke-PhpMethod $obj 'unserialize' @($serVal))
+                        return $obj
+                    }
+                    $propsLate = (($rawMode -band 1048576) -ne 0)
+                    $ctor = if ([string]$obj.Class -cne 'stdClass') { Find-OptionalPhpMethod ([string]$obj.Class) '__construct' } else { $null }
+                    if (-not $propsLate) {
+                        for ($i = $startCol; $i -lt $nCols; $i++) {
+                            $rawNm = if ($null -ne $row.ColNames -and $i -lt $row.ColNames.Length) { [string]$row.ColNames[$i] } else { [string]$i }
+                            $cn = Format-PhpPdoColName $rawNm $pdoState $st $i
+                            Set-PhpPdoObjColumnProperty $obj $cn (Convert-PhpPdoCellValue $row.Values[$i] $pdoState)
+                        }
+                    }
+                    if ($null -ne $ctor) {
+                        [object[]]$invokeCtorArgs = $ctorArgsList
+                        if ($null -ne $ctorPhpArr) {
+                            $rawCArgs = Get-PhpCallbackArrayArguments $ctorPhpArr
+                            $ctorCallee = New-PhpArray
+                            Set-PhpArrayItem $ctorCallee ([long]0) $obj $false
+                            Set-PhpArrayItem $ctorCallee ([long]1) (To-PhpBytes '__construct') $false
+                            [object[]]$invokeCtorArgs = Prepare-PhpCallbackValues $ctorCallee $rawCArgs
+                        }
+                        [void](Invoke-PhpCallable $ctor $invokeCtorArgs $obj $ctor.Owner)
+                    }
+                    if ($propsLate) {
+                        for ($i = $startCol; $i -lt $nCols; $i++) {
+                            $rawNm = if ($null -ne $row.ColNames -and $i -lt $row.ColNames.Length) { [string]$row.ColNames[$i] } else { [string]$i }
+                            $cn = Format-PhpPdoColName $rawNm $pdoState $st $i
+                            Set-PhpPdoObjColumnProperty $obj $cn (Convert-PhpPdoCellValue $row.Values[$i] $pdoState)
+                        }
+                    }
+                    return $obj
+                }
+                12 {
+                    if ($nCols -ne 2) {
+                        return (Invoke-PhpPdoSetError $pdoState $stmtState 'HY000' $null 'PDO::FETCH_KEY_PAIR fetch mode requires the result set to contain exactly 2 columns.' 'PDOStatement::fetch')
+                    }
+                    $arr = New-PhpArray
+                    $k0 = Convert-PhpPdoCellValue $row.Values[0] $pdoState
+                    $v1 = Convert-PhpPdoCellValue $row.Values[1] $pdoState
+                    Set-PhpArrayItem $arr $k0 $v1 $false
+                    return $arr
+                }
+                9 {
+                    $obj = if ($null -ne $fArgs -and $fArgs.Count -gt 0) { $fArgs[0] } else { $null }
+                    if ($null -eq $obj -or -not (Is-PhpObject $obj)) {
+                        return (Invoke-PhpPdoSetError $pdoState $stmtState 'HY000' $null 'No fetch-into object specified.' 'PDOStatement::fetch')
+                    }
+                    for ($i = 0; $i -lt $nCols; $i++) {
+                        $rawNm = if ($null -ne $row.ColNames -and $i -lt $row.ColNames.Length) { [string]$row.ColNames[$i] } else { [string]$i }
+                        $cn = Format-PhpPdoColName $rawNm $pdoState $st $i
+                        Set-PhpPdoObjColumnProperty $obj $cn (Convert-PhpPdoCellValue $row.Values[$i] $pdoState) $true
+                    }
+                    return $obj
+                }
+                10 {
+                    $cb = if ($null -ne $fArgs -and $fArgs.Count -gt 0) { $fArgs[0] } else { $null }
+                    $fnVals = @()
+                    for ($i = 0; $i -lt $nCols; $i++) {
+                        $fnVals += ,(Convert-PhpPdoCellValue $row.Values[$i] $pdoState)
+                    }
+                    return (Invoke-PhpValueCallable $cb $fnVals 'PDOStatement::fetchAll')
+                }
+                default {
+                    $arr = New-PhpArray
+                    for ($i = 0; $i -lt $nCols; $i++) {
+                        $pv = Convert-PhpPdoCellValue $row.Values[$i] $pdoState
+                        $rawNm = if ($null -ne $row.ColNames -and $i -lt $row.ColNames.Length) { [string]$row.ColNames[$i] } else { [string]$i }
+                        $cn = Format-PhpPdoColName $rawNm $pdoState $st $i
+                        Set-PhpArrayItem $arr $cn $pv $false
+                        Set-PhpArrayItem $arr ([long]$i) $pv $false
+                    }
+                    return $arr
+                }
+            }
+        }
+        function New-PhpPdoStatementObject($pdoObj, $pdoState, $st, $sqlTextOrBytes, $overrideStmtClass = $null) {
+            $attrStmt = if ($null -ne $overrideStmtClass) { $overrideStmtClass } else { $pdoState.Attributes[13] }
+            $stmtCls = if ($null -ne $attrStmt -and $attrStmt.Count -ge 1) { [string]$attrStmt[0] } else { 'PDOStatement' }
+            [object[]]$stmtCtorArgs = @()
+            if ($null -ne $attrStmt -and $attrStmt.Count -ge 2 -and $null -ne $attrStmt[1]) { $stmtCtorArgs = [object[]]@($attrStmt[1]) }
+            $stmtCtorArgsArr = if ($null -ne $attrStmt -and $attrStmt.Count -ge 3 -and (Is-PhpArray $attrStmt[2])) { $attrStmt[2] } else { $null }
+            $obj = New-PhpObjectUninit $stmtCls
+            $obj.Props['queryString'] = if ($sqlTextOrBytes -is [AllPhp.ByteValues.PhpBytes]) { $sqlTextOrBytes } else { To-PhpBytes ([string]$sqlTextOrBytes) }
+            $sState = [pscustomobject]@{
+                DbObj = $pdoObj
+                DbState = $pdoState
+                Stmt = $st
+                BoundParams = @{}
+                BoundColumns = [ordered]@{}
+                DefaultFetchMode = $null
+                FetchArgs = [object[]]@()
+                LastRowCount = [long]0
+                LastSqlState = ''
+                LastDriverCode = $null
+                LastDriverMsg = $null
+                ExplainMode = [long]0
+                Executed = $false
+                Eof = $false
+                InFetch = $false
+                LazyRow = $null
+            }
+            $obj | Add-Member -NotePropertyName PdoStmtState -NotePropertyValue $sState -Force
+            if ($stmtCls -cne 'PDOStatement') {
+                $ctor = Find-OptionalPhpMethod ([string]$obj.Class) '__construct'
+                if ($null -ne $ctor) {
+                    [object[]]$invokeStmtCtor = $stmtCtorArgs
+                    if ($null -ne $stmtCtorArgsArr) {
+                        $rawArgsS = Get-PhpCallbackArrayArguments $stmtCtorArgsArr
+                        $wrapClS = [pscustomobject]@{ PhpType = 'closure'; Definition = $ctor; BoundThis = $obj }
+                        [object[]]$invokeStmtCtor = Prepare-PhpCallbackValues $wrapClS $rawArgsS
+                    }
+                    [void](Invoke-PhpCallable $ctor $invokeStmtCtor $obj $ctor.Owner)
+                }
+            }
+            return $obj
+        }
+        function Initialize-PhpPdoInstance($obj, [string]$dsn, $user, $pass, $optArr) {
+            $parsed = Resolve-PhpPdoDsn $dsn
+            $flags = [long]6
+            $attrs = @{
+                0 = $true; 1 = [long]0; 2 = [long]60; 3 = [long]2; 8 = [long]0; 11 = [long]0; 12 = $false
+                13 = @('PDOStatement', @(), $null); 14 = $false; 15 = $false; 16 = 'sqlite'
+                17 = $false; 19 = [long]4; 20 = $false; 21 = [long]2
+                1000 = [long]6; 1002 = $false; 1005 = [long]0
+            }
+            if (Is-PhpArray $optArr) {
+                $kOpenFlags = To-PhpKey ([long]1000)
+                if ($optArr.Items.Contains($kOpenFlags)) {
+                    $fv = $optArr.Items[$kOpenFlags]; if (Is-PhpRefCell $fv) { $fv = $fv.Value }
+                    $flags = [long](Convert-PhpCast $fv 'int')
+                    $attrs[1000] = $flags
+                }
+            }
+            $openRes = [AllPhp.Sqlite3Runtime.Sqlite3Db]::Open($parsed.Path, [int]$flags, $false)
+            if (-not $openRes.Ok) {
+                $errInf = New-PhpPdoErrorInfoArray 'HY000' ([long]$openRes.ErrorCode) ([string]$openRes.ErrorMessage)
+                $exObj = New-PhpPdoExceptionObject ('SQLSTATE[HY000] [' + $openRes.ErrorCode + '] ' + $openRes.ErrorMessage) 'HY000' $errInf
+                $exObj.Props['code'] = [long]$openRes.ErrorCode
+                Throw-PhpObject $exObj
+            }
+            $db = [AllPhp.Sqlite3Runtime.Sqlite3Db]::TakeLastOpenedDb()
+            $db.EnableExceptions = $true
+            [void](Register-PhpOpenResource ([pscustomobject]@{ StreamKind = 'sqlite3_db'; Sqlite3Db = $db; IsPhpResource = $false; IsClosed = $false }))
+            $pState = [pscustomobject]@{
+                Db = $db
+                Dsn = $dsn
+                FilePath = $parsed.Path
+                Attributes = $attrs
+                LastSqlState = ''
+                LastDriverCode = $null
+                LastDriverMsg = $null
+            }
+            $obj | Add-Member -NotePropertyName PdoState -NotePropertyValue $pState -Force
+            if ($state.Ini.ContainsKey('open_basedir') -and -not [string]::IsNullOrEmpty([string]$state.Ini['open_basedir'])) {
+                Ensure-PhpSqlite3CallbackDelegates
+                [int]$obAuthId = 0
+                if ($db.SetAuthorizer($true, [ref]$obAuthId) -eq 0) {
+                    if (-not $state.ContainsKey('Sqlite3Callbacks') -or $null -eq $state['Sqlite3Callbacks']) { $state['Sqlite3Callbacks'] = @{} }
+                    $state['Sqlite3Callbacks'][$obAuthId] = [pscustomobject]@{ Kind = 'auth'; Fn = $null }
+                }
+            }
+            if (Is-PhpArray $optArr) {
+                foreach ($ok in $optArr.Items.Keys) {
+                    $ak = [int](Convert-PhpCast (Get-PhpKeyValue $ok) 'int')
+                    if ($ak -eq 1000) { continue }
+                    $ov = $optArr.Items[$ok]; if (Is-PhpRefCell $ov) { $ov = $ov.Value }
+                    [void](Invoke-PhpPdoSetAttribute $obj $pState $ak $ov)
+                }
+            }
+        }
+        function Invoke-PhpPdoSetAttribute($pdoObj, $pState, [int]$attr, $val) {
+            if ($attr -in @(2, 3, 8, 11, 19, 21)) {
+                if ($null -eq $val -or (Is-PhpArray $val) -or (Is-PhpObject $val) -or ((Is-PhpStringValue $val) -and -not ((Get-PhpHostText $val) -cmatch '^-?[0-9]+$'))) {
+                    Throw-PhpError 'TypeError' ('Attribute value must be of type int for selected attribute, ' + (Get-PhpBuiltinTypeName $val) + ' given')
+                }
+            }
+            if ($attr -in @(14, 17, 1002)) {
+                if ($null -eq $val -or (Is-PhpStringValue $val) -or (Is-PhpArray $val) -or (Is-PhpObject $val)) {
+                    Throw-PhpError 'TypeError' ('Attribute value must be of type bool for selected attribute, ' + (Get-PhpBuiltinTypeName $val) + ' given')
+                }
+            }
+            switch ($attr) {
+                3 {
+                    $v = [long](Convert-PhpCast $val 'int')
+                    if ($v -notin @([long]0, [long]1, [long]2)) { return $false }
+                    $pState.Attributes[3] = $v; return $true
+                }
+                8 {
+                    $v = [long](Convert-PhpCast $val 'int')
+                    if ($v -notin @([long]0, [long]1, [long]2)) { return $false }
+                    $pState.Attributes[8] = $v; return $true
+                }
+                11 {
+                    $v = [long](Convert-PhpCast $val 'int')
+                    if ($v -notin @([long]0, [long]1, [long]2)) { return $false }
+                    $pState.Attributes[11] = $v; return $true
+                }
+                17 { $pState.Attributes[17] = [bool](Convert-PhpCast $val 'bool'); return $true }
+                14 { $pState.Attributes[14] = [bool](Convert-PhpCast $val 'bool'); return $true }
+                19 {
+                    $v = [long](Convert-PhpCast $val 'int')
+                    $pState.Attributes[19] = $v; return $true
+                }
+                21 { $pState.Attributes[21] = [long](Convert-PhpCast $val 'int'); return $true }
+                2 {
+                    $sec = [long](Convert-PhpCast $val 'int')
+                    $pState.Attributes[2] = $sec
+                    [void]$pState.Db.BusyTimeout([int]$sec * 1000)
+                    return $true
+                }
+                1002 {
+                    $b = [bool](Convert-PhpCast $val 'bool')
+                    $pState.Attributes[1002] = $b
+                    return [bool]$pState.Db.EnableExtendedResultCodes($b)
+                }
+                1005 {
+                    if ((Is-PhpStringValue $val) -or -not ($val -is [int] -or $val -is [long])) {
+                        $vTxt = if (Is-PhpStringValue $val) { Get-PhpHostText $val } else { '' }
+                        if (-not ($vTxt -cmatch '^[0-9]+$')) { return $false }
+                    }
+                    $v = [long](Convert-PhpCast $val 'int')
+                    if ($v -notin @([long]0, [long]1, [long]2)) { return $false }
+                    $pState.Attributes[1005] = $v; return $true
+                }
+                13 {
+                    $spec = Resolve-PhpPdoStatementClassSpec $val 'PDO::setAttribute' 'Argument #2 ($value)'
+                    $pState.Attributes[13] = $spec
+                    return $true
+                }
+            }
+            return $false
+        }
+        function Sync-PhpPdoBoundParams($sState) {
+            if ($null -eq $sState.Stmt -or $null -eq $sState.BoundParams) { return }
+            foreach ($k in @($sState.BoundParams.Keys)) {
+                $bp = $sState.BoundParams[$k]
+                $v = if ($null -ne $bp.RefCell) { $bp.RefCell.Value } else { $bp.ValueSnapshot }
+                if ((($bp.Type -band 0xFF) -eq 3) -and $null -ne $v -and $v.PSObject.Properties['ResourceType'] -and $v.ResourceType -ceq 'stream') {
+                    $streamBytes = Invoke-PhpBuiltinFunction 'stream_get_contents' @($v)
+                    $v = $streamBytes
+                    if ($null -ne $bp.RefCell) { $bp.RefCell.Value = $streamBytes }
+                }
+                $sv = Convert-PhpPdoParamToSqlite3Val $v ([long]$bp.Type)
+                [void]$sState.Stmt.BindVal([int]$k, $sv)
+            }
+        }
+        function Invoke-PhpPdoOp([string]$op, $evalArgs) {
+            if ($op -ceq 'PDORow::__construct') {
+                Throw-PhpObject (New-PhpPdoExceptionObject 'You may not create a PDORow manually' 'HY000' $null)
+            }
+            if ($op -ceq 'PDORow::__destruct') { return $null }
+            if ($op.StartsWith('PDORow::', [System.StringComparison]::Ordinal)) {
+                $rSelf = $evalArgs[1]
+                $cols = if ($rSelf.PSObject.Properties['PdoRowCols']) { $rSelf.PdoRowCols } else { $null }
+                switch ($op) {
+                    'PDORow::offsetSet' {
+                        if ($null -eq $evalArgs[2]) { Throw-PhpError 'Error' 'Cannot append to PDORow offset' }
+                        Throw-PhpError 'Error' 'Cannot write to PDORow offset'
+                    }
+                    'PDORow::offsetUnset' { Throw-PhpError 'Error' 'Cannot unset PDORow offset' }
+                    'PDORow::__set' { Throw-PhpError 'Error' 'Cannot write to PDORow property' }
+                    'PDORow::__unset' { Throw-PhpError 'Error' 'Cannot unset PDORow property' }
+                    { $_ -ceq 'PDORow::offsetExists' -or $_ -ceq 'PDORow::__isset' } {
+                        $off = $evalArgs[2]
+                        if ($null -eq $cols) { return $false }
+                        if ($off -is [int] -or $off -is [long] -or ((Is-PhpStringValue $off) -and (Get-PhpHostText $off) -cmatch '^[0-9]+$')) {
+                            $idx = [int](Convert-PhpCast $off 'int')
+                            if ($idx -ge 0 -and $idx -lt $cols.Values.Count) { return ($null -ne $cols.Values[$idx]) }
+                            return $false
+                        }
+                        if (Is-PhpStringValue $off) {
+                            $sKey = Get-PhpHostText $off
+                            for ($ci = 0; $ci -lt $cols.Names.Count; $ci++) {
+                                if ($cols.Names[$ci] -ceq $sKey) { return ($null -ne $cols.Values[$ci]) }
+                            }
+                        }
+                        return $false
+                    }
+                    { $_ -ceq 'PDORow::offsetGet' -or $_ -ceq 'PDORow::__get' } {
+                        $off = $evalArgs[2]
+                        if ($null -eq $cols) { return $null }
+                        if ($off -is [int] -or $off -is [long] -or ((Is-PhpStringValue $off) -and (Get-PhpHostText $off) -cmatch '^[0-9]+$')) {
+                            $idx = [int](Convert-PhpCast $off 'int')
+                            if ($idx -ge 0 -and $idx -lt $cols.Values.Count) { return $cols.Values[$idx] }
+                            return $null
+                        }
+                        if (Is-PhpStringValue $off) {
+                            $sKey = Get-PhpHostText $off
+                            for ($ci = 0; $ci -lt $cols.Names.Count; $ci++) {
+                                if ($cols.Names[$ci] -ceq $sKey) { return $cols.Values[$ci] }
+                            }
+                        }
+                        return $null
+                    }
+                }
+                return $null
+            }
+            if ($op -ceq 'PDO::getAvailableDrivers') {
+                $arr = New-PhpArray
+                Set-PhpArrayItem $arr $null (To-PhpBytes 'sqlite') $true
+                return $arr
+            }
+            if ($op -ceq 'PDO::connect') {
+                $calledCls = if (Is-PhpStringValue $evalArgs[1]) { Get-PhpHostText $evalArgs[1] } else { [string]$evalArgs[1] }
+                $dsn = if (Is-PhpStringValue $evalArgs[2]) { Get-PhpHostText $evalArgs[2] } else { Get-PhpHostText (ConvertTo-PhpBuiltinBytes $evalArgs[2] 'PDO::connect' 1 'dsn') }
+                if ($calledCls -cne 'PDO' -and -not (Test-PhpInstanceOf $calledCls 'Pdo\Sqlite')) {
+                    Throw-PhpObject (New-PhpPdoExceptionObject ($calledCls + '::connect() cannot be used for connecting to the "sqlite" driver, either call Pdo\Sqlite::connect() or PDO::connect() instead') '00000' $null)
+                }
+                $targetCls = if ($calledCls -ceq 'PDO') { 'Pdo\Sqlite' } else { $calledCls }
+                $obj = New-PhpObjectUninit $targetCls
+                $ctor = Find-OptionalPhpMethod ([string]$obj.Class) '__construct'
+                if ($null -ne $ctor -and $ctor.Owner -cne 'PDO') {
+                    [void](Invoke-PhpCallable $ctor @($evalArgs[2], $evalArgs[3], $evalArgs[4], $evalArgs[5]) $obj $ctor.Owner)
+                } else {
+                    Initialize-PhpPdoInstance $obj $dsn $evalArgs[3] $evalArgs[4] $evalArgs[5]
+                }
+                return $obj
+            }
+            $self = $evalArgs[1]
+            if ($op -ceq 'PDO::__destruct') {
+                $pStateD = if ($self.PSObject.Properties['PdoState']) { $self.PdoState } else { $null }
+                if ($null -ne $pStateD -and $null -ne $pStateD.Db -and -not $pStateD.Db.Closed) {
+                    [string]$dEk = ''; [string]$dEm = ''
+                    [void]$pStateD.Db.Close([ref]$dEk, [ref]$dEm)
+                }
+                return $null
+            }
+            if ($op -ceq 'PDO::__construct') {
+                $dsn = if (Is-PhpStringValue $evalArgs[2]) { Get-PhpHostText $evalArgs[2] } else { Get-PhpHostText (ConvertTo-PhpBuiltinBytes $evalArgs[2] 'PDO::__construct' 1 'dsn') }
+                Initialize-PhpPdoInstance $self $dsn $evalArgs[3] $evalArgs[4] $evalArgs[5]
+                return $null
+            }
+            if ($op.StartsWith('PDO::', [System.StringComparison]::Ordinal) -or $op.StartsWith('Pdo\Sqlite::', [System.StringComparison]::Ordinal)) {
+                $pState = if ($self.PSObject.Properties['PdoState']) { $self.PdoState } else { $null }
+                if ($null -eq $pState -or $null -eq $pState.Db -or $pState.Db.Closed) {
+                    Throw-PhpError 'Error' (([string]$self.Class) + ' object is uninitialized')
+                }
+                $db = $pState.Db
+                switch ($op) {
+                    'PDO::inTransaction' { return [bool]$db.InTransaction() }
+                    'PDO::errorCode' {
+                        $sc = [string]$pState.LastSqlState
+                        if ([string]::IsNullOrEmpty($sc)) { return $null }
+                        return (To-PhpBytes $sc)
+                    }
+                    'PDO::errorInfo' {
+                        return (New-PhpPdoErrorInfoArray $pState.LastSqlState $pState.LastDriverCode $pState.LastDriverMsg)
+                    }
+                    'PDO::getAttribute' {
+                        $attr = [int](Convert-PhpCast $evalArgs[2] 'int')
+                        if ($attr -eq 4 -or $attr -eq 5) { Clear-PhpPdoError $pState; return (To-PhpBytes ([AllPhp.Sqlite3Runtime.Sqlite3Db]::LibVersion())) }
+                        if ($attr -eq 16) { Clear-PhpPdoError $pState; return (To-PhpBytes 'sqlite') }
+                        if ($attr -eq 13) {
+                            Clear-PhpPdoError $pState
+                            $scArr = New-PhpArray
+                            $sInf = $pState.Attributes[13]
+                            Set-PhpArrayItem $scArr ([long]0) (To-PhpBytes ([string]$sInf[0])) $false
+                            if ($sInf.Count -ge 2 -and $sInf[1].Count -gt 0) {
+                                $ca = New-PhpArray
+                                foreach ($item in $sInf[1]) { Set-PhpArrayItem $ca $null $item $true }
+                                Set-PhpArrayItem $scArr ([long]1) $ca $false
+                            }
+                            return $scArr
+                        }
+                        if ($pState.Attributes.ContainsKey($attr)) {
+                            Clear-PhpPdoError $pState
+                            $av = $pState.Attributes[$attr]
+                            if ($av -is [string]) { return (To-PhpBytes $av) }
+                            return $av
+                        }
+                        return $false
+                    }
+                    'PDO::setAttribute' {
+                        $attr = [int](Convert-PhpCast $evalArgs[2] 'int')
+                        return [bool](Invoke-PhpPdoSetAttribute $self $pState $attr $evalArgs[3])
+                    }
+                    'PDO::beginTransaction' {
+                        if ($db.InTransaction()) {
+                            Throw-PhpObject (New-PhpPdoExceptionObject 'There is already an active transaction' 'HY000')
+                        }
+                        $tMode = [int]$pState.Attributes[1005]
+                        $sqlTx = switch ($tMode) { 1 { 'BEGIN IMMEDIATE' } 2 { 'BEGIN EXCLUSIVE' } default { 'BEGIN' } }
+                        $r = $db.Exec([AllPhp.ByteValues.PhpBytes]::FromUtf8($sqlTx).ToArray())
+                        if (-not $r.Ok) {
+                            $stCode = [AllPhp.Sqlite3Runtime.Sqlite3Db]::MapSqliteErrorToSqlState($r.ErrorCode)
+                            return (Invoke-PhpPdoSetError $pState $null $stCode (Get-PhpPdoDriverCode $pState $r) ([string]$r.ErrorMessage) 'PDO::beginTransaction' $true)
+                        }
+                        Clear-PhpPdoError $pState
+                        return $true
+                    }
+                    'PDO::commit' {
+                        if (-not $db.InTransaction()) {
+                            Throw-PhpObject (New-PhpPdoExceptionObject 'There is no active transaction' 'HY000')
+                        }
+                        $r = $db.Exec([AllPhp.ByteValues.PhpBytes]::FromUtf8('COMMIT').ToArray())
+                        if (-not $r.Ok) {
+                            $stCode = [AllPhp.Sqlite3Runtime.Sqlite3Db]::MapSqliteErrorToSqlState($r.ErrorCode)
+                            return (Invoke-PhpPdoSetError $pState $null $stCode (Get-PhpPdoDriverCode $pState $r) ([string]$r.ErrorMessage) 'PDO::commit' $true)
+                        }
+                        Clear-PhpPdoError $pState
+                        return $true
+                    }
+                    'PDO::rollBack' {
+                        if (-not $db.InTransaction()) {
+                            Throw-PhpObject (New-PhpPdoExceptionObject 'There is no active transaction' 'HY000')
+                        }
+                        $r = $db.Exec([AllPhp.ByteValues.PhpBytes]::FromUtf8('ROLLBACK').ToArray())
+                        if (-not $r.Ok) {
+                            $stCode = [AllPhp.Sqlite3Runtime.Sqlite3Db]::MapSqliteErrorToSqlState($r.ErrorCode)
+                            return (Invoke-PhpPdoSetError $pState $null $stCode (Get-PhpPdoDriverCode $pState $r) ([string]$r.ErrorMessage) 'PDO::rollBack' $true)
+                        }
+                        Clear-PhpPdoError $pState
+                        return $true
+                    }
+                    'PDO::lastInsertId' {
+                        return (To-PhpBytes ([string]$db.LastInsertRowID()))
+                    }
+                    'PDO::quote' {
+                        $rawB = Convert-PhpToSqlite3Bytes $evalArgs[2]
+                        $nulPos = [Array]::IndexOf($rawB, [byte]0)
+                        if ($nulPos -ge 0) {
+                            Write-PhpDiagnostic 2 'PDO::quote(): String contains NUL byte'
+                            return $false
+                        }
+                        $len = $rawB.Length
+                        $cnt = 0
+                        for ($i = 0; $i -lt $len; $i++) { if ($rawB[$i] -eq 0x27) { $cnt++ } }
+                        $outB = [byte[]]::new($len + $cnt + 2)
+                        $outB[0] = 0x27
+                        $j = 1
+                        for ($i = 0; $i -lt $len; $i++) {
+                            $b = $rawB[$i]
+                            $outB[$j++] = $b
+                            if ($b -eq 0x27) { $outB[$j++] = 0x27 }
+                        }
+                        $outB[$j] = 0x27
+                        return [AllPhp.ByteValues.PhpBytes]::FromBytes($outB)
+                    }
+                    'PDO::exec' {
+                        $sqlBytes = Convert-PhpToSqlite3Bytes $evalArgs[2]
+                        $r = $db.Exec($sqlBytes)
+                        Throw-PhpPendingSqlite3CallbackException
+                        if (-not $r.Ok) {
+                            $stCode = [AllPhp.Sqlite3Runtime.Sqlite3Db]::MapSqliteErrorToSqlState($r.ErrorCode)
+                            return (Invoke-PhpPdoSetError $pState $null $stCode (Get-PhpPdoDriverCode $pState $r) ([string]$r.ErrorMessage) 'PDO::exec')
+                        }
+                        Clear-PhpPdoError $pState
+                        return [long]$db.Changes()
+                    }
+                    'PDO::prepare' {
+                        $overrideSC = $null
+                        if ($evalArgs.Count -ge 4 -and (Is-PhpArray $evalArgs[3])) {
+                            $kSC = To-PhpKey ([long]13)
+                            if ($evalArgs[3].Items.Contains($kSC)) {
+                                $scVal = $evalArgs[3].Items[$kSC]; if (Is-PhpRefCell $scVal) { $scVal = $scVal.Value }
+                                $overrideSC = Resolve-PhpPdoStatementClassSpec $scVal 'PDO::prepare' 'Argument #2 ($options)'
+                            }
+                        }
+                        $sqlBytes = Convert-PhpToSqlite3Bytes $evalArgs[2]
+                        $sqlPb = [AllPhp.ByteValues.PhpBytes]::FromBytes($sqlBytes)
+                        $r = $db.PreparePdo($sqlBytes)
+                        Throw-PhpPendingSqlite3CallbackException
+                        if (-not $r.Ok) {
+                            $stCode = [AllPhp.Sqlite3Runtime.Sqlite3Db]::MapSqliteErrorToSqlState($r.ErrorCode)
+                            return (Invoke-PhpPdoSetError $pState $null $stCode (Get-PhpPdoDriverCode $pState $r) ([string]$r.RawErrorMessage) 'PDO::prepare')
+                        }
+                        Clear-PhpPdoError $pState
+                        $stmtObj = New-PhpPdoStatementObject $self $pState $r.Stmt $sqlPb $overrideSC
+                        if ($evalArgs.Count -ge 4 -and (Is-PhpArray $evalArgs[3])) {
+                            foreach ($ok in $evalArgs[3].Items.Keys) {
+                                $ak = [int](Convert-PhpCast (Get-PhpKeyValue $ok) 'int')
+                                $ov = $evalArgs[3].Items[$ok]; if (Is-PhpRefCell $ov) { $ov = $ov.Value }
+                                if ($ak -eq 1004) {
+                                    $stmtObj.PdoStmtState.ExplainMode = [long](Convert-PhpCast $ov 'int')
+                                    if ($null -ne $r.Stmt) { [void]$r.Stmt.SetExplainMode([int]$stmtObj.PdoStmtState.ExplainMode) }
+                                }
+                            }
+                        }
+                        return $stmtObj
+                    }
+                    'PDO::query' {
+                        $fmArg = if ($evalArgs.Count -ge 4 -and $null -ne $evalArgs[3]) { [int](Convert-PhpCast $evalArgs[3] 'int') } else { $null }
+                        [object[]]$fmArgsArr = @()
+                        if ($evalArgs.Count -ge 5 -and (Is-PhpArray $evalArgs[4])) { $fmArgsArr = [object[]]@($evalArgs[4].Items.Values) }
+                        $validatedClass = $null
+                        $validatedCtorArr = $null
+                        if ($null -ne $fmArg) {
+                            $fmBase = $fmArg -band 0xFFFF
+                            if ($fmBase -notin @(7, 8, 9)) {
+                                if ($fmArgsArr.Count -gt 0) {
+                                    Throw-PhpError 'TypeError' ('PDO::query() expects exactly 2 arguments for the fetch mode provided, ' + (2 + $fmArgsArr.Count) + ' given')
+                                }
+                            } elseif ($fmBase -in @(7, 9)) {
+                                if ($fmArgsArr.Count -ne 1) {
+                                    Throw-PhpError 'ArgumentCountError' ('PDO::query() expects exactly 3 arguments for the fetch mode provided, ' + (2 + $fmArgsArr.Count) + ' given')
+                                }
+                            } elseif ($fmBase -eq 8) {
+                                if ((($fmArg -band 262144) -eq 0) -and $fmArgsArr.Count -lt 1) {
+                                    Throw-PhpError 'ArgumentCountError' ('PDO::query() expects at least 3 arguments for the fetch mode provided, ' + (2 + $fmArgsArr.Count) + ' given')
+                                }
+                                if ($fmArgsArr.Count -gt 2) {
+                                    Throw-PhpError 'ArgumentCountError' ('PDO::query() expects at most 4 arguments for the fetch mode provided, ' + (2 + $fmArgsArr.Count) + ' given')
+                                }
+                                if ((($fmArg -band 262144) -eq 0) -or $fmArgsArr.Count -ge 1) {
+                                    if (-not (Is-PhpStringValue $fmArgsArr[0])) {
+                                        Throw-PhpError 'TypeError' 'PDO::query(): Argument #3 must be a valid class'
+                                    }
+                                    $clsReq = (Get-PhpHostText $fmArgsArr[0]).TrimStart('\')
+                                    $resClsQ = Resolve-PhpClass $clsReq
+                                    if ([string]::IsNullOrEmpty($resClsQ) -or -not $state.Classes.ContainsKey($resClsQ)) {
+                                        [void](Invoke-PhpAutoload $clsReq)
+                                        $resClsQ = Resolve-PhpClass $clsReq
+                                    }
+                                    if ([string]::IsNullOrEmpty($resClsQ) -or -not $state.Classes.ContainsKey($resClsQ)) {
+                                        Throw-PhpError 'TypeError' 'PDO::query(): Argument #3 must be a valid class'
+                                    }
+                                    $validatedClass = [string]$state.Classes[$resClsQ].Name
+                                    if ($fmArgsArr.Count -ge 2 -and (Is-PhpArray $fmArgsArr[1]) -and $fmArgsArr[1].Items.Count -gt 0) {
+                                        if ($null -eq (Find-OptionalPhpMethod $validatedClass '__construct')) {
+                                            Throw-PhpError 'ValueError' 'PDO::query(): Argument #4 must be empty when class provided in argument #3 ($classname) does not have a constructor'
+                                        }
+                                        $validatedCtorArr = $fmArgsArr[1]
+                                    }
+                                }
+                            }
+                        }
+                        $sqlBytes = Convert-PhpToSqlite3Bytes $evalArgs[2]
+                        $sqlPb = [AllPhp.ByteValues.PhpBytes]::FromBytes($sqlBytes)
+                        $r = $db.PreparePdo($sqlBytes)
+                        Throw-PhpPendingSqlite3CallbackException
+                        if (-not $r.Ok) {
+                            $stCode = [AllPhp.Sqlite3Runtime.Sqlite3Db]::MapSqliteErrorToSqlState($r.ErrorCode)
+                            return (Invoke-PhpPdoSetError $pState $null $stCode (Get-PhpPdoDriverCode $pState $r) ([string]$r.RawErrorMessage) 'PDO::query')
+                        }
+                        $stmtObj = New-PhpPdoStatementObject $self $pState $r.Stmt $sqlPb
+                        $sState = $stmtObj.PdoStmtState
+                        if ($null -ne $r.Stmt) {
+                            [int]$aff = 0
+                            $er = $r.Stmt.ExecutePdo([ref]$aff)
+                            Throw-PhpPendingSqlite3CallbackException
+                            if (-not $er.Ok) {
+                                $stCode = [AllPhp.Sqlite3Runtime.Sqlite3Db]::MapSqliteErrorToSqlState($er.ErrorCode)
+                                return (Invoke-PhpPdoSetError $pState $sState $stCode (Get-PhpPdoDriverCode $pState $er) ([string]$er.RawErrorMessage) 'PDO::query')
+                            }
+                            $sState.LastRowCount = [long]$aff
+                        }
+                        $sState.Executed = $true
+                        $sState.Eof = $false
+                        Clear-PhpPdoError $pState $sState
+                        if ($null -ne $fmArg) {
+                            $sState.DefaultFetchMode = $fmArg
+                            $sState.FetchArgs = $fmArgsArr
+                        }
+                        return $stmtObj
+                    }
+                    { $_ -ceq 'PDO::sqliteCreateFunction' -or $_ -ceq 'Pdo\Sqlite::createFunction' } {
+                        if ($_ -ceq 'PDO::sqliteCreateFunction') {
+                            Write-PhpDiagnostic 8192 'Method PDO::sqliteCreateFunction() is deprecated since 8.5, use Pdo\Sqlite::createFunction() instead'
+                        }
+                        $cbInfo = Assert-PhpPdoCallable $evalArgs[3] $_ 2 'callback'
+                        Ensure-PhpSqlite3CallbackDelegates
+                        $fnName = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $evalArgs[2] $_ 1 'function_name')
+                        if ([string]::IsNullOrEmpty($fnName)) { return $false }
+                        $argCnt = if ($evalArgs.Count -ge 5 -and $null -ne $evalArgs[4]) { [int](Convert-PhpCast $evalArgs[4] 'int') } else { -1 }
+                        $fl = if ($evalArgs.Count -ge 6 -and $null -ne $evalArgs[5]) { [int](Convert-PhpCast $evalArgs[5] 'int') } else { 0 }
+                        [int]$cbId = 0
+                        $rc = $db.CreateFunction($fnName, $argCnt, $fl, [ref]$cbId)
+                        if ($rc -ne 0) { return $false }
+                        if (-not $state.ContainsKey('Sqlite3Callbacks') -or $null -eq $state['Sqlite3Callbacks']) { $state['Sqlite3Callbacks'] = @{} }
+                        $state['Sqlite3Callbacks'][$cbId] = [pscustomobject]@{ Kind = 'udf'; Fn = $cbInfo.Callable; CallerScope = $cbInfo.CallerScope }
+                        return $true
+                    }
+                    { $_ -ceq 'PDO::sqliteCreateAggregate' -or $_ -ceq 'Pdo\Sqlite::createAggregate' } {
+                        if ($_ -ceq 'PDO::sqliteCreateAggregate') {
+                            Write-PhpDiagnostic 8192 'Method PDO::sqliteCreateAggregate() is deprecated since 8.5, use Pdo\Sqlite::createAggregate() instead'
+                        }
+                        $stepInfo = Assert-PhpPdoCallable $evalArgs[3] $_ 2 'step'
+                        $finInfo = Assert-PhpPdoCallable $evalArgs[4] $_ 3 'finalize'
+                        Ensure-PhpSqlite3CallbackDelegates
+                        $fnName = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $evalArgs[2] $_ 1 'name')
+                        if ([string]::IsNullOrEmpty($fnName)) { return $false }
+                        $argCnt = if ($evalArgs.Count -ge 6 -and $null -ne $evalArgs[5]) { [int](Convert-PhpCast $evalArgs[5] 'int') } else { -1 }
+                        [int]$cbId = 0
+                        $rc = $db.CreateAggregate($fnName, $argCnt, [ref]$cbId)
+                        if ($rc -ne 0) { return $false }
+                        if (-not $state.ContainsKey('Sqlite3Callbacks') -or $null -eq $state['Sqlite3Callbacks']) { $state['Sqlite3Callbacks'] = @{} }
+                        $state['Sqlite3Callbacks'][$cbId] = [pscustomobject]@{ Kind = 'agg'; StepFn = $stepInfo.Callable; FinalFn = $finInfo.Callable; CallerScope = $stepInfo.CallerScope }
+                        return $true
+                    }
+                    { $_ -ceq 'PDO::sqliteCreateCollation' -or $_ -ceq 'Pdo\Sqlite::createCollation' } {
+                        if ($_ -ceq 'PDO::sqliteCreateCollation') {
+                            Write-PhpDiagnostic 8192 'Method PDO::sqliteCreateCollation() is deprecated since 8.5, use Pdo\Sqlite::createCollation() instead'
+                        }
+                        $colInfo = Assert-PhpPdoCallable $evalArgs[3] $_ 2 'callback'
+                        Ensure-PhpSqlite3CallbackDelegates
+                        $colName = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $evalArgs[2] $_ 1 'name')
+                        if ([string]::IsNullOrEmpty($colName)) { return $false }
+                        [int]$cbId = 0
+                        $rc = $db.CreateCollation($colName, [ref]$cbId)
+                        if ($rc -ne 0) { return $false }
+                        if (-not $state.ContainsKey('Sqlite3Callbacks') -or $null -eq $state['Sqlite3Callbacks']) { $state['Sqlite3Callbacks'] = @{} }
+                        $state['Sqlite3Callbacks'][$cbId] = [pscustomobject]@{ Kind = 'pdo_collation'; Fn = $colInfo.Callable; CallerScope = $colInfo.CallerScope }
+                        return $true
+                    }
+                    { $_ -ceq 'PDO::sqliteOpenBlob' -or $_ -ceq 'Pdo\Sqlite::openBlob' } {
+                        if ($_ -ceq 'PDO::sqliteOpenBlob') {
+                            Write-PhpDiagnostic 8192 'Method PDO::sqliteOpenBlob() is deprecated since 8.5, use Pdo\Sqlite::openBlob() instead'
+                        }
+                        $tbl = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $evalArgs[2] $_ 1 'table')
+                        $col = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $evalArgs[3] $_ 2 'column')
+                        $rowid = [long](Convert-PhpCast $evalArgs[4] 'int')
+                        $dbName = if ($evalArgs.Count -ge 6 -and $null -ne $evalArgs[5]) { Get-PhpHostText (ConvertTo-PhpBuiltinBytes $evalArgs[5] $_ 4 'dbname') } else { 'main' }
+                        $fl = if ($evalArgs.Count -ge 7 -and $null -ne $evalArgs[6]) { [int](Convert-PhpCast $evalArgs[6] 'int') } else { 1 }
+                        $rw = (($fl -band 2) -ne 0)
+                        $r = $db.OpenBlob($tbl, $col, $rowid, $dbName, $rw)
+                        if (-not $r.Ok) {
+                            return (Invoke-PhpPdoSetError $pState $null 'HY000' ([long]$r.ErrorCode) ([string]$r.ErrorMessage) $_)
+                        }
+                        return (New-PhpSqlite3BlobStreamResource $r.Blob $(if ($rw) { 'r+b' } else { 'rb' }))
+                    }
+                    'Pdo\Sqlite::loadExtension' {
+                        $extDir = if ($state.Ini.ContainsKey('sqlite3.extension_dir')) { [string]$state.Ini['sqlite3.extension_dir'] } else { '' }
+                        $libName = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $evalArgs[2] 'Pdo\Sqlite::loadExtension' 1 'name')
+                        $rawExtPath = if ([string]::IsNullOrEmpty($extDir)) { $libName } else { [System.IO.Path]::Combine($extDir, $libName) }
+                        $libPath = Resolve-PhpFilesystemPath $rawExtPath $false
+                        $r = $db.LoadExtension($libPath)
+                        if (-not $r.Ok) {
+                            Throw-PhpObject (New-PhpPdoExceptionObject ('Unable to load extension "' + $libName + '"') 'HY000' $null)
+                        }
+                        return $true
+                    }
+                    'Pdo\Sqlite::setAuthorizer' {
+                        Ensure-PhpSqlite3CallbackDelegates
+                        $cb = $evalArgs[2]
+                        [int]$cbId = 0
+                        $obActive = ($state.Ini.ContainsKey('open_basedir') -and -not [string]::IsNullOrEmpty([string]$state.Ini['open_basedir']))
+                        if ($null -eq $cb) {
+                            if ($obActive) {
+                                $rc = $db.SetAuthorizer($true, [ref]$cbId)
+                                if ($rc -ne 0) { return $false }
+                                if (-not $state.ContainsKey('Sqlite3Callbacks') -or $null -eq $state['Sqlite3Callbacks']) { $state['Sqlite3Callbacks'] = @{} }
+                                $state['Sqlite3Callbacks'][$cbId] = [pscustomobject]@{ Kind = 'auth'; Fn = $null }
+                                return $true
+                            }
+                            return ($db.SetAuthorizer($false, [ref]$cbId) -eq 0)
+                        }
+                        $rc = $db.SetAuthorizer($true, [ref]$cbId)
+                        if ($rc -ne 0) { return $false }
+                        if (-not $state.ContainsKey('Sqlite3Callbacks') -or $null -eq $state['Sqlite3Callbacks']) { $state['Sqlite3Callbacks'] = @{} }
+                        $state['Sqlite3Callbacks'][$cbId] = [pscustomobject]@{ Kind = 'auth'; Fn = $cb }
+                        return $true
+                    }
+                }
+                return $false
+            }
+            if ($op.StartsWith('PDOStatement::', [System.StringComparison]::Ordinal)) {
+                $sState = if ($self.PSObject.Properties['PdoStmtState']) { $self.PdoStmtState } else { $null }
+                if ($null -eq $sState) {
+                    Throw-PhpError 'Error' (([string]$self.Class) + ' object is uninitialized')
+                }
+                $st = $sState.Stmt
+                $pState = $sState.DbState
+                switch ($op) {
+                    'PDOStatement::errorCode' {
+                        $sc = [string]$sState.LastSqlState
+                        if ([string]::IsNullOrEmpty($sc)) { return $null }
+                        return (To-PhpBytes $sc)
+                    }
+                    'PDOStatement::errorInfo' {
+                        return (New-PhpPdoErrorInfoArray $sState.LastSqlState $sState.LastDriverCode $sState.LastDriverMsg)
+                    }
+                    'PDOStatement::columnCount' {
+                        if ($null -eq $st -or $st.Closed) { return [long]0 }
+                        return [long]$st.ColumnCount()
+                    }
+                    'PDOStatement::rowCount' { return [long]$sState.LastRowCount }
+                    'PDOStatement::closeCursor' {
+                        $sState.Executed = $false
+                        $sState.Eof = $false
+                        if ($null -eq $st -or $st.Closed) { return $true }
+                        return [bool]$st.CloseCursorPdo()
+                    }
+                    'PDOStatement::getAttribute' {
+                        $attr = [int](Convert-PhpCast $evalArgs[2] 'int')
+                        if ($attr -eq 1001) { return $(if ($null -ne $st) { [bool]$st.ReadOnly() } else { $true }) }
+                        if ($attr -eq 1003) { return $(if ($null -ne $st) { [bool]$st.Busy() } else { $false }) }
+                        if ($attr -eq 1004) { return $(if ($null -ne $st) { [long]$st.ExplainMode() } else { [long]$sState.ExplainMode }) }
+                        return $false
+                    }
+                    'PDOStatement::setAttribute' {
+                        $attr = [int](Convert-PhpCast $evalArgs[2] 'int')
+                        $val = $evalArgs[3]
+                        if ($attr -eq 1004) {
+                            if ($val -is [AllPhp.ByteValues.PhpBytes] -or $val -is [string] -or (Is-PhpObject $val) -or (Is-PhpArray $val)) {
+                                Throw-PhpError 'TypeError' ('PDOStatement::setAttribute(): Value for Pdo\Sqlite::ATTR_EXPLAIN_STATEMENT must be of type int, ' + (Get-PhpBuiltinTypeName $val) + ' given')
+                            }
+                            $m = [int](Convert-PhpCast $val 'int')
+                            if ($m -notin @(0, 1, 2)) {
+                                Throw-PhpError 'ValueError' 'PDOStatement::setAttribute(): Value for Pdo\Sqlite::ATTR_EXPLAIN_STATEMENT must be one of Pdo\Sqlite::EXPLAIN_MODE_PREPARED, Pdo\Sqlite::EXPLAIN_MODE_EXPLAIN, or Pdo\Sqlite::EXPLAIN_MODE_EXPLAIN_QUERY_PLAN'
+                            }
+                            $sState.ExplainMode = [long]$m
+                            if ($null -ne $st -and -not $st.Closed) { return ($st.SetExplainMode($m) -eq 0) }
+                            return $true
+                        }
+                        return $false
+                    }
+                    'PDOStatement::getColumnMeta' {
+                        $col = [int](Convert-PhpCast $evalArgs[2] 'int')
+                        if ($null -eq $st -or $st.Closed -or -not $sState.Executed) { return $false }
+                        $cc = $st.ColumnCount()
+                        if ($col -lt 0 -or $col -ge $cc) { return $false }
+                        $meta = New-PhpArray
+                        $dt = $st.ColumnDeclTypeAt($col)
+                        $nm = $st.ColumnNameAt($col)
+                        $tbl = $st.ColumnTableAt($col)
+                        $pdoType = 0
+                        $nativeType = 'null'
+                        if ($st.CurrentColTypes -and $col -lt $st.CurrentColTypes.Length) {
+                            switch ($st.CurrentColTypes[$col]) {
+                                1 { $nativeType = 'integer'; $pdoType = 1 }
+                                2 { $nativeType = 'double'; $pdoType = 2 }
+                                3 { $nativeType = 'string'; $pdoType = 2 }
+                                4 { $nativeType = 'blob'; $pdoType = 3 }
+                                5 { $nativeType = 'null'; $pdoType = 0 }
+                            }
+                        }
+                        Set-PhpArrayItem $meta 'native_type' (To-PhpBytes $nativeType) $false
+                        Set-PhpArrayItem $meta 'pdo_type' ([long]$pdoType) $false
+                        Set-PhpArrayItem $meta 'flags' (New-PhpArray) $false
+                        if (-not [string]::IsNullOrEmpty($tbl)) { Set-PhpArrayItem $meta 'table' (To-PhpBytes $tbl) $false }
+                        if (-not [string]::IsNullOrEmpty($dt)) { Set-PhpArrayItem $meta 'sqlite:decl_type' (To-PhpBytes $dt) $false }
+                        Set-PhpArrayItem $meta 'name' (To-PhpBytes $nm) $false
+                        Set-PhpArrayItem $meta 'len' ([long]-1) $false
+                        Set-PhpArrayItem $meta 'precision' ([long]0) $false
+                        return $meta
+                    }
+                    'PDOStatement::bindParam' {
+                        if ($null -eq $st -or $st.Closed) { return $false }
+                        $idx = Resolve-PhpSqlite3ParamIndex $st $evalArgs[2] 'PDOStatement::bindParam'
+                        if ($idx -lt 1 -or $idx -gt $st.ParamCount) {
+                            return (Invoke-PhpPdoSetError $pState $sState 'HY093' $null 'parameter was not defined' 'PDOStatement::bindParam')
+                        }
+                        $rawParam = $evalArgs[2]
+                        $paramTxt = if (Is-PhpStringValue $rawParam) { Get-PhpHostText $rawParam } elseif ($rawParam -is [int] -or $rawParam -is [long]) { [string]$rawParam } else { '' }
+                        $nameKey = if ($paramTxt.StartsWith(':', [System.StringComparison]::Ordinal)) { $paramTxt } else { '' }
+                        $bType = [long](Convert-PhpCast $evalArgs[3] 'int')
+                        $varCell = if ($state.Vars.ContainsKey('var') -and (Is-PhpRefCell $state.Vars['var'])) { $state.Vars['var'] } else { $null }
+                        $sState.BoundParams[$idx] = [pscustomobject]@{ RefCell = $varCell; ValueSnapshot = $evalArgs[4]; Type = $bType; NameKey = $nameKey; PositionIndex = ($idx - 1) }
+                        return $true
+                    }
+                    'PDOStatement::bindValue' {
+                        if ($null -eq $st -or $st.Closed) { return $false }
+                        $idx = Resolve-PhpSqlite3ParamIndex $st $evalArgs[2] 'PDOStatement::bindValue'
+                        if ($idx -lt 1 -or $idx -gt $st.ParamCount) {
+                            return (Invoke-PhpPdoSetError $pState $sState 'HY093' $null 'parameter was not defined' 'PDOStatement::bindValue')
+                        }
+                        $rawParam = $evalArgs[2]
+                        $paramTxt = if (Is-PhpStringValue $rawParam) { Get-PhpHostText $rawParam } elseif ($rawParam -is [int] -or $rawParam -is [long]) { [string]$rawParam } else { '' }
+                        $nameKey = if ($paramTxt.StartsWith(':', [System.StringComparison]::Ordinal)) { $paramTxt } else { '' }
+                        $bType = [long](Convert-PhpCast $evalArgs[4] 'int')
+                        $sState.BoundParams[$idx] = [pscustomobject]@{ RefCell = $null; ValueSnapshot = $evalArgs[3]; Type = $bType; NameKey = $nameKey; PositionIndex = ($idx - 1) }
+                        return $true
+                    }
+                    'PDOStatement::bindColumn' {
+                        $colArg = $evalArgs[2]
+                        $bType = [long](Convert-PhpCast $evalArgs[3] 'int')
+                        $varCell = if ($state.Vars.ContainsKey('var') -and (Is-PhpRefCell $state.Vars['var'])) { $state.Vars['var'] } else { $null }
+                        $isNum = ($colArg -is [int] -or $colArg -is [long])
+                        $cKey = if ($isNum) { [string]([int]$colArg) } else { Get-PhpHostText $colArg }
+                        if (-not $isNum -and $null -ne $st -and -not $st.Closed) {
+                            $cc = $st.ColumnCount()
+                            if ($cc -gt 0) {
+                                $foundCol = $false
+                                for ($ci = 0; $ci -lt $cc; $ci++) {
+                                    $cnm = Format-PhpPdoColName ([string]$st.ColumnNameAt($ci)) $pState $st $ci
+                                    if ($cnm -ceq $cKey -or ([string]$st.ColumnNameAt($ci)) -ceq $cKey) { $foundCol = $true; break }
+                                }
+                                if (-not $foundCol) {
+                                    return (Invoke-PhpPdoSetError $pState $sState 'HY000' $null ("Did not find column name '" + $cKey + "' in the defined columns; it will not be bound") 'PDOStatement::bindColumn')
+                                }
+                            }
+                        }
+                        $sState.BoundColumns[$cKey] = [pscustomobject]@{ ColKey = $cKey; IsNumeric = $isNum; RefCell = $varCell; Type = $bType }
+                        return $true
+                    }
+                    'PDOStatement::setFetchMode' {
+                        if ($sState.InFetch) {
+                            Throw-PhpError 'Error' 'Cannot change default fetch mode while fetching'
+                        }
+                        $rawM = [int](Convert-PhpCast $evalArgs[2] 'int')
+                        $baseM = $rawM -band 0xFFFF
+                        $knownFlags = (65536 -bor 131072 -bor 262144 -bor 524288 -bor 1048576)
+                        $unknownFlags = ($rawM -band (-bnot $knownFlags)) -band (-bnot 0xFFFF)
+                        if ((($baseM -gt 12 -and $baseM -ne 16) -or $baseM -lt 0 -or $unknownFlags -ne 0)) {
+                            Throw-PhpError 'ValueError' 'PDOStatement::setFetchMode(): Argument #1 ($mode) must be a bitmask of PDO::FETCH_* constants'
+                        }
+                        if ($baseM -eq 10) {
+                            Throw-PhpError 'ValueError' 'PDOStatement::setFetchMode(): Argument #1 ($mode) PDO::FETCH_FUNC can only be used with PDOStatement::fetchAll()'
+                        }
+                        if ((($rawM -band (262144 -bor 524288 -bor 1048576)) -ne 0) -and $baseM -ne 8 -and $baseM -ne 16) {
+                            Throw-PhpError 'ValueError' 'PDOStatement::setFetchMode(): Argument #1 ($mode) cannot use PDO::FETCH_CLASSTYPE, PDO::FETCH_PROPS_LATE, or PDO::FETCH_SERIALIZE fetch flags with a fetch mode other than PDO::FETCH_CLASS'
+                        }
+                        [object[]]$fArgsNew = @()
+                        if ($evalArgs.Count -ge 4 -and (Is-PhpArray $evalArgs[3])) { $fArgsNew = [object[]]@($evalArgs[3].Items.Values) }
+                        if ($baseM -in @(7, 9) -and $fArgsNew.Count -ne 1) {
+                            Throw-PhpError 'ArgumentCountError' ('PDOStatement::setFetchMode() expects exactly 2 arguments for the fetch mode provided, ' + (1 + $fArgsNew.Count) + ' given')
+                        }
+                        if ($baseM -eq 8 -and (($rawM -band 262144) -eq 0)) {
+                            if ($fArgsNew.Count -lt 1) {
+                                Throw-PhpError 'ArgumentCountError' ('PDOStatement::setFetchMode() expects at least 2 arguments for the fetch mode provided, ' + (1 + $fArgsNew.Count) + ' given')
+                            }
+                            if (-not (Is-PhpStringValue $fArgsNew[0])) {
+                                Throw-PhpError 'TypeError' 'PDOStatement::setFetchMode(): Argument #2 must be a valid class'
+                            }
+                            $clsReqS = (Get-PhpHostText $fArgsNew[0]).TrimStart('\')
+                            $resClsS = Resolve-PhpClass $clsReqS
+                            if ([string]::IsNullOrEmpty($resClsS) -or -not $state.Classes.ContainsKey($resClsS)) {
+                                [void](Invoke-PhpAutoload $clsReqS)
+                                $resClsS = Resolve-PhpClass $clsReqS
+                            }
+                            if ([string]::IsNullOrEmpty($resClsS) -or -not $state.Classes.ContainsKey($resClsS)) {
+                                Throw-PhpError 'TypeError' 'PDOStatement::setFetchMode(): Argument #2 must be a valid class'
+                            }
+                            $canonClsS = [string]$state.Classes[$resClsS].Name
+                            if ($fArgsNew.Count -ge 2 -and (Is-PhpArray $fArgsNew[1]) -and $fArgsNew[1].Items.Count -gt 0) {
+                                if ($null -eq (Find-OptionalPhpMethod $canonClsS '__construct')) {
+                                    Throw-PhpError 'ValueError' 'PDOStatement::setFetchMode(): Argument #3 must be empty when class provided in argument #2 ($class) does not have a constructor'
+                                }
+                            }
+                        }
+                        $sState.DefaultFetchMode = $rawM
+                        $sState.FetchArgs = $fArgsNew
+                        return $true
+                    }
+                    'PDOStatement::execute' {
+                        if ($null -eq $st) { $sState.Executed = $true; $sState.Eof = $false; return $true }
+                        if ($st.Closed -or $pState.Db.Closed) { return $false }
+                        $sState.Executed = $false
+                        $sState.Eof = $false
+                        [void]$st.CloseCursorPdo()
+                        if ($evalArgs.Count -ge 3 -and (Is-PhpArray $evalArgs[2])) {
+                            [void]$st.ClearBindings()
+                            $pArr = $evalArgs[2]
+                            foreach ($pk in $pArr.Items.Keys) {
+                                $pv = $pArr.Items[$pk]; if (Is-PhpRefCell $pv) { $pv = $pv.Value }
+                                $pkRaw = Get-PhpKeyValue $pk
+                                $pIdx = if ($pkRaw -is [long] -or $pkRaw -is [int]) { [int]$pkRaw + 1 } else { Resolve-PhpSqlite3ParamIndex $st (Get-PhpHostText $pkRaw) 'PDOStatement::execute' }
+                                if ($pIdx -lt 1 -or $pIdx -gt $st.ParamCount) {
+                                    return (Invoke-PhpPdoSetError $pState $sState 'HY093' $null 'parameter was not defined' 'PDOStatement::execute')
+                                }
+                                $sv = Convert-PhpPdoParamToSqlite3Val $pv 2
+                                [void]$st.BindVal($pIdx, $sv)
+                            }
+                        } else {
+                            Sync-PhpPdoBoundParams $sState
+                        }
+                        [int]$aff = 0
+                        $er = $st.ExecutePdo([ref]$aff)
+                        Throw-PhpPendingSqlite3CallbackException
+                        if (-not $er.Ok) {
+                            $stCode = [AllPhp.Sqlite3Runtime.Sqlite3Db]::MapSqliteErrorToSqlState($er.ErrorCode)
+                            return (Invoke-PhpPdoSetError $pState $sState $stCode (Get-PhpPdoDriverCode $pState $er) ([string]$er.RawErrorMessage) 'PDOStatement::execute')
+                        }
+                        $sState.LastRowCount = [long]$aff
+                        $sState.Executed = $true
+                        $sState.Eof = $false
+                        Clear-PhpPdoError $pState $sState
+                        return $true
+                    }
+                    'PDOStatement::fetch' {
+                        if ($null -eq $st -or $st.Closed -or -not $sState.Executed -or $sState.Eof) { return $false }
+                        $mode = if ($evalArgs.Count -ge 3 -and $null -ne $evalArgs[2]) { [int](Convert-PhpCast $evalArgs[2] 'int') } else { 0 }
+                        $row = $st.StepRowPdo()
+                        Throw-PhpPendingSqlite3CallbackException
+                        if ($row.IsError) {
+                            $stCode = [AllPhp.Sqlite3Runtime.Sqlite3Db]::MapSqliteErrorToSqlState($row.ErrorCode)
+                            return (Invoke-PhpPdoSetError $pState $sState $stCode (Get-PhpPdoDriverCode $pState $row) ([string]$row.RawErrorMessage) 'PDOStatement::fetch')
+                        }
+                        if (-not $row.HasRow) { $sState.Eof = $true; return $false }
+                        $sState.InFetch = $true
+                        try {
+                            return (Build-PhpPdoRowValue $self $sState $row $mode $null)
+                        } finally {
+                            $sState.InFetch = $false
+                        }
+                    }
+                    'PDOStatement::fetchColumn' {
+                        $colIdx = if ($evalArgs.Count -ge 3 -and $null -ne $evalArgs[2]) { [int](Convert-PhpCast $evalArgs[2] 'int') } else { 0 }
+                        if ($colIdx -lt 0) {
+                            Throw-PhpError 'ValueError' 'Column index must be greater than or equal to 0'
+                        }
+                        if ($null -eq $st -or $st.Closed -or -not $sState.Executed -or $sState.Eof) { return $false }
+                        $ccFC = $st.ColumnCount()
+                        if ($colIdx -ge $ccFC) {
+                            Throw-PhpError 'ValueError' 'Invalid column index'
+                        }
+                        $row = $st.StepRowPdo()
+                        Throw-PhpPendingSqlite3CallbackException
+                        if ($row.IsError) {
+                            $stCode = [AllPhp.Sqlite3Runtime.Sqlite3Db]::MapSqliteErrorToSqlState($row.ErrorCode)
+                            return (Invoke-PhpPdoSetError $pState $sState $stCode (Get-PhpPdoDriverCode $pState $row) ([string]$row.RawErrorMessage) 'PDOStatement::fetchColumn')
+                        }
+                        if (-not $row.HasRow) { $sState.Eof = $true; return $false }
+                        $sState.InFetch = $true
+                        try {
+                            return (Build-PhpPdoRowValue $self $sState $row 7 ([object[]]@([long]$colIdx)))
+                        } finally {
+                            $sState.InFetch = $false
+                        }
+                    }
+                    'PDOStatement::fetchObject' {
+                        $cls = 'stdClass'
+                        if ($evalArgs.Count -ge 3 -and $null -ne $evalArgs[2]) {
+                            $cls = if (Is-PhpStringValue $evalArgs[2]) { Get-PhpHostText $evalArgs[2] } else { Get-PhpHostText (ConvertTo-PhpBuiltinBytes $evalArgs[2] 'PDOStatement::fetchObject' 1 'class') }
+                        }
+                        $clsTrim = $cls.TrimStart('\')
+                        $resClsObj = if ([string]::IsNullOrEmpty($clsTrim)) { '' } else { Resolve-PhpClass $clsTrim }
+                        if ([string]::IsNullOrEmpty($resClsObj) -or -not $state.Classes.ContainsKey($resClsObj)) {
+                            [void](Invoke-PhpAutoload $clsTrim)
+                            $resClsObj = Resolve-PhpClass $clsTrim
+                        }
+                        if ([string]::IsNullOrEmpty($resClsObj) -or -not $state.Classes.ContainsKey($resClsObj)) {
+                            Throw-PhpError 'TypeError' ('PDOStatement::fetchObject(): Argument #1 ($class) must be a valid class, ' + $clsTrim + ' given')
+                        }
+                        $cArgs = if ($evalArgs.Count -ge 4 -and (Is-PhpArray $evalArgs[3])) { $evalArgs[3] } else { (New-PhpArray) }
+                        if ($cArgs.Items.Count -gt 0 -and $null -eq (Find-OptionalPhpMethod ([string]$state.Classes[$resClsObj].Name) '__construct')) {
+                            Throw-PhpError 'ValueError' 'PDOStatement::fetchObject(): Argument #2 ($constructorArgs) must be empty when class provided in argument #1 ($class) does not have a constructor'
+                        }
+                        if ($null -eq $st -or $st.Closed -or -not $sState.Executed -or $sState.Eof) { return $false }
+                        $row = $st.StepRowPdo()
+                        Throw-PhpPendingSqlite3CallbackException
+                        if ($row.IsError) {
+                            $stCode = [AllPhp.Sqlite3Runtime.Sqlite3Db]::MapSqliteErrorToSqlState($row.ErrorCode)
+                            return (Invoke-PhpPdoSetError $pState $sState $stCode (Get-PhpPdoDriverCode $pState $row) ([string]$row.RawErrorMessage) 'PDOStatement::fetchObject')
+                        }
+                        if (-not $row.HasRow) { $sState.Eof = $true; return $false }
+                        $sState.InFetch = $true
+                        try {
+                            return (Build-PhpPdoRowValue $self $sState $row 8 ([object[]]@([string]$state.Classes[$resClsObj].Name, $cArgs)))
+                        } finally {
+                            $sState.InFetch = $false
+                        }
+                    }
+                    'PDOStatement::fetchAll' {
+                        $outArr = New-PhpArray
+                        if ($null -eq $st -or $st.Closed -or -not $sState.Executed -or $sState.Eof) { return $outArr }
+                        $rawMode = if ($evalArgs.Count -ge 3 -and $null -ne $evalArgs[2]) { [int](Convert-PhpCast $evalArgs[2] 'int') } else { 0 }
+                        [object[]]$expArgs = @()
+                        if ($evalArgs.Count -ge 4 -and (Is-PhpArray $evalArgs[3])) { $expArgs = [object[]]@($evalArgs[3].Items.Values) }
+                        $explicitBase = ($rawMode -band 0xFFFF)
+                        $effMode = if ($explicitBase -ne 0) { $rawMode } elseif ($null -ne $sState.DefaultFetchMode) { [int]$sState.DefaultFetchMode -bor ($rawMode -band 0xFFFF0000) } else { [int]$pState.Attributes[19] -bor ($rawMode -band 0xFFFF0000) }
+                        $baseMode = $effMode -band 0xFFFF
+                        $hasClasstype = (($effMode -band 262144) -ne 0)
+                        [object[]]$stmtFArgs = @()
+                        if ($null -ne $sState.FetchArgs) {
+                            if ($sState.FetchArgs -is [System.Array]) { $stmtFArgs = [object[]]$sState.FetchArgs }
+                            else { $stmtFArgs = [object[]]@($sState.FetchArgs) }
+                        }
+                        [object[]]$useArgs = @()
+                        if ($expArgs.Length -gt 0) { $useArgs = $expArgs }
+                        elseif ($explicitBase -eq 0 -and $stmtFArgs.Length -gt 0) { $useArgs = $stmtFArgs }
+                        if (($effMode -band 524288) -ne 0) {
+                            Write-PhpDiagnostic 8192 'PDOStatement::fetchAll(): The PDO::FETCH_SERIALIZE mode is deprecated'
+                        }
+                        if ($baseMode -eq 8 -and -not $hasClasstype -and $useArgs.Length -lt 1) {
+                            if ($explicitBase -eq 8) {
+                                $useArgs = [object[]]@('stdClass')
+                            } else {
+                                [void](Invoke-PhpPdoSetError $pState $sState 'HY000' $null 'No fetch class specified' 'PDOStatement::fetchAll')
+                                return $outArr
+                            }
+                        }
+                        if ($baseMode -eq 8 -and -not $hasClasstype -and $useArgs.Length -ge 1) {
+                            if (-not (Is-PhpStringValue $useArgs[0])) {
+                                Throw-PhpError 'TypeError' 'PDOStatement::fetchAll(): Argument #2 must be a valid class'
+                            }
+                            $fcReq = (Get-PhpHostText $useArgs[0]).TrimStart('\')
+                            $fcRes = Resolve-PhpClass $fcReq
+                            if ([string]::IsNullOrEmpty($fcRes) -or -not $state.Classes.ContainsKey($fcRes)) {
+                                [void](Invoke-PhpAutoload $fcReq)
+                                $fcRes = Resolve-PhpClass $fcReq
+                            }
+                            if ([string]::IsNullOrEmpty($fcRes) -or -not $state.Classes.ContainsKey($fcRes)) {
+                                Throw-PhpError 'TypeError' 'PDOStatement::fetchAll(): Argument #2 must be a valid class'
+                            }
+                            $fcCanon = [string]$state.Classes[$fcRes].Name
+                            if ($useArgs.Length -ge 2 -and (Is-PhpArray $useArgs[1]) -and $useArgs[1].Items.Count -gt 0) {
+                                if ($null -eq (Find-OptionalPhpMethod $fcCanon '__construct')) {
+                                    Throw-PhpError 'ValueError' 'PDOStatement::fetchAll(): Argument #3 must be empty when class provided in argument #2 ($class) does not have a constructor'
+                                }
+                            }
+                        }
+                        if ($baseMode -eq 10) {
+                            if ($useArgs.Length -lt 1) {
+                                [void](Invoke-PhpPdoSetError $pState $sState 'HY000' $null 'No fetch function specified' 'PDOStatement::fetchAll')
+                                return $outArr
+                            }
+                            if ($null -eq $useArgs[0]) {
+                                Throw-PhpError 'TypeError' 'PDOStatement::fetchAll(): Argument #2 must be a callable, null given'
+                            }
+                            try {
+                                $cbCheck = Assert-PhpPdoCallable $useArgs[0] 'PDOStatement::fetchAll' 2 'callback'
+                            } catch {
+                                $thCb = Get-PhpThrown $_
+                                if ($null -ne $thCb -and $thCb.PSObject.Properties['Props'] -and $thCb.Props.ContainsKey('message')) {
+                                    Remove-PhpCaughtThrown $_
+                                    $cbMsg = Get-PhpHostText $thCb.Props['message']
+                                    $cbPfx = 'PDOStatement::fetchAll(): Argument #2 ($callback) must be a valid callback, '
+                                    $cbReason = if ($cbMsg.StartsWith($cbPfx, [System.StringComparison]::Ordinal)) { $cbMsg.Substring($cbPfx.Length) } else { $cbMsg }
+                                    Throw-PhpError 'TypeError' $cbReason
+                                }
+                                throw
+                            }
+                            [object[]]$restU = @()
+                            if ($useArgs.Length -gt 1) { $restU = [object[]]@($useArgs[1..($useArgs.Length - 1)]) }
+                            [object[]]$newUse = [object[]]@($cbCheck.Callable) + $restU
+                            $useArgs = $newUse
+                        }
+                        $hasUnique = (($effMode -band 131072) -ne 0)
+                        $hasGroup = ((($effMode -band 65536) -ne 0) -and -not $hasUnique)
+                        $sState.InFetch = $true
+                        try {
+                            while ($true) {
+                                $row = $st.StepRowPdo()
+                                Throw-PhpPendingSqlite3CallbackException
+                                if ($row.IsError) {
+                                    $stCode = [AllPhp.Sqlite3Runtime.Sqlite3Db]::MapSqliteErrorToSqlState($row.ErrorCode)
+                                    [void](Invoke-PhpPdoSetError $pState $sState $stCode (Get-PhpPdoDriverCode $pState $row) ([string]$row.RawErrorMessage) 'PDOStatement::fetchAll')
+                                    break
+                                }
+                                if (-not $row.HasRow) { $sState.Eof = $true; break }
+                                if ($baseMode -eq 12) {
+                                    $k0 = Convert-PhpPdoCellValue $row.Values[0] $pState
+                                    $v1 = Convert-PhpPdoCellValue $row.Values[1] $pState
+                                    Set-PhpArrayItem $outArr $k0 $v1 $false
+                                    continue
+                                }
+                                if (($hasGroup -or $hasUnique) -and $baseMode -eq 8 -and $hasClasstype) {
+                                    $clsRaw0 = Convert-PhpPdoCellValue $row.Values[0] $pState
+                                    $clsFallback = if ($useArgs.Length -ge 1 -and (Is-PhpStringValue $useArgs[0])) { Get-PhpHostText $useArgs[0] } else { 'stdClass' }
+                                    $clsPick = $clsFallback
+                                    if ($null -ne $clsRaw0) {
+                                        $cPickRaw = (Get-PhpHostText $clsRaw0).TrimStart('\')
+                                        $cPickRes = if ([string]::IsNullOrEmpty($cPickRaw)) { '' } else { Resolve-PhpClass $cPickRaw }
+                                        if ([string]::IsNullOrEmpty($cPickRes) -or -not $state.Classes.ContainsKey($cPickRes)) {
+                                            [void](Invoke-PhpAutoload $cPickRaw)
+                                            $cPickRes = Resolve-PhpClass $cPickRaw
+                                        }
+                                        if (-not [string]::IsNullOrEmpty($cPickRes) -and $state.Classes.ContainsKey($cPickRes)) {
+                                            $clsPick = [string]$state.Classes[$cPickRes].Name
+                                        }
+                                    }
+                                    $gKeyRaw = if ($row.Values.Count -ge 2) { Convert-PhpPdoCellValue $row.Values[1] $pState } else { $null }
+                                    [object[]]$ctVals = @()
+                                    if ($row.Values.Length -gt 2) { $ctVals = [object[]]@($row.Values[2..($row.Values.Length - 1)]) }
+                                    [string[]]$ctCols = @()
+                                    if ($row.ColNames.Length -gt 2) { $ctCols = [string[]]@($row.ColNames[2..($row.ColNames.Length - 1)]) }
+                                    $subRowCT = [pscustomobject]@{
+                                        HasRow = $true; IsError = $false
+                                        Values = $ctVals
+                                        ColNames = $ctCols
+                                    }
+                                    [object[]]$ctArgs = [object[]]@($clsPick)
+                                    if ($useArgs.Length -ge 2) { $ctArgs = [object[]]@($clsPick, $useArgs[1]) }
+                                    $valItemCT = Build-PhpPdoRowValue $self $sState $subRowCT ($effMode -band -bnot (65536 -bor 131072 -bor 262144)) $ctArgs
+                                    $pkObjCT = To-PhpKey $gKeyRaw
+                                    if ($hasUnique) {
+                                        $outArr.Items[$pkObjCT] = $valItemCT
+                                    } else {
+                                        if (-not $outArr.Items.Contains($pkObjCT)) {
+                                            $outArr.Items[$pkObjCT] = New-PhpArray
+                                        }
+                                        Set-PhpArrayItem $outArr.Items[$pkObjCT] $null $valItemCT $true
+                                    }
+                                    continue
+                                }
+                                if ($hasGroup -or $hasUnique) {
+                                    $gKeyRaw = Convert-PhpPdoCellValue $row.Values[0] $pState
+                                    [object[]]$subVals = @()
+                                    if ($row.Values.Length -gt 1) { $subVals = [object[]]@($row.Values[1..($row.Values.Length - 1)]) }
+                                    [string[]]$subCols = @()
+                                    if ($row.ColNames.Length -gt 1) { $subCols = [string[]]@($row.ColNames[1..($row.ColNames.Length - 1)]) }
+                                    $subRow = [pscustomobject]@{
+                                        HasRow = $true; IsError = $false
+                                        Values = $subVals
+                                        ColNames = $subCols
+                                    }
+                                    $valItem = if ($baseMode -eq 7) {
+                                        if ($useArgs.Length -gt 0) {
+                                            $colPick = [int](Convert-PhpCast $useArgs[0] 'int')
+                                            if ($colPick -ge 0 -and $colPick -lt $row.Values.Count) { Convert-PhpPdoCellValue $row.Values[$colPick] $pState }
+                                            elseif ($subRow.Values.Count -gt 0) { Convert-PhpPdoCellValue $subRow.Values[0] $pState }
+                                            else { $null }
+                                        } elseif ($subRow.Values.Count -gt 0) {
+                                            Convert-PhpPdoCellValue $subRow.Values[0] $pState
+                                        } else { $null }
+                                    } else {
+                                        Build-PhpPdoRowValue $self $sState $subRow ($effMode -band -bnot 196608) $useArgs
+                                    }
+                                    $pkObj = To-PhpKey $gKeyRaw
+                                    if ($hasUnique) {
+                                        $outArr.Items[$pkObj] = $valItem
+                                    } else {
+                                        if (-not $outArr.Items.Contains($pkObj)) {
+                                            $outArr.Items[$pkObj] = New-PhpArray
+                                        }
+                                        Set-PhpArrayItem $outArr.Items[$pkObj] $null $valItem $true
+                                    }
+                                    continue
+                                }
+                                $built = Build-PhpPdoRowValue $self $sState $row $effMode $useArgs
+                                Set-PhpArrayItem $outArr $null $built $true
+                            }
+                        } finally {
+                            $sState.InFetch = $false
+                        }
+                        return $outArr
+                    }
+                    'PDOStatement::debugDumpParams' {
+                        $q = if ($self.Props.ContainsKey('queryString')) { Get-PhpHostText $self.Props['queryString'] } else { '' }
+                        $cnt = $sState.BoundParams.Count
+                        $sbD = [System.Text.StringBuilder]::new()
+                        [void]$sbD.Append("SQL: [$($q.Length)] $q`n")
+                        [void]$sbD.Append("Params:  $cnt`n")
+                        foreach ($bk in ($sState.BoundParams.Keys | Sort-Object)) {
+                            $bp = $sState.BoundParams[$bk]
+                            $posIdx = if ($bp.PSObject.Properties['PositionIndex']) { [int]$bp.PositionIndex } else { ([int]$bk - 1) }
+                            $nk = if ($bp.PSObject.Properties['NameKey']) { [string]$bp.NameKey } else { '' }
+                            if (-not [string]::IsNullOrEmpty($nk)) {
+                                [void]$sbD.Append("Key: Name: [$($nk.Length)] $nk`n")
+                                [void]$sbD.Append("paramno=-1`n")
+                                [void]$sbD.Append("name=[$($nk.Length)] `"$nk`"`n")
+                            } else {
+                                [void]$sbD.Append("Key: Position #${posIdx}:`n")
+                                [void]$sbD.Append("paramno=$posIdx`n")
+                                [void]$sbD.Append("name=[0] `"`"`n")
+                            }
+                            [void]$sbD.Append("is_param=1`n")
+                            [void]$sbD.Append("param_type=$([int]$bp.Type)`n")
+                        }
+                        Write-PhpBytes (To-PhpBytes ($sbD.ToString()))
+                        return $null
+                    }
+                }
+                return $false
+            }
+            if ($op.StartsWith('PDOStatementIterator::', [System.StringComparison]::Ordinal)) {
+                if ($op -ceq 'PDOStatementIterator::__construct') {
+                    $itSt = [pscustomobject]@{
+                        StmtObj = $evalArgs[2]
+                        Primed = $false
+                        Valid = $false
+                        Index = [long]0
+                        Current = $null
+                    }
+                    $self | Add-Member -NotePropertyName PdoIterState -NotePropertyValue $itSt -Force
+                    return $null
+                }
+                $it = $self.PdoIterState
+                switch ($op) {
+                    'PDOStatementIterator::rewind' {
+                        if (-not $it.Primed) {
+                            $it.Primed = $true
+                            $rv = Invoke-PhpMethod $it.StmtObj 'fetch' @()
+                            if ($rv -eq $false) { $it.Valid = $false; $it.Current = $null }
+                            else { $it.Valid = $true; $it.Current = $rv; $it.Index = [long]0 }
+                        }
+                        return $null
+                    }
+                    'PDOStatementIterator::valid' {
+                        if (-not $it.Primed) {
+                            $it.Primed = $true
+                            $rv = Invoke-PhpMethod $it.StmtObj 'fetch' @()
+                            if ($rv -eq $false) { $it.Valid = $false; $it.Current = $null }
+                            else { $it.Valid = $true; $it.Current = $rv; $it.Index = [long]0 }
+                        }
+                        return [bool]$it.Valid
+                    }
+                    'PDOStatementIterator::current' { return $it.Current }
+                    'PDOStatementIterator::key' { return [long]$it.Index }
+                    'PDOStatementIterator::next' {
+                        if ($it.Primed -and -not $it.Valid) { return $null }
+                        $rv = Invoke-PhpMethod $it.StmtObj 'fetch' @()
+                        if ($rv -eq $false) { $it.Valid = $false; $it.Current = $null }
+                        else { $it.Valid = $true; $it.Current = $rv; $it.Index++ }
+                        return $null
+                    }
+                }
+                return $null
             }
             return $false
         }
@@ -10959,7 +13031,20 @@ class SQLite3Result {
                 }
                 'IteratorIterator::__construct' {
                     $srcIter = $evalArgs[2]
-                    $resolvedIter = Resolve-PhpAggregateIterator $srcIter
+                    $resolvedIter = $null
+                    if ($evalArgs.Count -ge 4 -and $null -ne $evalArgs[3]) {
+                        $clsHint = (Get-PhpHostText $evalArgs[3]).TrimStart('\')
+                        $clsRes = Resolve-PhpClass $clsHint
+                        if (-not [string]::IsNullOrEmpty($clsRes)) {
+                            $mGi = Find-OptionalPhpMethod $clsRes 'getIterator'
+                            if ($null -ne $mGi) {
+                                $resolvedIter = Invoke-PhpCallable $mGi @() $srcIter $mGi.Owner
+                            }
+                        }
+                    }
+                    if ($null -eq $resolvedIter) {
+                        $resolvedIter = Resolve-PhpAggregateIterator $srcIter
+                    }
                     $self | Add-Member -NotePropertyName InnerIterator -NotePropertyValue $resolvedIter -Force
                     return $null
                 }
@@ -12054,6 +14139,9 @@ class SQLite3Result {
                 }
                 { $_ -is [string] -and ($_.StartsWith('SQLite3::', [System.StringComparison]::Ordinal) -or $_.StartsWith('SQLite3Stmt::', [System.StringComparison]::Ordinal) -or $_.StartsWith('SQLite3Result::', [System.StringComparison]::Ordinal)) } {
                     return (Invoke-PhpSqlite3Op $op $evalArgs)
+                }
+                { $_ -is [string] -and ($_.StartsWith('PDO::', [System.StringComparison]::Ordinal) -or $_.StartsWith('PDORow::', [System.StringComparison]::Ordinal) -or $_.StartsWith('PDOStatement::', [System.StringComparison]::Ordinal) -or $_.StartsWith('PDOStatementIterator::', [System.StringComparison]::Ordinal) -or $_.StartsWith('Pdo\Sqlite::', [System.StringComparison]::Ordinal)) } {
+                    return (Invoke-PhpPdoOp $op $evalArgs)
                 }
                 'Fiber::__construct' {
                     if ($self.PSObject.Properties['FiberState'] -and $null -ne $self.FiberState) {

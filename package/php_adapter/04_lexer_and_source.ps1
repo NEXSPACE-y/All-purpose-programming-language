@@ -2647,6 +2647,7 @@
                 'bzopen','bzread','bzwrite','bzflush','bzclose','bzerrno','bzerrstr','bzerror','bzcompress','bzdecompress',
                 'zip_open','zip_close','zip_read','zip_entry_open','zip_entry_close','zip_entry_read','zip_entry_name','zip_entry_filesize','zip_entry_compressedsize','zip_entry_compressionmethod',
                 'simplexml_load_file','simplexml_load_string','simplexml_import_dom',
+                'pdo_drivers','tmpfile','clearstatcache',
                 'all_eval','all_call','__all_inline_exec'
             )) { [void]$builtNames.Add($builtinName) }
             if ($isCli) {

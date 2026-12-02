@@ -69,7 +69,9 @@ namespace AllPhp.Sqlite3Runtime
         public bool Ok;
         public int ErrorCode;
         public int ExtendedErrorCode;
+        public int AffectedRows;
         public string ErrorMessage;
+        public string RawErrorMessage;
         public Sqlite3Stmt Stmt;
         public Sqlite3Result Result;
         public Sqlite3Blob Blob;
@@ -82,6 +84,7 @@ namespace AllPhp.Sqlite3Runtime
         public int ErrorCode;
         public int ExtendedErrorCode;
         public string ErrorMessage;
+        public string RawErrorMessage;
         public Sqlite3Val[] Values;
         public int[] ColTypes;
         public string[] ColNames;
@@ -112,6 +115,7 @@ namespace AllPhp.Sqlite3Runtime
         public const int SQLITE_DONE = 101;
         public const int SQLITE_UTF8 = 1;
         public const int SQLITE_DETERMINISTIC = 0x800;
+        public const int SQLITE_OPEN_URI = 0x40;
         public const int SQLITE_DBCONFIG_DEFENSIVE = 1010;
         public const int SQLITE_DBCONFIG_ENABLE_LOAD_EXTENSION = 1005;
 
@@ -249,6 +253,18 @@ namespace AllPhp.Sqlite3Runtime
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         public static extern int sqlite3_stmt_explain(IntPtr stmt, int eMode);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int sqlite3_get_autocommit(IntPtr db);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern IntPtr sqlite3_column_decltype(IntPtr stmt, int iCol);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern IntPtr sqlite3_column_table_name(IntPtr stmt, int iCol);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+        public static extern IntPtr sqlite3_column_origin_name(IntPtr stmt, int iCol);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "sqlite3_db_config")]
         public static extern int sqlite3_db_config_int(IntPtr db, int op, int val, IntPtr pUnused);
@@ -595,6 +611,8 @@ namespace AllPhp.Sqlite3Runtime
         public int ParamCount;
         public int[] CurrentColTypes;
         public string[] ColNames;
+        public Sqlite3StepRowResult PdoBufferedRow;
+        public bool PdoHasBufferedRow;
 
         public Sqlite3Stmt(Sqlite3Db db, IntPtr handle, bool ownedByQuery)
         {
@@ -797,6 +815,7 @@ namespace AllPhp.Sqlite3Runtime
             rr.ErrorCode = Sqlite3Native.sqlite3_errcode(this.Db.Handle);
             rr.ExtendedErrorCode = Sqlite3Native.sqlite3_extended_errcode(this.Db.Handle);
             string rawErrMsg = MarshalUtil.ReadCStringUtf8(Sqlite3Native.sqlite3_errmsg(this.Db.Handle)) ?? "";
+            rr.RawErrorMessage = rawErrMsg;
             rr.ErrorMessage = rawErrMsg.Length > 0 ? ("Unable to execute statement: " + rawErrMsg) : "Unable to execute statement";
             Sqlite3Native.sqlite3_reset(this.Handle);
             return rr;
@@ -856,6 +875,115 @@ namespace AllPhp.Sqlite3Runtime
                 r.BufferedRow = first;
             }
             return true;
+        }
+
+        public int ColumnCount()
+        {
+            if (this.Closed || this.Handle == IntPtr.Zero) return 0;
+            return Sqlite3Native.sqlite3_column_count(this.Handle);
+        }
+
+        public string ColumnNameAt(int col)
+        {
+            if (this.Closed || this.Handle == IntPtr.Zero || col < 0 || col >= ColumnCount()) return null;
+            return MarshalUtil.ReadCStringUtf8(Sqlite3Native.sqlite3_column_name(this.Handle, col)) ?? "";
+        }
+
+        public string ColumnDeclTypeAt(int col)
+        {
+            if (this.Closed || this.Handle == IntPtr.Zero || col < 0 || col >= ColumnCount()) return null;
+            IntPtr p = Sqlite3Native.sqlite3_column_decltype(this.Handle, col);
+            return p == IntPtr.Zero ? null : MarshalUtil.ReadCStringUtf8(p);
+        }
+
+        public string ColumnTableAt(int col)
+        {
+            if (this.Closed || this.Handle == IntPtr.Zero || col < 0 || col >= ColumnCount()) return null;
+            IntPtr p = Sqlite3Native.sqlite3_column_table_name(this.Handle, col);
+            return p == IntPtr.Zero ? null : MarshalUtil.ReadCStringUtf8(p);
+        }
+
+        public string ParamNameAt(int idx)
+        {
+            if (this.Closed || this.Handle == IntPtr.Zero || idx < 1 || idx > this.ParamCount) return null;
+            IntPtr p = Sqlite3Native.sqlite3_bind_parameter_name(this.Handle, idx);
+            return p == IntPtr.Zero ? null : MarshalUtil.ReadCStringUtf8(p);
+        }
+
+        public Sqlite3StepRowResult StepRowPdo()
+        {
+            if (this.PdoHasBufferedRow)
+            {
+                this.PdoHasBufferedRow = false;
+                Sqlite3StepRowResult br = this.PdoBufferedRow;
+                this.PdoBufferedRow = null;
+                if (br != null) this.CurrentColTypes = br.ColTypes;
+                return br;
+            }
+            if (ColumnCount() == 0)
+            {
+                Sqlite3StepRowResult empty0 = new Sqlite3StepRowResult();
+                empty0.HasRow = false;
+                return empty0;
+            }
+            return StepInternal();
+        }
+
+        public Sqlite3OpResult ExecutePdo(out int affectedRows)
+        {
+            affectedRows = 0;
+            Sqlite3OpResult res = new Sqlite3OpResult();
+            if (this.Closed || this.Handle == IntPtr.Zero || this.Db == null || this.Db.Closed)
+            {
+                res.Ok = false;
+                res.ErrorCode = 0;
+                res.ErrorMessage = "Statement closed";
+                res.RawErrorMessage = "Statement closed";
+                return res;
+            }
+            this.PdoHasBufferedRow = false;
+            this.PdoBufferedRow = null;
+            Sqlite3Native.sqlite3_reset(this.Handle);
+            this.CurrentColTypes = null;
+            int cols = Sqlite3Native.sqlite3_column_count(this.Handle);
+            Sqlite3StepRowResult first = StepInternal();
+            if (first.IsError)
+            {
+                res.Ok = false;
+                res.ErrorCode = first.ErrorCode;
+                res.ExtendedErrorCode = first.ExtendedErrorCode;
+                res.ErrorMessage = first.RawErrorMessage ?? first.ErrorMessage;
+                res.RawErrorMessage = first.RawErrorMessage ?? first.ErrorMessage;
+                return res;
+            }
+            if (cols == 0)
+            {
+                affectedRows = (this.Db != null && !this.Db.Closed) ? this.Db.Changes() : 0;
+                res.AffectedRows = affectedRows;
+                res.Ok = true;
+                return res;
+            }
+            string[] names = new string[cols];
+            for (int i = 0; i < cols; i++)
+            {
+                names[i] = MarshalUtil.ReadCStringUtf8(Sqlite3Native.sqlite3_column_name(this.Handle, i)) ?? "";
+            }
+            this.ColNames = names;
+            if (first.HasRow)
+            {
+                this.PdoBufferedRow = first;
+                this.PdoHasBufferedRow = true;
+            }
+            res.AffectedRows = 0;
+            res.Ok = true;
+            return res;
+        }
+
+        public bool CloseCursorPdo()
+        {
+            this.PdoHasBufferedRow = false;
+            this.PdoBufferedRow = null;
+            return Reset();
         }
 
         public bool Close()
@@ -1183,11 +1311,16 @@ namespace AllPhp.Sqlite3Runtime
         public static Sqlite3OpResult Open(string filename, int flags, bool defensive)
         {
             Sqlite3OpResult res = new Sqlite3OpResult();
+            int effectiveFlags = flags;
+            if (!string.IsNullOrEmpty(filename) && filename.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
+            {
+                effectiveFlags |= Sqlite3Native.SQLITE_OPEN_URI;
+            }
             IntPtr pFile = MarshalUtil.AllocZeroTerminated(filename ?? "");
             IntPtr dbPtr = IntPtr.Zero;
             try
             {
-                int rc = Sqlite3Native.sqlite3_open_v2(pFile, out dbPtr, flags, IntPtr.Zero);
+                int rc = Sqlite3Native.sqlite3_open_v2(pFile, out dbPtr, effectiveFlags, IntPtr.Zero);
                 if (rc != Sqlite3Native.SQLITE_OK)
                 {
                     string msg = (dbPtr != IntPtr.Zero) ? (MarshalUtil.ReadCStringUtf8(Sqlite3Native.sqlite3_errmsg(dbPtr)) ?? "Unable to open database") : "Unable to open database";
@@ -1414,6 +1547,66 @@ namespace AllPhp.Sqlite3Runtime
                     return res;
                 }
                 Sqlite3Stmt st = new Sqlite3Stmt(this, stmtPtr, ownedByQuery);
+                this.OpenStmts.Add(st);
+                res.Ok = true;
+                res.Stmt = st;
+                return res;
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(pSql);
+            }
+        }
+
+        public bool InTransaction()
+        {
+            if (this.Closed || this.Handle == IntPtr.Zero) return false;
+            return Sqlite3Native.sqlite3_get_autocommit(this.Handle) == 0;
+        }
+
+        public static string MapSqliteErrorToSqlState(int errCode)
+        {
+            if (errCode == 0) return "00000";
+            int baseCode = errCode & 0xFF;
+            if (baseCode == 19) return "23000";
+            return "HY000";
+        }
+
+        public Sqlite3OpResult PreparePdo(byte[] sqlBytes)
+        {
+            Sqlite3OpResult res = new Sqlite3OpResult();
+            if (this.Closed || this.Handle == IntPtr.Zero)
+            {
+                res.Ok = false;
+                res.ErrorMessage = "The SQLite3 object has not been correctly initialised or is already closed";
+                res.RawErrorMessage = res.ErrorMessage;
+                return res;
+            }
+            this.LastCallbackError = null;
+            IntPtr pSql = MarshalUtil.AllocZeroTerminated(sqlBytes);
+            IntPtr stmtPtr = IntPtr.Zero;
+            IntPtr tail = IntPtr.Zero;
+            try
+            {
+                int nBytes = (sqlBytes != null) ? sqlBytes.Length : 0;
+                int rc = Sqlite3Native.sqlite3_prepare_v2(this.Handle, pSql, nBytes, out stmtPtr, out tail);
+                if (rc != Sqlite3Native.SQLITE_OK)
+                {
+                    string msg = MarshalUtil.ReadCStringUtf8(Sqlite3Native.sqlite3_errmsg(this.Handle)) ?? "SQL error";
+                    res.Ok = false;
+                    res.ErrorCode = Sqlite3Native.sqlite3_errcode(this.Handle);
+                    res.ExtendedErrorCode = Sqlite3Native.sqlite3_extended_errcode(this.Handle);
+                    res.ErrorMessage = msg;
+                    res.RawErrorMessage = msg;
+                    return res;
+                }
+                if (stmtPtr == IntPtr.Zero)
+                {
+                    res.Ok = true;
+                    res.Stmt = null;
+                    return res;
+                }
+                Sqlite3Stmt st = new Sqlite3Stmt(this, stmtPtr, false);
                 this.OpenStmts.Add(st);
                 res.Ok = true;
                 res.Stmt = st;

@@ -3169,14 +3169,14 @@
                 'extension_loaded' {
                     if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('extension_loaded() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
                     $extName = (Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'extension_loaded' 1 'extension')).ToLowerInvariant()
-                    return ($extName -in @('bcmath','bz2','calendar','core','ctype','date','filter','gmp','hash','iconv','json','libxml','pcre','random','reflection','simplexml','spl','sqlite3','standard','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib'))
+                    return ($extName -in @('bcmath','bz2','calendar','core','ctype','date','filter','gmp','hash','iconv','json','libxml','pcre','pdo','pdo_sqlite','random','reflection','simplexml','spl','sqlite3','standard','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib'))
                 }
                 'get_loaded_extensions' {
                     if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('get_loaded_extensions() expects at most 1 argument, ' + $callArgs.Count + ' given') }
                     $zendExt = if ($callArgs.Count -eq 1) { ConvertTo-PhpBuiltinBoolean $callArgs[0] 'get_loaded_extensions' 1 'zend_extensions' } else { $false }
                     $arr = New-PhpArray
                     if (-not $zendExt) {
-                        foreach ($en in @('Core','bcmath','bz2','calendar','ctype','date','filter','gmp','hash','iconv','json','libxml','pcre','random','Reflection','SimpleXML','SPL','sqlite3','standard','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib')) {
+                        foreach ($en in @('Core','bcmath','bz2','calendar','ctype','date','filter','gmp','hash','iconv','json','libxml','pcre','PDO','pdo_sqlite','random','Reflection','SimpleXML','SPL','sqlite3','standard','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib')) {
                             Set-PhpArrayItem $arr $null (To-PhpBytes $en) $true
                         }
                     }
@@ -3684,7 +3684,7 @@
                         'random' { @('lcg_value','mt_srand','srand','rand','mt_rand','mt_getrandmax','getrandmax','random_bytes','random_int') }
                         'reflection' { @() }
                         'spl' { @('spl_autoload_register','spl_autoload_unregister','spl_object_id','spl_object_hash') }
-                        'standard' { @('fopen','fclose','fread','fwrite','fgets','ftell','fseek','rewind','feof','file_get_contents','file_put_contents','is_resource','get_resource_type','get_resource_id','get_resources','stream_get_meta_data','stream_context_create','stream_filter_register','stream_filter_append','stream_wrapper_register','stream_bucket_make_writeable','stream_bucket_append','stream_bucket_new','phpinfo','var_dump','var_export','print_r','serialize','unserialize','get_extension_funcs','get_loaded_extensions','extension_loaded') }
+                        'standard' { @('fopen','fclose','fread','fwrite','fgets','ftell','fseek','rewind','feof','tmpfile','clearstatcache','file_get_contents','file_put_contents','is_resource','get_resource_type','get_resource_id','get_resources','stream_get_meta_data','stream_context_create','stream_filter_register','stream_filter_append','stream_wrapper_register','stream_bucket_make_writeable','stream_bucket_append','stream_bucket_new','phpinfo','var_dump','var_export','print_r','serialize','unserialize','get_extension_funcs','get_loaded_extensions','extension_loaded') }
                         'tokenizer' { @('token_get_all','token_name') }
                         'uri' { @() }
                         'xml' { @('xml_parser_create','xml_parser_create_ns','xml_set_object','xml_set_element_handler','xml_set_character_data_handler','xml_set_processing_instruction_handler','xml_set_default_handler','xml_set_unparsed_entity_decl_handler','xml_set_notation_decl_handler','xml_set_external_entity_ref_handler','xml_set_start_namespace_decl_handler','xml_set_end_namespace_decl_handler','xml_parse','xml_parse_into_struct','xml_get_error_code','xml_error_string','xml_get_current_line_number','xml_get_current_column_number','xml_get_current_byte_index','xml_parser_free','xml_parser_set_option','xml_parser_get_option') }
@@ -3696,12 +3696,38 @@
                         'zip' { @('zip_open','zip_close','zip_read','zip_entry_open','zip_entry_close','zip_entry_read','zip_entry_name','zip_entry_filesize','zip_entry_compressedsize','zip_entry_compressionmethod') }
                         'simplexml' { @('simplexml_load_file','simplexml_load_string','simplexml_import_dom') }
                         'sqlite3' { @() }
+                        'pdo' { @('pdo_drivers') }
+                        'pdo_sqlite' { @() }
                         default { $null }
                     }
                     if ($null -eq $modList) { return $false }
                     $arrExt = New-PhpArray
                     foreach ($efn in $modList) { Set-PhpArrayItem $arrExt $null (To-PhpBytes $efn) $true }
                     return $arrExt
+                }
+                'pdo_drivers' {
+                    if ($callArgs.Count -ne 0) {
+                        Throw-PhpError 'ArgumentCountError' ('pdo_drivers() expects exactly 0 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    $arrPdoDrv = New-PhpArray
+                    Set-PhpArrayItem $arrPdoDrv $null (To-PhpBytes 'sqlite') $true
+                    return $arrPdoDrv
+                }
+                'tmpfile' {
+                    if ($callArgs.Count -ne 0) {
+                        Throw-PhpError 'ArgumentCountError' ('tmpfile() expects exactly 0 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    return (Register-PhpOpenResource ([pscustomobject]@{
+                        PhpType='object'; Id=[long]0; ResourceId=(New-PhpResourceId); Class='stream'
+                        Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                        StreamPath='php://temp'; StreamKind='memory'; StreamMode='w+b'; StreamDataBytes=[byte[]]@(); IsPhpResource=$true; StreamPos=[long]0
+                    }))
+                }
+                'clearstatcache' {
+                    if ($callArgs.Count -gt 2) {
+                        Throw-PhpError 'ArgumentCountError' ('clearstatcache() expects at most 2 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    return $null
                 }
                 'sscanf' {
                     if ($callArgs.Count -lt 2) {
@@ -10487,7 +10513,7 @@
                         [void]$sbInfo.Append("phpinfo()`nPHP Version => 8.5.12`n`n")
                     }
                     if (($piFlags -band 8) -ne 0) {
-                        [void]$sbInfo.Append("SimpleXML`n`nSimpleXML support => enabled`nSchema support => enabled`n`nsqlite3`n`nSQLite3 support => enabled`nSQLite Library => " + [AllPhp.Sqlite3Runtime.Sqlite3Db]::LibVersion() + "`n`nxml`n`nXML Support => active`nXML Namespace Support => active`nlibxml2 Version => 2.11.9`n`nzlib`n`nZLib Support => enabled`nStream Wrapper => compress.zlib://`nStream Filter => zlib.inflate, zlib.deflate`nCompiled Version => 1.3.2`nLinked Version => 1.3.2`n`ngmp`n`ngmp support => enabled`nGMP version => 6.0.0`nMPIR version => 3.0.0`n`nbz2`n`nBZip2 Support => Enabled`nStream Wrapper support => compress.bzip2://`nStream Filter support => bzip2.decompress, bzip2.compress`nBZip2 Version => 1.0.8`n`nzip`n`nZip => enabled`nZip version => 1.22.5`nLibzip version => 1.11.2`nBZIP2 compression => Yes`nAES encryption => Yes`n")
+                        [void]$sbInfo.Append("SimpleXML`n`nSimpleXML support => enabled`nSchema support => enabled`n`nsqlite3`n`nSQLite3 support => enabled`nSQLite Library => " + [AllPhp.Sqlite3Runtime.Sqlite3Db]::LibVersion() + "`n`nPDO`n`nPDO support => enabled`nPDO drivers => sqlite`n`npdo_sqlite`n`nPDO Driver for SQLite 3.x => enabled`nSQLite Library => " + [AllPhp.Sqlite3Runtime.Sqlite3Db]::LibVersion() + "`n`nxml`n`nXML Support => active`nXML Namespace Support => active`nlibxml2 Version => 2.11.9`n`nzlib`n`nZLib Support => enabled`nStream Wrapper => compress.zlib://`nStream Filter => zlib.inflate, zlib.deflate`nCompiled Version => 1.3.2`nLinked Version => 1.3.2`n`ngmp`n`ngmp support => enabled`nGMP version => 6.0.0`nMPIR version => 3.0.0`n`nbz2`n`nBZip2 Support => Enabled`nStream Wrapper support => compress.bzip2://`nStream Filter support => bzip2.decompress, bzip2.compress`nBZip2 Version => 1.0.8`n`nzip`n`nZip => enabled`nZip version => 1.22.5`nLibzip version => 1.11.2`nBZIP2 compression => Yes`nAES encryption => Yes`n")
                     }
                     Write-PhpBytes ([AllPhp.ByteValues.PhpBytes]::FromUtf8($sbInfo.ToString()))
                     return $true
@@ -14342,8 +14368,13 @@
                         Write-PhpDiagnostic 2 ('unlink(' + $fileText + '): No such file or directory')
                         return $false
                     }
-                    [IO.File]::Delete($resolved)
-                    return $true
+                    try {
+                        [IO.File]::Delete($resolved)
+                        return $true
+                    } catch [System.IO.IOException] {
+                        Write-PhpDiagnostic 2 ('unlink(' + $fileText + '): Resource temporarily unavailable')
+                        return $false
+                    }
                 }
                 'getenv' {
                     Assert-PhpStringBuiltinArity 'getenv' $callArgs 0 2

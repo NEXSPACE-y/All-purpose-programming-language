@@ -8166,8 +8166,13 @@
             }
         } finally {
             if ($null -ne $state -and $state.ContainsKey('OpenResources') -and $null -ne $state['OpenResources'] -and $state['OpenResources'].Count -gt 0) {
+                $dbCleanupList = [System.Collections.Generic.List[object]]::new()
                 foreach ($ro in $state['OpenResources']) {
                     if ($null -eq $ro -or ($ro.PSObject.Properties['IsClosed'] -and [bool]$ro.IsClosed)) { continue }
+                    if ($ro.PSObject.Properties['StreamKind'] -and $ro.StreamKind -ceq 'sqlite3_db') {
+                        [void]$dbCleanupList.Add($ro)
+                        continue
+                    }
                     if ($ro.PSObject.Properties['StreamKind'] -and $ro.StreamKind -ceq 'bz2' -and $ro.PSObject.Properties['BzStream'] -and $null -ne $ro.BzStream) {
                         try { [void]$ro.BzStream.Close() } catch {}
                         $ro | Add-Member -NotePropertyName IsClosed -NotePropertyValue $true -Force
@@ -8185,11 +8190,6 @@
                     }
                     if ($ro.PSObject.Properties['StreamKind'] -and $ro.StreamKind -ceq 'sqlite3_blob' -and $ro.PSObject.Properties['Sqlite3Blob'] -and $null -ne $ro.Sqlite3Blob) {
                         try { [void]$ro.Sqlite3Blob.Close() } catch {}
-                        $ro | Add-Member -NotePropertyName IsClosed -NotePropertyValue $true -Force
-                        continue
-                    }
-                    if ($ro.PSObject.Properties['StreamKind'] -and $ro.StreamKind -ceq 'sqlite3_db' -and $ro.PSObject.Properties['Sqlite3Db'] -and $null -ne $ro.Sqlite3Db) {
-                        try { $ro.Sqlite3Db.ForceCloseForShutdown() } catch {}
                         $ro | Add-Member -NotePropertyName IsClosed -NotePropertyValue $true -Force
                         continue
                     }
@@ -8212,6 +8212,13 @@
                         } catch {}
                         $ro | Add-Member -NotePropertyName IsClosed -NotePropertyValue $true -Force
                     }
+                }
+                foreach ($dro in $dbCleanupList) {
+                    if ($dro.PSObject.Properties['Sqlite3Db'] -and $null -ne $dro.Sqlite3Db) {
+                        try { $dro.Sqlite3Db.ForceCloseForShutdown() } catch {}
+                        $dro.Sqlite3Db = $null
+                    }
+                    $dro | Add-Member -NotePropertyName IsClosed -NotePropertyValue $true -Force
                 }
             }
             if ($null -ne $state -and $state.ContainsKey('UserOpenStreams') -and $null -ne $state['UserOpenStreams'] -and $state['UserOpenStreams'].Count -gt 0) {
