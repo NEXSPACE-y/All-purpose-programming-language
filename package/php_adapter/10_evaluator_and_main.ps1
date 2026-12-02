@@ -340,11 +340,12 @@
                 }
             }
             if ($null -ne $node.Parent -and $state.Classes[$node.Parent].Final) {
+                $parentDisp = Format-PhpClassDisplayName ([string]$state.Classes[$node.Parent].Name)
                 if ($state.Classes[$node.Parent].PSObject.Properties['Enum'] -and [bool]$state.Classes[$node.Parent].Enum) {
-                    Throw-PhpStrictCompileError ('Class ' + (Format-PhpClassDisplayName $node.Name) + ' cannot extend enum ' + (Format-PhpClassDisplayName $node.Parent)) $clsErrLine "ALL PHP: Cannot extend final class '$($node.Parent)'"
+                    Throw-PhpStrictCompileError ('Class ' + (Format-PhpClassDisplayName $node.Name) + ' cannot extend enum ' + $parentDisp) $clsErrLine "ALL PHP: Cannot extend final class '$($node.Parent)'"
                 }
                 if ($isCli -or $PhpDiagnostics) {
-                    Throw-PhpStrictCompileError ('Class ' + (Format-PhpClassDisplayName $node.Name) + ' cannot extend final class ' + (Format-PhpClassDisplayName $node.Parent)) $clsErrLine "ALL PHP: Cannot extend final class '$($node.Parent)'"
+                    Throw-PhpStrictCompileError ('Class ' + (Format-PhpClassDisplayName $node.Name) + ' cannot extend final class ' + $parentDisp) $clsErrLine "ALL PHP: Cannot extend final class '$($node.Parent)'"
                 }
                 throw "ALL PHP: Cannot extend final class '$($node.Parent)'"
             }

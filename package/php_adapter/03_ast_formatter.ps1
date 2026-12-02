@@ -1457,6 +1457,29 @@
                 'libxml_disable_entity_loader' { @((New-PhpBuiltinSigParam 'disable' $true $false $false $true $true 'bool')) }
                 'libxml_set_external_entity_loader' { @((New-PhpBuiltinSigParam 'resolver_function' $false $false $false $true $null '?callable')) }
                 'libxml_get_external_entity_loader' { @() }
+                'xml_parser_create' { @((New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string')) }
+                'xml_parser_create_ns' { @((New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string'), (New-PhpBuiltinSigParam 'separator' $true $false $false $true (To-PhpBytes ':') 'string')) }
+                'xml_set_object' { @((New-PhpBuiltinSigParam 'parser'), (New-PhpBuiltinSigParam 'object')) }
+                'xml_set_element_handler' { @((New-PhpBuiltinSigParam 'parser'), (New-PhpBuiltinSigParam 'start_handler'), (New-PhpBuiltinSigParam 'end_handler')) }
+                'xml_set_character_data_handler' { @((New-PhpBuiltinSigParam 'parser'), (New-PhpBuiltinSigParam 'handler')) }
+                'xml_set_processing_instruction_handler' { @((New-PhpBuiltinSigParam 'parser'), (New-PhpBuiltinSigParam 'handler')) }
+                'xml_set_default_handler' { @((New-PhpBuiltinSigParam 'parser'), (New-PhpBuiltinSigParam 'handler')) }
+                'xml_set_unparsed_entity_decl_handler' { @((New-PhpBuiltinSigParam 'parser'), (New-PhpBuiltinSigParam 'handler')) }
+                'xml_set_notation_decl_handler' { @((New-PhpBuiltinSigParam 'parser'), (New-PhpBuiltinSigParam 'handler')) }
+                'xml_set_external_entity_ref_handler' { @((New-PhpBuiltinSigParam 'parser'), (New-PhpBuiltinSigParam 'handler')) }
+                'xml_set_start_namespace_decl_handler' { @((New-PhpBuiltinSigParam 'parser'), (New-PhpBuiltinSigParam 'handler')) }
+                'xml_set_end_namespace_decl_handler' { @((New-PhpBuiltinSigParam 'parser'), (New-PhpBuiltinSigParam 'handler')) }
+                'xml_parse' { @((New-PhpBuiltinSigParam 'parser'), (New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'is_final' $true $false $false $true $false 'bool')) }
+                'xml_parse_into_struct' { @((New-PhpBuiltinSigParam 'parser'), (New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'values' $false $true), (New-PhpBuiltinSigParam 'index' $true $true $false $true $null)) }
+                'xml_get_error_code' { @((New-PhpBuiltinSigParam 'parser')) }
+                'xml_error_string' { @((New-PhpBuiltinSigParam 'error_code' $false $false $false $true $null 'int')) }
+                'xml_get_current_line_number' { @((New-PhpBuiltinSigParam 'parser')) }
+                'xml_get_current_column_number' { @((New-PhpBuiltinSigParam 'parser')) }
+                'xml_get_current_byte_index' { @((New-PhpBuiltinSigParam 'parser')) }
+                'xml_parser_free' { @((New-PhpBuiltinSigParam 'parser')) }
+                'xml_parser_set_option' { @((New-PhpBuiltinSigParam 'parser'), (New-PhpBuiltinSigParam 'option' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'value')) }
+                'xml_parser_get_option' { @((New-PhpBuiltinSigParam 'parser'), (New-PhpBuiltinSigParam 'option' $false $false $false $true $null 'int')) }
+                'phpinfo' { @((New-PhpBuiltinSigParam 'flags' $true $false $false $true ([long]-1) 'int')) }
                 'ftell' { @((New-PhpBuiltinSigParam 'stream')) }
                 default { $null }
             }
@@ -2246,13 +2269,14 @@
             $isSimilarText=($lowerName -ceq 'similar_text')
             $isSscanf=($lowerName -ceq 'sscanf')
             $isGetimagesize=($lowerName -ceq 'getimagesize')
+            $isXmlParseIntoStruct=($lowerName -ceq 'xml_parse_into_struct')
             $posIndex=0
             $sawNamed=$false
             for($i=0;$i-lt$expressions.Count;$i++) {
                 $expression=$expressions[$i]
                 if($expression.Kind-ceq'named_argument') {
                     $sawNamed=$true
-                    if(($isSettype -and $expression.Name -ceq 'var') -or ($isPregMatch -and $expression.Name -ceq 'matches') -or ($isPregReplaceCount -and $expression.Name -ceq 'count') -or ($isPregReplaceCbArray -and $expression.Name -ceq 'count') -or ($isHeadersSent -and $expression.Name -in @('filename','line')) -or ($isIsCallable -and $expression.Name -ceq 'callable_name') -or ($isExec -and $expression.Name -in @('output','result_code')) -or ($isParseStr -and $expression.Name -ceq 'result') -or ($isProcOpen -and $expression.Name -ceq 'pipes') -or ($isFsockopen -and $expression.Name -in @('error_code','error_message')) -or ($isStrReplace -and $expression.Name -ceq 'count') -or ($isSimilarText -and $expression.Name -ceq 'percent') -or ($isGetimagesize -and $expression.Name -ceq 'image_info')) {
+                    if(($isSettype -and $expression.Name -ceq 'var') -or ($isPregMatch -and $expression.Name -ceq 'matches') -or ($isPregReplaceCount -and $expression.Name -ceq 'count') -or ($isPregReplaceCbArray -and $expression.Name -ceq 'count') -or ($isHeadersSent -and $expression.Name -in @('filename','line')) -or ($isIsCallable -and $expression.Name -ceq 'callable_name') -or ($isExec -and $expression.Name -in @('output','result_code')) -or ($isParseStr -and $expression.Name -ceq 'result') -or ($isProcOpen -and $expression.Name -ceq 'pipes') -or ($isFsockopen -and $expression.Name -in @('error_code','error_message')) -or ($isStrReplace -and $expression.Name -ceq 'count') -or ($isSimilarText -and $expression.Name -ceq 'percent') -or ($isGetimagesize -and $expression.Name -ceq 'image_info') -or ($isXmlParseIntoStruct -and $expression.Name -in @('values','index'))) {
                         $exprInner=$expression.Expr
                         if($exprInner.Kind -notin @('variable','dynamic_variable','index','property','static_property') -or ($exprInner.Kind -ceq 'variable' -and $exprInner.Name -ceq 'GLOBALS')) {
                             Throw-PhpError 'Error' ($lowerName + '(): Argument ($' + $expression.Name + ') could not be passed by reference') ('ALL PHP: ' + $lowerName + '() argument must be passed by reference')
@@ -2295,7 +2319,7 @@
                     if ($sawNamed) {
                         Throw-PhpError 'Error' 'Cannot use positional argument after named argument' 'ALL PHP: Positional argument after named argument'
                     }
-                    if(($isSettype -and $posIndex -eq 0) -or ($isPregMatch -and $posIndex -eq 2) -or ($isPregReplaceCount -and $posIndex -eq 4) -or ($isPregReplaceCbArray -and $posIndex -eq 3) -or ($isHeadersSent -and ($posIndex -eq 0 -or $posIndex -eq 1)) -or ($isIsCallable -and $posIndex -eq 2) -or ($isExec -and ($posIndex -eq 1 -or $posIndex -eq 2)) -or ($isParseStr -and $posIndex -eq 1) -or ($isProcOpen -and $posIndex -eq 2) -or ($isFsockopen -and ($posIndex -eq 2 -or $posIndex -eq 3)) -or ($isStrReplace -and $posIndex -eq 3) -or ($isSimilarText -and $posIndex -eq 2) -or ($isSscanf -and $posIndex -ge 2) -or ($isGetimagesize -and $posIndex -eq 1)) {
+                    if(($isSettype -and $posIndex -eq 0) -or ($isPregMatch -and $posIndex -eq 2) -or ($isPregReplaceCount -and $posIndex -eq 4) -or ($isPregReplaceCbArray -and $posIndex -eq 3) -or ($isHeadersSent -and ($posIndex -eq 0 -or $posIndex -eq 1)) -or ($isIsCallable -and $posIndex -eq 2) -or ($isExec -and ($posIndex -eq 1 -or $posIndex -eq 2)) -or ($isParseStr -and $posIndex -eq 1) -or ($isProcOpen -and $posIndex -eq 2) -or ($isFsockopen -and ($posIndex -eq 2 -or $posIndex -eq 3)) -or ($isStrReplace -and $posIndex -eq 3) -or ($isSimilarText -and $posIndex -eq 2) -or ($isSscanf -and $posIndex -ge 2) -or ($isGetimagesize -and $posIndex -eq 1) -or ($isXmlParseIntoStruct -and ($posIndex -eq 2 -or $posIndex -eq 3))) {
                         if($expression.Kind -notin @('variable','dynamic_variable','index','property','static_property') -or ($expression.Kind -ceq 'variable' -and $expression.Name -ceq 'GLOBALS')) {
                             $refParamLabel = if (($isStrReplace -and $posIndex -eq 3) -or ($isPregReplaceCount -and $posIndex -eq 4) -or ($isPregReplaceCbArray -and $posIndex -eq 3)) { ' ($count)' } elseif ($isPregMatch -and $posIndex -eq 2) { ' ($matches)' } elseif ($isSimilarText -and $posIndex -eq 2) { ' ($percent)' } else { '' }
                             Throw-PhpError 'Error' ($lowerName + '(): Argument #' + ($posIndex + 1) + $refParamLabel + ' could not be passed by reference') ('ALL PHP: ' + $lowerName + '() reference argument must be passed by reference')

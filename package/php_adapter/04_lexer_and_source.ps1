@@ -2179,6 +2179,42 @@
             $cachedConstants['LIBXML_ERR_WARNING'] = [long]1
             $cachedConstants['LIBXML_ERR_ERROR'] = [long]2
             $cachedConstants['LIBXML_ERR_FATAL'] = [long]3
+            $cachedConstants['XML_ERROR_NONE'] = [long]0
+            $cachedConstants['XML_ERROR_NO_MEMORY'] = [long]1
+            $cachedConstants['XML_ERROR_SYNTAX'] = [long]2
+            $cachedConstants['XML_ERROR_NO_ELEMENTS'] = [long]3
+            $cachedConstants['XML_ERROR_INVALID_TOKEN'] = [long]4
+            $cachedConstants['XML_ERROR_UNCLOSED_TOKEN'] = [long]5
+            $cachedConstants['XML_ERROR_PARTIAL_CHAR'] = [long]6
+            $cachedConstants['XML_ERROR_TAG_MISMATCH'] = [long]7
+            $cachedConstants['XML_ERROR_DUPLICATE_ATTRIBUTE'] = [long]8
+            $cachedConstants['XML_ERROR_JUNK_AFTER_DOC_ELEMENT'] = [long]9
+            $cachedConstants['XML_ERROR_PARAM_ENTITY_REF'] = [long]10
+            $cachedConstants['XML_ERROR_UNDEFINED_ENTITY'] = [long]11
+            $cachedConstants['XML_ERROR_RECURSIVE_ENTITY_REF'] = [long]12
+            $cachedConstants['XML_ERROR_ASYNC_ENTITY'] = [long]13
+            $cachedConstants['XML_ERROR_BAD_CHAR_REF'] = [long]14
+            $cachedConstants['XML_ERROR_BINARY_ENTITY_REF'] = [long]15
+            $cachedConstants['XML_ERROR_ATTRIBUTE_EXTERNAL_ENTITY_REF'] = [long]16
+            $cachedConstants['XML_ERROR_MISPLACED_XML_PI'] = [long]17
+            $cachedConstants['XML_ERROR_UNKNOWN_ENCODING'] = [long]18
+            $cachedConstants['XML_ERROR_INCORRECT_ENCODING'] = [long]19
+            $cachedConstants['XML_ERROR_UNCLOSED_CDATA_SECTION'] = [long]20
+            $cachedConstants['XML_ERROR_EXTERNAL_ENTITY_HANDLING'] = [long]21
+            $cachedConstants['XML_OPTION_CASE_FOLDING'] = [long]1
+            $cachedConstants['XML_OPTION_TARGET_ENCODING'] = [long]2
+            $cachedConstants['XML_OPTION_SKIP_TAGSTART'] = [long]3
+            $cachedConstants['XML_OPTION_SKIP_WHITE'] = [long]4
+            $cachedConstants['XML_OPTION_PARSE_HUGE'] = [long]5
+            $cachedConstants['XML_SAX_IMPL'] = 'libxml'
+            $cachedConstants['INFO_GENERAL'] = [long]1
+            $cachedConstants['INFO_CREDITS'] = [long]2
+            $cachedConstants['INFO_CONFIGURATION'] = [long]4
+            $cachedConstants['INFO_MODULES'] = [long]8
+            $cachedConstants['INFO_ENVIRONMENT'] = [long]16
+            $cachedConstants['INFO_VARIABLES'] = [long]32
+            $cachedConstants['INFO_LICENSE'] = [long]64
+            $cachedConstants['INFO_ALL'] = [long]-1
             # The compatibility target (see docs/COMPAT_TARGET.md).
             $cachedConstants['PHP_VERSION'] = '8.5.12'
             $cachedConstants['PHP_BUILD_DATE'] = 'Oct 26 2026 09:50:37'
@@ -2545,6 +2581,7 @@
                 'xmlwriter_open_uri','xmlwriter_open_memory','xmlwriter_set_indent','xmlwriter_set_indent_string','xmlwriter_start_comment','xmlwriter_end_comment','xmlwriter_start_attribute','xmlwriter_end_attribute','xmlwriter_write_attribute','xmlwriter_start_attribute_ns','xmlwriter_write_attribute_ns','xmlwriter_start_element','xmlwriter_end_element','xmlwriter_full_end_element','xmlwriter_start_element_ns','xmlwriter_write_element','xmlwriter_write_element_ns','xmlwriter_start_pi','xmlwriter_end_pi','xmlwriter_write_pi','xmlwriter_start_cdata','xmlwriter_end_cdata','xmlwriter_write_cdata','xmlwriter_text','xmlwriter_write_raw','xmlwriter_start_document','xmlwriter_end_document','xmlwriter_write_comment','xmlwriter_start_dtd','xmlwriter_end_dtd','xmlwriter_write_dtd','xmlwriter_start_dtd_element','xmlwriter_end_dtd_element','xmlwriter_write_dtd_element','xmlwriter_start_dtd_attlist','xmlwriter_end_dtd_attlist','xmlwriter_write_dtd_attlist','xmlwriter_start_dtd_entity','xmlwriter_end_dtd_entity','xmlwriter_write_dtd_entity','xmlwriter_output_memory','xmlwriter_flush',
                 'iconv','iconv_strlen','iconv_substr','iconv_strpos','iconv_strrpos','iconv_mime_encode','iconv_mime_decode','iconv_mime_decode_headers','iconv_set_encoding','iconv_get_encoding','ob_iconv_handler',
                 'libxml_set_streams_context','libxml_use_internal_errors','libxml_get_last_error','libxml_get_errors','libxml_clear_errors','libxml_disable_entity_loader','libxml_set_external_entity_loader','libxml_get_external_entity_loader',
+                'xml_parser_create','xml_parser_create_ns','xml_set_object','xml_set_element_handler','xml_set_character_data_handler','xml_set_processing_instruction_handler','xml_set_default_handler','xml_set_unparsed_entity_decl_handler','xml_set_notation_decl_handler','xml_set_external_entity_ref_handler','xml_set_start_namespace_decl_handler','xml_set_end_namespace_decl_handler','xml_parse','xml_parse_into_struct','xml_get_error_code','xml_error_string','xml_get_current_line_number','xml_get_current_column_number','xml_get_current_byte_index','xml_parser_free','xml_parser_set_option','xml_parser_get_option','phpinfo',
                 'all_eval','all_call','__all_inline_exec'
             )) { [void]$builtNames.Add($builtinName) }
             if ($isCli) {

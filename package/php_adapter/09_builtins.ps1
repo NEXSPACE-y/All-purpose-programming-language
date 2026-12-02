@@ -2486,14 +2486,14 @@
                 'extension_loaded' {
                     if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('extension_loaded() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
                     $extName = (Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'extension_loaded' 1 'extension')).ToLowerInvariant()
-                    return ($extName -in @('bcmath','calendar','core','ctype','date','filter','hash','iconv','json','libxml','pcre','random','reflection','spl','standard','tokenizer','uri','xmlreader','xmlwriter'))
+                    return ($extName -in @('bcmath','calendar','core','ctype','date','filter','hash','iconv','json','libxml','pcre','random','reflection','spl','standard','tokenizer','uri','xml','xmlreader','xmlwriter'))
                 }
                 'get_loaded_extensions' {
                     if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('get_loaded_extensions() expects at most 1 argument, ' + $callArgs.Count + ' given') }
                     $zendExt = if ($callArgs.Count -eq 1) { ConvertTo-PhpBuiltinBoolean $callArgs[0] 'get_loaded_extensions' 1 'zend_extensions' } else { $false }
                     $arr = New-PhpArray
                     if (-not $zendExt) {
-                        foreach ($en in @('Core','bcmath','calendar','ctype','date','filter','hash','iconv','json','libxml','pcre','random','Reflection','SPL','standard','tokenizer','uri','xmlreader','xmlwriter')) {
+                        foreach ($en in @('Core','bcmath','calendar','ctype','date','filter','hash','iconv','json','libxml','pcre','random','Reflection','SPL','standard','tokenizer','uri','xml','xmlreader','xmlwriter')) {
                             Set-PhpArrayItem $arr $null (To-PhpBytes $en) $true
                         }
                     }
@@ -2965,6 +2965,8 @@
                         'spl' { @('spl_autoload_register','spl_autoload_unregister','spl_object_id','spl_object_hash') }
                         'tokenizer' { @('token_get_all','token_name') }
                         'uri' { @() }
+                        'standard' { @('fopen','fclose','fread','fwrite','fgets','ftell','fseek','rewind','feof','file_get_contents','file_put_contents','is_resource','get_resource_type','get_resource_id','get_resources','stream_get_meta_data','stream_context_create','stream_filter_register','stream_filter_append','stream_wrapper_register','stream_bucket_make_writeable','stream_bucket_append','stream_bucket_new','phpinfo','var_dump','var_export','print_r','serialize','unserialize','get_extension_funcs','get_loaded_extensions','extension_loaded') }
+                        'xml' { @('xml_parser_create','xml_parser_create_ns','xml_set_object','xml_set_element_handler','xml_set_character_data_handler','xml_set_processing_instruction_handler','xml_set_default_handler','xml_set_unparsed_entity_decl_handler','xml_set_notation_decl_handler','xml_set_external_entity_ref_handler','xml_set_start_namespace_decl_handler','xml_set_end_namespace_decl_handler','xml_parse','xml_parse_into_struct','xml_get_error_code','xml_error_string','xml_get_current_line_number','xml_get_current_column_number','xml_get_current_byte_index','xml_parser_free','xml_parser_set_option','xml_parser_get_option') }
                         'xmlreader' { @() }
                         'xmlwriter' { @('xmlwriter_open_uri','xmlwriter_open_memory','xmlwriter_set_indent','xmlwriter_set_indent_string','xmlwriter_start_comment','xmlwriter_end_comment','xmlwriter_start_attribute','xmlwriter_end_attribute','xmlwriter_write_attribute','xmlwriter_start_attribute_ns','xmlwriter_write_attribute_ns','xmlwriter_start_element','xmlwriter_end_element','xmlwriter_full_end_element','xmlwriter_start_element_ns','xmlwriter_write_element','xmlwriter_write_element_ns','xmlwriter_start_pi','xmlwriter_end_pi','xmlwriter_write_pi','xmlwriter_start_cdata','xmlwriter_end_cdata','xmlwriter_write_cdata','xmlwriter_text','xmlwriter_write_raw','xmlwriter_start_document','xmlwriter_end_document','xmlwriter_write_comment','xmlwriter_start_dtd','xmlwriter_end_dtd','xmlwriter_write_dtd','xmlwriter_start_dtd_element','xmlwriter_end_dtd_element','xmlwriter_write_dtd_element','xmlwriter_start_dtd_attlist','xmlwriter_end_dtd_attlist','xmlwriter_write_dtd_attlist','xmlwriter_start_dtd_entity','xmlwriter_end_dtd_entity','xmlwriter_write_dtd_entity','xmlwriter_output_memory','xmlwriter_flush') }
                         default { $null }
@@ -7184,7 +7186,7 @@
                             if ($v.Class -ceq 'SensitiveParameterValue') {
                                 Throw-PhpError 'Exception' "Serialization of 'SensitiveParameterValue' is not allowed"
                             }
-                            if ($v.Class -in @('Fiber','WeakReference','WeakMap','WeakMapIterator','Generator','Random\Engine\Secure','ReflectionClass','ReflectionObject','ReflectionMethod','ReflectionFunction','ReflectionProperty','ReflectionParameter','ReflectionNamedType','ReflectionUnionType','ReflectionIntersectionType','ReflectionClassConstant','ReflectionConstant','ReflectionAttribute')) {
+                            if ($v.Class -in @('Fiber','WeakReference','WeakMap','WeakMapIterator','Generator','Random\Engine\Secure','ReflectionClass','ReflectionObject','ReflectionMethod','ReflectionFunction','ReflectionProperty','ReflectionParameter','ReflectionNamedType','ReflectionUnionType','ReflectionIntersectionType','ReflectionClassConstant','ReflectionConstant','ReflectionAttribute','XMLParser')) {
                                 Throw-PhpError 'Exception' ("Serialization of '" + $v.Class + "' is not allowed")
                             }
                             if ($v.Class -like '*@anonymous*') {
@@ -7636,7 +7638,7 @@
                             $payloadBytes = & $uSliceBytes $pStart $pLen
                             $script:unserPos = $pStart + $pLen + 1
                             if ($phpPreludeTriggers.Contains($cName)) { Ensure-PhpPrelude }
-                            if ($cName -in @('WeakReference','WeakMap','WeakMapIterator','Closure','Generator')) {
+                            if ($cName -in @('WeakReference','WeakMap','WeakMapIterator','Closure','Generator','XMLParser')) {
                                 Throw-PhpError 'Exception' ("Unserialization of '" + $cName + "' is not allowed")
                             }
                             if (-not $state.Classes.ContainsKey($cName)) {
@@ -7729,7 +7731,7 @@
                             }
                             $script:unserPos = $colon2 + 2
                             if ($phpPreludeTriggers.Contains($cName)) { Ensure-PhpPrelude }
-                            if ($cName -in @('WeakReference','WeakMap','WeakMapIterator','Closure','Generator')) {
+                            if ($cName -in @('WeakReference','WeakMap','WeakMapIterator','Closure','Generator','XMLParser')) {
                                 Throw-PhpError 'Exception' ("Unserialization of '" + $cName + "' is not allowed")
                             }
                             if ($cName -ine 'stdClass' -and $cName -notin @('Uri\Rfc3986\Uri','Uri\WhatWg\Url') -and -not $state.Classes.ContainsKey($cName)) {
@@ -9594,6 +9596,627 @@
                             Assert-PhpStringBuiltinArity 'libxml_get_external_entity_loader' $callArgs 0 0
                             if ($state.ContainsKey('LibXmlExternalEntityLoader')) { return $state['LibXmlExternalEntityLoader'] }
                             return $null
+                        }
+                    }
+                }
+                'phpinfo' {
+                    Assert-PhpStringBuiltinArity 'phpinfo' $callArgs 0 1
+                    $piFlags = if ($callArgs.Count -ge 1) { ConvertTo-PhpBuiltinInteger $callArgs[0] 'phpinfo' 1 'flags' } else { [long]-1 }
+                    $sbInfo = [System.Text.StringBuilder]::new()
+                    if (($piFlags -band 1) -ne 0) {
+                        [void]$sbInfo.Append("phpinfo()`nPHP Version => 8.5.12`n`n")
+                    }
+                    if (($piFlags -band 8) -ne 0) {
+                        [void]$sbInfo.Append("xml`n`nXML Support => active`nXML Namespace Support => active`nlibxml2 Version => 2.11.9`n")
+                    }
+                    Write-PhpBytes ([AllPhp.ByteValues.PhpBytes]::FromUtf8($sbInfo.ToString()))
+                    return $true
+                }
+                { $_ -in @('xml_parser_create','xml_parser_create_ns','xml_set_object','xml_set_element_handler','xml_set_character_data_handler','xml_set_processing_instruction_handler','xml_set_default_handler','xml_set_unparsed_entity_decl_handler','xml_set_notation_decl_handler','xml_set_external_entity_ref_handler','xml_set_start_namespace_decl_handler','xml_set_end_namespace_decl_handler','xml_parse','xml_parse_into_struct','xml_get_error_code','xml_error_string','xml_get_current_line_number','xml_get_current_column_number','xml_get_current_byte_index','xml_parser_free','xml_parser_set_option','xml_parser_get_option') } {
+                    $xmlFn = ConvertTo-PhpAsciiLower $name
+                    $assertXmlParser = {
+                        param($argVal, [string]$fnDisp)
+                        $pv = $argVal; if (Is-PhpRefCell $pv) { $pv = $pv.Value }
+                        if (-not (Is-PhpObject $pv) -or $pv.Class -cne 'XMLParser' -or -not $pv.PSObject.Properties['XmlParser']) {
+                            Throw-PhpError 'TypeError' ($fnDisp + '(): Argument #1 ($parser) must be of type XMLParser, ' + (Get-PhpBuiltinTypeName $pv) + ' given')
+                        }
+                        return $pv
+                    }
+                    $resolveXmlHandlerArg = {
+                        param([string]$fnDisp, [int]$argNum, [string]$paramName, $rawArg, $boundObj, [ref]$depEmittedRef)
+                        $v = $rawArg; if (Is-PhpRefCell $v) { $v = $v.Value }
+                        if ($null -eq $v) { return $null }
+                        if ($v.PSObject.Properties['PhpType'] -and $v.PhpType -in @('closure','first_class_callable','forwarded_callable')) {
+                            return @{ Kind='callable'; Target=$v; SetViaFn=$fnDisp }
+                        }
+                        if (Is-PhpObject $v) {
+                            if ($null -ne (Find-OptionalPhpMethod $v.Class '__invoke')) {
+                                return @{ Kind='callable'; Target=$v; SetViaFn=$fnDisp }
+                            }
+                            Throw-PhpError 'TypeError' ($fnDisp + '(): Argument #' + $argNum + ' ($' + $paramName + ') must be of type callable|string|null')
+                        }
+                        if (Is-PhpArray $v) {
+                            try {
+                                $cbArr = Assert-PhpValueCallable $v $fnDisp
+                                return @{ Kind='callable'; Target=$cbArr; SetViaFn=$fnDisp }
+                            } catch {
+                                Remove-PhpCaughtThrown $_
+                                $errNum = $argNum
+                                $errPName = $paramName
+                                if ($fnDisp -ceq 'xml_set_element_handler') {
+                                    $errNum = 2
+                                    $errPName = 'start_handler'
+                                }
+                                Throw-PhpError 'TypeError' ($fnDisp + '(): Argument #' + $errNum + ' ($' + $errPName + ') must be of type callable|string|null')
+                            }
+                        }
+                        if (Is-PhpStringValue $v) {
+                            $sText = Get-PhpHostText $v
+                            if ($sText.Length -gt 0) {
+                                $isDirectCallable = $false
+                                $cbStrRes = $null
+                                try {
+                                    $cbStrRes = Assert-PhpValueCallable $sText $fnDisp
+                                    $isDirectCallable = $true
+                                } catch {
+                                    Remove-PhpCaughtThrown $_
+                                }
+                                if ($isDirectCallable) {
+                                    return @{ Kind='callable'; Target=$cbStrRes; SetViaFn=$fnDisp }
+                                }
+                            }
+                            if (-not [bool]$depEmittedRef.Value) {
+                                Write-PhpDiagnostic 8192 ($fnDisp + '(): Passing non-callable strings is deprecated since 8.4')
+                                $depEmittedRef.Value = $true
+                            }
+                            if ($sText.Length -eq 0) { return $null }
+                            if ($null -eq $boundObj) {
+                                Throw-PhpError 'ValueError' ($fnDisp + '(): Argument #' + $argNum + ' ($' + $paramName + ') an object must be set via xml_set_object() to be able to lookup method')
+                            }
+                            $hasM = ($null -ne (Find-OptionalPhpMethod $boundObj.Class $sText)) -or ($null -ne (Find-OptionalPhpMethod $boundObj.Class '__call'))
+                            if (-not $hasM) {
+                                Throw-PhpError 'ValueError' ($fnDisp + '(): Argument #' + $argNum + ' ($' + $paramName + ') method ' + $boundObj.Class + '::' + $sText + '() does not exist')
+                            }
+                            return @{ Kind='object_method'; MethodName=$sText; SetViaFn=$fnDisp }
+                        }
+                        Throw-PhpError 'TypeError' ($fnDisp + '(): Argument #' + $argNum + ' ($' + $paramName + ') must be of type callable|string|null')
+                    }
+                    $invokeXmlHandler = {
+                        param($pObj, $hSpec, [object[]]$evArgs)
+                        if ($null -eq $hSpec) { return $null }
+                        if ($hSpec.Kind -ceq 'object_method') {
+                            $targetObj = $pObj.XmlBoundObject
+                            if ($null -eq $targetObj) { return $null }
+                            $mDef = Find-OptionalPhpMethod $targetObj.Class $hSpec.MethodName
+                            if ($null -ne $mDef -and -not $mDef.Static) {
+                                return (Invoke-PhpMethod $targetObj $hSpec.MethodName $evArgs)
+                            }
+                            $callMagic = Find-OptionalPhpMethod $targetObj.Class '__call'
+                            if ($null -ne $callMagic) {
+                                $cArr = New-PhpArray
+                                foreach ($ea in $evArgs) { Set-PhpArrayItem $cArr $null $ea $true }
+                                return (Invoke-PhpMethod $targetObj '__call' @((To-PhpBytes $hSpec.MethodName), $cArr))
+                            }
+                            return $null
+                        }
+                        return (Invoke-PhpValueCallable $hSpec.Target $evArgs '' $null $true)
+                    }
+                    $getRefArr = {
+                        param($cell)
+                        if ($null -eq $cell -or -not (Is-PhpRefCell $cell)) { return $null }
+                        $tv = $cell.Value
+                        if (Is-PhpArray $tv) { return $tv }
+                        return $null
+                    }
+                    $peekNextSlotIdx = {
+                        param($a)
+                        if ($null -eq $a) { return [long]0 }
+                        if ([long]$a.NextIndex -eq [long]::MinValue) { return [long]0 }
+                        return [long]$a.NextIndex
+                    }
+                    $appendStructIdx = {
+                        param($idxArr, [AllPhp.ByteValues.PhpBytes]$tagPhp, [long]$nodeNum)
+                        if ($null -eq $idxArr) { return }
+                        $idxKey = To-PhpKey $tagPhp
+                        if ($idxArr.Items.Contains($idxKey) -and (Is-PhpArray $idxArr.Items[$idxKey])) {
+                            Set-PhpArrayItem $idxArr.Items[$idxKey] $null ([long]$nodeNum) $true
+                        } else {
+                            $newArr = New-PhpArray
+                            Set-PhpArrayItem $newArr $null ([long]$nodeNum) $true
+                            Set-PhpArrayItem $idxArr $tagPhp $newArr $false
+                        }
+                    }
+                    $runXmlParseLoop = {
+                        param($pObj, [byte[]]$dataBytes, [bool]$isFinal, [bool]$buildStruct, $valsCell, $idxCell)
+                        $xp = $pObj.XmlParser
+                        if ($xp.IsParsing) {
+                            if ($buildStruct) {
+                                Write-PhpDiagnostic 2 'xml_parse_into_struct(): Parser must not be called recursively'
+                                return @{ Ok=$false; ReturnFalse=$true }
+                            }
+                            Throw-PhpError 'Error' 'Parser must not be called recursively'
+                        }
+                        if ($buildStruct) {
+                            if (Is-PhpRefCell $valsCell) { Set-PhpRefCellValue $valsCell (New-PhpArray) $false }
+                            if (Is-PhpRefCell $idxCell) { Set-PhpRefCellValue $idxCell (New-PhpArray) $false }
+                        }
+                        $xp.IsParsing = $true
+                        $xp.BuildStructMode = $buildStruct
+                        $xp.MemoryBudgetBytes = if ($state.MemoryLimitBytes -ge 0) { [long][Math]::Max(1L, $state.MemoryLimitBytes - [long]$state.MemoryBytes) } else { [long]-1 }
+                        $structTagStack = $null
+                        $structLevel = 0
+                        $lastNodeRef = $null
+                        $lastNodeLvl = 0
+                        $lastNodeType = ''
+                        $depthExceeded = $false
+                        if ($buildStruct) {
+                            $structTagStack = [System.Collections.Generic.Stack[byte[]]]::new()
+                        }
+                        $checkOom = {
+                            if ($xp.OomTriggered) {
+                                Throw-PhpRuntimeFatalError ('Allowed memory size of ' + $state.MemoryLimitBytes + ' bytes exhausted (tried to allocate ' + $xp.OomNeededBytes + ' bytes)')
+                            }
+                        }
+                        try {
+                            $xp.Feed($dataBytes, $isFinal)
+                            while ($true) {
+                                $ev = $xp.StepNextEvent()
+                                & $checkOom
+                                if ($null -eq $ev) { break }
+                                $handlers = $pObj.XmlHandlers
+                                switch ([int]$ev.Kind) {
+                                    1 { # StartElement
+                                        $elBytesVal = [AllPhp.ByteValues.PhpBytes]::FromBytes($ev.NameBytes)
+                                        $hasElHandler = ($handlers.ContainsKey('start_element') -and $null -ne $handlers['start_element'])
+                                        $hasDefHandler = ($handlers.ContainsKey('default') -and $null -ne $handlers['default'])
+                                        if ($hasElHandler -or $buildStruct) {
+                                            $attrEst = [long]($ev.NameBytes.Length + $ev.Attributes.Count * 160)
+                                            if ($state.MemoryLimitBytes -ge 0 -and $attrEst -gt 4096) {
+                                                Add-PhpMemoryAllocation $attrEst
+                                            }
+                                            $attrsArr = New-PhpArray
+                                            foreach ($at in $ev.Attributes) {
+                                                $ak = [AllPhp.ByteValues.PhpBytes]::FromBytes($at.NameBytes)
+                                                $av = [AllPhp.ByteValues.PhpBytes]::FromBytes($at.ValueBytes)
+                                                if ($state.MemoryLimitBytes -ge 0 -and $at.NameBytes.Length -gt 256) {
+                                                    Add-PhpMemoryAllocation ([long]($at.NameBytes.Length + $at.ValueBytes.Length + 64))
+                                                }
+                                                Set-PhpArrayItem $attrsArr $ak $av $false
+                                            }
+                                        }
+                                        if ($hasElHandler) {
+                                            [void](& $invokeXmlHandler $pObj $handlers['start_element'] @($pObj, $elBytesVal, $attrsArr))
+                                        } elseif ($hasDefHandler -and $ev.DataBytes.Length -gt 0) {
+                                            [void](& $invokeXmlHandler $pObj $handlers['default'] @($pObj, ([AllPhp.ByteValues.PhpBytes]::FromBytes($ev.DataBytes))))
+                                        }
+                                        if ($buildStruct) {
+                                            if ($structLevel -ge 255) {
+                                                if (-not $depthExceeded) {
+                                                    $depthExceeded = $true
+                                                    Write-PhpDiagnostic 2 'xml_parse_into_struct(): Maximum depth exceeded - Results truncated'
+                                                }
+                                                break
+                                            }
+                                            if ($state.MemoryLimitBytes -ge 0) {
+                                                Add-PhpMemoryAllocation ([long](512 + $ev.NameBytes.Length))
+                                            }
+                                            $structLevel++
+                                            $tagPhp = $elBytesVal
+                                            $vArrCur = & $getRefArr $valsCell
+                                            $iArrCur = & $getRefArr $idxCell
+                                            $nextSlotIdx = & $peekNextSlotIdx $vArrCur
+                                            if ($null -ne $iArrCur) {
+                                                & $appendStructIdx $iArrCur $tagPhp $nextSlotIdx
+                                            }
+                                            if ($null -ne $vArrCur) {
+                                                $nodeArr = New-PhpArray
+                                                Set-PhpArrayItem $nodeArr (To-PhpBytes 'tag') $tagPhp $false
+                                                Set-PhpArrayItem $nodeArr (To-PhpBytes 'type') (To-PhpBytes 'open') $false
+                                                Set-PhpArrayItem $nodeArr (To-PhpBytes 'level') ([long]$structLevel) $false
+                                                if ($ev.Attributes.Count -gt 0) {
+                                                    Set-PhpArrayItem $nodeArr (To-PhpBytes 'attributes') $attrsArr $false
+                                                }
+                                                $appKey = Allocate-PhpAppendKey $vArrCur
+                                                $nodeCopy = Copy-PhpValue $nodeArr
+                                                $vArrCur.Items[$appKey] = $nodeCopy
+                                                if ($appKey.IsInteger) { Update-PhpNextIndex $vArrCur ([long]$appKey.IntegerValue) }
+                                                Add-PhpTraversalEntry $vArrCur $appKey
+                                                $lastNodeRef = $nodeCopy
+                                            } else {
+                                                $lastNodeRef = $null
+                                            }
+                                            $lastNodeLvl = $structLevel
+                                            $lastNodeType = 'open'
+                                            $structTagStack.Push($ev.NameBytes)
+                                        }
+                                    }
+                                    2 { # EndElement
+                                        $elBytesVal = [AllPhp.ByteValues.PhpBytes]::FromBytes($ev.NameBytes)
+                                        $hasEndHandler = ($handlers.ContainsKey('end_element') -and $null -ne $handlers['end_element'])
+                                        $hasDefHandler = ($handlers.ContainsKey('default') -and $null -ne $handlers['default'])
+                                        if ($hasEndHandler) {
+                                            [void](& $invokeXmlHandler $pObj $handlers['end_element'] @($pObj, $elBytesVal))
+                                        } elseif ($hasDefHandler -and $ev.DataBytes.Length -gt 0) {
+                                            [void](& $invokeXmlHandler $pObj $handlers['default'] @($pObj, ([AllPhp.ByteValues.PhpBytes]::FromBytes($ev.DataBytes))))
+                                        }
+                                        if ($buildStruct -and -not $depthExceeded -and $structTagStack.Count -gt 0) {
+                                            $popTagBytes = $structTagStack.Pop()
+                                            if ($null -ne $lastNodeRef -and $lastNodeType -ceq 'open' -and $lastNodeLvl -eq $structLevel) {
+                                                Set-PhpArrayItem $lastNodeRef (To-PhpBytes 'type') (To-PhpBytes 'complete') $false
+                                                $lastNodeType = 'complete'
+                                            } else {
+                                                if ($state.MemoryLimitBytes -ge 0) { Add-PhpMemoryAllocation 192 }
+                                                $vArrCur = & $getRefArr $valsCell
+                                                $iArrCur = & $getRefArr $idxCell
+                                                $tagPhpC = [AllPhp.ByteValues.PhpBytes]::FromBytes($popTagBytes)
+                                                $nextSlotIdx = & $peekNextSlotIdx $vArrCur
+                                                if ($null -ne $iArrCur) {
+                                                    & $appendStructIdx $iArrCur $tagPhpC $nextSlotIdx
+                                                }
+                                                if ($null -ne $vArrCur) {
+                                                    $cNode = New-PhpArray
+                                                    Set-PhpArrayItem $cNode (To-PhpBytes 'tag') $tagPhpC $false
+                                                    Set-PhpArrayItem $cNode (To-PhpBytes 'type') (To-PhpBytes 'close') $false
+                                                    Set-PhpArrayItem $cNode (To-PhpBytes 'level') ([long]$structLevel) $false
+                                                    $appKey = Allocate-PhpAppendKey $vArrCur
+                                                    $cNodeCopy = Copy-PhpValue $cNode
+                                                    $vArrCur.Items[$appKey] = $cNodeCopy
+                                                    if ($appKey.IsInteger) { Update-PhpNextIndex $vArrCur ([long]$appKey.IntegerValue) }
+                                                    Add-PhpTraversalEntry $vArrCur $appKey
+                                                    $lastNodeRef = $cNodeCopy
+                                                } else {
+                                                    $lastNodeRef = $null
+                                                }
+                                                $lastNodeLvl = $structLevel
+                                                $lastNodeType = 'close'
+                                            }
+                                            $structLevel--
+                                        }
+                                    }
+                                    3 { # CharacterData
+                                        $cdBytes = [AllPhp.ByteValues.PhpBytes]::FromBytes($ev.DataBytes)
+                                        $hasCdHandler = ($handlers.ContainsKey('character_data') -and $null -ne $handlers['character_data'])
+                                        $hasDefHandler = ($handlers.ContainsKey('default') -and $null -ne $handlers['default'])
+                                        if ($hasCdHandler) {
+                                            [void](& $invokeXmlHandler $pObj $handlers['character_data'] @($pObj, $cdBytes))
+                                        } elseif ($hasDefHandler) {
+                                            [void](& $invokeXmlHandler $pObj $handlers['default'] @($pObj, $cdBytes))
+                                        }
+                                        if ($buildStruct -and -not $depthExceeded -and $structTagStack.Count -gt 0) {
+                                            $skipIt = $false
+                                            if ($xp.SkipWhite) {
+                                                $allW = $true
+                                                foreach ($bb in $ev.DataBytes) {
+                                                    if ($bb -ne 32 -and $bb -ne 9 -and $bb -ne 10 -and $bb -ne 13) { $allW = $false; break }
+                                                }
+                                                if ($allW) { $skipIt = $true }
+                                            }
+                                            if (-not $skipIt) {
+                                                $topTagB = $structTagStack.Peek()
+                                                if ($null -ne $lastNodeRef -and ($lastNodeType -ceq 'open' -or $lastNodeType -ceq 'cdata') -and $lastNodeLvl -eq $structLevel) {
+                                                    $valPhpB = To-PhpBytes 'value'
+                                                    $valPhpKey = To-PhpKey $valPhpB
+                                                    if (-not $lastNodeRef.Items.Contains($valPhpKey)) {
+                                                        Set-PhpArrayItem $lastNodeRef $valPhpB $cdBytes $false
+                                                    } else {
+                                                        $curV = $lastNodeRef.Items[$valPhpKey]
+                                                        if (Is-PhpRefCell $curV) { $curV = $curV.Value }
+                                                        $curB = (ConvertTo-PhpBuiltinBytes $curV 'xml_parse_into_struct' 0 'value').ToArray()
+                                                        $merged = [byte[]]::new($curB.Length + $ev.DataBytes.Length)
+                                                        [System.Buffer]::BlockCopy($curB, 0, $merged, 0, $curB.Length)
+                                                        [System.Buffer]::BlockCopy($ev.DataBytes, 0, $merged, $curB.Length, $ev.DataBytes.Length)
+                                                        Set-PhpArrayItem $lastNodeRef $valPhpB ([AllPhp.ByteValues.PhpBytes]::FromBytes($merged)) $false
+                                                    }
+                                                } else {
+                                                    $vArrCur = & $getRefArr $valsCell
+                                                    $iArrCur = & $getRefArr $idxCell
+                                                    $tagPhpD = [AllPhp.ByteValues.PhpBytes]::FromBytes($topTagB)
+                                                    $nextSlotIdx = & $peekNextSlotIdx $vArrCur
+                                                    if ($null -ne $iArrCur) {
+                                                        & $appendStructIdx $iArrCur $tagPhpD $nextSlotIdx
+                                                    }
+                                                    if ($null -ne $vArrCur) {
+                                                        $cdNode = New-PhpArray
+                                                        Set-PhpArrayItem $cdNode (To-PhpBytes 'tag') $tagPhpD $false
+                                                        Set-PhpArrayItem $cdNode (To-PhpBytes 'value') $cdBytes $false
+                                                        Set-PhpArrayItem $cdNode (To-PhpBytes 'type') (To-PhpBytes 'cdata') $false
+                                                        Set-PhpArrayItem $cdNode (To-PhpBytes 'level') ([long]$structLevel) $false
+                                                        $appKey = Allocate-PhpAppendKey $vArrCur
+                                                        $cdNodeCopy = Copy-PhpValue $cdNode
+                                                        $vArrCur.Items[$appKey] = $cdNodeCopy
+                                                        if ($appKey.IsInteger) { Update-PhpNextIndex $vArrCur ([long]$appKey.IntegerValue) }
+                                                        Add-PhpTraversalEntry $vArrCur $appKey
+                                                        $lastNodeRef = $cdNodeCopy
+                                                    } else {
+                                                        $lastNodeRef = $null
+                                                    }
+                                                    $lastNodeLvl = $structLevel
+                                                    $lastNodeType = 'cdata'
+                                                }
+                                            }
+                                        }
+                                    }
+                                    4 { # ProcessingInstruction
+                                        if ($handlers.ContainsKey('pi') -and $null -ne $handlers['pi']) {
+                                            [void](& $invokeXmlHandler $pObj $handlers['pi'] @($pObj, ([AllPhp.ByteValues.PhpBytes]::FromBytes($ev.TargetBytes)), ([AllPhp.ByteValues.PhpBytes]::FromBytes($ev.DataBytes))))
+                                        }
+                                    }
+                                    5 { # Default
+                                        if ($handlers.ContainsKey('default') -and $null -ne $handlers['default']) {
+                                            [void](& $invokeXmlHandler $pObj $handlers['default'] @($pObj, ([AllPhp.ByteValues.PhpBytes]::FromBytes($ev.DataBytes))))
+                                        }
+                                    }
+                                    6 { # StartNamespaceDecl
+                                        if ($handlers.ContainsKey('start_ns') -and $null -ne $handlers['start_ns']) {
+                                            $pfxArg = if ($ev.PrefixIsFalse) { $false } else { [AllPhp.ByteValues.PhpBytes]::FromBytes($ev.PrefixBytes) }
+                                            [void](& $invokeXmlHandler $pObj $handlers['start_ns'] @($pObj, $pfxArg, ([AllPhp.ByteValues.PhpBytes]::FromBytes($ev.UriBytes))))
+                                        }
+                                    }
+                                    7 { # EndNamespaceDecl
+                                    }
+                                    8 { # NotationDecl
+                                        if ($handlers.ContainsKey('notation_decl') -and $null -ne $handlers['notation_decl']) {
+                                            [void](& $invokeXmlHandler $pObj $handlers['notation_decl'] @($pObj, ([AllPhp.ByteValues.PhpBytes]::FromBytes($ev.NameBytes)), ([AllPhp.ByteValues.PhpBytes]::FromBytes($ev.BaseBytes)), ([AllPhp.ByteValues.PhpBytes]::FromBytes($ev.SystemIdBytes)), ([AllPhp.ByteValues.PhpBytes]::FromBytes($ev.PublicIdBytes))))
+                                        }
+                                    }
+                                    9 { # UnparsedEntityDecl
+                                        if ($handlers.ContainsKey('unparsed_entity_decl') -and $null -ne $handlers['unparsed_entity_decl']) {
+                                            [void](& $invokeXmlHandler $pObj $handlers['unparsed_entity_decl'] @($pObj, ([AllPhp.ByteValues.PhpBytes]::FromBytes($ev.NameBytes)), ([AllPhp.ByteValues.PhpBytes]::FromBytes($ev.BaseBytes)), ([AllPhp.ByteValues.PhpBytes]::FromBytes($ev.SystemIdBytes)), ([AllPhp.ByteValues.PhpBytes]::FromBytes($ev.PublicIdBytes)), ([AllPhp.ByteValues.PhpBytes]::FromBytes($ev.NotationNameBytes))))
+                                        }
+                                    }
+                                    10 { # ExternalEntityRef
+                                        if ($handlers.ContainsKey('external_entity_ref') -and $null -ne $handlers['external_entity_ref']) {
+                                            $extRet = & $invokeXmlHandler $pObj $handlers['external_entity_ref'] @($pObj, ([AllPhp.ByteValues.PhpBytes]::FromBytes($ev.OpenEntityNamesBytes)), ([AllPhp.ByteValues.PhpBytes]::FromBytes($ev.BaseBytes)), ([AllPhp.ByteValues.PhpBytes]::FromBytes($ev.SystemIdBytes)), ([AllPhp.ByteValues.PhpBytes]::FromBytes($ev.PublicIdBytes)))
+                                            if (-not (Is-Truthy $extRet)) {
+                                                $xp.AbortExternalEntity()
+                                                break
+                                            }
+                                        }
+                                    }
+                                }
+                                if ($depthExceeded) { break }
+                            }
+                            & $checkOom
+                            $ok = if ($xp.ErrorCode -eq 0) { [long]1 } else { [long]0 }
+                            return @{ Ok=$ok; ReturnFalse=$false }
+                        } finally {
+                            $xp.IsParsing = $false
+                        }
+                    }
+
+                    switch ($xmlFn) {
+                        { $_ -in @('xml_parser_create','xml_parser_create_ns') } {
+                            $isNs = ($xmlFn -ceq 'xml_parser_create_ns')
+                            Assert-PhpStringBuiltinArity $xmlFn $callArgs 0 $(if ($isNs) { 2 } else { 1 })
+                            $encArg = $null
+                            if ($callArgs.Count -ge 1) {
+                                $ea = $callArgs[0]; if (Is-PhpRefCell $ea) { $ea = $ea.Value }
+                                if ($null -ne $ea) {
+                                    $encArg = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $ea $xmlFn 1 'encoding')
+                                    if ($encArg.Length -gt 0 -and -not [AllPhp.XmlParserRuntime.PhpXmlParser]::IsSupportedTargetEncoding($encArg)) {
+                                        Throw-PhpError 'ValueError' ($xmlFn + '(): Argument #1 ($encoding) is not a supported source encoding')
+                                    }
+                                }
+                            }
+                            $sepArg = ':'
+                            if ($isNs -and $callArgs.Count -ge 2) {
+                                $sepArg = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] $xmlFn 2 'separator')
+                            }
+                            Ensure-PhpPrelude
+                            $parserInst = [pscustomobject]@{
+                                PhpType='object'; Id=(New-PhpObjectId); Class='XMLParser'
+                                Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                                PrivateProps=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                                UnsetProps=[System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+                                XmlParser=[AllPhp.XmlParserRuntime.PhpXmlParser]::new($isNs, $encArg, $sepArg)
+                                XmlHandlers=@{}
+                                XmlBoundObject=$null
+                            }
+                            if (-not $state.ParsingInternalPrelude) { [void]$state.TrackedObjects.Add($parserInst) }
+                            return $parserInst
+                        }
+                        'xml_set_object' {
+                            Assert-PhpStringBuiltinArity 'xml_set_object' $callArgs 2 2
+                            $pObj = & $assertXmlParser $callArgs[0] 'xml_set_object'
+                            $objVal = $callArgs[1]; if (Is-PhpRefCell $objVal) { $objVal = $objVal.Value }
+                            if (-not (Is-PhpObject $objVal)) {
+                                Throw-PhpError 'TypeError' ('xml_set_object(): Argument #2 ($object) must be of type object, ' + (Get-PhpBuiltinTypeName $objVal) + ' given')
+                            }
+                            Write-PhpDiagnostic 8192 'Function xml_set_object() is deprecated since 8.4, provide a proper method callable to xml_set_*_handler() functions'
+                            foreach ($hk in $pObj.XmlHandlers.Keys) {
+                                $hv = $pObj.XmlHandlers[$hk]
+                                if ($null -ne $hv -and $hv.Kind -ceq 'object_method') {
+                                    $hasMNew = ($null -ne (Find-OptionalPhpMethod $objVal.Class $hv.MethodName)) -or ($null -ne (Find-OptionalPhpMethod $objVal.Class '__call'))
+                                    if (-not $hasMNew) {
+                                        Throw-PhpError 'ValueError' ('xml_set_object(): Argument #2 ($object) cannot safely swap to object of class ' + $objVal.Class + ' as method "' + $hv.MethodName + '" does not exist, which was set via ' + $hv.SetViaFn + '()')
+                                    }
+                                }
+                            }
+                            $pObj.XmlBoundObject = $objVal
+                            return $true
+                        }
+                        'xml_set_element_handler' {
+                            Assert-PhpStringBuiltinArity 'xml_set_element_handler' $callArgs 3 3
+                            $pObj = & $assertXmlParser $callArgs[0] 'xml_set_element_handler'
+                            $depSent = $false
+                            $h1 = & $resolveXmlHandlerArg 'xml_set_element_handler' 2 'start_handler' $callArgs[1] $pObj.XmlBoundObject ([ref]$depSent)
+                            $h2 = & $resolveXmlHandlerArg 'xml_set_element_handler' 3 'end_handler' $callArgs[2] $pObj.XmlBoundObject ([ref]$depSent)
+                            if ($pObj.XmlParser.IsParsing) {
+                                Throw-PhpError 'Error' 'Cannot change handlers while parsing'
+                            }
+                            $pObj.XmlHandlers['start_element'] = $h1
+                            $pObj.XmlHandlers['end_element'] = $h2
+                            return $true
+                        }
+                        { $_ -in @('xml_set_character_data_handler','xml_set_processing_instruction_handler','xml_set_default_handler','xml_set_unparsed_entity_decl_handler','xml_set_notation_decl_handler','xml_set_external_entity_ref_handler','xml_set_start_namespace_decl_handler','xml_set_end_namespace_decl_handler') } {
+                            Assert-PhpStringBuiltinArity $xmlFn $callArgs 2 2
+                            $pObj = & $assertXmlParser $callArgs[0] $xmlFn
+                            $depSent = $false
+                            $hVal = & $resolveXmlHandlerArg $xmlFn 2 'handler' $callArgs[1] $pObj.XmlBoundObject ([ref]$depSent)
+                            if ($pObj.XmlParser.IsParsing) {
+                                Throw-PhpError 'Error' 'Cannot change handlers while parsing'
+                            }
+                            $slotKey = switch ($xmlFn) {
+                                'xml_set_character_data_handler'          { 'character_data' }
+                                'xml_set_processing_instruction_handler'  { 'pi' }
+                                'xml_set_default_handler'                 { 'default' }
+                                'xml_set_unparsed_entity_decl_handler'    { 'unparsed_entity_decl' }
+                                'xml_set_notation_decl_handler'           { 'notation_decl' }
+                                'xml_set_external_entity_ref_handler'     { 'external_entity_ref' }
+                                'xml_set_start_namespace_decl_handler'    { 'start_ns' }
+                                'xml_set_end_namespace_decl_handler'      { 'end_ns' }
+                            }
+                            $pObj.XmlHandlers[$slotKey] = $hVal
+                            return $true
+                        }
+                        'xml_parse' {
+                            Assert-PhpStringBuiltinArity 'xml_parse' $callArgs 2 3
+                            $pObj = & $assertXmlParser $callArgs[0] 'xml_parse'
+                            [byte[]]$dataB = (ConvertTo-PhpBuiltinBytes $callArgs[1] 'xml_parse' 2 'data').ToArray()
+                            $isFin = if ($callArgs.Count -ge 3) { ConvertTo-PhpBuiltinBoolean $callArgs[2] 'xml_parse' 3 'is_final' } else { $false }
+                            $resLoop = & $runXmlParseLoop $pObj $dataB $isFin $false $null $null
+                            return [long]$resLoop.Ok
+                        }
+                        'xml_parse_into_struct' {
+                            Assert-PhpStringBuiltinArity 'xml_parse_into_struct' $callArgs 3 4
+                            $pObj = & $assertXmlParser $callArgs[0] 'xml_parse_into_struct'
+                            [byte[]]$dataB = (ConvertTo-PhpBuiltinBytes $callArgs[1] 'xml_parse_into_struct' 2 'data').ToArray()
+                            $valsTarget = $callArgs[2]
+                            $idxTarget = if ($callArgs.Count -ge 4) { $callArgs[3] } else { $null }
+                            $resLoop = & $runXmlParseLoop $pObj $dataB $true $true $valsTarget $idxTarget
+                            if ($resLoop.ReturnFalse) { return $false }
+                            return [long]$resLoop.Ok
+                        }
+                        'xml_get_error_code' {
+                            Assert-PhpStringBuiltinArity 'xml_get_error_code' $callArgs 1 1
+                            $pObj = & $assertXmlParser $callArgs[0] 'xml_get_error_code'
+                            return [long]$pObj.XmlParser.ErrorCode
+                        }
+                        'xml_error_string' {
+                            Assert-PhpStringBuiltinArity 'xml_error_string' $callArgs 1 1
+                            $eCode = ConvertTo-PhpBuiltinInteger $callArgs[0] 'xml_error_string' 1 'error_code'
+                            $eStr = [AllPhp.XmlParserRuntime.XmlErrorCatalog]::GetErrorString([int]$eCode)
+                            if ($null -eq $eStr) { return $null }
+                            return (To-PhpBytes $eStr)
+                        }
+                        'xml_get_current_line_number' {
+                            Assert-PhpStringBuiltinArity 'xml_get_current_line_number' $callArgs 1 1
+                            $pObj = & $assertXmlParser $callArgs[0] 'xml_get_current_line_number'
+                            return [long]$pObj.XmlParser.LineNumber
+                        }
+                        'xml_get_current_column_number' {
+                            Assert-PhpStringBuiltinArity 'xml_get_current_column_number' $callArgs 1 1
+                            $pObj = & $assertXmlParser $callArgs[0] 'xml_get_current_column_number'
+                            return [long]$pObj.XmlParser.ColumnNumber
+                        }
+                        'xml_get_current_byte_index' {
+                            Assert-PhpStringBuiltinArity 'xml_get_current_byte_index' $callArgs 1 1
+                            $pObj = & $assertXmlParser $callArgs[0] 'xml_get_current_byte_index'
+                            return [long]$pObj.XmlParser.ByteIndex
+                        }
+                        'xml_parser_free' {
+                            Assert-PhpStringBuiltinArity 'xml_parser_free' $callArgs 1 1
+                            $pObj = & $assertXmlParser $callArgs[0] 'xml_parser_free'
+                            Write-PhpDiagnostic 8192 'Function xml_parser_free() is deprecated since 8.5, as it has no effect since PHP 8.0'
+                            return $true
+                        }
+                        'xml_parser_set_option' {
+                            Assert-PhpStringBuiltinArity 'xml_parser_set_option' $callArgs 3 3
+                            $pObj = & $assertXmlParser $callArgs[0] 'xml_parser_set_option'
+                            $optId = ConvertTo-PhpBuiltinInteger $callArgs[1] 'xml_parser_set_option' 2 'option'
+                            $rawOptV = $callArgs[2]; if (Is-PhpRefCell $rawOptV) { $rawOptV = $rawOptV.Value }
+                            $xp = $pObj.XmlParser
+                            switch ($optId) {
+                                1 { # XML_OPTION_CASE_FOLDING
+                                    if (Is-PhpArray $rawOptV) {
+                                        Write-PhpDiagnostic 2 'xml_parser_set_option(): Argument #3 ($value) must be of type string|int|bool, array given'
+                                        $xp.CaseFolding = ($rawOptV.Items.Count -gt 0)
+                                        return $true
+                                    }
+                                    if (Is-PhpObject $rawOptV) {
+                                        Write-PhpDiagnostic 2 ('xml_parser_set_option(): Argument #3 ($value) must be of type string|int|bool, ' + $rawOptV.Class + ' given')
+                                        $xp.CaseFolding = $true
+                                        return $true
+                                    }
+                                    $xp.CaseFolding = ConvertTo-PhpBuiltinBoolean $rawOptV 'xml_parser_set_option' 3 'value'
+                                    return $true
+                                }
+                                2 { # XML_OPTION_TARGET_ENCODING
+                                    if (Is-PhpArray $rawOptV) {
+                                        Write-PhpDiagnostic 2 'xml_parser_set_option(): Argument #3 ($value) must be of type string|int|bool, array given'
+                                        Write-PhpDiagnostic 2 'Array to string conversion'
+                                        Throw-PhpError 'ValueError' 'xml_parser_set_option(): Argument #3 ($value) is not a supported target encoding'
+                                    }
+                                    if (Is-PhpObject $rawOptV) {
+                                        Write-PhpDiagnostic 2 ('xml_parser_set_option(): Argument #3 ($value) must be of type string|int|bool, ' + $rawOptV.Class + ' given')
+                                        $encStr = Get-PhpHostText (To-PhpBytes $rawOptV)
+                                    } else {
+                                        $encStr = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $rawOptV 'xml_parser_set_option' 3 'value')
+                                    }
+                                    $normEnc = [AllPhp.XmlParserRuntime.PhpXmlParser]::NormalizeTargetEncoding($encStr, $false)
+                                    if ($null -eq $normEnc) {
+                                        Throw-PhpError 'ValueError' 'xml_parser_set_option(): Argument #3 ($value) is not a supported target encoding'
+                                    }
+                                    $xp.TargetEncoding = $normEnc
+                                    return $true
+                                }
+                                3 { # XML_OPTION_SKIP_TAGSTART
+                                    if (Is-PhpArray $rawOptV) {
+                                        Write-PhpDiagnostic 2 'xml_parser_set_option(): Argument #3 ($value) must be of type string|int|bool, array given'
+                                        $ival = [long]$rawOptV.Items.Count
+                                    } elseif (Is-PhpObject $rawOptV) {
+                                        Write-PhpDiagnostic 2 ('xml_parser_set_option(): Argument #3 ($value) must be of type string|int|bool, ' + $rawOptV.Class + ' given')
+                                        Write-PhpDiagnostic 2 ('Object of class ' + $rawOptV.Class + ' could not be converted to int')
+                                        $ival = [long]1
+                                    } else {
+                                        $ival = ConvertTo-PhpBuiltinInteger $rawOptV 'xml_parser_set_option' 3 'value'
+                                    }
+                                    if ($ival -lt 0 -or $ival -gt 2147483647) {
+                                        Write-PhpDiagnostic 2 'xml_parser_set_option(): Argument #3 ($value) must be between 0 and 2147483647 for option XML_OPTION_SKIP_TAGSTART'
+                                        return $false
+                                    }
+                                    $xp.SkipTagStart = [int]$ival
+                                    return $true
+                                }
+                                4 { # XML_OPTION_SKIP_WHITE
+                                    if (Is-PhpArray $rawOptV) {
+                                        Write-PhpDiagnostic 2 'xml_parser_set_option(): Argument #3 ($value) must be of type string|int|bool, array given'
+                                        $xp.SkipWhite = ($rawOptV.Items.Count -gt 0)
+                                        return $true
+                                    }
+                                    if (Is-PhpObject $rawOptV) {
+                                        Write-PhpDiagnostic 2 ('xml_parser_set_option(): Argument #3 ($value) must be of type string|int|bool, ' + $rawOptV.Class + ' given')
+                                        $xp.SkipWhite = $true
+                                        return $true
+                                    }
+                                    $xp.SkipWhite = ConvertTo-PhpBuiltinBoolean $rawOptV 'xml_parser_set_option' 3 'value'
+                                    return $true
+                                }
+                                5 { # XML_OPTION_PARSE_HUGE
+                                    if ($xp.IsParsing -or $xp.HasStartedParsing) {
+                                        Throw-PhpError 'Error' 'Cannot change option XML_OPTION_PARSE_HUGE while parsing'
+                                    }
+                                    $xp.ParseHuge = ConvertTo-PhpBuiltinBoolean $rawOptV 'xml_parser_set_option' 3 'value'
+                                    return $true
+                                }
+                                default {
+                                    Throw-PhpError 'ValueError' 'xml_parser_set_option(): Argument #2 ($option) must be a XML_OPTION_* constant'
+                                }
+                            }
+                        }
+                        'xml_parser_get_option' {
+                            Assert-PhpStringBuiltinArity 'xml_parser_get_option' $callArgs 2 2
+                            $pObj = & $assertXmlParser $callArgs[0] 'xml_parser_get_option'
+                            $optId = ConvertTo-PhpBuiltinInteger $callArgs[1] 'xml_parser_get_option' 2 'option'
+                            $xp = $pObj.XmlParser
+                            switch ($optId) {
+                                1 { return [bool]$xp.CaseFolding }
+                                2 { return (To-PhpBytes $xp.TargetEncoding) }
+                                3 { return [long]$xp.SkipTagStart }
+                                4 { return [bool]$xp.SkipWhite }
+                                5 { return [bool]$xp.ParseHuge }
+                                default { Throw-PhpError 'ValueError' 'xml_parser_get_option(): Argument #2 ($option) must be a XML_OPTION_* constant' }
+                            }
                         }
                     }
                 }
