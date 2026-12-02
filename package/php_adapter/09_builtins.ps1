@@ -3159,14 +3159,14 @@
                 'extension_loaded' {
                     if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('extension_loaded() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
                     $extName = (Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'extension_loaded' 1 'extension')).ToLowerInvariant()
-                    return ($extName -in @('bcmath','bz2','calendar','core','ctype','date','filter','gmp','hash','iconv','json','libxml','pcre','random','reflection','spl','standard','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib'))
+                    return ($extName -in @('bcmath','bz2','calendar','core','ctype','date','filter','gmp','hash','iconv','json','libxml','pcre','random','reflection','simplexml','spl','standard','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib'))
                 }
                 'get_loaded_extensions' {
                     if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('get_loaded_extensions() expects at most 1 argument, ' + $callArgs.Count + ' given') }
                     $zendExt = if ($callArgs.Count -eq 1) { ConvertTo-PhpBuiltinBoolean $callArgs[0] 'get_loaded_extensions' 1 'zend_extensions' } else { $false }
                     $arr = New-PhpArray
                     if (-not $zendExt) {
-                        foreach ($en in @('Core','bcmath','bz2','calendar','ctype','date','filter','gmp','hash','iconv','json','libxml','pcre','random','Reflection','SPL','standard','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib')) {
+                        foreach ($en in @('Core','bcmath','bz2','calendar','ctype','date','filter','gmp','hash','iconv','json','libxml','pcre','random','Reflection','SimpleXML','SPL','standard','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib')) {
                             Set-PhpArrayItem $arr $null (To-PhpBytes $en) $true
                         }
                     }
@@ -3684,6 +3684,7 @@
                         'gmp' { @('gmp_init','gmp_import','gmp_export','gmp_intval','gmp_strval','gmp_add','gmp_sub','gmp_mul','gmp_div_qr','gmp_div_q','gmp_div_r','gmp_div','gmp_mod','gmp_divexact','gmp_neg','gmp_abs','gmp_fact','gmp_sqrt','gmp_sqrtrem','gmp_root','gmp_rootrem','gmp_pow','gmp_powm','gmp_perfect_square','gmp_perfect_power','gmp_prob_prime','gmp_gcd','gmp_gcdext','gmp_lcm','gmp_invert','gmp_jacobi','gmp_legendre','gmp_kronecker','gmp_cmp','gmp_sign','gmp_random_seed','gmp_random_bits','gmp_random_range','gmp_and','gmp_or','gmp_com','gmp_xor','gmp_setbit','gmp_clrbit','gmp_testbit','gmp_scan0','gmp_scan1','gmp_popcount','gmp_hamdist','gmp_nextprime','gmp_binomial') }
                         'bz2' { @('bzopen','bzread','bzwrite','bzflush','bzclose','bzerrno','bzerrstr','bzerror','bzcompress','bzdecompress') }
                         'zip' { @('zip_open','zip_close','zip_read','zip_entry_open','zip_entry_close','zip_entry_read','zip_entry_name','zip_entry_filesize','zip_entry_compressedsize','zip_entry_compressionmethod') }
+                        'simplexml' { @('simplexml_load_file','simplexml_load_string','simplexml_import_dom') }
                         default { $null }
                     }
                     if ($null -eq $modList) { return $false }
@@ -10420,7 +10421,7 @@
                         [void]$sbInfo.Append("phpinfo()`nPHP Version => 8.5.12`n`n")
                     }
                     if (($piFlags -band 8) -ne 0) {
-                        [void]$sbInfo.Append("xml`n`nXML Support => active`nXML Namespace Support => active`nlibxml2 Version => 2.11.9`n`nzlib`n`nZLib Support => enabled`nStream Wrapper => compress.zlib://`nStream Filter => zlib.inflate, zlib.deflate`nCompiled Version => 1.3.2`nLinked Version => 1.3.2`n`ngmp`n`ngmp support => enabled`nGMP version => 6.0.0`nMPIR version => 3.0.0`n`nbz2`n`nBZip2 Support => Enabled`nStream Wrapper support => compress.bzip2://`nStream Filter support => bzip2.decompress, bzip2.compress`nBZip2 Version => 1.0.8`n`nzip`n`nZip => enabled`nZip version => 1.22.5`nLibzip version => 1.11.2`nBZIP2 compression => Yes`nAES encryption => Yes`n")
+                        [void]$sbInfo.Append("SimpleXML`n`nSimpleXML support => enabled`nSchema support => enabled`n`nxml`n`nXML Support => active`nXML Namespace Support => active`nlibxml2 Version => 2.11.9`n`nzlib`n`nZLib Support => enabled`nStream Wrapper => compress.zlib://`nStream Filter => zlib.inflate, zlib.deflate`nCompiled Version => 1.3.2`nLinked Version => 1.3.2`n`ngmp`n`ngmp support => enabled`nGMP version => 6.0.0`nMPIR version => 3.0.0`n`nbz2`n`nBZip2 Support => Enabled`nStream Wrapper support => compress.bzip2://`nStream Filter support => bzip2.decompress, bzip2.compress`nBZip2 Version => 1.0.8`n`nzip`n`nZip => enabled`nZip version => 1.22.5`nLibzip version => 1.11.2`nBZIP2 compression => Yes`nAES encryption => Yes`n")
                     }
                     Write-PhpBytes ([AllPhp.ByteValues.PhpBytes]::FromUtf8($sbInfo.ToString()))
                     return $true
@@ -12043,6 +12044,64 @@
                             }
                             return (To-PhpBytes $cmTxt)
                         }
+                    }
+                }
+                { $_ -in @('simplexml_load_string','simplexml_load_file','simplexml_import_dom') } {
+                    $sxFn = ConvertTo-PhpAsciiLower $name
+                    Ensure-PhpPrelude
+                    if ($sxFn -ceq 'simplexml_import_dom') {
+                        Assert-PhpStringBuiltinArity 'simplexml_import_dom' $callArgs 1 2
+                        $domArg = $callArgs[0]; if (Is-PhpRefCell $domArg) { $domArg = $domArg.Value }
+                        if (-not (Is-PhpObject $domArg)) {
+                            Throw-PhpError 'TypeError' ('simplexml_import_dom(): Argument #1 ($node) must be of type object, ' + (Get-PhpBuiltinTypeName $domArg) + ' given')
+                        }
+                        Throw-PhpError 'ValueError' 'simplexml_import_dom(): Invalid Nodetype to import'
+                    }
+                    Assert-PhpStringBuiltinArity $sxFn $callArgs 1 5
+                    $targetCls = 'SimpleXMLElement'
+                    if ($callArgs.Count -ge 2 -and $null -ne $callArgs[1]) {
+                        $candCls = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] $sxFn 2 'class_name')
+                        if (-not [string]::IsNullOrEmpty($candCls)) {
+                            if (-not $state.Classes.ContainsKey($candCls)) { [void](Invoke-PhpAutoload $candCls) }
+                            if (-not $state.Classes.ContainsKey($candCls) -or -not (Test-PhpInstanceOf $candCls 'SimpleXMLElement')) {
+                                Throw-PhpError 'ValueError' ($sxFn + '(): Argument #2 ($class_name) must be a class name derived from SimpleXMLElement, "' + $candCls + '" given')
+                            }
+                            $targetCls = $candCls
+                        }
+                    }
+                    $sxOptsLong = if ($callArgs.Count -ge 3) { [long](ConvertTo-PhpBuiltinInteger $callArgs[2] $sxFn 3 'options') } else { [long]0 }
+                    if ($sxOptsLong -gt [int]::MaxValue -or $sxOptsLong -lt [int]::MinValue) {
+                        Throw-PhpError 'ValueError' ($sxFn + '(): Argument #3 ($options) is too large')
+                    }
+                    $sxOpts = [int]$sxOptsLong
+                    $sxNs = if ($callArgs.Count -ge 4 -and $null -ne $callArgs[3]) { Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[3] $sxFn 4 'namespace_or_prefix') } else { '' }
+                    $sxIsPfx = if ($callArgs.Count -ge 5) { ConvertTo-PhpBuiltinBoolean $callArgs[4] $sxFn 5 'is_prefix' } else { $false }
+                    if ($sxFn -ceq 'simplexml_load_file') {
+                        $fnRaw = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'simplexml_load_file' 1 'filename')
+                        if ([string]::IsNullOrEmpty($fnRaw) -or $fnRaw.IndexOf([char]0) -ge 0) {
+                            Write-PhpDiagnostic 2 ('simplexml_load_file(): I/O warning : failed to load external entity "' + $fnRaw + '"')
+                            return $false
+                        }
+                        if (-not (Test-PhpOpenBasedir $fnRaw 'simplexml_load_file' $true)) { return $false }
+                        $resolvedSx = Resolve-PhpFilesystemPath $fnRaw $false
+                        if (-not [IO.File]::Exists($resolvedSx)) {
+                            Write-PhpDiagnostic 2 ('simplexml_load_file(): I/O warning : failed to load external entity "' + $fnRaw + '"')
+                            return $false
+                        }
+                        $pr = [AllPhp.SimpleXmlRuntime.PhpSxeNode]::ParseFile($resolvedSx, $sxOpts, $sxNs, $sxIsPfx, $targetCls)
+                        if ($pr.Errors.Count -gt 0) {
+                            Emit-PhpSimpleXmlParseErrors $pr.Errors 'simplexml_load_file'
+                        }
+                        if ($null -eq $pr.Node) { return $false }
+                        return (New-PhpSxeObject $pr.Node $targetCls)
+                    } else {
+                        $xmlStr = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'simplexml_load_string' 1 'data')
+                        $pr = [AllPhp.SimpleXmlRuntime.PhpSxeNode]::ParseString($xmlStr, $sxOpts, $sxNs, $sxIsPfx, $targetCls)
+                        if ($pr.Errors.Count -gt 0) {
+                            Emit-PhpSimpleXmlParseErrors $pr.Errors 'simplexml_load_string'
+                        }
+                        if ($null -eq $pr.Node) { return $false }
+                        return (New-PhpSxeObject $pr.Node $targetCls)
                     }
                 }
                 { $_ -in @('iconv','iconv_strlen','iconv_substr','iconv_strpos','iconv_strrpos','iconv_mime_encode','iconv_mime_decode','iconv_mime_decode_headers','iconv_set_encoding','iconv_get_encoding','ob_iconv_handler') } {
@@ -15414,6 +15473,9 @@
             }
             if ($original.PSObject.Properties['GmpValue'] -and $null -ne $original.GmpValue) {
                 $copy | Add-Member -NotePropertyName GmpValue -NotePropertyValue ($original.GmpValue.Clone()) -Force
+            }
+            if ($original.PSObject.Properties['SxeState'] -and $null -ne $original.SxeState) {
+                $copy | Add-Member -NotePropertyName SxeState -NotePropertyValue ($original.SxeState.CloneNode()) -Force
             }
             if ($original.PSObject.Properties['ArrayData']) {
                 $clonedArrData = if ($null -ne $original.ArrayData) { Copy-PhpValue $original.ArrayData } else { $null }

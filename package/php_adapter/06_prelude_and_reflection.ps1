@@ -1804,6 +1804,74 @@ class ZipArchive implements Countable {
         return __all_internal_dispatch('ZipArchive::isEncryptionMethodSupported', $method, $enc);
     }
 }
+class SimpleXMLElement implements Countable, RecursiveIterator {
+    public function __construct(string $data, int $options = 0, bool $dataIsURL = false, string $namespaceOrPrefix = '', bool $isPrefix = false) {
+        __all_internal_dispatch('SimpleXMLElement::__construct', $this, $data, $options, $dataIsURL, $namespaceOrPrefix, $isPrefix);
+    }
+    public function xpath(string $expression): array|false|null {
+        return __all_internal_dispatch('SimpleXMLElement::xpath', $this, $expression);
+    }
+    public function registerXPathNamespace(string $prefix, string $namespace): bool {
+        return __all_internal_dispatch('SimpleXMLElement::registerXPathNamespace', $this, $prefix, $namespace);
+    }
+    public function asXML(?string $filename = null): string|bool {
+        return __all_internal_dispatch('SimpleXMLElement::asXML', $this, $filename);
+    }
+    public function saveXML(?string $filename = null): string|bool {
+        return __all_internal_dispatch('SimpleXMLElement::asXML', $this, $filename);
+    }
+    public function getNamespaces(bool $recursive = false): array {
+        return __all_internal_dispatch('SimpleXMLElement::getNamespaces', $this, $recursive);
+    }
+    public function getDocNamespaces(bool $recursive = false, bool $fromRoot = true): array|false {
+        return __all_internal_dispatch('SimpleXMLElement::getDocNamespaces', $this, $recursive, $fromRoot);
+    }
+    public function children(?string $namespaceOrPrefix = null, bool $isPrefix = false): ?SimpleXMLElement {
+        return __all_internal_dispatch('SimpleXMLElement::children', $this, $namespaceOrPrefix, $isPrefix);
+    }
+    public function attributes(?string $namespaceOrPrefix = null, bool $isPrefix = false): ?SimpleXMLElement {
+        return __all_internal_dispatch('SimpleXMLElement::attributes', $this, $namespaceOrPrefix, $isPrefix);
+    }
+    public function addChild(string $qualifiedName, ?string $value = null, ?string $namespace = null): ?SimpleXMLElement {
+        return __all_internal_dispatch('SimpleXMLElement::addChild', $this, $qualifiedName, $value, $namespace);
+    }
+    public function addAttribute(string $qualifiedName, string $value, ?string $namespace = null): void {
+        __all_internal_dispatch('SimpleXMLElement::addAttribute', $this, $qualifiedName, $value, $namespace);
+    }
+    public function getName(): string {
+        return __all_internal_dispatch('SimpleXMLElement::getName', $this);
+    }
+    #[ReturnTypeWillChange]
+    public function __toString() {
+        return __all_internal_dispatch('SimpleXMLElement::__toString', $this);
+    }
+    public function count(): int {
+        return __all_internal_dispatch('SimpleXMLElement::count', $this);
+    }
+    public function rewind(): void {
+        __all_internal_dispatch('SimpleXMLElement::rewind', $this);
+    }
+    public function valid(): bool {
+        return __all_internal_dispatch('SimpleXMLElement::valid', $this);
+    }
+    public function current(): ?SimpleXMLElement {
+        return __all_internal_dispatch('SimpleXMLElement::current', $this);
+    }
+    public function key(): string {
+        return __all_internal_dispatch('SimpleXMLElement::key', $this);
+    }
+    public function next(): void {
+        __all_internal_dispatch('SimpleXMLElement::next', $this);
+    }
+    public function hasChildren(): bool {
+        return __all_internal_dispatch('SimpleXMLElement::hasChildren', $this);
+    }
+    public function getChildren(): ?SimpleXMLElement {
+        return __all_internal_dispatch('SimpleXMLElement::getChildren', $this);
+    }
+}
+class SimpleXMLIterator extends SimpleXMLElement {
+}
 '@
         if ($null -eq $script:ALLPhpPreludeTriggersV18) {
             $triggers = [System.Collections.Generic.HashSet[string]]::new(
@@ -1813,7 +1881,7 @@ class ZipArchive implements Countable {
                 'DomainException','InvalidArgumentException','LengthException','OutOfRangeException',
                 'OutOfBoundsException','OverflowException','RangeException','UnderflowException',
                 'UnexpectedValueException','JsonException','TypeError','ArgumentCountError','ValueError',
-                'ArithmeticError','DivisionByZeroError','AssertionError','UnhandledMatchError','Traversable','Iterator','EmptyIterator','OuterIterator','RecursiveIterator','IteratorAggregate','Countable','JsonSerializable','ArrayAccess','Serializable','__PHP_Incomplete_Class','Attribute','AllowDynamicProperties','Deprecated','NoDiscard','Override','DelayedTargetValidation','ReturnTypeWillChange','SensitiveParameter','SensitiveParameterValue','WeakReference','WeakMap','WeakMapIterator','MultipleIterator','Random\Engine','Random\CryptoSafeEngine','Random\RandomError','Random\BrokenRandomEngineError','Random\RandomException','Random\Engine\Mt19937','Random\Engine\PcgOneseq128XslRr64','Random\Engine\Xoshiro256StarStar','Random\Engine\Secure','Random\IntervalBoundary','Random\Randomizer','Filter\FilterException','Filter\FilterFailedException','FilterException','FilterFailedException','Generator','ClosedGeneratorException','Fiber','FiberError','ReflectionException','ReflectionType','ReflectionNamedType','ReflectionUnionType','ReflectionIntersectionType','ReflectionAttribute','ReflectionParameter','ReflectionProperty','ReflectionFunction','ReflectionMethod','ReflectionClass','ReflectionObject','ReflectionConstant','ReflectionClassConstant','UnitEnum','BackedEnum','PropertyHookType','RoundingMode','ReflectionEnum','ReflectionEnumUnitCase','ReflectionEnumBackedCase','SplObjectStorage','ArrayIterator','ArrayObject','IteratorIterator','InfiniteIterator','LimitIterator','SplFileInfo','RecursiveDirectoryIterator','FilterIterator','CallbackFilterIterator','RegexIterator','RecursiveArrayIterator','RecursiveIteratorIterator','SplDoublyLinkedList','SplStack','SplFixedArray','SplObserver','SplSubject','ReflectionReference','php_user_filter','Closure','DateTimeInterface','DateInterval','DateTimeZone','DateTime','DateTimeImmutable','Uri\UriComparisonMode','Uri\UriError','Uri\UriException','Uri\InvalidUriException','Uri\Rfc3986\Uri','Uri\WhatWg\UrlValidationErrorType','Uri\WhatWg\UrlValidationError','Uri\WhatWg\InvalidUrlException','Uri\WhatWg\Url','Directory','PhpToken','HashContext','BcMath\Number','BcMath','Number','XMLWriter','XmlWriter','XMLReader','XmlReader','XMLParser','XmlParser','DeflateContext','InflateContext','LibXMLError','libxml_get_errors','libxml_get_last_error','xml_parser_create','xml_parser_create_ns','deflate_init','inflate_init','xmlwriter_open_uri','xmlwriter_open_memory','GMP','gmp_init','gmp_import','gmp_export','gmp_intval','gmp_strval','gmp_add','gmp_sub','gmp_mul','gmp_div','gmp_div_q','gmp_div_r','gmp_div_qr','gmp_mod','gmp_divexact','gmp_pow','gmp_powm','gmp_sqrt','gmp_sqrtrem','gmp_root','gmp_rootrem','gmp_gcd','gmp_gcdext','gmp_lcm','gmp_invert','gmp_random_bits','gmp_random_range','ZipArchive','zip_open','dir','yield')) {
+                'ArithmeticError','DivisionByZeroError','AssertionError','UnhandledMatchError','Traversable','Iterator','EmptyIterator','OuterIterator','RecursiveIterator','IteratorAggregate','Countable','JsonSerializable','ArrayAccess','Serializable','__PHP_Incomplete_Class','Attribute','AllowDynamicProperties','Deprecated','NoDiscard','Override','DelayedTargetValidation','ReturnTypeWillChange','SensitiveParameter','SensitiveParameterValue','WeakReference','WeakMap','WeakMapIterator','MultipleIterator','Random\Engine','Random\CryptoSafeEngine','Random\RandomError','Random\BrokenRandomEngineError','Random\RandomException','Random\Engine\Mt19937','Random\Engine\PcgOneseq128XslRr64','Random\Engine\Xoshiro256StarStar','Random\Engine\Secure','Random\IntervalBoundary','Random\Randomizer','Filter\FilterException','Filter\FilterFailedException','FilterException','FilterFailedException','Generator','ClosedGeneratorException','Fiber','FiberError','ReflectionException','ReflectionType','ReflectionNamedType','ReflectionUnionType','ReflectionIntersectionType','ReflectionAttribute','ReflectionParameter','ReflectionProperty','ReflectionFunction','ReflectionMethod','ReflectionClass','ReflectionObject','ReflectionConstant','ReflectionClassConstant','UnitEnum','BackedEnum','PropertyHookType','RoundingMode','ReflectionEnum','ReflectionEnumUnitCase','ReflectionEnumBackedCase','SplObjectStorage','ArrayIterator','ArrayObject','IteratorIterator','InfiniteIterator','LimitIterator','SplFileInfo','RecursiveDirectoryIterator','FilterIterator','CallbackFilterIterator','RegexIterator','RecursiveArrayIterator','RecursiveIteratorIterator','SplDoublyLinkedList','SplStack','SplFixedArray','SplObserver','SplSubject','ReflectionReference','php_user_filter','Closure','DateTimeInterface','DateInterval','DateTimeZone','DateTime','DateTimeImmutable','Uri\UriComparisonMode','Uri\UriError','Uri\UriException','Uri\InvalidUriException','Uri\Rfc3986\Uri','Uri\WhatWg\UrlValidationErrorType','Uri\WhatWg\UrlValidationError','Uri\WhatWg\InvalidUrlException','Uri\WhatWg\Url','Directory','PhpToken','HashContext','BcMath\Number','BcMath','Number','XMLWriter','XmlWriter','XMLReader','XmlReader','XMLParser','XmlParser','DeflateContext','InflateContext','LibXMLError','libxml_get_errors','libxml_get_last_error','xml_parser_create','xml_parser_create_ns','deflate_init','inflate_init','xmlwriter_open_uri','xmlwriter_open_memory','GMP','gmp_init','gmp_import','gmp_export','gmp_intval','gmp_strval','gmp_add','gmp_sub','gmp_mul','gmp_div','gmp_div_q','gmp_div_r','gmp_div_qr','gmp_mod','gmp_divexact','gmp_pow','gmp_powm','gmp_sqrt','gmp_sqrtrem','gmp_root','gmp_rootrem','gmp_gcd','gmp_gcdext','gmp_lcm','gmp_invert','gmp_random_bits','gmp_random_range','ZipArchive','zip_open','SimpleXMLElement','SimpleXMLIterator','simplexml_load_string','simplexml_load_file','simplexml_import_dom','dir','yield')) {
                 [void]$triggers.Add($word)
             }
             $script:ALLPhpPreludeTriggersV18 = $triggers
@@ -6915,6 +6983,370 @@ class ZipArchive implements Countable {
             }
             return $false
         }
+        function Test-PhpSxeObject($val) {
+            if ($null -eq $val -or -not (Is-PhpObject $val)) { return $false }
+            if ($val.PSObject.Properties['SxeState'] -and $null -ne $val.SxeState) { return $true }
+            return ($state.PreludeLoaded -and (Test-PhpInstanceOf ([string]$val.Class) 'SimpleXMLElement'))
+        }
+        function Get-PhpSxeState($obj) {
+            if ($null -ne $obj -and $obj.PSObject.Properties['SxeState'] -and $null -ne $obj.SxeState) {
+                return $obj.SxeState
+            }
+            return $null
+        }
+        function New-PhpSxeObject($sxeNode, [string]$className = 'SimpleXMLElement') {
+            if ($null -eq $sxeNode) { return $null }
+            Ensure-PhpPrelude
+            $useCls = if ([string]::IsNullOrEmpty($className)) { 'SimpleXMLElement' } else { $className }
+            if (-not $state.Classes.ContainsKey($useCls)) { [void](Invoke-PhpAutoload $useCls) }
+            $resolvedCls = if ($state.Classes.ContainsKey($useCls)) { $useCls } else { 'SimpleXMLElement' }
+            $obj = [pscustomobject]@{
+                PhpType = 'object'
+                Id = (New-PhpObjectId)
+                Class = $resolvedCls
+                Props = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                PrivateProps = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                UnsetProps = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+            }
+            $obj | Add-Member -NotePropertyName SxeState -NotePropertyValue $sxeNode -Force
+            if (-not $state.ParsingInternalPrelude) { [void]$state.TrackedObjects.Add($obj) }
+            return $obj
+        }
+        function Emit-PhpSimpleXmlParseErrors($errors, [string]$caller) {
+            if ($null -eq $errors -or $errors.Count -eq 0) { return }
+            $useInternal = ($state.ContainsKey('LibXmlUseInternalErrors') -and [bool]$state['LibXmlUseInternalErrors'])
+            if ($useInternal) {
+                if (-not $state.ContainsKey('LibXmlErrors') -or $null -eq $state['LibXmlErrors']) {
+                    $state['LibXmlErrors'] = [System.Collections.Generic.List[object]]::new()
+                }
+                foreach ($er in $errors) {
+                    $lxObj = [pscustomobject]@{
+                        PhpType = 'object'; Id = (New-PhpObjectId); Class = 'LibXMLError'
+                        Props = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                        PrivateProps = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                        UnsetProps = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+                    }
+                    $lxObj.Props['level'] = [long]$er.Level
+                    $lxObj.Props['code'] = [long]$er.Code
+                    $lxObj.Props['column'] = [long]$er.Column
+                    $lxObj.Props['message'] = To-PhpBytes ([string]$er.Message + "`n")
+                    $lxObj.Props['file'] = To-PhpBytes ([string]$er.File)
+                    $lxObj.Props['line'] = [long]$er.Line
+                    [void]$state['LibXmlErrors'].Add($lxObj)
+                }
+            } else {
+                foreach ($er in $errors) {
+                    Write-PhpDiagnostic 2 ($caller + '(): Entity: line ' + $er.Line + ': parser error : ' + $er.Message)
+                }
+            }
+        }
+        function Get-PhpSxeWriteProperty($obj, [string]$propName) {
+            $sxe = Get-PhpSxeState $obj
+            if ($null -eq $sxe -or $sxe.Kind -eq [AllPhp.SimpleXmlRuntime.SxeNodeKind]::Uninitialized) {
+                Throw-PhpError 'Error' 'SimpleXMLElement is not properly initialized'
+            }
+            $sub = $sxe.GetPropertyForWrite($propName)
+            if ($null -eq $sub) { return $null }
+            return (New-PhpSxeObject $sub ([string]$obj.Class))
+        }
+        function Get-PhpSxeWriteIndex($obj, $key, [bool]$append) {
+            $sxe = Get-PhpSxeState $obj
+            if ($null -eq $sxe -or $sxe.Kind -eq [AllPhp.SimpleXmlRuntime.SxeNodeKind]::Uninitialized) {
+                Throw-PhpError 'Error' 'SimpleXMLElement is not properly initialized'
+            }
+            if ($append -or $null -eq $key) {
+                [string]$iwWarn = $null
+                $sub = $sxe.GetIndexForWrite([long]-1, $true, [ref]$iwWarn)
+                if (-not [string]::IsNullOrEmpty($iwWarn)) { Write-PhpDiagnostic 2 ('main(): ' + $iwWarn) }
+                if ($null -eq $sub) {
+                    Write-PhpDiagnostic 8 'Indirect modification of overloaded element of SimpleXMLElement has no effect'
+                    return $null
+                }
+                return (New-PhpSxeObject $sub ([string]$obj.Class))
+            }
+            $pk = To-PhpKey $key $true 'SimpleXMLElement' $true
+            if ($pk.IsInteger) {
+                [string]$iwWarn = $null
+                $sub = $sxe.GetIndexForWrite([long]$pk.IntegerValue, $false, [ref]$iwWarn)
+                if (-not [string]::IsNullOrEmpty($iwWarn)) { Write-PhpDiagnostic 2 ('main(): ' + $iwWarn) }
+                if ($null -eq $sub) {
+                    Write-PhpDiagnostic 8 'Indirect modification of overloaded element of SimpleXMLElement has no effect'
+                    return $null
+                }
+                return (New-PhpSxeObject $sub ([string]$obj.Class))
+            }
+            $ks = Get-PhpKeyHostText $pk
+            $hit = $sxe.GetIndexString($ks)
+            if ($null -eq $hit) { return $null }
+            return (New-PhpSxeObject $hit ([string]$obj.Class))
+        }
+        function Get-PhpSxeIndexValue($obj, $key) {
+            $sxe = Get-PhpSxeState $obj
+            if ($null -eq $sxe) { return $null }
+            if ($null -eq $key) { return $null }
+            $pk = To-PhpKey $key $true 'SimpleXMLElement' $true
+            if ($pk.IsInteger) {
+                $hit = $sxe.GetIndexInt([long]$pk.IntegerValue)
+                if ($null -eq $hit) { return $null }
+                return (New-PhpSxeObject $hit ([string]$obj.Class))
+            }
+            $ks = Get-PhpKeyHostText $pk
+            $hit = $sxe.GetIndexString($ks)
+            if ($null -eq $hit) { return $null }
+            return (New-PhpSxeObject $hit ([string]$obj.Class))
+        }
+        function Test-PhpSxeIndexExists($obj, $key) {
+            $sxe = Get-PhpSxeState $obj
+            if ($null -eq $sxe -or $null -eq $key) { return $false }
+            $pk = To-PhpKey $key $true 'SimpleXMLElement' $true
+            if ($pk.IsInteger) { return [bool]$sxe.IssetIndexInt([long]$pk.IntegerValue) }
+            return [bool]$sxe.IssetIndexString((Get-PhpKeyHostText $pk))
+        }
+        function Set-PhpSxeIndexValue($obj, $key, $val, [bool]$append) {
+            $sxe = Get-PhpSxeState $obj
+            if ($null -eq $sxe) { return }
+            $valTxt = if ($null -eq $val) { '' } else { Get-PhpHostText (To-PhpBytes $val) }
+            if ($append -or $null -eq $key) {
+                [string]$appErr = $null
+                $okApp = $sxe.SetIndexAppend($valTxt, [ref]$appErr)
+                if (-not $okApp -and -not [string]::IsNullOrEmpty($appErr)) {
+                    Throw-PhpError 'ValueError' $appErr
+                }
+                return
+            }
+            $pk = To-PhpKey $key $true 'SimpleXMLElement' $true
+            if ($pk.IsInteger) {
+                [string]$siWarn = $null
+                $sxe.SetIndexInt([long]$pk.IntegerValue, $valTxt, [ref]$siWarn)
+                if (-not [string]::IsNullOrEmpty($siWarn)) { Write-PhpDiagnostic 2 ('main(): ' + $siWarn) }
+            } else {
+                $attrKey = Get-PhpKeyHostText $pk
+                if ([string]::IsNullOrEmpty($attrKey)) {
+                    Throw-PhpError 'ValueError' 'Cannot create attribute with an empty name'
+                }
+                $sxe.SetIndexString($attrKey, $valTxt)
+            }
+        }
+        function Remove-PhpSxeIndex($obj, $key) {
+            $sxe = Get-PhpSxeState $obj
+            if ($null -eq $sxe -or $null -eq $key) { return }
+            $pk = To-PhpKey $key $true 'SimpleXMLElement' $true
+            if ($pk.IsInteger) {
+                $sxe.UnsetIndexInt([long]$pk.IntegerValue)
+            } else {
+                $sxe.UnsetIndexString((Get-PhpKeyHostText $pk))
+            }
+        }
+        function Invoke-PhpSimpleXmlOp([string]$op, $evalArgs) {
+            $self = $evalArgs[1]
+            if ($op -ceq 'SimpleXMLElement::__construct') {
+                $dataStr = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $evalArgs[2] 'SimpleXMLElement::__construct' 1 'data')
+                $optsLong = [long](Convert-PhpCast $evalArgs[3] 'int')
+                if ($optsLong -gt [int]::MaxValue -or $optsLong -lt [int]::MinValue) {
+                    Throw-PhpError 'Exception' 'SimpleXMLElement::__construct(): Argument #2 ($options) is invalid'
+                }
+                $opts = [int]$optsLong
+                $isUrl = [bool](Is-Truthy $evalArgs[4])
+                $ns = if ($null -eq $evalArgs[5]) { '' } else { Get-PhpHostText $evalArgs[5] }
+                $isPfx = [bool](Is-Truthy $evalArgs[6])
+                $clsName = [string]$self.Class
+                if ($isUrl) {
+                    $resolved = Resolve-PhpFilesystemPath $dataStr $false
+                    if (-not [IO.File]::Exists($resolved)) {
+                        Throw-PhpError 'Exception' 'String could not be parsed as XML'
+                    }
+                    $pr = [AllPhp.SimpleXmlRuntime.PhpSxeNode]::ParseFile($resolved, $opts, $ns, $isPfx, $clsName)
+                } else {
+                    $pr = [AllPhp.SimpleXmlRuntime.PhpSxeNode]::ParseString($dataStr, $opts, $ns, $isPfx, $clsName)
+                }
+                if ($pr.Errors.Count -gt 0) {
+                    Emit-PhpSimpleXmlParseErrors $pr.Errors 'SimpleXMLElement::__construct'
+                }
+                if ($null -eq $pr.Node) {
+                    Throw-PhpError 'Exception' 'String could not be parsed as XML'
+                }
+                $self | Add-Member -NotePropertyName SxeState -NotePropertyValue $pr.Node -Force
+                return $null
+            }
+            $sxe = Get-PhpSxeState $self
+            if ($op -cne 'SimpleXMLElement::__toString' -and $op -cne 'SimpleXMLElement::asXML' -and $op -cne 'SimpleXMLElement::saveXML') {
+                if ($null -eq $sxe) {
+                    Throw-PhpError 'Error' 'SimpleXMLElement is not properly initialized'
+                }
+                if ($sxe.Kind -eq [AllPhp.SimpleXmlRuntime.SxeNodeKind]::Uninitialized -and $op -cnotin @('SimpleXMLElement::getDocNamespaces','SimpleXMLElement::getNamespaces')) {
+                    Throw-PhpError 'Error' 'SimpleXMLElement is not properly initialized'
+                }
+            }
+            switch ($op) {
+                'SimpleXMLElement::__toString' {
+                    if ($null -eq $sxe) { return [AllPhp.ByteValues.PhpBytes]::Empty }
+                    return (To-PhpBytes ([string]$sxe.GetDirectText()))
+                }
+                'SimpleXMLElement::count' {
+                    if ($null -eq $sxe) { return [long]0 }
+                    return [long]$sxe.Count()
+                }
+                'SimpleXMLElement::getName' {
+                    if ($null -eq $sxe) { return [AllPhp.ByteValues.PhpBytes]::Empty }
+                    return (To-PhpBytes ([string]$sxe.GetName()))
+                }
+                'SimpleXMLElement::asXML' {
+                    if ($null -eq $sxe) { return $false }
+                    $xmlOut = [string]$sxe.AsXmlString()
+                    if ($evalArgs.Count -ge 3 -and $null -ne $evalArgs[2]) {
+                        $fnRaw = Get-PhpHostText $evalArgs[2]
+                        if ([string]::IsNullOrEmpty($fnRaw)) { return $false }
+                        $resolved = Resolve-PhpFilesystemPath $fnRaw $true
+                        try {
+                            [IO.File]::WriteAllText($resolved, $xmlOut, [System.Text.UTF8Encoding]::new($false))
+                            return $true
+                        } catch {
+                            return $false
+                        }
+                    }
+                    return (To-PhpBytes $xmlOut)
+                }
+                'SimpleXMLElement::registerXPathNamespace' {
+                    if ($null -eq $sxe) { return $false }
+                    return [bool]$sxe.RegisterXPathNamespace((Get-PhpHostText $evalArgs[2]), (Get-PhpHostText $evalArgs[3]))
+                }
+                'SimpleXMLElement::xpath' {
+                    if ($null -eq $sxe) { return $false }
+                    [string]$errKind = $null
+                    $hits = $sxe.XPath((Get-PhpHostText $evalArgs[2]), [ref]$errKind)
+                    if ($errKind -ceq 'uninit') {
+                        Throw-PhpError 'Error' 'SimpleXMLElement is not properly initialized'
+                    }
+                    if ($null -ne $errKind -and $errKind.StartsWith('non_nodeset:')) {
+                        $rtName = $errKind.Substring(12)
+                        Write-PhpDiagnostic 2 ("SimpleXMLElement::xpath(): XPath expression must return a node set, $rtName returned")
+                        return $false
+                    }
+                    if ($errKind -ceq 'invalid' -or $null -eq $hits) {
+                        if ($errKind -ceq 'invalid') { Write-PhpDiagnostic 2 'SimpleXMLElement::xpath(): Invalid expression' }
+                        return $false
+                    }
+                    $arr = New-PhpArray
+                    foreach ($hn in $hits) {
+                        Set-PhpArrayItem $arr $null (New-PhpSxeObject $hn ([string]$self.Class)) $true
+                    }
+                    return $arr
+                }
+                'SimpleXMLElement::children' {
+                    if ($null -eq $sxe) { return $null }
+                    $ns = if ($null -eq $evalArgs[2]) { '' } else { Get-PhpHostText $evalArgs[2] }
+                    $ip = [bool](Is-Truthy $evalArgs[3])
+                    $cNode = $sxe.Children($ns, $ip)
+                    if ($null -eq $cNode) { return $null }
+                    return (New-PhpSxeObject $cNode ([string]$self.Class))
+                }
+                'SimpleXMLElement::attributes' {
+                    if ($null -eq $sxe) { return $null }
+                    $ns = if ($null -eq $evalArgs[2]) { '' } else { Get-PhpHostText $evalArgs[2] }
+                    $ip = [bool](Is-Truthy $evalArgs[3])
+                    $att = $sxe.Attributes($ns, $ip)
+                    if ($null -eq $att) { return $null }
+                    return (New-PhpSxeObject $att ([string]$self.Class))
+                }
+                'SimpleXMLElement::addChild' {
+                    if ($null -eq $sxe) { return $null }
+                    $qn = Get-PhpHostText $evalArgs[2]
+                    if ([string]::IsNullOrEmpty($qn)) {
+                        Throw-PhpError 'ValueError' 'SimpleXMLElement::addChild(): Argument #1 ($qualifiedName) must not be empty'
+                    }
+                    $vl = if ($evalArgs.Count -ge 4 -and $null -ne $evalArgs[3]) { Get-PhpHostText $evalArgs[3] } else { $null }
+                    $hasNs = ($evalArgs.Count -ge 5 -and $null -ne $evalArgs[4])
+                    $ns = if ($hasNs) { Get-PhpHostText $evalArgs[4] } else { $null }
+                    [string]$warnMsg = $null
+                    $ch = $sxe.AddChild($qn, $vl, $hasNs, $ns, [ref]$warnMsg)
+                    if (-not [string]::IsNullOrEmpty($warnMsg)) {
+                        Write-PhpDiagnostic 2 ("SimpleXMLElement::addChild(): " + $warnMsg)
+                    }
+                    if ($null -eq $ch) { return $null }
+                    return (New-PhpSxeObject $ch ([string]$self.Class))
+                }
+                'SimpleXMLElement::addAttribute' {
+                    if ($null -eq $sxe) { return $null }
+                    $qn = Get-PhpHostText $evalArgs[2]
+                    if ([string]::IsNullOrEmpty($qn)) {
+                        Throw-PhpError 'ValueError' 'SimpleXMLElement::addAttribute(): Argument #1 ($qualifiedName) must not be empty'
+                    }
+                    $vl = Get-PhpHostText $evalArgs[3]
+                    $hasNs = ($evalArgs.Count -ge 5 -and $null -ne $evalArgs[4])
+                    $ns = if ($hasNs) { Get-PhpHostText $evalArgs[4] } else { $null }
+                    [string]$warnMsg = $null
+                    $sxe.AddAttribute($qn, $vl, $hasNs, $ns, [ref]$warnMsg)
+                    if (-not [string]::IsNullOrEmpty($warnMsg)) {
+                        Write-PhpDiagnostic 2 ("SimpleXMLElement::addAttribute(): " + $warnMsg)
+                    }
+                    return $null
+                }
+                'SimpleXMLElement::getNamespaces' {
+                    if ($null -eq $sxe -or $sxe.Kind -eq [AllPhp.SimpleXmlRuntime.SxeNodeKind]::Uninitialized) { return $false }
+                    $rec = [bool](Is-Truthy $evalArgs[2])
+                    $pairs = $sxe.GetNamespaces($rec)
+                    $arr = New-PhpArray
+                    foreach ($kv in $pairs) { Set-PhpArrayItem $arr ([string]$kv.Key) (To-PhpBytes ([string]$kv.Value)) $false }
+                    return $arr
+                }
+                'SimpleXMLElement::getDocNamespaces' {
+                    if ($null -eq $sxe -or $sxe.Kind -eq [AllPhp.SimpleXmlRuntime.SxeNodeKind]::Uninitialized) { return $false }
+                    $rec = [bool](Is-Truthy $evalArgs[2])
+                    $fr = [bool](Is-Truthy $evalArgs[3])
+                    $pairs = $sxe.GetDocNamespaces($rec, $fr)
+                    $arr = New-PhpArray
+                    foreach ($kv in $pairs) { Set-PhpArrayItem $arr ([string]$kv.Key) (To-PhpBytes ([string]$kv.Value)) $false }
+                    return $arr
+                }
+                { $_ -in @('SimpleXMLElement::rewind','SimpleXMLIterator::rewind') } {
+                    if ($null -eq $sxe) { Throw-PhpError 'Error' 'SimpleXMLElement is not properly initialized' }
+                    $items = $sxe.GetIteratorItems()
+                    $self | Add-Member -NotePropertyName SxeIterItems -NotePropertyValue $items -Force
+                    $self | Add-Member -NotePropertyName SxeIterPos -NotePropertyValue ([int]0) -Force
+                    return $null
+                }
+                { $_ -in @('SimpleXMLElement::valid','SimpleXMLIterator::valid') } {
+                    $items = if ($self.PSObject.Properties['SxeIterItems']) { $self.SxeIterItems } else { $null }
+                    $pos = if ($self.PSObject.Properties['SxeIterPos']) { [int]$self.SxeIterPos } else { 0 }
+                    return ($null -ne $items -and $pos -ge 0 -and $pos -lt $items.Count)
+                }
+                { $_ -in @('SimpleXMLElement::current','SimpleXMLIterator::current') } {
+                    $items = if ($self.PSObject.Properties['SxeIterItems']) { $self.SxeIterItems } else { $null }
+                    $pos = if ($self.PSObject.Properties['SxeIterPos']) { [int]$self.SxeIterPos } else { 0 }
+                    if ($null -eq $items -or $pos -lt 0 -or $pos -ge $items.Count) {
+                        Throw-PhpError 'Error' 'Iterator not initialized or already consumed'
+                    }
+                    return (New-PhpSxeObject $items[$pos].Value ([string]$self.Class))
+                }
+                { $_ -in @('SimpleXMLElement::key','SimpleXMLIterator::key') } {
+                    $items = if ($self.PSObject.Properties['SxeIterItems']) { $self.SxeIterItems } else { $null }
+                    $pos = if ($self.PSObject.Properties['SxeIterPos']) { [int]$self.SxeIterPos } else { 0 }
+                    if ($null -eq $items -or $pos -lt 0 -or $pos -ge $items.Count) {
+                        Throw-PhpError 'Error' 'Iterator not initialized or already consumed'
+                    }
+                    return (To-PhpBytes ([string]$items[$pos].Key))
+                }
+                { $_ -in @('SimpleXMLElement::next','SimpleXMLIterator::next') } {
+                    $pos = if ($self.PSObject.Properties['SxeIterPos']) { [int]$self.SxeIterPos } else { 0 }
+                    $self | Add-Member -NotePropertyName SxeIterPos -NotePropertyValue ($pos + 1) -Force
+                    return $null
+                }
+                { $_ -in @('SimpleXMLElement::hasChildren','SimpleXMLIterator::hasChildren') } {
+                    $items = if ($self.PSObject.Properties['SxeIterItems']) { $self.SxeIterItems } else { $null }
+                    $pos = if ($self.PSObject.Properties['SxeIterPos']) { [int]$self.SxeIterPos } else { 0 }
+                    if ($null -eq $items -or $pos -lt 0 -or $pos -ge $items.Count) { return $false }
+                    $curNode = $items[$pos].Value
+                    return ($null -ne $curNode -and $curNode.Count() -gt 0)
+                }
+                { $_ -in @('SimpleXMLElement::getChildren','SimpleXMLIterator::getChildren') } {
+                    $items = if ($self.PSObject.Properties['SxeIterItems']) { $self.SxeIterItems } else { $null }
+                    $pos = if ($self.PSObject.Properties['SxeIterPos']) { [int]$self.SxeIterPos } else { 0 }
+                    if ($null -eq $items -or $pos -lt 0 -or $pos -ge $items.Count) { return $null }
+                    return (New-PhpSxeObject $items[$pos].Value ([string]$self.Class))
+                }
+            }
+            return $null
+        }
         function Invoke-PhpInternalDispatch($argExprs) {
             $evalArgs = [System.Collections.Generic.List[object]]::new()
             foreach ($expr in $argExprs) {
@@ -10661,6 +11093,9 @@ class ZipArchive implements Countable {
                 }
                 { $_ -is [string] -and $_.StartsWith('ZipArchive::', [System.StringComparison]::Ordinal) } {
                     return (Invoke-PhpZipArchiveOp $op $evalArgs)
+                }
+                { $_ -is [string] -and ($_.StartsWith('SimpleXMLElement::', [System.StringComparison]::Ordinal) -or $_.StartsWith('SimpleXMLIterator::', [System.StringComparison]::Ordinal)) } {
+                    return (Invoke-PhpSimpleXmlOp $op $evalArgs)
                 }
                 'Fiber::__construct' {
                     if ($self.PSObject.Properties['FiberState'] -and $null -ne $self.FiberState) {

@@ -1179,6 +1179,7 @@
             }
             if (-not $state.ParsingInternalPrelude) {
                 if (-not [bool]$node.Abstract -and $state.Interfaces.ContainsKey('Traversable') -and $node.Name -ine 'Generator' -and
+                    -not (Test-PhpInstanceOf $node.Name 'SimpleXMLElement') -and
                     (Test-PhpImplements $node.Name 'Traversable') -and
                     -not (Test-PhpImplements $node.Name 'Iterator') -and
                     -not (Test-PhpImplements $node.Name 'IteratorAggregate')) {
@@ -3541,10 +3542,16 @@
                                         }
                                         Throw-PhpError 'Error' 'Cannot unset string offsets'
                                     }
-                                    if ((Is-PhpObject $array) -and -not ($state.PreludeLoaded -and (Test-PhpInstanceOf $array.Class 'ArrayAccess'))) {
+                                    if ((Is-PhpObject $array) -and -not (Test-PhpSxeObject $array) -and -not ($state.PreludeLoaded -and (Test-PhpInstanceOf $array.Class 'ArrayAccess'))) {
                                         Throw-PhpError 'Error' ('Cannot use object of type ' + (Format-PhpClassDisplayName $array.Class) + ' as array')
                                     }
                                     if ($isFinalUnset) {
+                                        if (Test-PhpSxeObject $array) {
+                                            $idxKey = Invoke-PhpExpr $stepNode.Key
+                                            Remove-PhpSxeIndex $array $idxKey
+                                            $unsetStepDone = $true
+                                            break
+                                        }
                                         if ((Is-PhpObject $array) -and $state.PreludeLoaded -and (Test-PhpInstanceOf $array.Class 'ArrayAccess')) {
                                             $idxKey = Invoke-PhpExpr $stepNode.Key
                                             [void](Invoke-PhpMethod $array 'offsetUnset' @($idxKey))
@@ -3571,7 +3578,10 @@
                                     } else {
                                         if ($null -eq $stepNode.Key) { Throw-PhpRuntimeFatalError 'Cannot use [] for reading' 'ALL PHP: Cannot read an empty [] index' }
                                         $stepKey = Invoke-PhpExpr $stepNode.Key
-                                        if ((Is-PhpObject $array) -and $state.PreludeLoaded -and (Test-PhpInstanceOf $array.Class 'ArrayAccess')) {
+                                        if (Test-PhpSxeObject $array) {
+                                            $array = Get-PhpSxeIndexValue $array $stepKey
+                                            if ($null -eq $array) { $unsetStepDone = $true; break }
+                                        } elseif ((Is-PhpObject $array) -and $state.PreludeLoaded -and (Test-PhpInstanceOf $array.Class 'ArrayAccess')) {
                                             $ogU = Find-OptionalPhpMethod $array.Class 'offsetGet'
                                             if ((Test-PhpInstanceOf $array.Class 'ArrayObject') -and ($null -eq $ogU -or $ogU.Owner -ieq 'ArrayObject')) {
                                                 if ((Is-PhpArray $stepKey) -or ((Is-PhpObject $stepKey) -and -not ($stepKey.PSObject.Properties['IsPhpResource'] -and [bool]$stepKey.IsPhpResource))) {
@@ -3631,6 +3641,11 @@
                                         Throw-PhpError 'Error' ('Cannot unset ' + (Format-PhpClassDisplayName $object.Class) + '::$' + $propName)
                                     }
                                     Throw-PhpError 'Error' ('Cannot unset hooked property ' + (Format-PhpClassDisplayName $object.Class) + '::$' + $propName)
+                                }
+                                if ($null -eq $declared -and (Test-PhpSxeObject $object)) {
+                                    $sxU = Get-PhpSxeState $object
+                                    if ($null -ne $sxU) { $sxU.UnsetProperty($propName) }
+                                    continue
                                 }
                                 $storageObj = Ensure-PhpPropertyTargetReady $object $declared $propName 'unset'
                                 if ($null -eq $declared -and $storageObj.Class -ne 'stdClass' -and -not (Test-PhpNameEqual $storageObj.Class $object.Class)) {

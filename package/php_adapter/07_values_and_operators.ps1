@@ -1251,6 +1251,63 @@
                     }
                 }
             }
+            if ($object.Class -ne 'stdClass' -and (Test-PhpSxeObject $object)) {
+                $sxeItemsP = if ($object.PSObject.Properties['SxeIterItems']) { $object.SxeIterItems } else { $null }
+                $sxePosP = if ($object.PSObject.Properties['SxeIterPos']) { [int]$object.SxeIterPos } else { 0 }
+                if ($null -ne $sxeItemsP -and $sxePosP -ge 0 -and $sxePosP -lt $sxeItemsP.Count) {
+                    $curSxeNodeObj = New-PhpSxeObject $sxeItemsP[$sxePosP].Value ([string]$object.Class)
+                    [void]$seen.Add('0')
+                    [void]$entries.Add([pscustomobject]@{
+                        Name='0'; Suffix=''; PlainSuffix=''; Present=$true; TypeName=''
+                        Visibility='public'; Owner=''; Storage=$object.Props; StorageKey='0'
+                        Value=$curSxeNodeObj
+                    })
+                } else {
+                $sxeDump = Get-PhpSxeState $object
+                if ($null -ne $sxeDump) {
+                    foreach ($de in $sxeDump.GetDumpEntries()) {
+                        $dv = $null
+                        if ($de.Kind -ceq 'attrs') {
+                            $aArr = New-PhpArray
+                            foreach ($akv in $de.AttrDict) {
+                                Set-PhpArrayItem $aArr (To-PhpBytes ([string]$akv.Key)) (To-PhpBytes ([string]$akv.Value)) $false
+                            }
+                            $dv = $aArr
+                        } elseif ($de.Kind -ceq 'text') {
+                            $dv = To-PhpBytes ([string]$de.TextValue)
+                        } elseif ($de.Kind -ceq 'node') {
+                            $dv = New-PhpSxeObject $de.SingleNode ([string]$object.Class)
+                        } elseif ($de.Kind -ceq 'mixed_array') {
+                            $mArr = New-PhpArray
+                            foreach ($mi in $de.ArrayItems) {
+                                $mv = if ($mi.IsText) { To-PhpBytes ([string]$mi.TextValue) } else { New-PhpSxeObject $mi.NodeValue ([string]$object.Class) }
+                                Set-PhpArrayItem $mArr $null $mv $true
+                            }
+                            $dv = $mArr
+                        } elseif ($de.Kind -ceq 'text_array') {
+                            $tArr = New-PhpArray
+                            foreach ($cn in $de.NodeList) {
+                                Set-PhpArrayItem $tArr $null (To-PhpBytes ([string]$cn.GetDirectText())) $true
+                            }
+                            $dv = $tArr
+                        } elseif ($de.Kind -ceq 'node_array') {
+                            $nArr = New-PhpArray
+                            foreach ($cn in $de.NodeList) {
+                                Set-PhpArrayItem $nArr $null (New-PhpSxeObject $cn ([string]$object.Class)) $true
+                            }
+                            $dv = $nArr
+                        }
+                        if ($seen.Add([string]$de.Key)) {
+                            [void]$entries.Add([pscustomobject]@{
+                                Name=[string]$de.Key; Suffix=''; PlainSuffix=''; Present=$true; TypeName=''
+                                Visibility='public'; Owner=''; Storage=$object.Props; StorageKey=[string]$de.Key
+                                Value=$dv
+                            })
+                        }
+                    }
+                }
+                }
+            }
             if ($object.Class -ne 'stdClass' -and $state.Classes.ContainsKey($object.Class)) {
                 $chain = Get-PhpClassChain $object.Class
                 for ($i = $chain.Count - 1; $i -ge 0; $i--) {
@@ -1310,6 +1367,17 @@
             $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
             $realObj = Resolve-PhpRealObject $object
             $isUninitLazy = Test-PhpIsUninitializedLazy $realObj
+            if ($realObj.Class -ne 'stdClass' -and (Test-PhpSxeObject $realObj)) {
+                foreach ($de in (Get-PhpObjectDumpEntries $realObj)) {
+                    if (-not $de.Present -or $de.Visibility -cne 'public') { continue }
+                    $dKey = [string]$de.Name
+                    if ($seen.Add($dKey)) {
+                        [void]$entries.Add([pscustomobject]@{
+                            Name=$dKey; Visibility='public'; Owner=''; Present=$true; Value=$de.Value
+                        })
+                    }
+                }
+            }
             if ($realObj.Class -ne 'stdClass' -and $state.Classes.ContainsKey($realObj.Class)) {
                 $chain = Get-PhpClassChain $realObj.Class
                 for ($i = $chain.Count - 1; $i -ge 0; $i--) {
@@ -2366,6 +2434,9 @@
                     Throw-PhpError 'Error' 'Cannot create references to/from string offsets'
                 }
                 $lvalContainerType = 'array'
+                if (Test-PhpSxeObject $array) {
+                    return [pscustomobject]@{ Store=$null; Key=''; IsOverloadedRefTarget=$true }
+                }
                 if ((Is-PhpObject $array) -and $state.PreludeLoaded -and (Test-PhpInstanceOf $array.Class 'ArrayAccess')) {
                     if ($array.Class -ieq 'WeakMap' -and $null -eq $node.Key) {
                         Throw-PhpError 'Error' 'Cannot append to WeakMap'
@@ -2460,6 +2531,14 @@
                 $declared = $null
                 if ($object.Class -ne 'stdClass') {
                     $declared=Find-PhpPropertyForScope $object.Class $propName $false
+                }
+                if ($null -eq $declared -and (Test-PhpSxeObject $object)) {
+                    if ($forWriteRef) {
+                        return [pscustomobject]@{ Store=$null; Key=''; IsOverloadedRefTarget=$true }
+                    }
+                    $sxP = Get-PhpSxeState $object
+                    $subNode = if ($null -ne $sxP) { $sxP.GetPropertyForWrite($propName) } else { $null }
+                    return [pscustomobject]@{ Store=@{ v = (New-PhpSxeObject $subNode ([string]$object.Class)) }; Key='v' }
                 }
                 $hasGetHook = ($null -ne $declared -and $declared.PSObject.Properties['GetHook'] -and
                     $null -ne $declared.GetHook -and -not (Test-PhpPropertyHookActive $object $propName))
@@ -3674,6 +3753,14 @@
                     [void](Initialize-PhpLazyObject $value)
                     $realJsonObj = Resolve-PhpRealObject $value
                     if ($realJsonObj.Class -cne 'SensitiveParameterValue') {
+                    if (Test-PhpSxeObject $realJsonObj) {
+                        foreach ($deJ in (Get-PhpObjectDumpEntries $realJsonObj)) {
+                            if (-not $deJ.Present -or $deJ.Visibility -cne 'public') { continue }
+                            $encJ = Encode-PhpJson $deJ.Value ($depth+1) $path $flags $maxDepth $errBox $false
+                            $sepJ = if ($pretty) { ': ' } else { ':' }
+                            [void]$parts.Add((Encode-JsonQuoted ([string]$deJ.Name) $flags $errBox $true)+$sepJ+$encJ)
+                        }
+                    } else {
                     $seenJsonProps = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
                     $jChain = $null
                     if ($value.Class -ne 'stdClass' -and $state.Classes.ContainsKey($value.Class)) {
@@ -3714,6 +3801,7 @@
                         $encoded = Encode-PhpJson $realJsonObj.Props[$dk] ($depth+1) $path $flags $maxDepth $errBox $false
                         $sep = if ($pretty) { ': ' } else { ':' }
                         [void]$parts.Add((Encode-JsonQuoted ([string]$dk) $flags $errBox $true)+$sep+$encoded)
+                    }
                     }
                     }
                 }
@@ -4178,6 +4266,10 @@
                         if (Test-PhpGmpObject $value) {
                             return [long][AllPhp.GmpRuntime.PhpGmpOps]::ToInt64((Get-PhpGmpBigInt $value))
                         }
+                        if (Test-PhpSxeObject $value) {
+                            $sxTxt = (Get-PhpSxeState $value).GetDirectText()
+                            return (Convert-PhpCast (To-PhpBytes $sxTxt) 'int')
+                        }
                         if ($isCli -or $PhpDiagnostics) {
                             $castCls = if (Is-PhpObject $value) { Format-PhpClassDisplayName ([string]$value.Class) } else { 'Closure' }
                             Write-PhpDiagnostic 2 ('Object of class ' + $castCls + ' could not be converted to int')
@@ -4207,6 +4299,10 @@
                     if ((Is-PhpObject $value) -or ($null -ne $value -and $value.PSObject.Properties['PhpType'] -and $value.PhpType -in @('closure','first_class_callable'))) {
                         if (Test-PhpGmpObject $value) {
                             return [double][AllPhp.GmpRuntime.PhpGmpOps]::ToDouble((Get-PhpGmpBigInt $value))
+                        }
+                        if (Test-PhpSxeObject $value) {
+                            $sxTxt = (Get-PhpSxeState $value).GetDirectText()
+                            return (Convert-PhpCast (To-PhpBytes $sxTxt) 'float')
                         }
                         if ($isCli -or $PhpDiagnostics) {
                             $castCls = if (Is-PhpObject $value) { Format-PhpClassDisplayName ([string]$value.Class) } else { 'Closure' }
@@ -4407,6 +4503,7 @@
         function Test-PhpCanConvertToNumber($value) {
             if (Is-PhpRefCell $value) { $value = $value.Value }
             if ($null -eq $value -or $value -is [bool] -or $value -is [long] -or $value -is [double]) { return $true }
+            if (Test-PhpSxeObject $value) { return $true }
             if (Is-PhpStringValue $value) {
                 if ($null -ne (ConvertFrom-PhpNumericString $value $false)) { return $true }
                 if (($isCli -or $PhpDiagnostics) -and $null -ne (ConvertFrom-PhpNumericString $value $true)) { return $true }
@@ -4723,6 +4820,19 @@
                 if ($value) { return [long]1 }
                 return [long]0
             }
+            if (Test-PhpSxeObject $value) {
+                $sxSt = Get-PhpSxeState $value
+                $sxTxt = if ($null -ne $sxSt) { [string]$sxSt.GetDirectText() } else { '' }
+                $sxBytes = To-PhpBytes $sxTxt
+                $parsed = ConvertFrom-PhpNumericString $sxBytes $false
+                if ($null -ne $parsed) { return $parsed }
+                $leading = ConvertFrom-PhpNumericString $sxBytes $true
+                if ($null -ne $leading) {
+                    if ($isCli -or $PhpDiagnostics) { Write-PhpDiagnostic 2 'A non-numeric value encountered' }
+                    return $leading
+                }
+                return [long]0
+            }
             if ((Is-PhpStringValue $value)) {
                 $parsed = ConvertFrom-PhpNumericString $value $false
                 if ($null -ne $parsed) { return $parsed }
@@ -4752,6 +4862,11 @@
             }
             if (Test-PhpGmpObject $value) {
                 return (-not (Get-PhpGmpBigInt $value).IsZero)
+            }
+            if (Test-PhpSxeObject $value) {
+                $sxT = Get-PhpSxeState $value
+                if ($null -eq $sxT) { return $false }
+                return [bool]$sxT.IsTruthy()
             }
             return $true
         }
@@ -4876,6 +4991,9 @@
         function Get-PhpArrayItem($array, $key) {
             if (Is-PhpStringValue $array) { return (Read-PhpStringOffset $array $key) }
             if (Is-PhpObject $array) {
+                if (Test-PhpSxeObject $array) {
+                    return (Get-PhpSxeIndexValue $array $key)
+                }
                 if ($state.PreludeLoaded -and (Test-PhpInstanceOf $array.Class 'ArrayAccess')) {
                     return (Invoke-PhpMethod $array 'offsetGet' @($key))
                 }
@@ -5000,6 +5118,9 @@
                             if ($other -is [long] -or $other -is [double]) {
                                 return ((Compare-Values $a $b) -eq 0)
                             }
+                            if ((Is-PhpStringValue $other) -and ((Test-PhpSxeObject $a) -or (Test-PhpSxeObject $b))) {
+                                return ((Compare-Values $a $b) -eq 0)
+                            }
                         }
                         return $false
                     }
@@ -5051,6 +5172,14 @@
             }
             if ((Test-PhpGmpObject $a) -or (Test-PhpGmpObject $b)) {
                 return (Invoke-PhpGmpCompare $a $b)
+            }
+            if ((Test-PhpSxeObject $a) -and ((Is-PhpStringValue $b) -or ($b -is [long]) -or ($b -is [double]))) {
+                $saTxt = To-PhpBytes ([string](Get-PhpSxeState $a).GetDirectText())
+                return (Compare-Values $saTxt $b ($depth + 1) $activeA $activeB)
+            }
+            if ((Test-PhpSxeObject $b) -and ((Is-PhpStringValue $a) -or ($a -is [long]) -or ($a -is [double]))) {
+                $sbTxt = To-PhpBytes ([string](Get-PhpSxeState $b).GetDirectText())
+                return (Compare-Values $a $sbTxt ($depth + 1) $activeA $activeB)
             }
             if ($a -is [long] -and $b -is [long]) {
                 if ($a -lt $b) { return -1 }
@@ -5136,6 +5265,20 @@
                     $ra = Resolve-PhpRealObject $a
                     $rb = Resolve-PhpRealObject $b
                     if ([object]::ReferenceEquals($ra, $rb)) { return 0 }
+                    if ((Test-PhpSxeObject $ra) -and (Test-PhpSxeObject $rb)) {
+                        $sa = Get-PhpSxeState $ra
+                        $sb = Get-PhpSxeState $rb
+                        if ($null -eq $sa -or $null -eq $sb) {
+                            return 1
+                        }
+                        if ($sa.Kind -eq [AllPhp.SimpleXmlRuntime.SxeNodeKind]::Uninitialized -or $sb.Kind -eq [AllPhp.SimpleXmlRuntime.SxeNodeKind]::Uninitialized) {
+                            return 1
+                        }
+                        if ([object]::ReferenceEquals($sa.Doc, $sb.Doc) -and [object]::ReferenceEquals($sa.Node, $sb.Node) -and $sa.Kind -eq $sb.Kind) {
+                            return 0
+                        }
+                        return 1
+                    }
                     $aEntries = @((Get-PhpObjectDumpEntries $ra) | Where-Object { $_.Present })
                     $bEntries = @((Get-PhpObjectDumpEntries $rb) | Where-Object { $_.Present })
                     if ($aEntries.Count -ne $bEntries.Count) { return $aEntries.Count.CompareTo($bEntries.Count) }
@@ -5152,12 +5295,20 @@
                     return 0
                 }
                     if ($aObj -and $bNum) {
+                        if (Test-PhpSxeObject $a) {
+                            $sxNum = Convert-PhpCast (To-PhpBytes ([string](Get-PhpSxeState $a).GetDirectText())) $(if ($b -is [double]) { 'float' } else { 'int' })
+                            return (Compare-PhpNumbers $sxNum $b)
+                        }
                         $oCls = if (Is-PhpObject $a) { Format-PhpClassDisplayName ([string]$a.Class) } else { 'Closure' }
                         Write-PhpDiagnostic 8 ('Object of class ' + $oCls + ' could not be converted to ' + $(if ($b -is [double]) { 'float' } else { 'int' }))
                         $oNum = if ($b -is [double]) { [double]1.0 } else { [long]1 }
                         return (Compare-PhpNumbers $oNum $b)
                     }
                     if ($aNum -and $bObj) {
+                        if (Test-PhpSxeObject $b) {
+                            $sxNum = Convert-PhpCast (To-PhpBytes ([string](Get-PhpSxeState $b).GetDirectText())) $(if ($a -is [double]) { 'float' } else { 'int' })
+                            return (Compare-PhpNumbers $a $sxNum)
+                        }
                         $oCls = if (Is-PhpObject $b) { Format-PhpClassDisplayName ([string]$b.Class) } else { 'Closure' }
                         Write-PhpDiagnostic 8 ('Object of class ' + $oCls + ' could not be converted to ' + $(if ($a -is [double]) { 'float' } else { 'int' }))
                         $oNum = if ($a -is [double]) { [double]1.0 } else { [long]1 }

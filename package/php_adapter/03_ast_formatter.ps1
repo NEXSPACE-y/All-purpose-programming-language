@@ -1591,6 +1591,9 @@
                 'zip_entry_filesize' { @((New-PhpBuiltinSigParam 'zip_entry')) }
                 'zip_entry_compressedsize' { @((New-PhpBuiltinSigParam 'zip_entry')) }
                 'zip_entry_compressionmethod' { @((New-PhpBuiltinSigParam 'zip_entry')) }
+                'simplexml_load_file' { @((New-PhpBuiltinSigParam 'filename' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'class_name' $true $false $false $true 'SimpleXMLElement' '?string'), (New-PhpBuiltinSigParam 'options' $true $false $false $true ([long]0) 'int'), (New-PhpBuiltinSigParam 'namespace_or_prefix' $true $false $false $true '' 'string'), (New-PhpBuiltinSigParam 'is_prefix' $true $false $false $true $false 'bool')) }
+                'simplexml_load_string' { @((New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'class_name' $true $false $false $true 'SimpleXMLElement' '?string'), (New-PhpBuiltinSigParam 'options' $true $false $false $true ([long]0) 'int'), (New-PhpBuiltinSigParam 'namespace_or_prefix' $true $false $false $true '' 'string'), (New-PhpBuiltinSigParam 'is_prefix' $true $false $false $true $false 'bool')) }
+                'simplexml_import_dom' { @((New-PhpBuiltinSigParam 'node' $false $false $false $true $null 'object'), (New-PhpBuiltinSigParam 'class_name' $true $false $false $true 'SimpleXMLElement' '?string')) }
                 default { $null }
             }
             if ($null -eq $ps) { return $null }

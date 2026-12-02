@@ -1508,6 +1508,11 @@
                 try { $key = Invoke-PhpExpr $node.Key } finally { $state.QuietDepth = $prevQKey }
                 if (-not $container.Found -or $null -eq $container.Value) { return $missing }
                 if ((Is-PhpObject $container.Value)) {
+                    if (Test-PhpSxeObject $container.Value) {
+                        if (-not (Test-PhpSxeIndexExists $container.Value $key)) { return $missing }
+                        $sxIVal = if ($FetchLeafValue) { Get-PhpSxeIndexValue $container.Value $key } else { $true }
+                        return [pscustomobject]@{ Found=$true; Value=$sxIVal; ShortCircuited=$false }
+                    }
                     if ($state.PreludeLoaded -and (Test-PhpInstanceOf $container.Value.Class 'ArrayAccess')) {
                         if (Test-PhpInstanceOf $container.Value.Class 'ArrayObject') {
                             $oeM = Find-OptionalPhpMethod $container.Value.Class 'offsetExists'
@@ -1677,6 +1682,13 @@
                         if ($null -ne $getFallbackDef -and -not (Test-PhpMagicGuardActive '__get' $receiver $propName)) {
                             $issetOpKind = 'read'
                         }
+                    }
+                    if ($null -eq $declared -and (Test-PhpSxeObject $receiver)) {
+                        $sxRec = Get-PhpSxeState $receiver
+                        if ($null -eq $sxRec -or -not $sxRec.IssetProperty($propName)) { return $missing }
+                        $sxSubRead = $sxRec.GetPropertyForRead($propName)
+                        $sxPVal = if ($FetchLeafValue) { New-PhpSxeObject $sxSubRead ([string]$receiver.Class) } else { $true }
+                        return [pscustomobject]@{ Found=$true; Value=$sxPVal; ShortCircuited=$false }
                     }
                     $realReceiver = Ensure-PhpPropertyTargetReady $receiver $declared $propName $issetOpKind
                     if ($null -eq $declared -and $realReceiver.Class -ne 'stdClass' -and -not (Test-PhpNameEqual $realReceiver.Class $receiver.Class)) {
@@ -1850,6 +1862,15 @@
                     -not $declared.HookBacked -and
                     -not (Test-PhpPropertyHookActive $base $propName)) {
                     Throw-PhpError 'Error' ('Property ' + (Format-PhpClassDisplayName $base.Class) + '::$' + $propName + ' is write-only') ("ALL PHP: write-only property '$propName'")
+                }
+                if ($null -eq $declared -and (Test-PhpSxeObject $base)) {
+                    $sxR = Get-PhpSxeState $base
+                    if ($null -eq $sxR -or $sxR.Kind -eq [AllPhp.SimpleXmlRuntime.SxeNodeKind]::Uninitialized) {
+                        Throw-PhpError 'Error' 'SimpleXMLElement is not properly initialized'
+                    }
+                    $sxReadNode = $sxR.GetPropertyForRead($propName)
+                    if ($null -eq $sxReadNode) { return $null }
+                    return (New-PhpSxeObject $sxReadNode ([string]$base.Class))
                 }
                 $storageBase = Ensure-PhpPropertyTargetReady $base $declared $propName 'read'
                 if ($null -eq $declared -and $storageBase.Class -ne 'stdClass' -and -not (Test-PhpNameEqual $storageBase.Class $base.Class)) {
@@ -2070,6 +2091,9 @@
                         }
                     }
                 }
+                if ((Test-PhpSxeObject $innerBase) -and $null -eq (Find-PhpPropertyForScope $innerBase.Class $innerProp $false)) {
+                    return (Get-PhpSxeWriteProperty $innerBase $innerProp)
+                }
                 return (Get-LValue ([pscustomobject]@{ Kind='property'; Base=[pscustomobject]@{ Kind='literal'; Value=$innerBase }; Name=$innerProp; NullSafe=$false }))
             }
             if ($baseNode.Kind -ceq 'index') {
@@ -2201,12 +2225,25 @@
                         }
                         Throw-PhpError 'Error' ('Attempt to modify property "' + $rProp + '" on ' + (Get-PhpStrictUnionActualType $rObj)) 'ALL PHP: Property modification requires object'
                     }
-                    $curVal = Get-LValue ([pscustomobject]@{ Kind='property'; Base=[pscustomobject]@{ Kind='literal'; Value=$rObj }; Name=$rProp; NullSafe=$false })
+                    if ((Test-PhpSxeObject $rObj) -and $null -eq (Find-PhpPropertyForScope $rObj.Class $rProp $false)) {
+                        $curVal = Get-PhpSxeWriteProperty $rObj $rProp
+                    } else {
+                        $curVal = Get-LValue ([pscustomobject]@{ Kind='property'; Base=[pscustomobject]@{ Kind='literal'; Value=$rObj }; Name=$rProp; NullSafe=$false })
+                    }
                 } else {
                     $curVal = Invoke-PhpExpr $rootWalk
                 }
                 for ($si = $idxSteps.Count - 1; $si -ge 0; $si--) {
                     $stepNode = $idxSteps[$si]
+                    if (Test-PhpSxeObject $curVal) {
+                        if ($null -eq $stepNode.Key) {
+                            $curVal = Get-PhpSxeWriteIndex $curVal $null $true
+                        } else {
+                            $stepKeyValS = Invoke-PhpExpr $stepNode.Key
+                            $curVal = Get-PhpSxeWriteIndex $curVal $stepKeyValS $false
+                        }
+                        continue
+                    }
                     if ($null -eq $stepNode.Key) {
                         Throw-PhpRuntimeFatalError 'Cannot use [] for reading' 'ALL PHP: Cannot read an empty [] index'
                     }
@@ -2469,6 +2506,7 @@
         }
         function Invoke-PhpDynamicPropCreateDeprecationIfNeeded($storageBase, [string]$propName) {
             if (-not (Is-PhpObject $storageBase) -or $storageBase.Class -eq 'stdClass') { return }
+            if (Test-PhpSxeObject $storageBase) { return }
             if ($null -ne (Find-PhpPropertyForScope $storageBase.Class $propName $false)) { return }
             if ($state.Classes[$storageBase.Class].Readonly) {
                 Throw-PhpError 'Error' ('Cannot create dynamic property ' + (Format-PhpClassDisplayName $storageBase.Class) + '::$' + $propName) 'ALL PHP: Cannot create dynamic property on readonly class'
@@ -2535,7 +2573,18 @@
                     } elseif ((Is-PhpObject $propTargetObj) -and (Test-PhpIsUninitializedLazy $propTargetObj)) {
                         # Uninitialized lazy with magic/skipped: let normal path handle
                     }
-                    if ((Is-PhpObject $propTargetObj) -and $propTargetObj.Class -ne 'stdClass') {
+                    $isSxeXmlPropRoot = $false
+                    if (Test-PhpSxeObject $propTargetObj) {
+                        $propRootNameSxe = Resolve-PhpMemberNodeName $walkNode
+                        if ($null -eq (Find-PhpPropertyForScope $propTargetObj.Class $propRootNameSxe $false)) {
+                            $resolvedRootVal = Get-PhpSxeWriteProperty $propTargetObj $propRootNameSxe
+                            $usedFastRoot = $true
+                            $isSxeXmlPropRoot = $true
+                        }
+                    }
+                    if ($isSxeXmlPropRoot) {
+                        # Resolved via SimpleXMLElement XML property access
+                    } elseif ((Is-PhpObject $propTargetObj) -and $propTargetObj.Class -ne 'stdClass') {
                         $propRootName = Resolve-PhpMemberNodeName $walkNode
                         $propDeclared = Find-PhpPropertyForScope $propTargetObj.Class $propRootName $false
                         if ($null -ne $propDeclared) {
@@ -2676,13 +2725,22 @@
                             $curVal = $resolvedRootVal
                             for ($ci = $indexChain.Count - 1; $ci -ge 0; $ci--) {
                                 $curStep = $indexChain[$ci]
-                                if ($null -eq $curStep.Key -and -not (Is-PhpArray $curVal) -and -not ((Is-PhpObject $curVal) -and $state.PreludeLoaded -and (Test-PhpInstanceOf $curVal.Class 'ArrayAccess'))) {
+                                if ($null -eq $curStep.Key -and -not (Is-PhpArray $curVal) -and -not (Test-PhpSxeObject $curVal) -and -not ((Is-PhpObject $curVal) -and $state.PreludeLoaded -and (Test-PhpInstanceOf $curVal.Class 'ArrayAccess'))) {
                                     if (Is-PhpStringValue $curVal) { Throw-PhpError 'Error' '[] operator not supported for strings' }
                                     if (Is-PhpObject $curVal) { Throw-PhpError 'Error' ('Cannot use object of type ' + (Format-PhpClassDisplayName $curVal.Class) + ' as array') }
                                     Throw-PhpError 'Error' 'Cannot use a scalar value as an array'
                                 }
                                 $stepContainerType = 'array'
                                 $aoMatchedNative = $false
+                                if (Test-PhpSxeObject $curVal) {
+                                    if ($null -eq $curStep.Key) {
+                                        $curVal = Get-PhpSxeWriteIndex $curVal $null $true
+                                    } else {
+                                        $stepKey = Invoke-PhpExpr $curStep.Key
+                                        $curVal = Get-PhpSxeWriteIndex $curVal $stepKey $false
+                                    }
+                                    continue
+                                }
                                 if ((Is-PhpObject $curVal) -and $state.PreludeLoaded -and (Test-PhpInstanceOf $curVal.Class 'ArrayAccess')) {
                                     $isAoStep = (Test-PhpInstanceOf $curVal.Class 'ArrayObject')
                                     $ogMethod = Find-OptionalPhpMethod $curVal.Class 'offsetGet'
@@ -2817,16 +2875,25 @@
                         }
                         [void](ConvertTo-PhpStringOffset (Invoke-PhpExpr $outerStrStep.Key))
                         Throw-PhpError 'Error' 'Cannot use string offset as an array'
-                    } elseif ((Is-PhpObject $wRoot) -and -not ($state.PreludeLoaded -and (Test-PhpInstanceOf $wRoot.Class 'ArrayAccess'))) {
+                    } elseif ((Is-PhpObject $wRoot) -and -not (Test-PhpSxeObject $wRoot) -and -not ($state.PreludeLoaded -and (Test-PhpInstanceOf $wRoot.Class 'ArrayAccess'))) {
                         Throw-PhpError 'Error' ('Cannot use object of type ' + (Format-PhpClassDisplayName $wRoot.Class) + ' as array')
                     } elseif (-not (Is-PhpArray $wRoot) -and -not (Is-PhpObject $wRoot)) {
                         Throw-PhpError 'Error' 'Cannot use a scalar value as an array'
                     }
-                    if ((Is-PhpArray $wRoot) -or ($state.PreludeLoaded -and (Is-PhpObject $wRoot) -and (Test-PhpInstanceOf $wRoot.Class 'ArrayAccess'))) {
+                    if ((Is-PhpArray $wRoot) -or (Test-PhpSxeObject $wRoot) -or ($state.PreludeLoaded -and (Is-PhpObject $wRoot) -and (Test-PhpInstanceOf $wRoot.Class 'ArrayAccess'))) {
                         $curVal = $wRoot
                         for ($ci = $indexChain.Count - 1; $ci -ge 0; $ci--) {
                             $curStep = $indexChain[$ci]
                             $stepContainerType = 'array'
+                            if (Test-PhpSxeObject $curVal) {
+                                if ($null -eq $curStep.Key) {
+                                    $curVal = Get-PhpSxeWriteIndex $curVal $null $true
+                                } else {
+                                    $stepKey = Invoke-PhpExpr $curStep.Key
+                                    $curVal = Get-PhpSxeWriteIndex $curVal $stepKey $false
+                                }
+                                continue
+                            }
                             if ((Is-PhpObject $curVal) -and $state.PreludeLoaded -and (Test-PhpInstanceOf $curVal.Class 'ArrayAccess')) {
                                 if ($curVal.Class -ieq 'WeakMap' -and $null -eq $curStep.Key) {
                                     Throw-PhpError 'Error' 'Cannot append to WeakMap'
@@ -3114,6 +3181,9 @@
                         }
                         Throw-PhpError 'Error' ('Attempt to assign property "' + $pName + '" on ' + (Get-PhpStrictUnionActualType $pBase)) 'ALL PHP: Property assignment requires object'
                     }
+                    if ((Test-PhpSxeObject $pBase) -and [string]::IsNullOrEmpty($pName)) {
+                        Throw-PhpError 'ValueError' 'Cannot create element with an empty name'
+                    }
                     $opDynEmitted = $false
                     if ((Is-PhpObject $pBase) -and $pBase.Class -ne 'stdClass' -and $null -eq (Find-PhpPropertyForScope $pBase.Class $pName $false) -and $null -eq (Find-OptionalPhpMethod $pBase.Class '__get') -and $null -eq (Find-OptionalPhpMethod $pBase.Class '__set')) {
                         Invoke-PhpDynamicPropCreateDeprecationIfNeeded $pBase $pName
@@ -3183,7 +3253,12 @@
                         if ($null -ne $resolvedIndexBase -and -not (Is-PhpArray $resolvedIndexBase) -and -not (Is-PhpObject $resolvedIndexBase) -and -not ($resolvedIndexBase -is [bool] -and -not $resolvedIndexBase)) {
                             Throw-PhpError 'Error' 'Cannot use a scalar value as an array' 'ALL PHP: Index assignment requires array'
                         }
-                        if ((Is-PhpObject $resolvedIndexBase) -and $state.PreludeLoaded -and (Test-PhpInstanceOf $resolvedIndexBase.Class 'ArrayAccess')) {
+                        if ((Test-PhpSxeObject $resolvedIndexBase) -and $null -ne $node.Key) {
+                            $arrKeyVal = Invoke-PhpExpr $node.Key
+                            $preEvaluatedIndexKey = $arrKeyVal; $hasPreEvaluatedIndexKey = $true
+                            $previous = Get-PhpSxeIndexValue $resolvedIndexBase $arrKeyVal
+                            $handledPrevious = $true
+                        } elseif ((Is-PhpObject $resolvedIndexBase) -and $state.PreludeLoaded -and (Test-PhpInstanceOf $resolvedIndexBase.Class 'ArrayAccess')) {
                             $aaKey = if ($null -eq $node.Key) { $null } else { Invoke-PhpExpr $node.Key }
                             $preEvaluatedIndexKey = $aaKey; $hasPreEvaluatedIndexKey = $true
                             $previous = Invoke-PhpMethod $resolvedIndexBase 'offsetGet' @($aaKey)
@@ -3501,6 +3576,10 @@
                     }
                     return
                 }
+                if (Test-PhpSxeObject $base) {
+                    Set-PhpSxeIndexValue $base $key $value $append
+                    return
+                }
                 if ((Is-PhpObject $base) -and $state.PreludeLoaded -and (Test-PhpInstanceOf $base.Class 'ArrayAccess')) {
                     if ($base.Class -ieq 'WeakMap' -and $append) {
                         Throw-PhpError 'Error' 'Cannot append to WeakMap'
@@ -3577,6 +3656,23 @@
                         Throw-PhpError 'Error' ('Cannot modify readonly property ' + (Format-PhpClassDisplayName $declared.Owner) + '::$' + $propName) ("ALL PHP: get-only property '$propName'")
                     }
                     Throw-PhpError 'Error' ('Property ' + (Format-PhpClassDisplayName $base.Class) + '::$' + $propName + ' is read-only') ("ALL PHP: get-only property '$propName'")
+                }
+                if ($null -eq $declared -and (Test-PhpSxeObject $base)) {
+                    if ([string]::IsNullOrEmpty($propName)) {
+                        Throw-PhpError 'ValueError' 'Cannot create element with an empty name'
+                    }
+                    $isResSxe = ($null -ne $value -and $value -is [pscustomobject] -and (($value.PSObject.Properties['PhpType'] -and $value.PhpType -ceq 'resource') -or ($value.PSObject.Properties['IsPhpResource'] -and [bool]$value.IsPhpResource)))
+                    if ($isResSxe -or (Is-PhpArray $value) -or ((Is-PhpObject $value) -and -not (Test-PhpSxeObject $value) -and $null -eq (Find-OptionalPhpMethod $value.Class '__toString'))) {
+                        $cTypeName = if ($isResSxe) { 'resource' } elseif (Is-PhpObject $value) { Format-PhpClassDisplayName ([string]$value.Class) } elseif (Is-PhpArray $value) { 'array' } else { Get-PhpBuiltinTypeName $value }
+                        Throw-PhpError 'TypeError' ("It's not possible to assign a complex type to properties, $cTypeName given")
+                    }
+                    $sxW = Get-PhpSxeState $base
+                    if ($null -eq $sxW -or $sxW.Kind -eq [AllPhp.SimpleXmlRuntime.SxeNodeKind]::Uninitialized) {
+                        Throw-PhpError 'Error' 'SimpleXMLElement is not properly initialized'
+                    }
+                    $wTxt = if ($null -eq $value) { '' } else { Get-PhpHostText (To-PhpBytes $value) }
+                    $sxW.SetProperty($propName, $wTxt)
+                    return
                 }
                 $storageBase = Ensure-PhpPropertyTargetReady $base $declared $propName 'write'
                 if ($null -eq $declared -and $storageBase.Class -ne 'stdClass' -and -not (Test-PhpNameEqual $storageBase.Class $base.Class)) {
