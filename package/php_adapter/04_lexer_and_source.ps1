@@ -2630,6 +2630,11 @@
             $cachedConstants['FILEINFO_MIME_ENCODING'] = [long]1024
             $cachedConstants['FILEINFO_MIME'] = [long]1040
             $cachedConstants['FILEINFO_APPLE'] = [long]2048
+            $cachedConstants['MSG_IPC_NOWAIT'] = [long]1
+            $cachedConstants['MSG_EAGAIN'] = [long]11
+            $cachedConstants['MSG_ENOMSG'] = [long]42
+            $cachedConstants['MSG_NOERROR'] = [long]2
+            $cachedConstants['MSG_EXCEPT'] = [long]4
             $cachedConstants['FILEINFO_EXTENSION'] = [long]16777216
             $script:ALLPhpConstantsCacheV11 = $cachedConstants
         }
@@ -2695,6 +2700,10 @@
                 'textdomain','gettext','_','dgettext','dcgettext','bindtextdomain','ngettext','dngettext','dcngettext','bind_textdomain_codeset',
                 'shmop_open','shmop_read','shmop_close','shmop_size','shmop_write','shmop_delete','ftok',
                 'dba_open','dba_popen','dba_close','dba_exists','dba_fetch','dba_insert','dba_replace','dba_delete','dba_firstkey','dba_nextkey','dba_key_split','dba_handlers','dba_list','dba_optimize','dba_sync',
+                'sem_get','sem_acquire','sem_release','sem_remove',
+                'msg_get_queue','msg_send','msg_receive','msg_remove_queue','msg_stat_queue','msg_set_queue','msg_queue_exists',
+                'shm_attach','shm_detach','shm_has_var','shm_put_var','shm_get_var','shm_remove_var','shm_remove',
+                'getmyuid','getmygid','getmypid',
                 'ctype_alnum','ctype_alpha','ctype_cntrl','ctype_digit','ctype_graph','ctype_lower','ctype_print','ctype_punct','ctype_space','ctype_upper','ctype_xdigit',
                 'token_get_all','token_name','__all_php_tokenize',
                 'bcadd','bcsub','bcmul','bcdiv','bcmod','bcdivmod','bcpowmod','bcpow','bcsqrt','bccomp','bcscale','bcfloor','bcceil','bcround',

@@ -40,7 +40,7 @@ fn main() -> ExitCode {
                 "bcmath", "calendar", "Core", "ctype", "date", "dba", "dom", "exif", "fileinfo", "filter", "gettext", "hash",
                 "iconv", "json", "libxml", "mbstring", "pcre", "PDO", "pdo_sqlite", "Phar",
                 "random", "Reflection", "session", "shmop", "SimpleXML", "SPL", "sqlite3", "standard",
-                "tokenizer", "uri", "xml", "xmlreader", "xmlwriter", "zlib",
+                "sysvmsg", "sysvsem", "sysvshm", "tokenizer", "uri", "xml", "xmlreader", "xmlwriter", "zlib",
             ];
             println!("[PHP Modules]");
             for m in modules {

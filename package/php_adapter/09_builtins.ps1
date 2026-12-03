@@ -2776,6 +2776,7 @@
         function Get-PhpDbaIniDefault([string]$iniName) {
             switch -Exact -CaseSensitive ($iniName) {
                 'dba.default_handler' { return 'flatfile' }
+                'sysvshm.init_mem' { return '10000' }
                 default { return $null }
             }
         }
@@ -3399,6 +3400,92 @@
             Add-Member -InputObject $connObj -NotePropertyName 'DbaMeta' -NotePropertyValue $meta -Force
             [void]$dbaState.OpenConns.Add($connObj)
             return $connObj
+        }
+        function Get-PhpSysvState {
+            if (-not $state.ContainsKey('SysvIpc') -or $null -eq $state['SysvIpc']) {
+                $state['SysvIpc'] = @{
+                    Semaphores = [System.Collections.Generic.Dictionary[long,object]]::new()
+                    Queues = [System.Collections.Generic.Dictionary[long,object]]::new()
+                }
+            }
+            return $state['SysvIpc']
+        }
+        function Set-PhpSysvRefValue($argVal, $newVal) {
+            if (Is-PhpRefCell $argVal) {
+                $argVal.Value = $newVal
+            }
+        }
+        function Invoke-PhpSysvSerialize($val) {
+            $savedSerBuiltin = $state.ActiveBuiltinFrame
+            if ($null -ne $savedSerBuiltin) { [void]$state.CallStack.Add($savedSerBuiltin); $state.ActiveBuiltinFrame = $null }
+            try {
+                $prevSerState = if ($state.ContainsKey('ActiveSerializeState')) { $state['ActiveSerializeState'] } else { $null }
+                $serState = if ($null -ne $prevSerState) { $prevSerState } else {
+                    @{
+                        Seq = [long]0
+                        ObjMap = [System.Collections.Generic.Dictionary[int,long]]::new()
+                        RefMap = [System.Collections.Generic.Dictionary[int,long]]::new()
+                        ArrActive = [System.Collections.Generic.Dictionary[int,long]]::new()
+                    }
+                }
+                $state['ActiveSerializeState'] = $serState
+                $outBuf = [AllPhp.ByteValues.PhpByteBuilder]::new()
+                try {
+                    Invoke-PhpSerializeValue $val $serState $outBuf
+                } finally {
+                    $state['ActiveSerializeState'] = $prevSerState
+                }
+                return (,$outBuf.ToPhpBytes().ToArray())
+            } finally {
+                if ($null -ne $savedSerBuiltin) {
+                    if ($state.CallStack.Count -gt 0) { $state.CallStack.RemoveAt($state.CallStack.Count - 1) }
+                    $state.ActiveBuiltinFrame = $savedSerBuiltin
+                }
+            }
+        }
+        function Invoke-PhpSysvUnserialize([byte[]]$rawBytes, [ref]$ok) {
+            $ok.Value = $false
+            if ($null -eq $rawBytes -or $rawBytes.Length -eq 0) { return $false }
+            $savedUnserBuiltin = $state.ActiveBuiltinFrame
+            if ($null -ne $savedUnserBuiltin) { [void]$state.CallStack.Add($savedUnserBuiltin); $state.ActiveBuiltinFrame = $null }
+            try {
+                $unserRefs = [System.Collections.Generic.List[object]]::new()
+                [void]$unserRefs.Add($null)
+                $unserRefCells = [System.Collections.Generic.Dictionary[int,object]]::new()
+                $delayedUnserHooks = [System.Collections.Generic.List[object]]::new()
+                $endPos = 0
+                try {
+                    $uRootVal = Invoke-PhpUnserializeStream $rawBytes 0 $unserRefs $unserRefCells $delayedUnserHooks $true 'unserialize' ([ref]$endPos)
+                    if ($delayedUnserHooks.Count -gt 0) {
+                        foreach ($dHook in $delayedUnserHooks) {
+                            if ($dHook.Kind -ceq 'wakeup') {
+                                [void](Invoke-PhpMethod $dHook.Inst '__wakeup' @())
+                            } else {
+                                [void](Invoke-PhpMethod $dHook.Inst '__unserialize' @($dHook.Arg))
+                            }
+                        }
+                    }
+                    $ok.Value = $true
+                    return $uRootVal
+                } catch {
+                    if ($_.Exception -is [System.FormatException] -and $_.Exception.Message -like 'ALLPHP_UNSER_ERR:*') {
+                        return $false
+                    }
+                    throw
+                }
+            } finally {
+                if ($null -ne $savedUnserBuiltin) {
+                    if ($state.CallStack.Count -gt 0) { $state.CallStack.RemoveAt($state.CallStack.Count - 1) }
+                    $state.ActiveBuiltinFrame = $savedUnserBuiltin
+                }
+            }
+        }
+        function Assert-PhpSysvObject($val, [string]$caller, [string]$expectedClass, [string]$propName, [string]$paramName) {
+            $sv = $val; if (Is-PhpRefCell $sv) { $sv = $sv.Value }
+            if (-not (Is-PhpObject $sv) -or $sv.Class -cne $expectedClass -or -not $sv.PSObject.Properties[$propName]) {
+                Throw-PhpError 'TypeError' ($caller + '(): Argument #1 ($' + $paramName + ') must be of type ' + $expectedClass + ', ' + (Get-PhpBuiltinTypeName $sv) + ' given')
+            }
+            return $sv
         }
         function Read-PhpGettextStringArg($val, [string]$caller, [int]$pIdx, [string]$paramName, [bool]$checkEmpty) {
             $rawArr = (ConvertTo-PhpBuiltinBytes $val $caller $pIdx $paramName).ToArray()
@@ -6434,14 +6521,14 @@
                 'extension_loaded' {
                     if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('extension_loaded() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
                     $extName = (Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'extension_loaded' 1 'extension')).ToLowerInvariant()
-                    return ($extName -in @('bcmath','bz2','calendar','core','ctype','date','dba','exif','fileinfo','filter','gettext','gmp','hash','iconv','json','libxml','mbstring','pcre','pdo','pdo_sqlite','random','readline','reflection','session','shmop','simplexml','spl','sqlite3','standard','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib'))
+                    return ($extName -in @('bcmath','bz2','calendar','core','ctype','date','dba','exif','fileinfo','filter','gettext','gmp','hash','iconv','json','libxml','mbstring','pcre','pdo','pdo_sqlite','random','readline','reflection','session','shmop','simplexml','spl','sqlite3','standard','sysvmsg','sysvsem','sysvshm','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib'))
                 }
                 'get_loaded_extensions' {
                     if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('get_loaded_extensions() expects at most 1 argument, ' + $callArgs.Count + ' given') }
                     $zendExt = if ($callArgs.Count -eq 1) { ConvertTo-PhpBuiltinBoolean $callArgs[0] 'get_loaded_extensions' 1 'zend_extensions' } else { $false }
                     $arr = New-PhpArray
                     if (-not $zendExt) {
-                        foreach ($en in @('Core','bcmath','bz2','calendar','ctype','date','dba','exif','fileinfo','filter','gettext','gmp','hash','iconv','json','libxml','mbstring','pcre','PDO','pdo_sqlite','random','readline','Reflection','session','shmop','SimpleXML','SPL','sqlite3','standard','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib')) {
+                        foreach ($en in @('Core','bcmath','bz2','calendar','ctype','date','dba','exif','fileinfo','filter','gettext','gmp','hash','iconv','json','libxml','mbstring','pcre','PDO','pdo_sqlite','random','readline','Reflection','session','shmop','SimpleXML','SPL','sqlite3','standard','sysvmsg','sysvsem','sysvshm','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib')) {
                             Set-PhpArrayItem $arr $null (To-PhpBytes $en) $true
                         }
                     }
@@ -6971,6 +7058,9 @@
                         'gettext' { @('textdomain','gettext','_','dgettext','dcgettext','bindtextdomain','ngettext','dngettext','dcngettext','bind_textdomain_codeset') }
                         'shmop' { @('shmop_open','shmop_read','shmop_close','shmop_size','shmop_write','shmop_delete') }
                         'dba' { @('dba_open','dba_popen','dba_close','dba_exists','dba_fetch','dba_insert','dba_replace','dba_delete','dba_firstkey','dba_nextkey','dba_key_split','dba_handlers','dba_list','dba_optimize','dba_sync') }
+                        'sysvsem' { @('sem_get','sem_acquire','sem_release','sem_remove') }
+                        'sysvmsg' { @('msg_get_queue','msg_send','msg_receive','msg_remove_queue','msg_stat_queue','msg_set_queue','msg_queue_exists') }
+                        'sysvshm' { @('shm_attach','shm_detach','shm_has_var','shm_put_var','shm_get_var','shm_remove_var','shm_remove') }
                         default { $null }
                     }
                     if ($null -eq $modList) { return $false }
@@ -15196,7 +15286,7 @@
                         [void]$sbInfo.Append("phpinfo()`nPHP Version => 8.5.12`n`n")
                     }
                     if (($piFlags -band 8) -ne 0) {
-                        [void]$sbInfo.Append("SimpleXML`n`nSimpleXML support => enabled`nSchema support => enabled`n`nsqlite3`n`nSQLite3 support => enabled`nSQLite Library => " + [AllPhp.Sqlite3Runtime.Sqlite3Db]::LibVersion() + "`n`nPDO`n`nPDO support => enabled`nPDO drivers => sqlite`n`npdo_sqlite`n`nPDO Driver for SQLite 3.x => enabled`nSQLite Library => " + [AllPhp.Sqlite3Runtime.Sqlite3Db]::LibVersion() + "`n`nxml`n`nXML Support => active`nXML Namespace Support => active`nlibxml2 Version => 2.11.9`n`nzlib`n`nZLib Support => enabled`nStream Wrapper => compress.zlib://`nStream Filter => zlib.inflate, zlib.deflate`nCompiled Version => 1.3.2`nLinked Version => 1.3.2`n`ngmp`n`ngmp support => enabled`nGMP version => 6.0.0`nMPIR version => 3.0.0`n`nbz2`n`nBZip2 Support => Enabled`nStream Wrapper support => compress.bzip2://`nStream Filter support => bzip2.decompress, bzip2.compress`nBZip2 Version => 1.0.8`n`nzip`n`nZip => enabled`nZip version => 1.22.5`nLibzip version => 1.11.2`nBZIP2 compression => Yes`nAES encryption => Yes`n`nfileinfo`n`nfileinfo support => enabled`nlibmagic => 545`n`ngettext`n`nGetText Support => enabled`n`nshmop`n`nshmop support => enabled`n`ndba`n`nDBA support => enabled`nSupported handlers => cdb cdb_make inifile flatfile `n")
+                        [void]$sbInfo.Append("SimpleXML`n`nSimpleXML support => enabled`nSchema support => enabled`n`nsqlite3`n`nSQLite3 support => enabled`nSQLite Library => " + [AllPhp.Sqlite3Runtime.Sqlite3Db]::LibVersion() + "`n`nPDO`n`nPDO support => enabled`nPDO drivers => sqlite`n`npdo_sqlite`n`nPDO Driver for SQLite 3.x => enabled`nSQLite Library => " + [AllPhp.Sqlite3Runtime.Sqlite3Db]::LibVersion() + "`n`nxml`n`nXML Support => active`nXML Namespace Support => active`nlibxml2 Version => 2.11.9`n`nzlib`n`nZLib Support => enabled`nStream Wrapper => compress.zlib://`nStream Filter => zlib.inflate, zlib.deflate`nCompiled Version => 1.3.2`nLinked Version => 1.3.2`n`ngmp`n`ngmp support => enabled`nGMP version => 6.0.0`nMPIR version => 3.0.0`n`nbz2`n`nBZip2 Support => Enabled`nStream Wrapper support => compress.bzip2://`nStream Filter support => bzip2.decompress, bzip2.compress`nBZip2 Version => 1.0.8`n`nzip`n`nZip => enabled`nZip version => 1.22.5`nLibzip version => 1.11.2`nBZIP2 compression => Yes`nAES encryption => Yes`n`nfileinfo`n`nfileinfo support => enabled`nlibmagic => 545`n`ngettext`n`nGetText Support => enabled`n`nshmop`n`nshmop support => enabled`n`ndba`n`nDBA support => enabled`nSupported handlers => cdb cdb_make inifile flatfile `n`nsysvmsg`n`nsysvmsg support => enabled`n`nsysvsem`n`nsysvsem support => enabled`n`nsysvshm`n`nsysvshm support => enabled`n")
                     }
                     Write-PhpBytes ([AllPhp.ByteValues.PhpBytes]::FromUtf8($sbInfo.ToString()))
                     return $true
@@ -19166,13 +19256,16 @@
                         Throw-PhpError 'ValueError' 'ftok(): Argument #1 ($filename) must not contain any null bytes'
                     }
                     $fnRaw = [System.Text.Encoding]::UTF8.GetString($fnBytes)
+                    if ($fnRaw.Length -eq 0) {
+                        Throw-PhpError 'ValueError' 'ftok(): Argument #1 ($filename) must not be empty'
+                    }
                     $projBytes = (ConvertTo-PhpBuiltinBytes $callArgs[1] 'ftok' 2 'project_id').ToArray()
                     if ($projBytes.Length -ne 1) {
-                        Throw-PhpError 'ValueError' 'ftok(): Argument #2 ($project_id) must have a length of 1'
+                        Throw-PhpError 'ValueError' 'ftok(): Argument #2 ($project_id) must be a single character'
                     }
                     $resolvedPath = Resolve-PhpFilesystemPath $fnRaw $false
                     if ([string]::IsNullOrEmpty($resolvedPath) -or (-not [IO.File]::Exists($resolvedPath) -and -not [IO.Directory]::Exists($resolvedPath))) {
-                        Write-PhpDiagnostic 2 ("ftok(): stat failed for " + $fnRaw)
+                        Write-PhpDiagnostic 2 'ftok(): ftok() failed - No such file or directory'
                         return ([long]-1)
                     }
                     $fullNorm = [IO.Path]::GetFullPath($resolvedPath)
@@ -19531,6 +19624,453 @@
                     }
                     $connObj = Assert-PhpDbaConnection $callArgs[0] 'dba_sync' 1
                     return ([AllPhp.DbaCore.DbaOps]::Sync($connObj.DbaMeta.Handle))
+                }
+                'getmyuid' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('getmyuid() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    return ([long]1000)
+                }
+                'getmygid' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('getmygid() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    return ([long]1000)
+                }
+                'getmypid' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('getmypid() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    return ([long][System.Diagnostics.Process]::GetCurrentProcess().Id)
+                }
+                'sem_get' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 4) {
+                        Throw-PhpError 'ArgumentCountError' ('sem_get() expects between 1 and 4 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    $sKey = ConvertTo-PhpBuiltinInteger $callArgs[0] 'sem_get' 1 'key'
+                    $maxAcq = if ($callArgs.Count -ge 2) { ConvertTo-PhpBuiltinInteger $callArgs[1] 'sem_get' 2 'max_acquire' } else { [long]1 }
+                    if ($maxAcq -le 0) {
+                        Throw-PhpError 'ValueError' 'sem_get(): Argument #2 ($max_acquire) must be greater than 0'
+                    }
+                    $sysv = Get-PhpSysvState
+                    $semRec = $null
+                    if (-not $sysv.Semaphores.TryGetValue($sKey, [ref]$semRec) -or [bool]$semRec.Removed) {
+                        $semRec = [pscustomobject]@{
+                            Key = $sKey
+                            MaxAcquire = $maxAcq
+                            Count = [long]0
+                            Removed = $false
+                        }
+                        $sysv.Semaphores[$sKey] = $semRec
+                    }
+                    Ensure-PhpPrelude
+                    $sObj = Invoke-PhpExpr ([pscustomobject]@{ Kind = 'new'; Name = 'SysvSemaphore'; Args = @() })
+                    Add-Member -InputObject $sObj -NotePropertyName 'SysvSemMeta' -NotePropertyValue $semRec -Force
+                    return $sObj
+                }
+                'sem_acquire' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 2) {
+                        Throw-PhpError 'ArgumentCountError' ('sem_acquire() expects between 1 and 2 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    $sObj = Assert-PhpSysvObject $callArgs[0] 'sem_acquire' 'SysvSemaphore' 'SysvSemMeta' 'semaphore'
+                    $nonBlock = if ($callArgs.Count -ge 2) { ConvertTo-PhpBuiltinBoolean $callArgs[1] 'sem_acquire' 2 'non_blocking' } else { $false }
+                    $meta = $sObj.SysvSemMeta
+                    if ([bool]$meta.Removed) { return $false }
+                    if ($meta.Count -lt $meta.MaxAcquire) {
+                        $meta.Count++
+                        return $true
+                    }
+                    if ($nonBlock) { return $false }
+                    return $false
+                }
+                'sem_release' {
+                    if ($callArgs.Count -ne 1) {
+                        Throw-PhpError 'ArgumentCountError' ('sem_release() expects exactly 1 argument, ' + $callArgs.Count + ' given')
+                    }
+                    $sObj = Assert-PhpSysvObject $callArgs[0] 'sem_release' 'SysvSemaphore' 'SysvSemMeta' 'semaphore'
+                    $meta = $sObj.SysvSemMeta
+                    if ([bool]$meta.Removed) { return $false }
+                    if ($meta.Count -gt 0) {
+                        $meta.Count--
+                        return $true
+                    }
+                    Write-PhpDiagnostic 2 ('sem_release(): SysV semaphore (key 0x' + $meta.Key.ToString('x') + ') is not currently acquired')
+                    return $false
+                }
+                'sem_remove' {
+                    if ($callArgs.Count -ne 1) {
+                        Throw-PhpError 'ArgumentCountError' ('sem_remove() expects exactly 1 argument, ' + $callArgs.Count + ' given')
+                    }
+                    $sObj = Assert-PhpSysvObject $callArgs[0] 'sem_remove' 'SysvSemaphore' 'SysvSemMeta' 'semaphore'
+                    $meta = $sObj.SysvSemMeta
+                    if ([bool]$meta.Removed) { return $false }
+                    $meta.Removed = $true
+                    $sysv = Get-PhpSysvState
+                    [void]$sysv.Semaphores.Remove([long]$meta.Key)
+                    return $true
+                }
+                'msg_queue_exists' {
+                    if ($callArgs.Count -ne 1) {
+                        Throw-PhpError 'ArgumentCountError' ('msg_queue_exists() expects exactly 1 argument, ' + $callArgs.Count + ' given')
+                    }
+                    $qKey = ConvertTo-PhpBuiltinInteger $callArgs[0] 'msg_queue_exists' 1 'key'
+                    $sysv = Get-PhpSysvState
+                    $qRec = $null
+                    return ($sysv.Queues.TryGetValue($qKey, [ref]$qRec) -and -not [bool]$qRec.Removed)
+                }
+                'msg_get_queue' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 2) {
+                        Throw-PhpError 'ArgumentCountError' ('msg_get_queue() expects between 1 and 2 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    $qKey = ConvertTo-PhpBuiltinInteger $callArgs[0] 'msg_get_queue' 1 'key'
+                    $qPerm = if ($callArgs.Count -ge 2) { ConvertTo-PhpBuiltinInteger $callArgs[1] 'msg_get_queue' 2 'permissions' } else { [long]438 }
+                    $sysv = Get-PhpSysvState
+                    $qRec = $null
+                    if (-not $sysv.Queues.TryGetValue($qKey, [ref]$qRec) -or [bool]$qRec.Removed) {
+                        $nowTs = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+                        $qRec = [pscustomobject]@{
+                            Key = $qKey
+                            Mode = ($qPerm -band 0x1FF)
+                            Uid = [long]1000
+                            Gid = [long]1000
+                            QBytes = [long]16384
+                            Messages = [System.Collections.Generic.List[object]]::new()
+                            Removed = $false
+                            STime = [long]0
+                            RTime = [long]0
+                            CTime = [long]$nowTs
+                            Lspid = [long]0
+                            Lrpid = [long]0
+                        }
+                        $sysv.Queues[$qKey] = $qRec
+                    }
+                    Ensure-PhpPrelude
+                    $qObj = Invoke-PhpExpr ([pscustomobject]@{ Kind = 'new'; Name = 'SysvMessageQueue'; Args = @() })
+                    Add-Member -InputObject $qObj -NotePropertyName 'SysvMsgMeta' -NotePropertyValue $qRec -Force
+                    return $qObj
+                }
+                'msg_remove_queue' {
+                    if ($callArgs.Count -ne 1) {
+                        Throw-PhpError 'ArgumentCountError' ('msg_remove_queue() expects exactly 1 argument, ' + $callArgs.Count + ' given')
+                    }
+                    $qObj = Assert-PhpSysvObject $callArgs[0] 'msg_remove_queue' 'SysvMessageQueue' 'SysvMsgMeta' 'queue'
+                    $meta = $qObj.SysvMsgMeta
+                    if ([bool]$meta.Removed) { return $false }
+                    $meta.Removed = $true
+                    $sysv = Get-PhpSysvState
+                    [void]$sysv.Queues.Remove([long]$meta.Key)
+                    return $true
+                }
+                'msg_stat_queue' {
+                    if ($callArgs.Count -ne 1) {
+                        Throw-PhpError 'ArgumentCountError' ('msg_stat_queue() expects exactly 1 argument, ' + $callArgs.Count + ' given')
+                    }
+                    $qObj = Assert-PhpSysvObject $callArgs[0] 'msg_stat_queue' 'SysvMessageQueue' 'SysvMsgMeta' 'queue'
+                    $meta = $qObj.SysvMsgMeta
+                    if ([bool]$meta.Removed) { return $false }
+                    $arr = New-PhpArray
+                    Set-PhpArrayItem $arr (To-PhpBytes 'msg_perm.uid') ([long]$meta.Uid) $false
+                    Set-PhpArrayItem $arr (To-PhpBytes 'msg_perm.gid') ([long]$meta.Gid) $false
+                    Set-PhpArrayItem $arr (To-PhpBytes 'msg_perm.mode') ([long]$meta.Mode) $false
+                    Set-PhpArrayItem $arr (To-PhpBytes 'msg_stime') ([long]$meta.STime) $false
+                    Set-PhpArrayItem $arr (To-PhpBytes 'msg_rtime') ([long]$meta.RTime) $false
+                    Set-PhpArrayItem $arr (To-PhpBytes 'msg_ctime') ([long]$meta.CTime) $false
+                    Set-PhpArrayItem $arr (To-PhpBytes 'msg_qnum') ([long]$meta.Messages.Count) $false
+                    Set-PhpArrayItem $arr (To-PhpBytes 'msg_qbytes') ([long]$meta.QBytes) $false
+                    Set-PhpArrayItem $arr (To-PhpBytes 'msg_lspid') ([long]$meta.Lspid) $false
+                    Set-PhpArrayItem $arr (To-PhpBytes 'msg_lrpid') ([long]$meta.Lrpid) $false
+                    return $arr
+                }
+                'msg_set_queue' {
+                    if ($callArgs.Count -ne 2) {
+                        Throw-PhpError 'ArgumentCountError' ('msg_set_queue() expects exactly 2 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    $qObj = Assert-PhpSysvObject $callArgs[0] 'msg_set_queue' 'SysvMessageQueue' 'SysvMsgMeta' 'queue'
+                    $dArr = $callArgs[1]; if (Is-PhpRefCell $dArr) { $dArr = $dArr.Value }
+                    if (-not (Is-PhpArray $dArr)) {
+                        Throw-PhpError 'TypeError' ('msg_set_queue(): Argument #2 ($data) must be of type array, ' + (Get-PhpBuiltinTypeName $dArr) + ' given')
+                    }
+                    $meta = $qObj.SysvMsgMeta
+                    if ([bool]$meta.Removed) { return $false }
+                    foreach ($de in $dArr.Items.GetEnumerator()) {
+                        $dkStr = Get-PhpKeyHostText $de.Key
+                        $dv = $de.Value; if (Is-PhpRefCell $dv) { $dv = $dv.Value }
+                        if ($dkStr -ceq 'msg_perm.uid') { $meta.Uid = ConvertTo-PhpBuiltinInteger $dv 'msg_set_queue' 2 'data' }
+                        elseif ($dkStr -ceq 'msg_perm.gid') { $meta.Gid = ConvertTo-PhpBuiltinInteger $dv 'msg_set_queue' 2 'data' }
+                        elseif ($dkStr -ceq 'msg_perm.mode') { $meta.Mode = ConvertTo-PhpBuiltinInteger $dv 'msg_set_queue' 2 'data' }
+                        elseif ($dkStr -ceq 'msg_qbytes') { $meta.QBytes = ConvertTo-PhpBuiltinInteger $dv 'msg_set_queue' 2 'data' }
+                    }
+                    return $true
+                }
+                'msg_send' {
+                    if ($callArgs.Count -lt 3 -or $callArgs.Count -gt 6) {
+                        Throw-PhpError 'ArgumentCountError' ('msg_send() expects between 3 and 6 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    $qObj = Assert-PhpSysvObject $callArgs[0] 'msg_send' 'SysvMessageQueue' 'SysvMsgMeta' 'queue'
+                    $mType = ConvertTo-PhpBuiltinInteger $callArgs[1] 'msg_send' 2 'message_type'
+                    if ($mType -le 0) {
+                        Throw-PhpError 'ValueError' 'msg_send(): Argument #2 ($message_type) must be greater than 0'
+                    }
+                    $doSer = if ($callArgs.Count -ge 4) { ConvertTo-PhpBuiltinBoolean $callArgs[3] 'msg_send' 4 'serialize' } else { $true }
+                    $doBlock = if ($callArgs.Count -ge 5) { ConvertTo-PhpBuiltinBoolean $callArgs[4] 'msg_send' 5 'blocking' } else { $true }
+                    if ($doSer) {
+                        $payload = Invoke-PhpSysvSerialize $callArgs[2]
+                    } else {
+                        $mv = $callArgs[2]; if (Is-PhpRefCell $mv) { $mv = $mv.Value }
+                        if (-not ((Is-PhpStringValue $mv) -or (Is-PhpNum $mv) -or ($mv -is [bool]))) {
+                            Throw-PhpError 'TypeError' ('msg_send(): Argument #3 ($message) must be of type string|int|float|bool, ' + (Get-PhpBuiltinTypeName $mv) + ' given')
+                        }
+                        $payload = if ($mv -is [double]) { [System.Text.Encoding]::ASCII.GetBytes($mv.ToString('G17', [System.Globalization.CultureInfo]::InvariantCulture)) } else { (To-PhpBytes $mv).ToArray() }
+                    }
+                    $meta = $qObj.SysvMsgMeta
+                    if ([bool]$meta.Removed) {
+                        if ($callArgs.Count -ge 6) { Set-PhpSysvRefValue $callArgs[5] ([long]22) }
+                        Write-PhpDiagnostic 2 'msg_send(): msgsnd failed: Invalid argument'
+                        return $false
+                    }
+                    if ([long]$payload.Length -gt [long]$meta.QBytes) {
+                        if ($callArgs.Count -ge 6) { Set-PhpSysvRefValue $callArgs[5] ([long]11) }
+                        Write-PhpDiagnostic 2 'msg_send(): msgsnd failed: Resource temporarily unavailable'
+                        return $false
+                    }
+                    [void]$meta.Messages.Add([pscustomobject]@{ Type=[long]$mType; Data=[byte[]]$payload })
+                    $meta.STime = [long][DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+                    $meta.Lspid = [long][System.Diagnostics.Process]::GetCurrentProcess().Id
+                    if ($callArgs.Count -ge 6) { Set-PhpSysvRefValue $callArgs[5] ([long]0) }
+                    return $true
+                }
+                'msg_receive' {
+                    if ($callArgs.Count -lt 5 -or $callArgs.Count -gt 8) {
+                        Throw-PhpError 'ArgumentCountError' ('msg_receive() expects between 5 and 8 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    $qObj = Assert-PhpSysvObject $callArgs[0] 'msg_receive' 'SysvMessageQueue' 'SysvMsgMeta' 'queue'
+                    $desType = ConvertTo-PhpBuiltinInteger $callArgs[1] 'msg_receive' 2 'desired_message_type'
+                    $maxSize = ConvertTo-PhpBuiltinInteger $callArgs[3] 'msg_receive' 4 'max_message_size'
+                    if ($maxSize -le 0) {
+                        Throw-PhpError 'ValueError' 'msg_receive(): Argument #4 ($max_message_size) must be greater than 0'
+                    }
+                    $doUnser = if ($callArgs.Count -ge 6) { ConvertTo-PhpBuiltinBoolean $callArgs[5] 'msg_receive' 6 'unserialize' } else { $true }
+                    $rFlags = if ($callArgs.Count -ge 7) { ConvertTo-PhpBuiltinInteger $callArgs[6] 'msg_receive' 7 'flags' } else { [long]0 }
+                    $meta = $qObj.SysvMsgMeta
+                    if ([bool]$meta.Removed) {
+                        Set-PhpSysvRefValue $callArgs[2] ([long]0)
+                        Set-PhpSysvRefValue $callArgs[4] $false
+                        if ($callArgs.Count -ge 8) { Set-PhpSysvRefValue $callArgs[7] ([long]22) }
+                        return $false
+                    }
+                    $matchIdx = -1
+                    if ($desType -eq 0) {
+                        if ($meta.Messages.Count -gt 0) { $matchIdx = 0 }
+                    } elseif ($desType -gt 0) {
+                        $useExcept = (($rFlags -band 4) -ne 0)
+                        for ($mi = 0; $mi -lt $meta.Messages.Count; $mi++) {
+                            $mt = [long]$meta.Messages[$mi].Type
+                            if (($useExcept -and $mt -ne $desType) -or (-not $useExcept -and $mt -eq $desType)) {
+                                $matchIdx = $mi
+                                break
+                            }
+                        }
+                    } else {
+                        $absMax = [Math]::Abs($desType)
+                        $bestType = [long]::MaxValue
+                        for ($mi = 0; $mi -lt $meta.Messages.Count; $mi++) {
+                            $mt = [long]$meta.Messages[$mi].Type
+                            if ($mt -le $absMax -and $mt -lt $bestType) {
+                                $bestType = $mt
+                                $matchIdx = $mi
+                            }
+                        }
+                    }
+                    if ($matchIdx -lt 0) {
+                        Set-PhpSysvRefValue $callArgs[2] ([long]0)
+                        Set-PhpSysvRefValue $callArgs[4] $false
+                        if ($callArgs.Count -ge 8) { Set-PhpSysvRefValue $callArgs[7] ([long]42) }
+                        return $false
+                    }
+                    $item = $meta.Messages[$matchIdx]
+                    $rawData = [byte[]]$item.Data
+                    if ([long]$rawData.Length -gt $maxSize -and ($rFlags -band 2) -eq 0) {
+                        Set-PhpSysvRefValue $callArgs[2] ([long]0)
+                        Set-PhpSysvRefValue $callArgs[4] $false
+                        if ($callArgs.Count -ge 8) { Set-PhpSysvRefValue $callArgs[7] ([long]7) }
+                        Write-PhpDiagnostic 2 'msg_receive(): Maximum size of the message has been exceeded'
+                        return $false
+                    }
+                    $meta.Messages.RemoveAt($matchIdx)
+                    $meta.RTime = [long][DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+                    $meta.Lrpid = [long][System.Diagnostics.Process]::GetCurrentProcess().Id
+                    if ([long]$rawData.Length -gt $maxSize) {
+                        $trunc = [byte[]]::new([int]$maxSize)
+                        [Array]::Copy($rawData, 0, $trunc, 0, [int]$maxSize)
+                        $rawData = $trunc
+                    }
+                    Set-PhpSysvRefValue $callArgs[2] ([long]$item.Type)
+                    if ($doUnser) {
+                        $uOk = $false
+                        $uVal = Invoke-PhpSysvUnserialize $rawData ([ref]$uOk)
+                        if (-not $uOk) {
+                            if ($callArgs.Count -ge 8) { Set-PhpSysvRefValue $callArgs[7] ([long]0) }
+                            Write-PhpDiagnostic 2 'msg_receive(): Message corrupted'
+                            return $false
+                        }
+                        Set-PhpSysvRefValue $callArgs[4] $uVal
+                    } else {
+                        $bObj = if ($rawData.Length -eq 0) { [AllPhp.ByteValues.PhpBytes]::Empty } else { [AllPhp.ByteValues.PhpBytes]::FromBytes($rawData) }
+                        Set-PhpSysvRefValue $callArgs[4] $bObj
+                    }
+                    if ($callArgs.Count -ge 8) { Set-PhpSysvRefValue $callArgs[7] ([long]0) }
+                    return $true
+                }
+                'shm_attach' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 3) {
+                        Throw-PhpError 'ArgumentCountError' ('shm_attach() expects between 1 and 3 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    $sKey = ConvertTo-PhpBuiltinInteger $callArgs[0] 'shm_attach' 1 'key'
+                    $hasExplicitSize = $false
+                    $reqSize = [long]10000
+                    if ($state.Ini.ContainsKey('sysvshm.init_mem')) {
+                        [void][long]::TryParse([string]$state.Ini['sysvshm.init_mem'], [ref]$reqSize)
+                    }
+                    if ($callArgs.Count -ge 2) {
+                        $szv = $callArgs[1]; if (Is-PhpRefCell $szv) { $szv = $szv.Value }
+                        if ($null -ne $szv) {
+                            $hasExplicitSize = $true
+                            $reqSize = ConvertTo-PhpBuiltinInteger $szv 'shm_attach' 2 'size'
+                            if ($reqSize -le 0) {
+                                Throw-PhpError 'ValueError' 'shm_attach(): Argument #2 ($size) must be greater than 0'
+                            }
+                        }
+                    }
+                    $sPerm = if ($callArgs.Count -ge 3) { ConvertTo-PhpBuiltinInteger $callArgs[2] 'shm_attach' 3 'permissions' } else { [long]438 }
+                    $shmState = Get-PhpShmopState
+                    $seg = $null
+                    $existing = $null
+                    if ($shmState.Segments.TryGetValue($sKey, [ref]$existing) -and -not [bool]$existing.Deleted) {
+                        if ([long]$existing.Size -lt 64) {
+                            Write-PhpDiagnostic 2 ('shm_attach(): Failed for key 0x' + $sKey.ToString('x') + ': segment too small')
+                            return $false
+                        }
+                        $seg = $existing
+                    } else {
+                        $allocCap = if ($reqSize -gt 1048576) { 1048576 } else { [int]$reqSize }
+                        $seg = [pscustomobject]@{
+                            Key = $sKey
+                            Data = [byte[]]::new($allocCap)
+                            Size = [long]$reqSize
+                            Perms = $sPerm
+                            Deleted = $false
+                        }
+                        $shmState.Segments[$sKey] = $seg
+                    }
+                    if (-not $seg.PSObject.Properties['SysvVars']) {
+                        Add-Member -InputObject $seg -NotePropertyName 'SysvVars' -NotePropertyValue ([System.Collections.Generic.Dictionary[long,byte[]]]::new()) -Force
+                    }
+                    Ensure-PhpPrelude
+                    $shmObj = Invoke-PhpExpr ([pscustomobject]@{ Kind = 'new'; Name = 'SysvSharedMemory'; Args = @() })
+                    $meta = [pscustomobject]@{
+                        Seg = $seg
+                        Key = $sKey
+                        Detached = $false
+                    }
+                    Add-Member -InputObject $shmObj -NotePropertyName 'SysvShmMeta' -NotePropertyValue $meta -Force
+                    return $shmObj
+                }
+                'shm_detach' {
+                    if ($callArgs.Count -ne 1) {
+                        Throw-PhpError 'ArgumentCountError' ('shm_detach() expects exactly 1 argument, ' + $callArgs.Count + ' given')
+                    }
+                    $shmObj = Assert-PhpSysvObject $callArgs[0] 'shm_detach' 'SysvSharedMemory' 'SysvShmMeta' 'shm'
+                    if ([bool]$shmObj.SysvShmMeta.Detached) {
+                        Throw-PhpError 'Error' 'Shared memory block has already been destroyed'
+                    }
+                    $shmObj.SysvShmMeta.Detached = $true
+                    return $true
+                }
+                'shm_remove' {
+                    if ($callArgs.Count -ne 1) {
+                        Throw-PhpError 'ArgumentCountError' ('shm_remove() expects exactly 1 argument, ' + $callArgs.Count + ' given')
+                    }
+                    $shmObj = Assert-PhpSysvObject $callArgs[0] 'shm_remove' 'SysvSharedMemory' 'SysvShmMeta' 'shm'
+                    if ([bool]$shmObj.SysvShmMeta.Detached) {
+                        Throw-PhpError 'Error' 'Shared memory block has already been destroyed'
+                    }
+                    $seg = $shmObj.SysvShmMeta.Seg
+                    $seg.Deleted = $true
+                    $shmState = Get-PhpShmopState
+                    [void]$shmState.Segments.Remove([long]$shmObj.SysvShmMeta.Key)
+                    return $true
+                }
+                'shm_has_var' {
+                    if ($callArgs.Count -ne 2) {
+                        Throw-PhpError 'ArgumentCountError' ('shm_has_var() expects exactly 2 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    $shmObj = Assert-PhpSysvObject $callArgs[0] 'shm_has_var' 'SysvSharedMemory' 'SysvShmMeta' 'shm'
+                    if ([bool]$shmObj.SysvShmMeta.Detached) {
+                        Throw-PhpError 'Error' 'Shared memory block has already been destroyed'
+                    }
+                    $vKey = ConvertTo-PhpBuiltinInteger $callArgs[1] 'shm_has_var' 2 'key'
+                    return ($shmObj.SysvShmMeta.Seg.SysvVars.ContainsKey($vKey))
+                }
+                'shm_put_var' {
+                    if ($callArgs.Count -ne 3) {
+                        Throw-PhpError 'ArgumentCountError' ('shm_put_var() expects exactly 3 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    $shmObj = Assert-PhpSysvObject $callArgs[0] 'shm_put_var' 'SysvSharedMemory' 'SysvShmMeta' 'shm'
+                    if ([bool]$shmObj.SysvShmMeta.Detached) {
+                        Throw-PhpError 'Error' 'Shared memory block has already been destroyed'
+                    }
+                    $vKey = ConvertTo-PhpBuiltinInteger $callArgs[1] 'shm_put_var' 2 'key'
+                    $serBytes = Invoke-PhpSysvSerialize $callArgs[2]
+                    if ([bool]$shmObj.SysvShmMeta.Detached) {
+                        Throw-PhpError 'Error' 'Shared memory block has been destroyed by the serialization function'
+                    }
+                    $seg = $shmObj.SysvShmMeta.Seg
+                    $vars = $seg.SysvVars
+                    $used = [long]64 + [long](32 + $serBytes.Length)
+                    foreach ($ve in $vars.GetEnumerator()) {
+                        if ($ve.Key -ne $vKey) {
+                            $used += [long](32 + $ve.Value.Length)
+                        }
+                    }
+                    if ($used -gt [long]$seg.Size) {
+                        Write-PhpDiagnostic 2 'shm_put_var(): Not enough shared memory left'
+                        return $false
+                    }
+                    $vars[$vKey] = [byte[]]$serBytes
+                    return $true
+                }
+                'shm_get_var' {
+                    if ($callArgs.Count -ne 2) {
+                        Throw-PhpError 'ArgumentCountError' ('shm_get_var() expects exactly 2 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    $shmObj = Assert-PhpSysvObject $callArgs[0] 'shm_get_var' 'SysvSharedMemory' 'SysvShmMeta' 'shm'
+                    if ([bool]$shmObj.SysvShmMeta.Detached) {
+                        Throw-PhpError 'Error' 'Shared memory block has already been destroyed'
+                    }
+                    $vKey = ConvertTo-PhpBuiltinInteger $callArgs[1] 'shm_get_var' 2 'key'
+                    $vars = $shmObj.SysvShmMeta.Seg.SysvVars
+                    $storedB = $null
+                    if (-not $vars.TryGetValue($vKey, [ref]$storedB)) {
+                        Write-PhpDiagnostic 2 ("shm_get_var(): Variable key " + $vKey + " doesn't exist")
+                        return $false
+                    }
+                    $uOk = $false
+                    $uVal = Invoke-PhpSysvUnserialize $storedB ([ref]$uOk)
+                    if (-not $uOk) {
+                        Write-PhpDiagnostic 2 'shm_get_var(): Variable data in shared memory is corrupted'
+                        return $false
+                    }
+                    return $uVal
+                }
+                'shm_remove_var' {
+                    if ($callArgs.Count -ne 2) {
+                        Throw-PhpError 'ArgumentCountError' ('shm_remove_var() expects exactly 2 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    $shmObj = Assert-PhpSysvObject $callArgs[0] 'shm_remove_var' 'SysvSharedMemory' 'SysvShmMeta' 'shm'
+                    if ([bool]$shmObj.SysvShmMeta.Detached) {
+                        Throw-PhpError 'Error' 'Shared memory block has already been destroyed'
+                    }
+                    $vKey = ConvertTo-PhpBuiltinInteger $callArgs[1] 'shm_remove_var' 2 'key'
+                    $vars = $shmObj.SysvShmMeta.Seg.SysvVars
+                    if (-not $vars.Remove($vKey)) {
+                        Write-PhpDiagnostic 2 ("shm_remove_var(): Variable key " + $vKey + " doesn't exist")
+                        return $false
+                    }
+                    return $true
                 }
                 'readfile' {
                     Assert-PhpStringBuiltinArity 'readfile' $callArgs 1 3
