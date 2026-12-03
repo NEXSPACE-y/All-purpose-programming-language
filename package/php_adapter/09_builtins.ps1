@@ -1862,7 +1862,7 @@
                 if ($v.Class -ceq 'SensitiveParameterValue') {
                     Throw-PhpError 'Exception' "Serialization of 'SensitiveParameterValue' is not allowed"
                 }
-                if ($v.Class -in @('Fiber','WeakReference','WeakMap','WeakMapIterator','Generator','Random\Engine\Secure','ReflectionClass','ReflectionObject','ReflectionMethod','ReflectionFunction','ReflectionProperty','ReflectionParameter','ReflectionNamedType','ReflectionUnionType','ReflectionIntersectionType','ReflectionClassConstant','ReflectionConstant','ReflectionAttribute','XMLParser','DeflateContext','InflateContext','GdImage','GdFont')) {
+                if ($v.Class -in @('Fiber','WeakReference','WeakMap','WeakMapIterator','Generator','Random\Engine\Secure','ReflectionClass','ReflectionObject','ReflectionMethod','ReflectionFunction','ReflectionProperty','ReflectionParameter','ReflectionNamedType','ReflectionUnionType','ReflectionIntersectionType','ReflectionClassConstant','ReflectionConstant','ReflectionAttribute','XMLParser','DeflateContext','InflateContext','GdImage','GdFont','CurlHandle','CurlMultiHandle','CurlShareHandle','CurlSharePersistentHandle','CURLFile')) {
                     Throw-PhpError 'Exception' ("Serialization of '" + $v.Class + "' is not allowed")
                 }
                 if ($v.Class -like '*@anonymous*') {
@@ -2297,7 +2297,7 @@
                     $payloadBytes = & $uSliceBytes $pStart $pLen
                     $script:unserPos = $pStart + $pLen + 1
                     if ($phpPreludeTriggers.Contains($cName)) { Ensure-PhpPrelude }
-                    if ($cName -in @('WeakReference','WeakMap','WeakMapIterator','Closure','Generator','XMLParser','DeflateContext','InflateContext','GdImage','GdFont')) {
+                    if ($cName -in @('WeakReference','WeakMap','WeakMapIterator','Closure','Generator','XMLParser','DeflateContext','InflateContext','GdImage','GdFont','CurlHandle','CurlMultiHandle','CurlShareHandle','CurlSharePersistentHandle','CURLFile')) {
                         Throw-PhpError 'Exception' ("Unserialization of '" + $cName + "' is not allowed")
                     }
                     if (-not $state.Classes.ContainsKey($cName)) {
@@ -2418,7 +2418,7 @@
                     }
                     $script:unserPos = $colon2 + 2
                     if ($phpPreludeTriggers.Contains($cName)) { Ensure-PhpPrelude }
-                    if ($cName -in @('WeakReference','WeakMap','WeakMapIterator','Closure','Generator','XMLParser','DeflateContext','InflateContext','GdImage','GdFont')) {
+                    if ($cName -in @('WeakReference','WeakMap','WeakMapIterator','Closure','Generator','XMLParser','DeflateContext','InflateContext','GdImage','GdFont','CurlHandle','CurlMultiHandle','CurlShareHandle','CurlSharePersistentHandle','CURLFile')) {
                         Throw-PhpError 'Exception' ("Unserialization of '" + $cName + "' is not allowed")
                     }
                     if ($cName -ine 'stdClass' -and $cName -notin @('Uri\Rfc3986\Uri','Uri\WhatWg\Url') -and -not $state.Classes.ContainsKey($cName)) {
@@ -4905,6 +4905,1453 @@
                     $id = [int](ConvertTo-PhpBuiltinInteger $callArgs[1] $sodFn 2 'id')
                     $ign = if ($callArgs.Count -ge 3) { Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[2] $sodFn 3 'ignore') } else { '' }
                     return (New-PhpSodiumBytes (Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::Base642Bin($s, $id, $ign) }))
+                }
+            }
+        }
+        $script:CurlStrerrorMap = @{
+            -2 = 'Unknown error'
+            -1 = 'Unknown error'
+            0 = 'No error'
+            1 = 'Unsupported protocol'
+            2 = 'Failed initialization'
+            3 = 'URL using bad/illegal format or missing URL'
+            4 = 'A requested feature, protocol or option was not found built-in in this libcurl due to a build-time decision.'
+            5 = 'Could not resolve proxy name'
+            6 = 'Could not resolve hostname'
+            7 = 'Could not connect to server'
+            8 = 'Weird server reply'
+            9 = 'Access denied to remote resource'
+            10 = 'FTP: The server failed to connect to data port'
+            11 = 'FTP: unknown PASS reply'
+            12 = 'FTP: Accepting server connect has timed out'
+            13 = 'FTP: unknown PASV reply'
+            14 = 'FTP: unknown 227 response format'
+            15 = 'FTP: cannot figure out the host in the PASV response'
+            16 = 'Error in the HTTP2 framing layer'
+            17 = 'FTP: could not set file type'
+            18 = 'Transferred a partial file'
+            19 = 'FTP: could not retrieve (RETR failed) the specified file'
+            20 = 'Unknown error'
+            21 = 'Quote command returned error'
+            22 = 'HTTP response code said error'
+            23 = 'Failed writing received data to disk/application'
+            24 = 'Unknown error'
+            25 = 'Upload failed (at start/before it took off)'
+            26 = 'Failed to open/read local data from file/application'
+            27 = 'Out of memory'
+            28 = 'Timeout was reached'
+            29 = 'Unknown error'
+            30 = 'FTP: command PORT failed'
+            31 = 'FTP: command REST failed'
+            32 = 'Unknown error'
+            33 = 'Requested range was not delivered by the server'
+            34 = 'Unknown error'
+            35 = 'SSL connect error'
+            36 = 'Could not resume download'
+            37 = 'Could not read a file:// file'
+            38 = 'LDAP: cannot bind'
+            39 = 'LDAP: search failed'
+            40 = 'Unknown error'
+            41 = 'Unknown error'
+            42 = 'Operation was aborted by an application callback'
+            43 = 'A libcurl function was given a bad argument'
+            44 = 'Unknown error'
+            45 = 'Failed binding local connection end'
+            46 = 'Unknown error'
+            47 = 'Number of redirects hit maximum amount'
+            48 = 'An unknown option was passed in to libcurl'
+            49 = 'Malformed option provided in a setopt'
+            50 = 'Unknown error'
+            51 = 'Unknown error'
+            52 = 'Server returned nothing (no headers, no data)'
+            53 = 'SSL crypto engine not found'
+            54 = 'Can not set SSL crypto engine as default'
+            55 = 'Failed sending data to the peer'
+            56 = 'Failure when receiving data from the peer'
+            57 = 'Unknown error'
+            58 = 'Problem with the local SSL certificate'
+            59 = 'Could not use specified SSL cipher'
+            60 = 'SSL peer certificate or SSH remote key was not OK'
+            61 = 'Unrecognized or bad HTTP Content or Transfer-Encoding'
+            62 = 'Unknown error'
+            63 = 'Maximum file size exceeded'
+            64 = 'Requested SSL level failed'
+            65 = 'Send failed since rewinding of the data stream failed'
+            66 = 'Failed to initialize SSL crypto engine'
+            67 = 'Login denied'
+            68 = 'TFTP: File Not Found'
+            69 = 'TFTP: Access Violation'
+            70 = 'Disk full or allocation exceeded'
+            71 = 'TFTP: Illegal operation'
+            72 = 'TFTP: Unknown transfer ID'
+            73 = 'Remote file already exists'
+            74 = 'TFTP: No such user'
+            75 = 'Unknown error'
+            76 = 'Unknown error'
+            77 = 'Problem with the SSL CA cert (path? access rights?)'
+            78 = 'Remote file not found'
+            79 = 'Error in the SSH layer'
+            80 = 'Failed to shut down the SSL connection'
+            81 = 'Socket not ready for send/recv'
+            82 = 'Failed to load CRL file (path? access rights?, format?)'
+            83 = 'Issuer check against peer certificate failed'
+            84 = 'FTP: The server did not accept the PRET command.'
+            85 = 'RTSP CSeq mismatch or invalid CSeq'
+            86 = 'RTSP session error'
+            87 = 'Unable to parse FTP file list'
+            88 = 'Chunk callback failed'
+            89 = 'The max connection limit is reached'
+            90 = 'SSL public key does not match pinned public key'
+            91 = 'SSL server certificate status verification FAILED'
+            92 = 'Stream error in the HTTP/2 framing layer'
+            93 = 'API function called from within callback'
+            94 = 'An authentication function returned an error'
+            95 = 'HTTP/3 error'
+            96 = 'QUIC connection error'
+            97 = 'proxy handshake error'
+            98 = 'SSL Client Certificate required'
+            99 = 'Unrecoverable error in select/poll'
+            100 = 'A value or data field grew larger than allowed'
+            101 = 'ECH attempted but failed'
+            102 = 'Unknown error'
+            103 = 'Unknown error'
+            104 = 'Unknown error'
+            105 = 'Unknown error'
+            106 = 'Unknown error'
+            107 = 'Unknown error'
+            108 = 'Unknown error'
+            109 = 'Unknown error'
+            110 = 'Unknown error'
+            111 = 'Unknown error'
+            112 = 'Unknown error'
+            113 = 'Unknown error'
+            114 = 'Unknown error'
+            115 = 'Unknown error'
+            116 = 'Unknown error'
+            117 = 'Unknown error'
+            118 = 'Unknown error'
+            119 = 'Unknown error'
+            120 = 'Unknown error'
+        }
+        $script:CurlMultiStrerrorMap = @{
+            (-2) = 'Unknown error'
+            (-1) = 'Please call curl_multi_perform() soon'
+            (0) = 'No error'
+            (1) = 'Invalid multi handle'
+            (2) = 'Invalid easy handle'
+            (3) = 'Out of memory'
+            (4) = 'Internal error'
+            (5) = 'Invalid socket argument'
+            (6) = 'Unknown option'
+            (7) = 'The easy handle is already added to a multi handle'
+            (8) = 'API function called from within callback'
+            (9) = 'Wakeup is unavailable or failed'
+            (10) = 'A libcurl function was given a bad argument'
+            (11) = 'Operation was aborted by an application callback'
+            (12) = 'Unrecoverable error in select/poll'
+            (13) = 'Unknown error'
+            (14) = 'Unknown error'
+            (15) = 'Unknown error'
+            (16) = 'Unknown error'
+            (17) = 'Unknown error'
+            (18) = 'Unknown error'
+            (19) = 'Unknown error'
+            (20) = 'Unknown error'
+        }
+        $script:CurlShareStrerrorMap = @{
+            (-2) = 'CURLSHcode unknown'
+            (-1) = 'CURLSHcode unknown'
+            (0) = 'No error'
+            (1) = 'Unknown share option'
+            (2) = 'Share currently in use'
+            (3) = 'Invalid share handle'
+            (4) = 'Out of memory'
+            (5) = 'Feature not enabled in this library'
+            (6) = 'CURLSHcode unknown'
+            (7) = 'CURLSHcode unknown'
+            (8) = 'CURLSHcode unknown'
+            (9) = 'CURLSHcode unknown'
+            (10) = 'CURLSHcode unknown'
+            (11) = 'CURLSHcode unknown'
+            (12) = 'CURLSHcode unknown'
+            (13) = 'CURLSHcode unknown'
+            (14) = 'CURLSHcode unknown'
+            (15) = 'CURLSHcode unknown'
+        }
+        $script:ValidCurlOptMap = @{
+            [long]2 = 'CURLINFO_HEADER_OUT'
+            [long]10264 = 'CURLOPT_ABSTRACT_UNIX_SOCKET'
+            [long]10102 = 'CURLOPT_ACCEPT_ENCODING'
+            [long]212 = 'CURLOPT_ACCEPTTIMEOUT_MS'
+            [long]171 = 'CURLOPT_ADDRESS_SCOPE'
+            [long]10287 = 'CURLOPT_ALTSVC'
+            [long]286 = 'CURLOPT_ALTSVC_CTRL'
+            [long]50 = 'CURLOPT_APPEND'
+            [long]58 = 'CURLOPT_AUTOREFERER'
+            [long]10305 = 'CURLOPT_AWS_SIGV4'
+            [long]19914 = 'CURLOPT_BINARYTRANSFER'
+            [long]98 = 'CURLOPT_BUFFERSIZE'
+            [long]321 = 'CURLOPT_CA_CACHE_TIMEOUT'
+            [long]10065 = 'CURLOPT_CAINFO'
+            [long]40309 = 'CURLOPT_CAINFO_BLOB'
+            [long]10097 = 'CURLOPT_CAPATH'
+            [long]172 = 'CURLOPT_CERTINFO'
+            [long]141 = 'CURLOPT_CONNECT_ONLY'
+            [long]10243 = 'CURLOPT_CONNECT_TO'
+            [long]78 = 'CURLOPT_CONNECTTIMEOUT'
+            [long]156 = 'CURLOPT_CONNECTTIMEOUT_MS'
+            [long]10022 = 'CURLOPT_COOKIE'
+            [long]10031 = 'CURLOPT_COOKIEFILE'
+            [long]10082 = 'CURLOPT_COOKIEJAR'
+            [long]10135 = 'CURLOPT_COOKIELIST'
+            [long]96 = 'CURLOPT_COOKIESESSION'
+            [long]27 = 'CURLOPT_CRLF'
+            [long]10169 = 'CURLOPT_CRLFILE'
+            [long]10036 = 'CURLOPT_CUSTOMREQUEST'
+            [long]20094 = 'CURLOPT_DEBUGFUNCTION'
+            [long]10238 = 'CURLOPT_DEFAULT_PROTOCOL'
+            [long]48 = 'CURLOPT_DIRLISTONLY'
+            [long]278 = 'CURLOPT_DISALLOW_USERNAME_IN_URL'
+            [long]92 = 'CURLOPT_DNS_CACHE_TIMEOUT'
+            [long]10221 = 'CURLOPT_DNS_INTERFACE'
+            [long]10222 = 'CURLOPT_DNS_LOCAL_IP4'
+            [long]10223 = 'CURLOPT_DNS_LOCAL_IP6'
+            [long]10211 = 'CURLOPT_DNS_SERVERS'
+            [long]275 = 'CURLOPT_DNS_SHUFFLE_ADDRESSES'
+            [long]91 = 'CURLOPT_DNS_USE_GLOBAL_CACHE'
+            [long]307 = 'CURLOPT_DOH_SSL_VERIFYHOST'
+            [long]306 = 'CURLOPT_DOH_SSL_VERIFYPEER'
+            [long]308 = 'CURLOPT_DOH_SSL_VERIFYSTATUS'
+            [long]10279 = 'CURLOPT_DOH_URL'
+            [long]10077 = 'CURLOPT_EGDSOCKET'
+            [long]227 = 'CURLOPT_EXPECT_100_TIMEOUT_MS'
+            [long]45 = 'CURLOPT_FAILONERROR'
+            [long]10001 = 'CURLOPT_FILE'
+            [long]69 = 'CURLOPT_FILETIME'
+            [long]20200 = 'CURLOPT_FNMATCH_FUNCTION'
+            [long]52 = 'CURLOPT_FOLLOWLOCATION'
+            [long]75 = 'CURLOPT_FORBID_REUSE'
+            [long]74 = 'CURLOPT_FRESH_CONNECT'
+            [long]10134 = 'CURLOPT_FTP_ACCOUNT'
+            [long]10147 = 'CURLOPT_FTP_ALTERNATIVE_TO_USER'
+            [long]110 = 'CURLOPT_FTP_CREATE_MISSING_DIRS'
+            [long]138 = 'CURLOPT_FTP_FILEMETHOD'
+            [long]112 = 'CURLOPT_FTP_RESPONSE_TIMEOUT'
+            [long]137 = 'CURLOPT_FTP_SKIP_PASV_IP'
+            [long]119 = 'CURLOPT_FTP_SSL'
+            [long]154 = 'CURLOPT_FTP_SSL_CCC'
+            [long]106 = 'CURLOPT_FTP_USE_EPRT'
+            [long]85 = 'CURLOPT_FTP_USE_EPSV'
+            [long]188 = 'CURLOPT_FTP_USE_PRET'
+            [long]10017 = 'CURLOPT_FTPPORT'
+            [long]129 = 'CURLOPT_FTPSSLAUTH'
+            [long]210 = 'CURLOPT_GSSAPI_DELEGATION'
+            [long]271 = 'CURLOPT_HAPPY_EYEBALLS_TIMEOUT_MS'
+            [long]274 = 'CURLOPT_HAPROXYPROTOCOL'
+            [long]42 = 'CURLOPT_HEADER'
+            [long]20079 = 'CURLOPT_HEADERFUNCTION'
+            [long]229 = 'CURLOPT_HEADEROPT'
+            [long]10300 = 'CURLOPT_HSTS'
+            [long]299 = 'CURLOPT_HSTS_CTRL'
+            [long]158 = 'CURLOPT_HTTP_CONTENT_DECODING'
+            [long]157 = 'CURLOPT_HTTP_TRANSFER_DECODING'
+            [long]84 = 'CURLOPT_HTTP_VERSION'
+            [long]285 = 'CURLOPT_HTTP09_ALLOWED'
+            [long]10104 = 'CURLOPT_HTTP200ALIASES'
+            [long]107 = 'CURLOPT_HTTPAUTH'
+            [long]80 = 'CURLOPT_HTTPGET'
+            [long]10023 = 'CURLOPT_HTTPHEADER'
+            [long]61 = 'CURLOPT_HTTPPROXYTUNNEL'
+            [long]136 = 'CURLOPT_IGNORE_CONTENT_LENGTH'
+            [long]10009 = 'CURLOPT_INFILE'
+            [long]14 = 'CURLOPT_INFILESIZE'
+            [long]30115 = 'CURLOPT_INFILESIZE_LARGE'
+            [long]10062 = 'CURLOPT_INTERFACE'
+            [long]113 = 'CURLOPT_IPRESOLVE'
+            [long]10170 = 'CURLOPT_ISSUERCERT'
+            [long]40295 = 'CURLOPT_ISSUERCERT_BLOB'
+            [long]245 = 'CURLOPT_KEEP_SENDING_ON_ERROR'
+            [long]10026 = 'CURLOPT_KEYPASSWD'
+            [long]10063 = 'CURLOPT_KRB4LEVEL'
+            [long]139 = 'CURLOPT_LOCALPORT'
+            [long]140 = 'CURLOPT_LOCALPORTRANGE'
+            [long]10224 = 'CURLOPT_LOGIN_OPTIONS'
+            [long]19 = 'CURLOPT_LOW_SPEED_LIMIT'
+            [long]20 = 'CURLOPT_LOW_SPEED_TIME'
+            [long]10217 = 'CURLOPT_MAIL_AUTH'
+            [long]10186 = 'CURLOPT_MAIL_FROM'
+            [long]10187 = 'CURLOPT_MAIL_RCPT'
+            [long]290 = 'CURLOPT_MAIL_RCPT_ALLLOWFAILS'
+            [long]30146 = 'CURLOPT_MAX_RECV_SPEED_LARGE'
+            [long]30145 = 'CURLOPT_MAX_SEND_SPEED_LARGE'
+            [long]288 = 'CURLOPT_MAXAGE_CONN'
+            [long]71 = 'CURLOPT_MAXCONNECTS'
+            [long]114 = 'CURLOPT_MAXFILESIZE'
+            [long]30117 = 'CURLOPT_MAXFILESIZE_LARGE'
+            [long]314 = 'CURLOPT_MAXLIFETIME_CONN'
+            [long]68 = 'CURLOPT_MAXREDIRS'
+            [long]315 = 'CURLOPT_MIME_OPTIONS'
+            [long]51 = 'CURLOPT_NETRC'
+            [long]10118 = 'CURLOPT_NETRC_FILE'
+            [long]160 = 'CURLOPT_NEW_DIRECTORY_PERMS'
+            [long]159 = 'CURLOPT_NEW_FILE_PERMS'
+            [long]44 = 'CURLOPT_NOBODY'
+            [long]43 = 'CURLOPT_NOPROGRESS'
+            [long]10177 = 'CURLOPT_NOPROXY'
+            [long]99 = 'CURLOPT_NOSIGNAL'
+            [long]10174 = 'CURLOPT_PASSWORD'
+            [long]234 = 'CURLOPT_PATH_AS_IS'
+            [long]10230 = 'CURLOPT_PINNEDPUBLICKEY'
+            [long]237 = 'CURLOPT_PIPEWAIT'
+            [long]3 = 'CURLOPT_PORT'
+            [long]47 = 'CURLOPT_POST'
+            [long]10015 = 'CURLOPT_POSTFIELDS'
+            [long]10039 = 'CURLOPT_POSTQUOTE'
+            [long]161 = 'CURLOPT_POSTREDIR'
+            [long]10262 = 'CURLOPT_PRE_PROXY'
+            [long]10093 = 'CURLOPT_PREQUOTE'
+            [long]20312 = 'CURLOPT_PREREQFUNCTION'
+            [long]10103 = 'CURLOPT_PRIVATE'
+            [long]20056 = 'CURLOPT_PROGRESSFUNCTION'
+            [long]181 = 'CURLOPT_PROTOCOLS'
+            [long]10318 = 'CURLOPT_PROTOCOLS_STR'
+            [long]10004 = 'CURLOPT_PROXY'
+            [long]10246 = 'CURLOPT_PROXY_CAINFO'
+            [long]40310 = 'CURLOPT_PROXY_CAINFO_BLOB'
+            [long]10247 = 'CURLOPT_PROXY_CAPATH'
+            [long]10260 = 'CURLOPT_PROXY_CRLFILE'
+            [long]10296 = 'CURLOPT_PROXY_ISSUERCERT'
+            [long]40297 = 'CURLOPT_PROXY_ISSUERCERT_BLOB'
+            [long]10258 = 'CURLOPT_PROXY_KEYPASSWD'
+            [long]10263 = 'CURLOPT_PROXY_PINNEDPUBLICKEY'
+            [long]10235 = 'CURLOPT_PROXY_SERVICE_NAME'
+            [long]10259 = 'CURLOPT_PROXY_SSL_CIPHER_LIST'
+            [long]261 = 'CURLOPT_PROXY_SSL_OPTIONS'
+            [long]249 = 'CURLOPT_PROXY_SSL_VERIFYHOST'
+            [long]248 = 'CURLOPT_PROXY_SSL_VERIFYPEER'
+            [long]10254 = 'CURLOPT_PROXY_SSLCERT'
+            [long]40293 = 'CURLOPT_PROXY_SSLCERT_BLOB'
+            [long]10255 = 'CURLOPT_PROXY_SSLCERTTYPE'
+            [long]10256 = 'CURLOPT_PROXY_SSLKEY'
+            [long]40294 = 'CURLOPT_PROXY_SSLKEY_BLOB'
+            [long]10257 = 'CURLOPT_PROXY_SSLKEYTYPE'
+            [long]250 = 'CURLOPT_PROXY_SSLVERSION'
+            [long]10277 = 'CURLOPT_PROXY_TLS13_CIPHERS'
+            [long]10252 = 'CURLOPT_PROXY_TLSAUTH_PASSWORD'
+            [long]10253 = 'CURLOPT_PROXY_TLSAUTH_TYPE'
+            [long]10251 = 'CURLOPT_PROXY_TLSAUTH_USERNAME'
+            [long]166 = 'CURLOPT_PROXY_TRANSFER_MODE'
+            [long]111 = 'CURLOPT_PROXYAUTH'
+            [long]10228 = 'CURLOPT_PROXYHEADER'
+            [long]10176 = 'CURLOPT_PROXYPASSWORD'
+            [long]59 = 'CURLOPT_PROXYPORT'
+            [long]101 = 'CURLOPT_PROXYTYPE'
+            [long]10175 = 'CURLOPT_PROXYUSERNAME'
+            [long]10006 = 'CURLOPT_PROXYUSERPWD'
+            [long]54 = 'CURLOPT_PUT'
+            [long]322 = 'CURLOPT_QUICK_EXIT'
+            [long]10028 = 'CURLOPT_QUOTE'
+            [long]10076 = 'CURLOPT_RANDOM_FILE'
+            [long]10007 = 'CURLOPT_RANGE'
+            [long]20012 = 'CURLOPT_READFUNCTION'
+            [long]182 = 'CURLOPT_REDIR_PROTOCOLS'
+            [long]10319 = 'CURLOPT_REDIR_PROTOCOLS_STR'
+            [long]10016 = 'CURLOPT_REFERER'
+            [long]10266 = 'CURLOPT_REQUEST_TARGET'
+            [long]10203 = 'CURLOPT_RESOLVE'
+            [long]21 = 'CURLOPT_RESUME_FROM'
+            [long]19913 = 'CURLOPT_RETURNTRANSFER'
+            [long]193 = 'CURLOPT_RTSP_CLIENT_CSEQ'
+            [long]189 = 'CURLOPT_RTSP_REQUEST'
+            [long]194 = 'CURLOPT_RTSP_SERVER_CSEQ'
+            [long]10190 = 'CURLOPT_RTSP_SESSION_ID'
+            [long]10191 = 'CURLOPT_RTSP_STREAM_URI'
+            [long]10192 = 'CURLOPT_RTSP_TRANSPORT'
+            [long]-1 = 'CURLOPT_SAFE_UPLOAD'
+            [long]10289 = 'CURLOPT_SASL_AUTHZID'
+            [long]218 = 'CURLOPT_SASL_IR'
+            [long]10236 = 'CURLOPT_SERVICE_NAME'
+            [long]10100 = 'CURLOPT_SHARE'
+            [long]267 = 'CURLOPT_SOCKS5_AUTH'
+            [long]180 = 'CURLOPT_SOCKS5_GSSAPI_NEC'
+            [long]10179 = 'CURLOPT_SOCKS5_GSSAPI_SERVICE'
+            [long]151 = 'CURLOPT_SSH_AUTH_TYPES'
+            [long]268 = 'CURLOPT_SSH_COMPRESSION'
+            [long]10162 = 'CURLOPT_SSH_HOST_PUBLIC_KEY_MD5'
+            [long]10311 = 'CURLOPT_SSH_HOST_PUBLIC_KEY_SHA256'
+            [long]20316 = 'CURLOPT_SSH_HOSTKEYFUNCTION'
+            [long]10183 = 'CURLOPT_SSH_KNOWNHOSTS'
+            [long]10153 = 'CURLOPT_SSH_PRIVATE_KEYFILE'
+            [long]10152 = 'CURLOPT_SSH_PUBLIC_KEYFILE'
+            [long]10083 = 'CURLOPT_SSL_CIPHER_LIST'
+            [long]10298 = 'CURLOPT_SSL_EC_CURVES'
+            [long]226 = 'CURLOPT_SSL_ENABLE_ALPN'
+            [long]225 = 'CURLOPT_SSL_ENABLE_NPN'
+            [long]233 = 'CURLOPT_SSL_FALSESTART'
+            [long]216 = 'CURLOPT_SSL_OPTIONS'
+            [long]150 = 'CURLOPT_SSL_SESSIONID_CACHE'
+            [long]10328 = 'CURLOPT_SSL_SIGNATURE_ALGORITHMS'
+            [long]81 = 'CURLOPT_SSL_VERIFYHOST'
+            [long]64 = 'CURLOPT_SSL_VERIFYPEER'
+            [long]232 = 'CURLOPT_SSL_VERIFYSTATUS'
+            [long]10025 = 'CURLOPT_SSLCERT'
+            [long]40291 = 'CURLOPT_SSLCERT_BLOB'
+            [long]10086 = 'CURLOPT_SSLCERTTYPE'
+            [long]10089 = 'CURLOPT_SSLENGINE'
+            [long]90 = 'CURLOPT_SSLENGINE_DEFAULT'
+            [long]10087 = 'CURLOPT_SSLKEY'
+            [long]40292 = 'CURLOPT_SSLKEY_BLOB'
+            [long]10088 = 'CURLOPT_SSLKEYTYPE'
+            [long]32 = 'CURLOPT_SSLVERSION'
+            [long]10037 = 'CURLOPT_STDERR'
+            [long]239 = 'CURLOPT_STREAM_WEIGHT'
+            [long]265 = 'CURLOPT_SUPPRESS_CONNECT_HEADERS'
+            [long]244 = 'CURLOPT_TCP_FASTOPEN'
+            [long]213 = 'CURLOPT_TCP_KEEPALIVE'
+            [long]326 = 'CURLOPT_TCP_KEEPCNT'
+            [long]214 = 'CURLOPT_TCP_KEEPIDLE'
+            [long]215 = 'CURLOPT_TCP_KEEPINTVL'
+            [long]121 = 'CURLOPT_TCP_NODELAY'
+            [long]10070 = 'CURLOPT_TELNETOPTIONS'
+            [long]178 = 'CURLOPT_TFTP_BLKSIZE'
+            [long]242 = 'CURLOPT_TFTP_NO_OPTIONS'
+            [long]33 = 'CURLOPT_TIMECONDITION'
+            [long]13 = 'CURLOPT_TIMEOUT'
+            [long]155 = 'CURLOPT_TIMEOUT_MS'
+            [long]34 = 'CURLOPT_TIMEVALUE'
+            [long]30270 = 'CURLOPT_TIMEVALUE_LARGE'
+            [long]10276 = 'CURLOPT_TLS13_CIPHERS'
+            [long]10205 = 'CURLOPT_TLSAUTH_PASSWORD'
+            [long]10206 = 'CURLOPT_TLSAUTH_TYPE'
+            [long]10204 = 'CURLOPT_TLSAUTH_USERNAME'
+            [long]207 = 'CURLOPT_TRANSFER_ENCODING'
+            [long]53 = 'CURLOPT_TRANSFERTEXT'
+            [long]10231 = 'CURLOPT_UNIX_SOCKET_PATH'
+            [long]105 = 'CURLOPT_UNRESTRICTED_AUTH'
+            [long]281 = 'CURLOPT_UPKEEP_INTERVAL_MS'
+            [long]46 = 'CURLOPT_UPLOAD'
+            [long]280 = 'CURLOPT_UPLOAD_BUFFERSIZE'
+            [long]10002 = 'CURLOPT_URL'
+            [long]10018 = 'CURLOPT_USERAGENT'
+            [long]10173 = 'CURLOPT_USERNAME'
+            [long]10005 = 'CURLOPT_USERPWD'
+            [long]41 = 'CURLOPT_VERBOSE'
+            [long]197 = 'CURLOPT_WILDCARDMATCH'
+            [long]20011 = 'CURLOPT_WRITEFUNCTION'
+            [long]10029 = 'CURLOPT_WRITEHEADER'
+            [long]320 = 'CURLOPT_WS_OPTIONS'
+            [long]20219 = 'CURLOPT_XFERINFOFUNCTION'
+            [long]10220 = 'CURLOPT_XOAUTH2_BEARER'
+        }
+
+        function New-PhpCurlHandleObject([AllPhp.CurlCore.CurlEasyState]$easy, $phpOpts = $null) {
+            if ($null -eq $phpOpts) { $phpOpts = @{} }
+            $props = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+            $priv = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+            $unset = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+            $obj = [pscustomobject]@{
+                PhpType='object'; Id=(New-PhpObjectId); Class='CurlHandle'
+                Props=$props; PrivateProps=$priv; UnsetProps=$unset
+                CurlEasy=$easy; CurlPhpOpts=$phpOpts
+            }
+            if (-not $state.ParsingInternalPrelude) { [void]$state.TrackedObjects.Add($obj) }
+            return $obj
+        }
+        $script:CurlExecStack = [System.Collections.Generic.Stack[object]]::new()
+        function New-PhpCurlCopyObject($orig) {
+            $easyCopy = $orig.CurlEasy.CloneState()
+            $optsCopy = @{}
+            if ($null -ne $orig.CurlPhpOpts) {
+                foreach ($k in $orig.CurlPhpOpts.Keys) { $optsCopy[$k] = $orig.CurlPhpOpts[$k] }
+            }
+            $cp = New-PhpCurlHandleObject $easyCopy $optsCopy
+            if ($orig.PSObject.Properties['PrivateProps'] -and $null -ne $orig.PrivateProps) {
+                foreach ($kv in $orig.PrivateProps.GetEnumerator()) {
+                    $cp.PrivateProps[$kv.Key] = $kv.Value
+                }
+            }
+            return $cp
+        }
+        function Resolve-PhpCurlHandleArg($arg, [string]$caller, [int]$pIdx = 1, [string]$pName = 'handle') {
+            $v = $arg; if (Is-PhpRefCell $v) { $v = $v.Value }
+            if ($null -eq $v -or -not (Is-PhpObject $v) -or $v.Class -cne 'CurlHandle' -or -not $v.PSObject.Properties['CurlEasy']) {
+                Throw-PhpError 'TypeError' ($caller + '(): Argument #' + $pIdx + ' ($' + $pName + ') must be of type CurlHandle, ' + (Get-PhpBuiltinTypeName $v) + ' given')
+            }
+            return $v
+        }
+        function Resolve-PhpCurlMultiArg($arg, [string]$caller, [int]$pIdx = 1, [string]$pName = 'multi_handle') {
+            $v = $arg; if (Is-PhpRefCell $v) { $v = $v.Value }
+            if ($null -eq $v -or -not (Is-PhpObject $v) -or $v.Class -cne 'CurlMultiHandle' -or -not $v.PSObject.Properties['CurlMulti']) {
+                Throw-PhpError 'TypeError' ($caller + '(): Argument #' + $pIdx + ' ($' + $pName + ') must be of type CurlMultiHandle, ' + (Get-PhpBuiltinTypeName $v) + ' given')
+            }
+            return $v
+        }
+        function Resolve-PhpCurlShareArg($arg, [string]$caller, [int]$pIdx = 1, [string]$pName = 'share_handle') {
+            $v = $arg; if (Is-PhpRefCell $v) { $v = $v.Value }
+            if ($null -eq $v -or -not (Is-PhpObject $v) -or $v.Class -cne 'CurlShareHandle' -or -not $v.PSObject.Properties['CurlShare']) {
+                Throw-PhpError 'TypeError' ($caller + '(): Argument #' + $pIdx + ' ($' + $pName + ') must be of type CurlShareHandle, ' + (Get-PhpBuiltinTypeName $v) + ' given')
+            }
+            return $v
+        }
+        function Assert-PhpCurlCallback($val, [string]$caller, [string]$argDesc, [string]$optName) {
+            if ($null -eq $val) { return $null }
+            try {
+                [void](Assert-PhpValueCallable $val 'Closure::fromCallable')
+                return $val
+            } catch {
+                $th = Get-PhpThrown $_
+                $reason = 'invalid callback'
+                if ($null -ne $th -and $th.PSObject.Properties['Props'] -and $th.Props.ContainsKey('message')) {
+                    Remove-PhpCaughtThrown $_
+                    $rawMsg = Get-PhpHostText $th.Props['message']
+                    $pfx = 'Failed to create closure from callable: '
+                    if ($rawMsg.StartsWith($pfx, [System.StringComparison]::Ordinal)) {
+                        $reason = $rawMsg.Substring($pfx.Length)
+                    } else {
+                        $reason = $rawMsg
+                    }
+                }
+                Throw-PhpError 'TypeError' ($caller + '(): ' + $argDesc + ' must be a valid callback for option ' + $optName + ', ' + $reason)
+            }
+        }
+        function Write-PhpCurlStreamBytes($stream, [byte[]]$data) {
+            if ($null -eq $stream -or $null -eq $data -or $data.Length -eq 0) { return 0 }
+            $resId = if ($stream.PSObject.Properties['ResourceId']) { [long]$stream.ResourceId } else { [long]0 }
+            if ($resId -eq 2) { Write-PhpBytesDirect ([AllPhp.ByteValues.PhpBytes]::FromBytes($data)) $false; return $data.Length }
+            if ($resId -eq 3) { Write-PhpBytesDirect ([AllPhp.ByteValues.PhpBytes]::FromBytes($data)) $true; return $data.Length }
+            if ($stream.PSObject.Properties['StreamKind'] -and $stream.StreamKind -ceq 'memory') {
+                $curPos = if ($stream.PSObject.Properties['StreamPos']) { [long]$stream.StreamPos } else { [long]0 }
+                $oldBuf = if ($stream.PSObject.Properties['StreamDataBytes'] -and $null -ne $stream.StreamDataBytes) { [byte[]]$stream.StreamDataBytes } else { [byte[]]@() }
+                $needLen = [int]($curPos + $data.Length)
+                $newBuf = if ($oldBuf.Length -ge $needLen) { $oldBuf } else { $b = [byte[]]::new($needLen); if ($oldBuf.Length -gt 0) { [Array]::Copy($oldBuf, 0, $b, 0, $oldBuf.Length) }; $b }
+                [Array]::Copy($data, 0, $newBuf, [int]$curPos, $data.Length)
+                if ($stream.PSObject.Properties['StreamDataBytes']) { $stream.StreamDataBytes = $newBuf } else { $stream | Add-Member -NotePropertyName StreamDataBytes -NotePropertyValue $newBuf -Force }
+                $np = $curPos + $data.Length
+                if ($stream.PSObject.Properties['StreamPos']) { $stream.StreamPos = $np } else { $stream | Add-Member -NotePropertyName StreamPos -NotePropertyValue $np -Force }
+                return $data.Length
+            }
+            $sPath = if ($stream.PSObject.Properties['StreamPath']) { [string]$stream.StreamPath } else { '' }
+            if (-not [string]::IsNullOrEmpty($sPath)) {
+                $curPos = if ($stream.PSObject.Properties['StreamPos']) { [long]$stream.StreamPos } else { [long]0 }
+                if ($sPath -ieq 'nul' -or $sPath -ieq '/dev/null') {
+                    $np = $curPos + $data.Length
+                    if ($stream.PSObject.Properties['StreamPos']) { $stream.StreamPos = $np } else { $stream | Add-Member -NotePropertyName StreamPos -NotePropertyValue $np -Force }
+                    return $data.Length
+                }
+                $fs = [IO.File]::Open($sPath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::Write, [IO.FileShare]::ReadWrite)
+                try {
+                    if ($fs.CanSeek) { [void]$fs.Seek($curPos, [IO.SeekOrigin]::Begin) }
+                    $fs.Write($data, 0, $data.Length)
+                    $np = $curPos + $data.Length
+                    if ($stream.PSObject.Properties['StreamPos']) { $stream.StreamPos = $np } else { $stream | Add-Member -NotePropertyName StreamPos -NotePropertyValue $np -Force }
+                    return $data.Length
+                } finally { $fs.Dispose() }
+            }
+            return 0
+        }
+        function Read-PhpCurlStreamBytes($stream, [int]$maxLen) {
+            if ($null -eq $stream -or $maxLen -le 0) { return ([byte[]]@()) }
+            $curPos = if ($stream.PSObject.Properties['StreamPos']) { [long]$stream.StreamPos } else { [long]0 }
+            if ($stream.PSObject.Properties['StreamDataBytes'] -and $null -ne $stream.StreamDataBytes) {
+                $raw = [byte[]]$stream.StreamDataBytes
+                $avail = [Math]::Max(0L, [long]$raw.Length - $curPos)
+                $take = [int][Math]::Min([long]$maxLen, $avail)
+                if ($take -le 0) { return ([byte[]]@()) }
+                $out = [byte[]]::new($take)
+                [Array]::Copy($raw, [int]$curPos, $out, 0, $take)
+                $stream.StreamPos = $curPos + $take
+                return $out
+            }
+            $sPath = if ($stream.PSObject.Properties['StreamPath']) { [string]$stream.StreamPath } else { '' }
+            if (-not [string]::IsNullOrEmpty($sPath) -and [IO.File]::Exists($sPath)) {
+                $fs = [IO.File]::Open($sPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+                try {
+                    $take = $maxLen
+                    if ($fs.CanSeek) {
+                        $avail = [Math]::Max(0L, $fs.Length - $curPos)
+                        $take = [int][Math]::Min([long]$maxLen, $avail)
+                        if ($take -le 0) { return ([byte[]]@()) }
+                        [void]$fs.Seek($curPos, [IO.SeekOrigin]::Begin)
+                    }
+                    $out = [byte[]]::new($take)
+                    $got = $fs.Read($out, 0, $take)
+                    if ($got -le 0) { return ([byte[]]@()) }
+                    if ($got -lt $take) { [Array]::Resize([ref]$out, $got) }
+                    if ($stream.PSObject.Properties['StreamPos']) { $stream.StreamPos = $curPos + $got } else { $stream | Add-Member -NotePropertyName StreamPos -NotePropertyValue ($curPos + $got) -Force }
+                    return $out
+                } finally { $fs.Dispose() }
+            }
+            return ([byte[]]@())
+        }
+        function Set-PhpCurlOptionOne($chObj, [long]$optId, $val, [string]$caller) {
+            $easy = $chObj.CurlEasy
+            $po = $chObj.CurlPhpOpts
+            $priv = $chObj.PrivateProps
+            if (-not $script:ValidCurlOptMap.ContainsKey($optId)) {
+                Throw-PhpError 'ValueError' ($caller + '(): Argument #2 ($option) is not a valid cURL option')
+            }
+            $optName = [string]$script:ValidCurlOptMap[$optId]
+            $cbArgDesc = if ($caller -ceq 'curl_setopt_array') { 'Argument #2 ($options)' } else { 'Argument #3 ($value)' }
+            $readOptStr = {
+                param($v, [bool]$forbidNull = $true)
+                if ($null -eq $v) { return $null }
+                $b = ConvertTo-PhpBuiltinBytes $v $caller 3 'value'
+                if ($forbidNull -and [Array]::IndexOf($b.ToArray(), [byte]0) -ge 0) {
+                    Throw-PhpError 'ValueError' ($caller + '(): cURL option must not contain any null bytes')
+                }
+                return (Get-PhpHostText $b)
+            }
+            $setPrivOpt = {
+                param([string]$k, $v)
+                if ($null -eq $v) { [void]$priv.Remove('__opt_' + $optId); $po.Remove($k) }
+                else { $priv['__opt_' + $optId] = $v; $po[$k] = $v }
+            }
+            switch ($optId) {
+                20011 { $cbv = Assert-PhpCurlCallback $val $caller $cbArgDesc $optName; & $setPrivOpt 'WriteFn' $cbv; return $true }
+                20079 { $cbv = Assert-PhpCurlCallback $val $caller $cbArgDesc $optName; & $setPrivOpt 'HeaderFn' $cbv; return $true }
+                20012 { $cbv = Assert-PhpCurlCallback $val $caller $cbArgDesc $optName; & $setPrivOpt 'ReadFn' $cbv; return $true }
+                20056 { $cbv = Assert-PhpCurlCallback $val $caller $cbArgDesc $optName; & $setPrivOpt 'ProgressFn' $cbv; return $true }
+                20219 { $cbv = Assert-PhpCurlCallback $val $caller $cbArgDesc $optName; & $setPrivOpt 'XferinfoFn' $cbv; return $true }
+                20094 { $cbv = Assert-PhpCurlCallback $val $caller $cbArgDesc $optName; & $setPrivOpt 'DebugFn' $cbv; return $true }
+                20312 { $cbv = Assert-PhpCurlCallback $val $caller $cbArgDesc $optName; & $setPrivOpt 'PrereqFn' $cbv; return $true }
+                20200 { $cbv = Assert-PhpCurlCallback $val $caller $cbArgDesc $optName; & $setPrivOpt 'FnmatchFn' $cbv; return $true }
+                20316 { $cbv = Assert-PhpCurlCallback $val $caller $cbArgDesc $optName; & $setPrivOpt 'SshHostkeyFn' $cbv; return $true }
+                10001 {
+                    if ($null -eq $val) { & $setPrivOpt 'WriteStream' $null; return $true }
+                    if (-not ($val -is [pscustomobject] -and $val.PSObject.Properties['IsPhpResource'] -and [bool]$val.IsPhpResource)) { Throw-PhpError 'TypeError' ($caller + '(): Argument #3 ($value) must be a valid File-Handle') }
+                    & $setPrivOpt 'WriteStream' $val; return $true
+                }
+                10009 {
+                    if ($null -eq $val) { & $setPrivOpt 'InfileStream' $null; return $true }
+                    if (-not ($val -is [pscustomobject] -and $val.PSObject.Properties['IsPhpResource'] -and [bool]$val.IsPhpResource)) { Throw-PhpError 'TypeError' ($caller + '(): Argument #3 ($value) must be a valid File-Handle') }
+                    & $setPrivOpt 'InfileStream' $val; return $true
+                }
+                10029 {
+                    if ($null -eq $val) { & $setPrivOpt 'HeaderStream' $null; return $true }
+                    if (-not ($val -is [pscustomobject] -and $val.PSObject.Properties['IsPhpResource'] -and [bool]$val.IsPhpResource)) { Throw-PhpError 'TypeError' ($caller + '(): Argument #3 ($value) must be a valid File-Handle') }
+                    & $setPrivOpt 'HeaderStream' $val; return $true
+                }
+                10037 {
+                    if ($null -eq $val) { & $setPrivOpt 'StderrStream' $null; return $true }
+                    if (-not ($val -is [pscustomobject] -and $val.PSObject.Properties['IsPhpResource'] -and [bool]$val.IsPhpResource)) { Throw-PhpError 'TypeError' ($caller + '(): Argument #3 ($value) must be a valid File-Handle') }
+                    & $setPrivOpt 'StderrStream' $val; return $true
+                }
+                10103 { & $setPrivOpt 'Private' $val; return $true }
+                10100 {
+                    if ($null -eq $val) { $easy.ShareState = $null; & $setPrivOpt 'ShareObj' $null; return $true }
+                    if (-not (Is-PhpObject $val) -or ($val.Class -cne 'CurlShareHandle' -and $val.Class -cne 'CurlSharePersistentHandle') -or -not $val.PSObject.Properties['CurlShare']) {
+                        Throw-PhpError 'TypeError' ($caller + '(): Argument #3 ($value) must be an instance of CurlShareHandle or CurlSharePersistentHandle')
+                    }
+                    $easy.ShareState = $val.CurlShare; & $setPrivOpt 'ShareObj' $val; return $true
+                }
+                10002 {
+                    $u = & $readOptStr $val $true
+                    $easy.UpdateNormalizedUrl($(if ($null -eq $u) { '' } else { $u }))
+                    return $true
+                }
+                19913 { $easy.ReturnTransfer = Is-Truthy $val; return $true }
+                42 { $easy.IncludeHeaderInOutput = Is-Truthy $val; return $true }
+                2 { $easy.HeaderOutEnabled = Is-Truthy $val; return $true }
+                44 { $easy.Nobody = Is-Truthy $val; $easy.RefreshEffectiveMethodUnexec(); return $true }
+                47 { $easy.IsPost = Is-Truthy $val; if ($easy.IsPost) { $easy.HttpGet=$false; $easy.IsPut=$false; $easy.IsUpload=$false }; $easy.RefreshEffectiveMethodUnexec(); return $true }
+                80 { $easy.HttpGet = Is-Truthy $val; if ($easy.HttpGet) { $easy.IsPost=$false; $easy.IsPut=$false; $easy.IsUpload=$false; $easy.HasPostFieldsRaw=$false; $easy.HasPostFieldsMultipart=$false; $easy.CustomRequest=$null }; $easy.RefreshEffectiveMethodUnexec(); return $true }
+                54 { $easy.IsPut = Is-Truthy $val; $easy.RefreshEffectiveMethodUnexec(); return $true }
+                46 { $easy.IsUpload = Is-Truthy $val; $easy.RefreshEffectiveMethodUnexec(); return $true }
+                10036 { $easy.CustomRequest = & $readOptStr $val $true; $easy.RefreshEffectiveMethodUnexec(); return $true }
+                10015 {
+                    if ($null -eq $val) {
+                        $easy.HasPostFieldsRaw = $false; $easy.PostFieldsRaw = $null
+                        $easy.HasPostFieldsMultipart = $false; $easy.PostFieldsMultipart = $null
+                    } elseif (Is-PhpArray $val) {
+                        $easy.HasPostFieldsRaw = $false; $easy.PostFieldsRaw = $null
+                        $easy.HasPostFieldsMultipart = $true
+                        $list = [System.Collections.Generic.List[AllPhp.CurlCore.CurlPostFieldItem]]::new()
+                        foreach ($pk in $val.Items.Keys) {
+                            $pv = $val.Items[$pk]; if (Is-PhpRefCell $pv) { $pv = $pv.Value }
+                            $kTxt = if ($pk.IsInteger) { [string]$pk.IntegerValue } else { Get-PhpHostText $pk.BytesValue }
+                            $pfVals = if (Is-PhpArray $pv) { @($pv.Items.Values) } else { @($pv) }
+                            foreach ($subV in $pfVals) {
+                                $sv = if (Is-PhpRefCell $subV) { $subV.Value } else { $subV }
+                                $item = [AllPhp.CurlCore.CurlPostFieldItem]::new()
+                                $item.Name = $kTxt
+                                if ((Is-PhpObject $sv) -and $sv.Class -ceq 'CURLFile') {
+                                    $item.IsFile = $true
+                                    $item.FilePath = if ($sv.Props.ContainsKey('name')) { Get-PhpHostText (To-PhpBytes $sv.Props['name']) } else { '' }
+                                    $item.MimeType = if ($sv.Props.ContainsKey('mime')) { Get-PhpHostText (To-PhpBytes $sv.Props['mime']) } else { '' }
+                                    $pf = if ($sv.Props.ContainsKey('postname')) { Get-PhpHostText (To-PhpBytes $sv.Props['postname']) } else { '' }
+                                    $item.PostFileName = if ([string]::IsNullOrEmpty($pf)) { [IO.Path]::GetFileName($item.FilePath) } else { $pf }
+                                } elseif ((Is-PhpObject $sv) -and $sv.Class -ceq 'CURLStringFile') {
+                                    $item.IsStringFile = $true
+                                    $item.RawBytes = if ($sv.Props.ContainsKey('data')) { (To-PhpBytes $sv.Props['data']).ToArray() } else { [byte[]]@() }
+                                    $item.PostFileName = if ($sv.Props.ContainsKey('postname')) { Get-PhpHostText (To-PhpBytes $sv.Props['postname']) } else { '' }
+                                    $item.MimeType = if ($sv.Props.ContainsKey('mime')) { Get-PhpHostText (To-PhpBytes $sv.Props['mime']) } else { 'application/octet-stream' }
+                                } else {
+                                    $item.RawBytes = (ConvertTo-PhpBuiltinBytes $sv $caller 3 'value').ToArray()
+                                }
+                                [void]$list.Add($item)
+                            }
+                        }
+                        $easy.PostFieldsMultipart = $list
+                    } else {
+                        $easy.HasPostFieldsMultipart = $false; $easy.PostFieldsMultipart = $null
+                        $easy.HasPostFieldsRaw = $true
+                        $easy.PostFieldsRaw = (ConvertTo-PhpBuiltinBytes $val $caller 3 'value').ToArray()
+                    }
+                    $easy.RefreshEffectiveMethodUnexec()
+                    return $true
+                }
+                10023 {
+                    $easy.HttpHeaders.Clear()
+                    if ($null -ne $val) {
+                        if (-not (Is-PhpArray $val)) { Throw-PhpError 'TypeError' ($caller + '(): Argument #3 ($value) must be of type array for option CURLOPT_HTTPHEADER') }
+                        foreach ($hv in $val.Items.Values) {
+                            $hvs = if (Is-PhpRefCell $hv) { $hv.Value } else { $hv }
+                            $hs = & $readOptStr $hvs $true
+                            if ($null -ne $hs) { [void]$easy.HttpHeaders.Add($hs) }
+                        }
+                    }
+                    return $true
+                }
+                10018 { $easy.UserAgent = & $readOptStr $val $true; return $true }
+                10016 { $easy.Referer = & $readOptStr $val $true; return $true }
+                10022 { $easy.CookieHeader = & $readOptStr $val $true; return $true }
+                10031 {
+                    $cf = & $readOptStr $val $true
+                    if (-not [string]::IsNullOrEmpty($cf) -and -not (Test-PhpOpenBasedir $cf $caller $true)) { return $false }
+                    $easy.CookieFile = $cf; return $true
+                }
+                10082 {
+                    $cj = & $readOptStr $val $true
+                    if (-not [string]::IsNullOrEmpty($cj) -and -not (Test-PhpOpenBasedir $cj $caller $true)) { return $false }
+                    $easy.CookieJar = $cj; return $true
+                }
+                10135 {
+                    $cl = & $readOptStr $val $true
+                    if ($null -ne $cl) { $easy.AddCookieListLine($cl) }
+                    return $true
+                }
+                96 { $easy.CookieSession = Is-Truthy $val; return $true }
+                10102 {
+                    if ($null -eq $val) { $easy.HasAcceptEncodingOption = $false; $easy.AcceptEncoding = $null }
+                    else { $easy.HasAcceptEncodingOption = $true; $easy.AcceptEncoding = & $readOptStr $val $true }
+                    return $true
+                }
+                52 {
+                    if ($val -is [bool]) { $easy.FollowLocation = if ($val) { 1 } else { 0 } }
+                    else { $fl = [int](To-PhpInt $val); $easy.FollowLocation = if ($fl -lt 0 -or $fl -gt 3) { 1 } else { $fl } }
+                    return $true
+                }
+                68 { $easy.MaxRedirs = To-PhpInt $val; return $true }
+                58 { $easy.AutoReferer = Is-Truthy $val; return $true }
+                161 { $easy.PostRedir = To-PhpInt $val; return $true }
+                84 { $easy.HttpVersion = [int](To-PhpInt $val); return $true }
+                13 { $easy.TimeoutMs = (To-PhpInt $val) * 1000L; return $true }
+                155 { $easy.TimeoutMs = To-PhpInt $val; return $true }
+                78 { $easy.ConnectTimeoutMs = (To-PhpInt $val) * 1000L; return $true }
+                156 { $easy.ConnectTimeoutMs = To-PhpInt $val; return $true }
+                10004 { $easy.Proxy = & $readOptStr $val $true; return $true }
+                59 { $easy.ProxyPort = To-PhpInt $val; return $true }
+                101 { $easy.ProxyType = [int](To-PhpInt $val); return $true }
+                10006 { $easy.ProxyUserPwd = & $readOptStr $val $true; return $true }
+                10005 { $easy.UserPwd = & $readOptStr $val $true; return $true }
+                10173 { $easy.Username = & $readOptStr $val $true; return $true }
+                10174 { $easy.Password = & $readOptStr $val $true; return $true }
+                107 { $easy.HttpAuth = To-PhpInt $val; return $true }
+                64 { $easy.SslVerifyPeer = Is-Truthy $val; return $true }
+                81 {
+                    if ($val -is [bool]) {
+                        if ($val) {
+                            Write-PhpDiagnostic 8 ($caller + '(): CURLOPT_SSL_VERIFYHOST no longer accepts the value 1, value 2 will be used instead')
+                            $easy.SslVerifyHost = 2
+                        } else { $easy.SslVerifyHost = 0 }
+                    } else {
+                        $vh = [int](To-PhpInt $val)
+                        if ($vh -eq 1) {
+                            Write-PhpDiagnostic 8 ($caller + '(): CURLOPT_SSL_VERIFYHOST no longer accepts the value 1, value 2 will be used instead')
+                            $easy.SslVerifyHost = 2
+                        } else { $easy.SslVerifyHost = $vh }
+                    }
+                    return $true
+                }
+                10065 { $s = & $readOptStr $val $true; $easy.CaInfo = if ($null -eq $s) { '' } else { $s }; return $true }
+                10097 { $s = & $readOptStr $val $true; $easy.CaPath = if ($null -eq $s) { '' } else { $s }; return $true }
+                10025 { $easy.SslCert = & $readOptStr $val $true; return $true }
+                10087 { $easy.SslKey = & $readOptStr $val $true; return $true }
+                10328 { $easy.SslSigAlgs = & $readOptStr $val $true; return $true }
+                181 {
+                    $bm = To-PhpInt $val
+                    if (($bm -band 1024L) -ne 0 -and $state.Ini.ContainsKey('open_basedir') -and -not [string]::IsNullOrWhiteSpace([string]$state.Ini['open_basedir'])) {
+                        Write-PhpDiagnostic 2 ($caller + '(): CURLPROTO_FILE cannot be activated when an open_basedir is set')
+                        return $false
+                    }
+                    $easy.ProtocolsBitmask = $bm; return $true
+                }
+                10318 {
+                    $pstr = & $readOptStr $val $true
+                    if (-not [string]::IsNullOrEmpty($pstr) -and ($pstr -imatch '(^|,|\s)(file|all)(,|\s|$)') -and $state.Ini.ContainsKey('open_basedir') -and -not [string]::IsNullOrWhiteSpace([string]$state.Ini['open_basedir'])) {
+                        Write-PhpDiagnostic 2 ($caller + '(): The FILE protocol cannot be activated when an open_basedir is set')
+                        return $false
+                    }
+                    $easy.ProtocolsStr = $pstr; return $true
+                }
+                182 { $easy.RedirProtocolsBitmask = To-PhpInt $val; return $true }
+                10319 { $easy.RedirProtocolsStr = & $readOptStr $val $true; return $true }
+                41 { $easy.Verbose = Is-Truthy $val; return $true }
+                43 { $easy.NoProgress = Is-Truthy $val; return $true }
+                -1 { $easy.SafeUpload = Is-Truthy $val; return $true }
+                14 { $easy.InfileSize = To-PhpInt $val; return $true }
+                30115 { $easy.InfileSize = To-PhpInt $val; return $true }
+                10007 { $easy.RangeSpec = & $readOptStr $val $true; return $true }
+                21 { $easy.ResumeFrom = To-PhpInt $val; return $true }
+                45 { $easy.FailOnError = Is-Truthy $val; return $true }
+                75 { $easy.ForbidReuse = Is-Truthy $val; return $true }
+                74 { $easy.FreshConnect = Is-Truthy $val; return $true }
+                3 { $easy.PortOverride = To-PhpInt $val; return $true }
+                default { $easy.RawOptionTags[[int]$optId] = $val; return $true }
+            }
+        }
+        function Invoke-PhpCurlEasyExecute($chObj) {
+            $easy = $chObj.CurlEasy
+            $po = $chObj.CurlPhpOpts
+            $resolveOpenCurlStream = {
+                param([string]$optKey)
+                if (-not $po.ContainsKey($optKey)) { return $null }
+                $sObj = $po[$optKey]
+                if ($null -eq $sObj) { return $null }
+                if ($sObj.PSObject.Properties['IsClosed'] -and [bool]$sObj.IsClosed) {
+                    $po[$optKey] = $null
+                    return $null
+                }
+                return $sObj
+            }
+            $execCtx = @{
+                ChObj = $chObj
+                ErrHolder = @{ Err = $null }
+                WriteFn = $(if ($po.ContainsKey('WriteFn')) { $po['WriteFn'] } else { $null })
+                WriteStream = (& $resolveOpenCurlStream 'WriteStream')
+                HeaderFn = $(if ($po.ContainsKey('HeaderFn')) { $po['HeaderFn'] } else { $null })
+                HeaderStream = (& $resolveOpenCurlStream 'HeaderStream')
+                ReadFn = $(if ($po.ContainsKey('ReadFn')) { $po['ReadFn'] } else { $null })
+                InfileStream = (& $resolveOpenCurlStream 'InfileStream')
+                ProgressFn = $(if ($po.ContainsKey('ProgressFn')) { $po['ProgressFn'] } else { $null })
+                XferinfoFn = $(if ($po.ContainsKey('XferinfoFn')) { $po['XferinfoFn'] } else { $null })
+                DebugFn = $(if ($po.ContainsKey('DebugFn')) { $po['DebugFn'] } else { $null })
+                PrereqFn = $(if ($po.ContainsKey('PrereqFn')) { $po['PrereqFn'] } else { $null })
+                StderrStream = (& $resolveOpenCurlStream 'StderrStream')
+            }
+            $cb = [AllPhp.CurlCore.CurlCallbacks]::new()
+            $execCtx['Cb'] = $cb
+            $cb.OnDefaultOutput = [Action[byte[]]]{
+                param([byte[]]$d)
+                if ($null -ne $d -and $d.Length -gt 0) {
+                    Write-PhpBytes ([AllPhp.ByteValues.PhpBytes]::FromBytes($d))
+                }
+            }
+            if ($null -ne $execCtx.WriteFn) {
+                $cb.OnWrite = [Func[byte[], int]]{
+                    param([byte[]]$d)
+                    $cx = $script:CurlExecStack.Peek()
+                    $pb = if ($null -eq $d -or $d.Length -eq 0) { [AllPhp.ByteValues.PhpBytes]::Empty } else { [AllPhp.ByteValues.PhpBytes]::FromBytes($d) }
+                    try {
+                        $ret = Invoke-PhpValueCallable $cx.WriteFn @($cx.ChObj, $pb)
+                        return [int](To-PhpInt $ret)
+                    } catch { $cx.ErrHolder.Err = $_; throw }
+                }
+            } elseif ($null -ne $execCtx.WriteStream) {
+                $cb.OnWrite = [Func[byte[], int]]{
+                    param([byte[]]$d)
+                    $cx = $script:CurlExecStack.Peek()
+                    return [int](Write-PhpCurlStreamBytes $cx.WriteStream $d)
+                }
+            }
+            if ($null -ne $execCtx.HeaderFn) {
+                $cb.OnHeader = [Func[byte[], int]]{
+                    param([byte[]]$d)
+                    $cx = $script:CurlExecStack.Peek()
+                    $pb = if ($null -eq $d -or $d.Length -eq 0) { [AllPhp.ByteValues.PhpBytes]::Empty } else { [AllPhp.ByteValues.PhpBytes]::FromBytes($d) }
+                    try {
+                        $ret = Invoke-PhpValueCallable $cx.HeaderFn @($cx.ChObj, $pb)
+                        return [int](To-PhpInt $ret)
+                    } catch { $cx.ErrHolder.Err = $_; throw }
+                }
+            } elseif ($null -ne $execCtx.HeaderStream) {
+                $cb.OnHeader = [Func[byte[], int]]{
+                    param([byte[]]$d)
+                    $cx = $script:CurlExecStack.Peek()
+                    return [int](Write-PhpCurlStreamBytes $cx.HeaderStream $d)
+                }
+            }
+            if ($null -ne $execCtx.ReadFn) {
+                $cb.OnRead = [Func[int, byte[]]]{
+                    param([int]$mx)
+                    $cx = $script:CurlExecStack.Peek()
+                    try {
+                        $ret = Invoke-PhpValueCallable $cx.ReadFn @($cx.ChObj, $cx.InfileStream, [long]$mx)
+                        if ($ret -is [long] -and $ret -eq 268435456L) { $cx.Cb.ReadAborted = $true; return ([byte[]]@()) }
+                        if (($ret -is [AllPhp.ByteValues.PhpBytes]) -or ($ret -is [string])) {
+                            return [byte[]]((To-PhpBytes $ret).ToArray())
+                        }
+                        return ([byte[]]@())
+                    } catch { $cx.ErrHolder.Err = $_; throw }
+                }
+            } elseif ($null -ne $execCtx.InfileStream) {
+                $cb.OnRead = [Func[int, byte[]]]{
+                    param([int]$mx)
+                    $cx = $script:CurlExecStack.Peek()
+                    return [byte[]](Read-PhpCurlStreamBytes $cx.InfileStream $mx)
+                }
+            }
+            if ($null -ne $execCtx.XferinfoFn) {
+                $cb.OnProgress = [Func[long, long, long, long, int]]{
+                    param([long]$dt, [long]$dn, [long]$ut, [long]$un)
+                    $cx = $script:CurlExecStack.Peek()
+                    try {
+                        $ret = Invoke-PhpValueCallable $cx.XferinfoFn @($cx.ChObj, $dt, $dn, $ut, $un)
+                        return [int](To-PhpInt $ret)
+                    } catch { $cx.ErrHolder.Err = $_; throw }
+                }
+            } elseif ($null -ne $execCtx.ProgressFn) {
+                $cb.OnProgress = [Func[long, long, long, long, int]]{
+                    param([long]$dt, [long]$dn, [long]$ut, [long]$un)
+                    $cx = $script:CurlExecStack.Peek()
+                    try {
+                        $ret = Invoke-PhpValueCallable $cx.ProgressFn @($cx.ChObj, [double]$dt, [double]$dn, [double]$ut, [double]$un)
+                        return [int](To-PhpInt $ret)
+                    } catch { $cx.ErrHolder.Err = $_; throw }
+                }
+            }
+            if ($null -ne $execCtx.DebugFn) {
+                $cb.OnDebug = [Action[int, byte[]]]{
+                    param([int]$tp, [byte[]]$d)
+                    $cx = $script:CurlExecStack.Peek()
+                    $pb = if ($null -eq $d -or $d.Length -eq 0) { [AllPhp.ByteValues.PhpBytes]::Empty } else { [AllPhp.ByteValues.PhpBytes]::FromBytes($d) }
+                    try {
+                        [void](Invoke-PhpValueCallable $cx.DebugFn @($cx.ChObj, [long]$tp, $pb))
+                    } catch { $cx.ErrHolder.Err = $_; throw }
+                }
+            }
+            if ($null -ne $execCtx.PrereqFn) {
+                $cb.OnPrereq = [Func[string, string, int, int, int]]{
+                    param([string]$pip, [string]$lip, [int]$pp, [int]$lp)
+                    $cx = $script:CurlExecStack.Peek()
+                    try {
+                        $ret = Invoke-PhpValueCallable $cx.PrereqFn @($cx.ChObj, (To-PhpBytes $pip), (To-PhpBytes $lip), [long]$pp, [long]$lp)
+                        return [int](To-PhpInt $ret)
+                    } catch { $cx.ErrHolder.Err = $_; throw }
+                }
+            }
+            if ($null -ne $execCtx.StderrStream) {
+                $cb.OnStderr = [Action[byte[]]]{
+                    param([byte[]]$d)
+                    $cx = $script:CurlExecStack.Peek()
+                    [void](Write-PhpCurlStreamBytes $cx.StderrStream $d)
+                }
+            } else {
+                $cb.OnStderr = [Action[byte[]]]{
+                    param([byte[]]$d)
+                    if ($null -ne $d -and $d.Length -gt 0) { Write-PhpBytesDirect ([AllPhp.ByteValues.PhpBytes]::FromBytes($d)) $true }
+                }
+            }
+
+            $script:CurlExecStack.Push($execCtx)
+            try {
+                return [AllPhp.CurlCore.CurlEngine]::Execute($easy, $cb)
+            } catch {
+                if ($null -ne $execCtx.ErrHolder.Err) { throw $execCtx.ErrHolder.Err }
+                throw
+            } finally {
+                [void]$script:CurlExecStack.Pop()
+            }
+        }
+        function ConvertTo-PhpCurlInfoArray([AllPhp.CurlCore.CurlEasyState]$e) {
+            $arr = New-PhpArray
+            Set-PhpArrayItem $arr 'url' (To-PhpBytes $e.InfoEffectiveUrl) $false
+            Set-PhpArrayItem $arr 'content_type' $(if ($null -eq $e.InfoContentType) { $null } else { To-PhpBytes $e.InfoContentType }) $false
+            Set-PhpArrayItem $arr 'http_code' ([long]$e.InfoHttpCode) $false
+            Set-PhpArrayItem $arr 'header_size' ([long]$e.InfoHeaderSize) $false
+            Set-PhpArrayItem $arr 'request_size' ([long]$e.InfoRequestSize) $false
+            Set-PhpArrayItem $arr 'filetime' ([long]$e.InfoFileTime) $false
+            Set-PhpArrayItem $arr 'ssl_verify_result' ([long]$e.InfoSslVerifyResult) $false
+            Set-PhpArrayItem $arr 'redirect_count' ([long]$e.InfoRedirectCount) $false
+            Set-PhpArrayItem $arr 'total_time' ([double]$e.InfoTotalTime) $false
+            Set-PhpArrayItem $arr 'namelookup_time' ([double]$e.InfoNameLookupTime) $false
+            Set-PhpArrayItem $arr 'connect_time' ([double]$e.InfoConnectTime) $false
+            Set-PhpArrayItem $arr 'pretransfer_time' ([double]$e.InfoPreTransferTime) $false
+            Set-PhpArrayItem $arr 'size_upload' ([double]$e.InfoSizeUpload) $false
+            Set-PhpArrayItem $arr 'size_download' ([double]$e.InfoSizeDownload) $false
+            Set-PhpArrayItem $arr 'speed_download' ([double]$e.InfoSpeedDownload) $false
+            Set-PhpArrayItem $arr 'speed_upload' ([double]$e.InfoSpeedUpload) $false
+            Set-PhpArrayItem $arr 'download_content_length' ([double]$e.InfoDownloadContentLength) $false
+            Set-PhpArrayItem $arr 'upload_content_length' ([double]$e.InfoUploadContentLength) $false
+            Set-PhpArrayItem $arr 'starttransfer_time' ([double]$e.InfoStartTransferTime) $false
+            Set-PhpArrayItem $arr 'redirect_time' ([double]$e.InfoRedirectTime) $false
+            Set-PhpArrayItem $arr 'redirect_url' (To-PhpBytes $e.InfoRedirectUrl) $false
+            Set-PhpArrayItem $arr 'primary_ip' (To-PhpBytes $e.InfoPrimaryIp) $false
+            Set-PhpArrayItem $arr 'certinfo' (New-PhpArray) $false
+            Set-PhpArrayItem $arr 'primary_port' ([long]$e.InfoPrimaryPort) $false
+            Set-PhpArrayItem $arr 'local_ip' (To-PhpBytes $e.InfoLocalIp) $false
+            Set-PhpArrayItem $arr 'local_port' ([long]$e.InfoLocalPort) $false
+            Set-PhpArrayItem $arr 'http_version' ([long]$e.InfoHttpVersion) $false
+            Set-PhpArrayItem $arr 'protocol' ([long]$e.InfoProtocol) $false
+            Set-PhpArrayItem $arr 'ssl_verifyresult' ([long]$e.InfoSslVerifyResult) $false
+            Set-PhpArrayItem $arr 'scheme' (To-PhpBytes $e.InfoScheme) $false
+            Set-PhpArrayItem $arr 'appconnect_time_us' ([long]$e.InfoAppConnectTimeUs) $false
+            Set-PhpArrayItem $arr 'queue_time_us' ([long]$e.InfoQueueTimeUs) $false
+            Set-PhpArrayItem $arr 'connect_time_us' ([long]$e.InfoConnectTimeUs) $false
+            Set-PhpArrayItem $arr 'namelookup_time_us' ([long]$e.InfoNameLookupTimeUs) $false
+            Set-PhpArrayItem $arr 'pretransfer_time_us' ([long]$e.InfoPreTransferTimeUs) $false
+            Set-PhpArrayItem $arr 'redirect_time_us' ([long]$e.InfoRedirectTimeUs) $false
+            Set-PhpArrayItem $arr 'starttransfer_time_us' ([long]$e.InfoStartTransferTimeUs) $false
+            Set-PhpArrayItem $arr 'posttransfer_time_us' ([long]$e.InfoPostTransferTimeUs) $false
+            Set-PhpArrayItem $arr 'total_time_us' ([long]$e.InfoTotalTimeUs) $false
+            Set-PhpArrayItem $arr 'effective_method' (To-PhpBytes $e.InfoEffectiveMethod) $false
+            Set-PhpArrayItem $arr 'capath' (To-PhpBytes $e.CaPath) $false
+            Set-PhpArrayItem $arr 'cainfo' (To-PhpBytes $e.CaInfo) $false
+            Set-PhpArrayItem $arr 'used_proxy' ([long]$e.InfoUsedProxy) $false
+            Set-PhpArrayItem $arr 'httpauth_used' ([long]$e.InfoHttpAuthUsed) $false
+            Set-PhpArrayItem $arr 'proxyauth_used' ([long]$e.InfoProxyAuthUsed) $false
+            Set-PhpArrayItem $arr 'conn_id' ([long]$e.InfoConnId) $false
+            if ($e.HeaderOutEnabled -and $null -ne $e.LastRequestHeaderOut) {
+                Set-PhpArrayItem $arr 'request_header' (To-PhpBytes $e.LastRequestHeaderOut) $false
+            }
+            return $arr
+        }
+        function Invoke-PhpCurlBuiltin([string]$cFn, $callArgs) {
+            switch ($cFn) {
+                'curl_init' {
+                    if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('curl_init() expects at most 1 argument, ' + $callArgs.Count + ' given') }
+                    $easy = [AllPhp.CurlCore.CurlEasyState]::new()
+                    if ($callArgs.Count -ge 1 -and $null -ne $callArgs[0]) {
+                        $uBytes = ConvertTo-PhpBuiltinBytes $callArgs[0] 'curl_init' 1 'url'
+                        $easy.UpdateNormalizedUrl((Get-PhpHostText $uBytes))
+                    }
+                    return (New-PhpCurlHandleObject $easy $null)
+                }
+                'curl_close' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('curl_close() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $chObj = Resolve-PhpCurlHandleArg $callArgs[0] 'curl_close' 1 'handle'
+                    Write-PhpDiagnostic 8192 'Function curl_close() is deprecated since 8.5, as it has no effect since PHP 8.0'
+                    if ($chObj.CurlEasy.InExecution) {
+                        Throw-PhpError 'Error' 'curl_close(): Attempt to close cURL handle from a callback'
+                    }
+                    return $null
+                }
+                'curl_copy_handle' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('curl_copy_handle() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $orig = Resolve-PhpCurlHandleArg $callArgs[0] 'curl_copy_handle' 1 'handle'
+                    return (New-PhpCurlCopyObject $orig)
+                }
+                'curl_reset' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('curl_reset() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $chObj = Resolve-PhpCurlHandleArg $callArgs[0] 'curl_reset' 1 'handle'
+                    if ($chObj.CurlEasy.InExecution) {
+                        Throw-PhpError 'Error' 'curl_reset(): Attempt to reset cURL handle from a callback'
+                    }
+                    $chObj.CurlEasy.Reset()
+                    $chObj.CurlPhpOpts.Clear()
+                    $chObj.PrivateProps.Clear()
+                    return $null
+                }
+                'curl_setopt' {
+                    if ($callArgs.Count -ne 3) { Throw-PhpError 'ArgumentCountError' ('curl_setopt() expects exactly 3 arguments, ' + $callArgs.Count + ' given') }
+                    $chObj = Resolve-PhpCurlHandleArg $callArgs[0] 'curl_setopt' 1 'handle'
+                    $optId = ConvertTo-PhpBuiltinInteger $callArgs[1] 'curl_setopt' 2 'option'
+                    $optVal = $callArgs[2]; if (Is-PhpRefCell $optVal) { $optVal = $optVal.Value }
+                    return (Set-PhpCurlOptionOne $chObj $optId $optVal 'curl_setopt')
+                }
+                'curl_setopt_array' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ('curl_setopt_array() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $chObj = Resolve-PhpCurlHandleArg $callArgs[0] 'curl_setopt_array' 1 'handle'
+                    $arrArg = $callArgs[1]; if (Is-PhpRefCell $arrArg) { $arrArg = $arrArg.Value }
+                    if (-not (Is-PhpArray $arrArg)) { Throw-PhpError 'TypeError' ('curl_setopt_array(): Argument #2 ($options) must be of type array, ' + (Get-PhpBuiltinTypeName $arrArg) + ' given') }
+                    foreach ($okKey in $arrArg.Items.Keys) {
+                        if (-not $okKey.IsInteger) {
+                            Throw-PhpError 'ValueError' 'curl_setopt_array(): Argument #2 ($options) must be an array with int keys'
+                        }
+                        $ov = $arrArg.Items[$okKey]; if (Is-PhpRefCell $ov) { $ov = $ov.Value }
+                        if (-not (Set-PhpCurlOptionOne $chObj $okKey.IntegerValue $ov 'curl_setopt_array')) { return $false }
+                    }
+                    return $true
+                }
+                'curl_exec' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('curl_exec() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $chObj = Resolve-PhpCurlHandleArg $callArgs[0] 'curl_exec' 1 'handle'
+                    if ($chObj.CurlEasy.InExecution) { Throw-PhpError 'Error' 'curl_exec(): Attempt to execute cURL handle from a callback' }
+                    $ok = Invoke-PhpCurlEasyExecute $chObj
+                    if (-not $ok) { return $false }
+                    if ($chObj.CurlEasy.ReturnTransfer) {
+                        $rb = $chObj.CurlEasy.LastResponseBody
+                        if ($null -eq $rb -or $rb.Length -eq 0) { return [AllPhp.ByteValues.PhpBytes]::Empty }
+                        return ([AllPhp.ByteValues.PhpBytes]::FromBytes($rb))
+                    }
+                    return $true
+                }
+                'curl_getinfo' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 2) { Throw-PhpError 'ArgumentCountError' ('curl_getinfo() expects between 1 and 2 arguments, ' + $callArgs.Count + ' given') }
+                    $chObj = Resolve-PhpCurlHandleArg $callArgs[0] 'curl_getinfo' 1 'handle'
+                    $e = $chObj.CurlEasy
+                    if ($callArgs.Count -lt 2 -or $null -eq $callArgs[1]) {
+                        return (ConvertTo-PhpCurlInfoArray $e)
+                    }
+                    $opt = ConvertTo-PhpBuiltinInteger $callArgs[1] 'curl_getinfo' 2 'option'
+                    switch ($opt) {
+                        1048577 { return (To-PhpBytes $e.InfoEffectiveUrl) }
+                        2097154 { return [long]$e.InfoHttpCode }
+                        2097166 { return [long]$e.InfoFileTime }
+                        3145731 { return [double]$e.InfoTotalTime }
+                        3145732 { return [double]$e.InfoNameLookupTime }
+                        3145733 { return [double]$e.InfoConnectTime }
+                        3145734 { return [double]$e.InfoPreTransferTime }
+                        3145735 { return [double]$e.InfoSizeUpload }
+                        3145736 { return [double]$e.InfoSizeDownload }
+                        3145737 { return [double]$e.InfoSpeedDownload }
+                        3145738 { return [double]$e.InfoSpeedUpload }
+                        2097163 { return [long]$e.InfoHeaderSize }
+                        2097164 { return [long]$e.InfoRequestSize }
+                        2097165 { return [long]$e.InfoSslVerifyResult }
+                        2097199 { return [long]0 }
+                        3145743 { return [double]$e.InfoDownloadContentLength }
+                        3145744 { return [double]$e.InfoUploadContentLength }
+                        3145745 { return [double]$e.InfoStartTransferTime }
+                        1048594 { return $(if ($null -eq $e.InfoContentType) { $null } else { To-PhpBytes $e.InfoContentType }) }
+                        3145747 { return [double]$e.InfoRedirectTime }
+                        2097172 { return [long]$e.InfoRedirectCount }
+                        1048607 { return (To-PhpBytes $e.InfoRedirectUrl) }
+                        1048608 { return (To-PhpBytes $e.InfoPrimaryIp) }
+                        2097192 { return [long]$e.InfoPrimaryPort }
+                        1048617 { return (To-PhpBytes $e.InfoLocalIp) }
+                        2097194 { return [long]$e.InfoLocalPort }
+                        2097198 { return [long]$e.InfoHttpVersion }
+                        2097200 { return [long]$e.InfoProtocol }
+                        1048625 { return (To-PhpBytes $e.InfoScheme) }
+                        1048634 { return (To-PhpBytes $e.InfoEffectiveMethod) }
+                        1048597 { return $(if ($chObj.CurlPhpOpts.ContainsKey('Private')) { $chObj.CurlPhpOpts['Private'] } else { $null }) }
+                        4194338 { return (New-PhpArray) }
+                        4194332 {
+                            $ca = New-PhpArray
+                            foreach ($clLine in $e.CookieListEntries) { Set-PhpArrayItem $ca $null (To-PhpBytes $clLine) $true }
+                            return $ca
+                        }
+                        1048638 { return (To-PhpBytes $e.CaPath) }
+                        1048637 { return (To-PhpBytes $e.CaInfo) }
+                        6291508 { return [long]$e.InfoConnectTimeUs }
+                        6291507 { return [long]$e.InfoNameLookupTimeUs }
+                        6291509 { return [long]$e.InfoPreTransferTimeUs }
+                        6291511 { return [long]$e.InfoRedirectTimeUs }
+                        6291510 { return [long]$e.InfoStartTransferTimeUs }
+                        6291506 { return [long]$e.InfoTotalTimeUs }
+                        6291512 { return [long]$e.InfoAppConnectTimeUs }
+                        6291523 { return [long]$e.InfoPostTransferTimeUs }
+                        6291521 { return [long]$e.InfoQueueTimeUs }
+                        2097218 { return [long]$e.InfoUsedProxy }
+                        6291520 { return [long]$e.InfoConnId }
+                        2097221 { return [long]$e.InfoHttpAuthUsed }
+                        2097222 { return [long]$e.InfoProxyAuthUsed }
+                        2 { return $(if ($e.HeaderOutEnabled -and $null -ne $e.LastRequestHeaderOut) { To-PhpBytes $e.LastRequestHeaderOut } else { [AllPhp.ByteValues.PhpBytes]::Empty }) }
+                        default { return $false }
+                    }
+                }
+                'curl_errno' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('curl_errno() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $chObj = Resolve-PhpCurlHandleArg $callArgs[0] 'curl_errno' 1 'handle'
+                    return [long]$chObj.CurlEasy.LastErrno
+                }
+                'curl_error' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('curl_error() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $chObj = Resolve-PhpCurlHandleArg $callArgs[0] 'curl_error' 1 'handle'
+                    return (To-PhpBytes $chObj.CurlEasy.LastError)
+                }
+                'curl_strerror' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('curl_strerror() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $ec = [int](ConvertTo-PhpBuiltinInteger $callArgs[0] 'curl_strerror' 1 'error_code')
+                    if ($script:CurlStrerrorMap.ContainsKey($ec)) { return (To-PhpBytes $script:CurlStrerrorMap[$ec]) }
+                    return $null
+                }
+                'curl_escape' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ('curl_escape() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    [void](Resolve-PhpCurlHandleArg $callArgs[0] 'curl_escape' 1 'handle')
+                    $s = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'curl_escape' 2 'string')
+                    return (To-PhpBytes ([AllPhp.CurlCore.CurlEngine]::UrlEscape($s)))
+                }
+                'curl_unescape' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ('curl_unescape() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    [void](Resolve-PhpCurlHandleArg $callArgs[0] 'curl_unescape' 1 'handle')
+                    $s = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'curl_unescape' 2 'string')
+                    return (To-PhpBytes ([AllPhp.CurlCore.CurlEngine]::UrlUnescape($s)))
+                }
+                'curl_pause' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ('curl_pause() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $chObj = Resolve-PhpCurlHandleArg $callArgs[0] 'curl_pause' 1 'handle'
+                    $fl = [int](ConvertTo-PhpBuiltinInteger $callArgs[1] 'curl_pause' 2 'flags')
+                    $chObj.CurlEasy.PauseFlags = $fl
+                    return [long]0
+                }
+                'curl_upkeep' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('curl_upkeep() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    [void](Resolve-PhpCurlHandleArg $callArgs[0] 'curl_upkeep' 1 'handle')
+                    return $true
+                }
+                'curl_file_create' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 3) { Throw-PhpError 'ArgumentCountError' ('curl_file_create() expects between 1 and 3 arguments, ' + $callArgs.Count + ' given') }
+                    Ensure-PhpPrelude
+                    $fn = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'curl_file_create' 1 'filename')
+                    $mt = if ($callArgs.Count -ge 2 -and $null -ne $callArgs[1]) { Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'curl_file_create' 2 'mime_type') } else { '' }
+                    $pn = if ($callArgs.Count -ge 3 -and $null -ne $callArgs[2]) { Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[2] 'curl_file_create' 3 'posted_filename') } else { '' }
+                    $cfObj = New-PhpObjectUninit 'CURLFile'
+                    $cfObj.Props['name'] = To-PhpBytes $fn
+                    $cfObj.Props['mime'] = To-PhpBytes $mt
+                    $cfObj.Props['postname'] = To-PhpBytes $pn
+                    return $cfObj
+                }
+                'curl_version' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('curl_version() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    $v = New-PhpArray
+                    Set-PhpArrayItem $v 'version_number' ([long]530176) $false
+                    Set-PhpArrayItem $v 'age' ([long]11) $false
+                    Set-PhpArrayItem $v 'features' ([long]1437405085) $false
+                    $fl = New-PhpArray
+                    foreach ($fk in @('AsynchDNS','CharConv','Debug','GSS-Negotiate','IDN','IPv6','krb4','Largefile','libz','NTLM','NTLMWB','SPNEGO','SSL','SSPI','TLS-SRP','HTTP2','GSSAPI','KERBEROS5','UNIX_SOCKETS','PSL','HTTPS_PROXY','MULTI_SSL','BROTLI','ALTSVC','HTTP3','UNICODE','ZSTD','HSTS','GSASL')) {
+                        $fv = ($fk -in @('AsynchDNS','IDN','IPv6','Largefile','libz','NTLM','SPNEGO','SSL','SSPI','HTTP2','KERBEROS5','UNIX_SOCKETS','HTTPS_PROXY','BROTLI','ALTSVC','ZSTD','HSTS'))
+                        Set-PhpArrayItem $fl $fk $fv $false
+                    }
+                    Set-PhpArrayItem $v 'feature_list' $fl $false
+                    Set-PhpArrayItem $v 'ssl_version_number' ([long]0) $false
+                    Set-PhpArrayItem $v 'version' (To-PhpBytes '8.23.0') $false
+                    Set-PhpArrayItem $v 'host' (To-PhpBytes 'x86_64-pc-win32') $false
+                    Set-PhpArrayItem $v 'ssl_version' (To-PhpBytes 'OpenSSL/3.5.9') $false
+                    Set-PhpArrayItem $v 'libz_version' (To-PhpBytes '1.3.2') $false
+                    $pr = New-PhpArray
+                    foreach ($pn in @('dict','file','ftp','ftps','gopher','gophers','http','https','imap','imaps','ldap','ldaps','pop3','pop3s','rtsp','scp','sftp','smb','smbs','smtp','smtps','telnet','tftp','ws','wss')) {
+                        Set-PhpArrayItem $pr $null (To-PhpBytes $pn) $true
+                    }
+                    Set-PhpArrayItem $v 'protocols' $pr $false
+                    Set-PhpArrayItem $v 'ares' ([AllPhp.ByteValues.PhpBytes]::Empty) $false
+                    Set-PhpArrayItem $v 'ares_num' ([long]0) $false
+                    Set-PhpArrayItem $v 'libidn' ([AllPhp.ByteValues.PhpBytes]::Empty) $false
+                    Set-PhpArrayItem $v 'iconv_ver_num' ([long]0) $false
+                    Set-PhpArrayItem $v 'libssh_version' (To-PhpBytes 'libssh2/1.11.1') $false
+                    Set-PhpArrayItem $v 'brotli_ver_num' ([long]16785409) $false
+                    Set-PhpArrayItem $v 'brotli_version' (To-PhpBytes 'brotli/1.2.1') $false
+                    return $v
+                }
+                'curl_multi_init' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('curl_multi_init() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    $ms = [AllPhp.CurlCore.CurlMultiState]::new()
+                    $obj = [pscustomobject]@{
+                        PhpType='object'; Id=(New-PhpObjectId); Class='CurlMultiHandle'
+                        Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                        PrivateProps=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                        UnsetProps=[System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+                        CurlMulti=$ms
+                    }
+                    if (-not $state.ParsingInternalPrelude) { [void]$state.TrackedObjects.Add($obj) }
+                    return $obj
+                }
+                'curl_multi_close' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('curl_multi_close() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    [void](Resolve-PhpCurlMultiArg $callArgs[0] 'curl_multi_close' 1 'multi_handle')
+                    return $null
+                }
+                'curl_multi_add_handle' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ('curl_multi_add_handle() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $mhObj = Resolve-PhpCurlMultiArg $callArgs[0] 'curl_multi_add_handle' 1 'multi_handle'
+                    $chObj = Resolve-PhpCurlHandleArg $callArgs[1] 'curl_multi_add_handle' 2 'handle'
+                    $ms = $mhObj.CurlMulti
+                    if ($ms.Handles.Contains($chObj)) { $ms.LastErrno = 7; return [long]7 }
+                    [void]$ms.Handles.Add($chObj)
+                    [void]$ms.ExecutedHandles.Remove($chObj)
+                    $mhObj.PrivateProps['__ch_' + $chObj.Id] = $chObj
+                    $ms.LastErrno = 0
+                    return [long]0
+                }
+                'curl_multi_remove_handle' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ('curl_multi_remove_handle() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $mhObj = Resolve-PhpCurlMultiArg $callArgs[0] 'curl_multi_remove_handle' 1 'multi_handle'
+                    $chObj = Resolve-PhpCurlHandleArg $callArgs[1] 'curl_multi_remove_handle' 2 'handle'
+                    $ms = $mhObj.CurlMulti
+                    [void]$ms.Handles.Remove($chObj)
+                    [void]$ms.ExecutedHandles.Remove($chObj)
+                    [void]$mhObj.PrivateProps.Remove('__ch_' + $chObj.Id)
+                    $ms.LastErrno = 0
+                    return [long]0
+                }
+                'curl_multi_get_handles' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('curl_multi_get_handles() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $mhObj = Resolve-PhpCurlMultiArg $callArgs[0] 'curl_multi_get_handles' 1 'multi_handle'
+                    $arr = New-PhpArray
+                    foreach ($h in $mhObj.CurlMulti.Handles) { Set-PhpArrayItem $arr $null $h $true }
+                    return $arr
+                }
+                'curl_multi_exec' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ('curl_multi_exec() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $mhObj = Resolve-PhpCurlMultiArg $callArgs[0] 'curl_multi_exec' 1 'multi_handle'
+                    $ms = $mhObj.CurlMulti
+                    foreach ($chObj in @($ms.Handles)) {
+                        if (-not $ms.ExecutedHandles.Contains($chObj)) {
+                            [void](Invoke-PhpCurlEasyExecute $chObj)
+                            [void]$ms.ExecutedHandles.Add($chObj)
+                            $msg = [AllPhp.CurlCore.CurlMultiMessage]::new()
+                            $msg.Msg = 1
+                            $msg.Result = $chObj.CurlEasy.LastErrno
+                            $msg.EasyPhpObject = $chObj
+                            $ms.Messages.Enqueue($msg)
+                        }
+                    }
+                    if (Is-PhpRefCell $callArgs[1]) { $callArgs[1].Value = [long]0 }
+                    $ms.LastErrno = 0
+                    return [long]0
+                }
+                'curl_multi_select' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 2) { Throw-PhpError 'ArgumentCountError' ('curl_multi_select() expects between 1 and 2 arguments, ' + $callArgs.Count + ' given') }
+                    $mhObj = Resolve-PhpCurlMultiArg $callArgs[0] 'curl_multi_select' 1 'multi_handle'
+                    if ($callArgs.Count -ge 2) {
+                        $t = [double](To-Number $callArgs[1])
+                        if ($t -lt 0 -or $t -gt 2147483.647) { Throw-PhpError 'ValueError' 'curl_multi_select(): Argument #2 ($timeout) must be between 0 and 2147483.647' }
+                    }
+                    return [long]0
+                }
+                'curl_multi_getcontent' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('curl_multi_getcontent() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $chObj = Resolve-PhpCurlHandleArg $callArgs[0] 'curl_multi_getcontent' 1 'handle'
+                    if (-not $chObj.CurlEasy.ReturnTransfer) { return $null }
+                    $rbm = $chObj.CurlEasy.LastResponseBody
+                    if ($null -eq $rbm -or $rbm.Length -eq 0) { return [AllPhp.ByteValues.PhpBytes]::Empty }
+                    return ([AllPhp.ByteValues.PhpBytes]::FromBytes($rbm))
+                }
+                'curl_multi_info_read' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 2) { Throw-PhpError 'ArgumentCountError' ('curl_multi_info_read() expects between 1 and 2 arguments, ' + $callArgs.Count + ' given') }
+                    $mhObj = Resolve-PhpCurlMultiArg $callArgs[0] 'curl_multi_info_read' 1 'multi_handle'
+                    $ms = $mhObj.CurlMulti
+                    if ($ms.Messages.Count -eq 0) {
+                        if ($callArgs.Count -ge 2 -and (Is-PhpRefCell $callArgs[1])) { $callArgs[1].Value = [long]0 }
+                        return $false
+                    }
+                    $m = $ms.Messages.Dequeue()
+                    if ($callArgs.Count -ge 2 -and (Is-PhpRefCell $callArgs[1])) { $callArgs[1].Value = [long]$ms.Messages.Count }
+                    $arr = New-PhpArray
+                    Set-PhpArrayItem $arr 'msg' ([long]$m.Msg) $false
+                    Set-PhpArrayItem $arr 'result' ([long]$m.Result) $false
+                    Set-PhpArrayItem $arr 'handle' $m.EasyPhpObject $false
+                    return $arr
+                }
+                'curl_multi_errno' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('curl_multi_errno() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $mhObj = Resolve-PhpCurlMultiArg $callArgs[0] 'curl_multi_errno' 1 'multi_handle'
+                    return [long]$mhObj.CurlMulti.LastErrno
+                }
+                'curl_multi_strerror' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('curl_multi_strerror() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $ec = [int](ConvertTo-PhpBuiltinInteger $callArgs[0] 'curl_multi_strerror' 1 'error_code')
+                    if ($script:CurlMultiStrerrorMap.ContainsKey($ec)) { return (To-PhpBytes $script:CurlMultiStrerrorMap[$ec]) }
+                    return $null
+                }
+                'curl_multi_setopt' {
+                    if ($callArgs.Count -ne 3) { Throw-PhpError 'ArgumentCountError' ('curl_multi_setopt() expects exactly 3 arguments, ' + $callArgs.Count + ' given') }
+                    $mhObj = Resolve-PhpCurlMultiArg $callArgs[0] 'curl_multi_setopt' 1 'multi_handle'
+                    $opt = ConvertTo-PhpBuiltinInteger $callArgs[1] 'curl_multi_setopt' 2 'option'
+                    $val = $callArgs[2]; if (Is-PhpRefCell $val) { $val = $val.Value }
+                    switch ($opt) {
+                        20014 { [void](Assert-PhpCurlCallback $val 'curl_multi_setopt' 'Argument #2 ($option)' 'CURLMOPT_PUSHFUNCTION'); return $true }
+                        3 { $mhObj.CurlMulti.Pipelining = To-PhpInt $val; return $true }
+                        6 { $mhObj.CurlMulti.MaxConnects = To-PhpInt $val; return $true }
+                        7 { $mhObj.CurlMulti.MaxHostConnections = To-PhpInt $val; return $true }
+                        8 { return $true }
+                        13 { $mhObj.CurlMulti.MaxTotalConnections = To-PhpInt $val; return $true }
+                        16 { $mhObj.CurlMulti.MaxConcurrentStreams = To-PhpInt $val; return $true }
+                        { $_ -in @(9,10,11,12,14,15,30009,30010) } { return $true }
+                        default {
+                            $mhObj.CurlMulti.LastErrno = 6
+                            Throw-PhpError 'ValueError' 'curl_multi_setopt(): Argument #2 ($option) is not a valid cURL multi option'
+                        }
+                    }
+                }
+                'curl_share_init' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('curl_share_init() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    $ss = [AllPhp.CurlCore.CurlShareState]::new($false, $null)
+                    $obj = [pscustomobject]@{
+                        PhpType='object'; Id=(New-PhpObjectId); Class='CurlShareHandle'
+                        Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                        PrivateProps=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                        UnsetProps=[System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+                        CurlShare=$ss
+                    }
+                    if (-not $state.ParsingInternalPrelude) { [void]$state.TrackedObjects.Add($obj) }
+                    return $obj
+                }
+                'curl_share_init_persistent' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('curl_share_init_persistent() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $optsArg = $callArgs[0]; if (Is-PhpRefCell $optsArg) { $optsArg = $optsArg.Value }
+                    if (-not (Is-PhpArray $optsArg)) { Throw-PhpError 'TypeError' ('curl_share_init_persistent(): Argument #1 ($share_options) must be of type array, ' + (Get-PhpBuiltinTypeName $optsArg) + ' given') }
+                    if ($optsArg.Items.Count -eq 0) {
+                        Throw-PhpError 'ValueError' 'curl_share_init_persistent(): Argument #1 ($share_options) must not be empty'
+                    }
+                    $uniq = [System.Collections.Generic.SortedSet[int]]::new()
+                    foreach ($ov in $optsArg.Items.Values) {
+                        $elem = if (Is-PhpRefCell $ov) { $ov.Value } else { $ov }
+                        if (-not ($elem -is [long] -or $elem -is [int])) {
+                            Throw-PhpError 'TypeError' ('curl_share_init_persistent(): Argument #1 ($share_options) must contain only int values, ' + (Get-PhpBuiltinTypeName $elem) + ' given')
+                        }
+                        $iv = [int]$elem
+                        if ($iv -eq 2) {
+                            Throw-PhpError 'ValueError' 'curl_share_init_persistent(): Argument #1 ($share_options) must not contain CURL_LOCK_DATA_COOKIE because sharing cookies across PHP requests is unsafe'
+                        }
+                        if ($iv -notin @(3,4,5,6)) {
+                            Throw-PhpError 'ValueError' 'curl_share_init_persistent(): Argument #1 ($share_options) must contain only CURL_LOCK_DATA_* constants'
+                        }
+                        [void]$uniq.Add($iv)
+                    }
+                    $sortedArr = [int[]]::new($uniq.Count)
+                    $uniq.CopyTo($sortedArr, 0)
+                    $store = [AllPhp.CurlCore.CurlPersistentShareRegistry]::GetOrCreate($sortedArr)
+                    $ss = [AllPhp.CurlCore.CurlShareState]::new($true, $store)
+                    $phpOptsArr = New-PhpArray
+                    foreach ($sv in $sortedArr) { Set-PhpArrayItem $phpOptsArr $null ([long]$sv) $true }
+                    $props = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                    $props['options'] = $phpOptsArr
+                    $obj = [pscustomobject]@{
+                        PhpType='object'; Id=(New-PhpObjectId); Class='CurlSharePersistentHandle'
+                        Props=$props
+                        PrivateProps=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                        UnsetProps=[System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+                        InitProps=[System.Collections.Generic.HashSet[string]]::new([string[]]@('options'), [System.StringComparer]::Ordinal)
+                        CurlShare=$ss
+                    }
+                    if (-not $state.ParsingInternalPrelude) { [void]$state.TrackedObjects.Add($obj) }
+                    return $obj
+                }
+                'curl_share_close' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('curl_share_close() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    [void](Resolve-PhpCurlShareArg $callArgs[0] 'curl_share_close' 1 'share_handle')
+                    Write-PhpDiagnostic 8192 'Function curl_share_close() is deprecated since 8.5, as it has no effect since PHP 8.0'
+                    return $null
+                }
+                'curl_share_errno' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('curl_share_errno() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $shObj = Resolve-PhpCurlShareArg $callArgs[0] 'curl_share_errno' 1 'share_handle'
+                    return [long]$shObj.CurlShare.LastErrno
+                }
+                'curl_share_strerror' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('curl_share_strerror() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $ec = [int](ConvertTo-PhpBuiltinInteger $callArgs[0] 'curl_share_strerror' 1 'error_code')
+                    if ($script:CurlShareStrerrorMap.ContainsKey($ec)) { return (To-PhpBytes $script:CurlShareStrerrorMap[$ec]) }
+                    return $null
+                }
+                'curl_share_setopt' {
+                    if ($callArgs.Count -ne 3) { Throw-PhpError 'ArgumentCountError' ('curl_share_setopt() expects exactly 3 arguments, ' + $callArgs.Count + ' given') }
+                    $shObj = Resolve-PhpCurlShareArg $callArgs[0] 'curl_share_setopt' 1 'share_handle'
+                    $opt = [int](ConvertTo-PhpBuiltinInteger $callArgs[1] 'curl_share_setopt' 2 'option')
+                    $val = [int](ConvertTo-PhpBuiltinInteger $callArgs[2] 'curl_share_setopt' 3 'value')
+                    if ($opt -eq 1) {
+                        if ($val -in @(2,3,4,5,6)) { $shObj.CurlShare.Store.LockFlags = $shObj.CurlShare.Store.LockFlags -bor (1 -shl $val); return $true }
+                        return $false
+                    } elseif ($opt -eq 2) {
+                        if ($val -in @(2,3,4,5,6)) { $shObj.CurlShare.Store.LockFlags = $shObj.CurlShare.Store.LockFlags -band (-bnot (1 -shl $val)); return $true }
+                        return $false
+                    } elseif ($opt -eq 0) {
+                        return $true
+                    }
+                    $shObj.CurlShare.LastErrno = 1
+                    Throw-PhpError 'ValueError' 'curl_share_setopt(): Argument #2 ($option) is not a valid cURL share option'
                 }
             }
         }
@@ -9336,14 +10783,14 @@
                 'extension_loaded' {
                     if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('extension_loaded() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
                     $extName = (Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'extension_loaded' 1 'extension')).ToLowerInvariant()
-                    return ($extName -in @('bcmath','bz2','calendar','core','ctype','date','dba','enchant','exif','fileinfo','filter','gd','gettext','gmp','hash','iconv','json','libxml','mbstring','pcre','pdo','pdo_sqlite','posix','random','readline','reflection','session','shmop','simplexml','sockets','sodium','spl','sqlite3','standard','sysvmsg','sysvsem','sysvshm','tidy','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib'))
+                    return ($extName -in @('bcmath','bz2','calendar','core','ctype','curl','date','dba','enchant','exif','fileinfo','filter','gd','gettext','gmp','hash','iconv','json','libxml','mbstring','pcre','pdo','pdo_sqlite','posix','random','readline','reflection','session','shmop','simplexml','sockets','sodium','spl','sqlite3','standard','sysvmsg','sysvsem','sysvshm','tidy','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib'))
                 }
                 'get_loaded_extensions' {
                     if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('get_loaded_extensions() expects at most 1 argument, ' + $callArgs.Count + ' given') }
                     $zendExt = if ($callArgs.Count -eq 1) { ConvertTo-PhpBuiltinBoolean $callArgs[0] 'get_loaded_extensions' 1 'zend_extensions' } else { $false }
                     $arr = New-PhpArray
                     if (-not $zendExt) {
-                        foreach ($en in @('Core','bcmath','bz2','calendar','ctype','date','dba','enchant','exif','fileinfo','filter','gd','gettext','gmp','hash','iconv','json','libxml','mbstring','pcre','PDO','pdo_sqlite','posix','random','readline','Reflection','session','shmop','SimpleXML','sockets','sodium','SPL','sqlite3','standard','sysvmsg','sysvsem','sysvshm','tidy','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib')) {
+                        foreach ($en in @('Core','bcmath','bz2','calendar','ctype','curl','date','dba','enchant','exif','fileinfo','filter','gd','gettext','gmp','hash','iconv','json','libxml','mbstring','pcre','PDO','pdo_sqlite','posix','random','readline','Reflection','session','shmop','SimpleXML','sockets','sodium','SPL','sqlite3','standard','sysvmsg','sysvsem','sysvshm','tidy','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib')) {
                             Set-PhpArrayItem $arr $null (To-PhpBytes $en) $true
                         }
                     }
@@ -9866,7 +11313,7 @@
                         'random' { @('lcg_value','mt_srand','srand','rand','mt_rand','mt_getrandmax','getrandmax','random_bytes','random_int') }
                         'reflection' { @() }
                         'spl' { @('spl_autoload_register','spl_autoload_unregister','spl_object_id','spl_object_hash') }
-                        'standard' { @('fopen','fclose','fread','fwrite','fgets','ftell','fseek','rewind','feof','tmpfile','clearstatcache','file_get_contents','file_put_contents','is_resource','get_resource_type','get_resource_id','get_resources','stream_get_meta_data','stream_context_create','stream_filter_register','stream_filter_append','stream_wrapper_register','stream_bucket_make_writeable','stream_bucket_append','stream_bucket_new','phpinfo','var_dump','var_export','print_r','serialize','unserialize','get_extension_funcs','get_loaded_extensions','extension_loaded','password_hash','password_verify','password_needs_rehash','password_get_info','password_algos') }
+                        'standard' { @('fopen','fclose','fread','fwrite','fgets','ftell','fseek','rewind','feof','tmpfile','clearstatcache','file_get_contents','file_put_contents','is_resource','get_resource_type','get_resource_id','get_resources','stream_get_meta_data','stream_context_create','stream_filter_register','stream_filter_append','stream_wrapper_register','stream_bucket_make_writeable','stream_bucket_append','stream_bucket_new','phpinfo','var_dump','var_export','print_r','serialize','unserialize','get_extension_funcs','get_loaded_extensions','extension_loaded','http_response_code','password_hash','password_verify','password_needs_rehash','password_get_info','password_algos') }
                         'tokenizer' { @('token_get_all','token_name') }
                         'uri' { @() }
                         'xml' { @('xml_parser_create','xml_parser_create_ns','xml_set_object','xml_set_element_handler','xml_set_character_data_handler','xml_set_processing_instruction_handler','xml_set_default_handler','xml_set_unparsed_entity_decl_handler','xml_set_notation_decl_handler','xml_set_external_entity_ref_handler','xml_set_start_namespace_decl_handler','xml_set_end_namespace_decl_handler','xml_parse','xml_parse_into_struct','xml_get_error_code','xml_error_string','xml_get_current_line_number','xml_get_current_column_number','xml_get_current_byte_index','xml_parser_free','xml_parser_set_option','xml_parser_get_option') }
@@ -9896,6 +11343,7 @@
                         'tidy' { @('tidy_parse_string','tidy_get_error_buffer','tidy_get_output','tidy_parse_file','tidy_clean_repair','tidy_repair_string','tidy_repair_file','tidy_diagnose','tidy_get_release','tidy_get_opt_doc','tidy_get_config','tidy_get_status','tidy_get_html_ver','tidy_is_xhtml','tidy_is_xml','tidy_error_count','tidy_warning_count','tidy_access_count','tidy_config_count','tidy_getopt','tidy_get_root','tidy_get_html','tidy_get_head','tidy_get_body') }
                         'enchant' { @('enchant_broker_init','enchant_broker_free','enchant_broker_get_error','enchant_broker_set_dict_path','enchant_broker_get_dict_path','enchant_broker_list_dicts','enchant_broker_request_dict','enchant_broker_request_pwl_dict','enchant_broker_free_dict','enchant_broker_dict_exists','enchant_broker_set_ordering','enchant_broker_describe','enchant_dict_quick_check','enchant_dict_check','enchant_dict_suggest','enchant_dict_add','enchant_dict_remove','enchant_dict_add_to_personal','enchant_dict_add_to_session','enchant_dict_remove_from_session','enchant_dict_is_added','enchant_dict_is_in_session','enchant_dict_store_replacement','enchant_dict_get_error','enchant_dict_describe') }
                         'gd' { @('gd_info','imageloadfont','imagesetstyle','imagecreatetruecolor','imageistruecolor','imagetruecolortopalette','imagepalettetotruecolor','imagecolormatch','imagesetthickness','imagefilledellipse','imagefilledarc','imagealphablending','imagesavealpha','imagelayereffect','imagecolorallocatealpha','imagecolorresolvealpha','imagecolorclosestalpha','imagecolorexactalpha','imagecopyresampled','imagegrabwindow','imagegrabscreen','imagerotate','imagesettile','imagesetbrush','imagecreate','imagetypes','imagecreatefromstring','imagecreatefromgif','imagecreatefromjpeg','imagecreatefrompng','imagecreatefromxbm','imagecreatefromxpm','imagecreatefromwbmp','imagecreatefromgd','imagecreatefromgd2','imagecreatefromgd2part','imagecreatefrombmp','imagecreatefromtga','imagexbm','imagegif','imagepng','imagejpeg','imagewbmp','imagegd','imagegd2','imagebmp','imagedestroy','imagecolorallocate','imagepalettecopy','imagecolorat','imagecolorclosest','imagecolorclosesthwb','imagecolordeallocate','imagecolorresolve','imagecolorexact','imagecolorset','imagecolorsforindex','imagegammacorrect','imagesetpixel','imageline','imagedashedline','imagerectangle','imagefilledrectangle','imagearc','imageellipse','imagefilltoborder','imagefill','imagecolorstotal','imagecolortransparent','imageinterlace','imagepolygon','imageopenpolygon','imagefilledpolygon','imagefontwidth','imagefontheight','imagechar','imagecharup','imagestring','imagestringup','imagecopy','imagecopymerge','imagecopymergegray','imagecopyresized','imagesx','imagesy','imagesetclip','imagegetclip','imageftbbox','imagefttext','imagettfbbox','imagettftext','imagefilter','imageconvolution','imageflip','imageantialias','imagecrop','imagecropauto','imagescale','imageaffine','imageaffinematrixget','imageaffinematrixconcat','imagegetinterpolation','imagesetinterpolation','imageresolution') }
+                        'curl' { @('curl_close','curl_copy_handle','curl_errno','curl_error','curl_escape','curl_unescape','curl_multi_setopt','curl_exec','curl_file_create','curl_getinfo','curl_init','curl_upkeep','curl_multi_add_handle','curl_multi_get_handles','curl_multi_close','curl_multi_errno','curl_multi_exec','curl_multi_getcontent','curl_multi_info_read','curl_multi_init','curl_multi_remove_handle','curl_multi_select','curl_multi_strerror','curl_pause','curl_reset','curl_setopt_array','curl_setopt','curl_share_close','curl_share_errno','curl_share_init','curl_share_setopt','curl_share_strerror','curl_share_init_persistent','curl_strerror','curl_version') }
                         'sodium' { @('sodium_crypto_aead_aes256gcm_is_available','sodium_crypto_aead_aes256gcm_decrypt','sodium_crypto_aead_aes256gcm_encrypt','sodium_crypto_aead_aes256gcm_keygen','sodium_crypto_aead_aegis128l_decrypt','sodium_crypto_aead_aegis128l_encrypt','sodium_crypto_aead_aegis128l_keygen','sodium_crypto_aead_aegis256_decrypt','sodium_crypto_aead_aegis256_encrypt','sodium_crypto_aead_aegis256_keygen','sodium_crypto_aead_chacha20poly1305_decrypt','sodium_crypto_aead_chacha20poly1305_encrypt','sodium_crypto_aead_chacha20poly1305_keygen','sodium_crypto_aead_chacha20poly1305_ietf_decrypt','sodium_crypto_aead_chacha20poly1305_ietf_encrypt','sodium_crypto_aead_chacha20poly1305_ietf_keygen','sodium_crypto_aead_xchacha20poly1305_ietf_decrypt','sodium_crypto_aead_xchacha20poly1305_ietf_keygen','sodium_crypto_aead_xchacha20poly1305_ietf_encrypt','sodium_crypto_auth','sodium_crypto_auth_keygen','sodium_crypto_auth_verify','sodium_crypto_box','sodium_crypto_box_keypair','sodium_crypto_box_seed_keypair','sodium_crypto_box_keypair_from_secretkey_and_publickey','sodium_crypto_box_open','sodium_crypto_box_publickey','sodium_crypto_box_publickey_from_secretkey','sodium_crypto_box_seal','sodium_crypto_box_seal_open','sodium_crypto_box_secretkey','sodium_crypto_core_ristretto255_add','sodium_crypto_core_ristretto255_from_hash','sodium_crypto_core_ristretto255_is_valid_point','sodium_crypto_core_ristretto255_random','sodium_crypto_core_ristretto255_scalar_add','sodium_crypto_core_ristretto255_scalar_complement','sodium_crypto_core_ristretto255_scalar_invert','sodium_crypto_core_ristretto255_scalar_mul','sodium_crypto_core_ristretto255_scalar_negate','sodium_crypto_core_ristretto255_scalar_random','sodium_crypto_core_ristretto255_scalar_reduce','sodium_crypto_core_ristretto255_scalar_sub','sodium_crypto_core_ristretto255_sub','sodium_crypto_kx_keypair','sodium_crypto_kx_publickey','sodium_crypto_kx_secretkey','sodium_crypto_kx_seed_keypair','sodium_crypto_kx_client_session_keys','sodium_crypto_kx_server_session_keys','sodium_crypto_generichash','sodium_crypto_generichash_keygen','sodium_crypto_generichash_init','sodium_crypto_generichash_update','sodium_crypto_generichash_final','sodium_crypto_kdf_derive_from_key','sodium_crypto_kdf_keygen','sodium_crypto_pwhash','sodium_crypto_pwhash_str','sodium_crypto_pwhash_str_verify','sodium_crypto_pwhash_str_needs_rehash','sodium_crypto_pwhash_scryptsalsa208sha256','sodium_crypto_pwhash_scryptsalsa208sha256_str','sodium_crypto_pwhash_scryptsalsa208sha256_str_verify','sodium_crypto_scalarmult','sodium_crypto_scalarmult_ristretto255','sodium_crypto_scalarmult_ristretto255_base','sodium_crypto_secretbox','sodium_crypto_secretbox_keygen','sodium_crypto_secretbox_open','sodium_crypto_secretstream_xchacha20poly1305_keygen','sodium_crypto_secretstream_xchacha20poly1305_init_push','sodium_crypto_secretstream_xchacha20poly1305_push','sodium_crypto_secretstream_xchacha20poly1305_init_pull','sodium_crypto_secretstream_xchacha20poly1305_pull','sodium_crypto_secretstream_xchacha20poly1305_rekey','sodium_crypto_shorthash','sodium_crypto_shorthash_keygen','sodium_crypto_sign','sodium_crypto_sign_detached','sodium_crypto_sign_ed25519_pk_to_curve25519','sodium_crypto_sign_ed25519_sk_to_curve25519','sodium_crypto_sign_keypair','sodium_crypto_sign_keypair_from_secretkey_and_publickey','sodium_crypto_sign_open','sodium_crypto_sign_publickey','sodium_crypto_sign_secretkey','sodium_crypto_sign_publickey_from_secretkey','sodium_crypto_sign_seed_keypair','sodium_crypto_sign_verify_detached','sodium_crypto_stream','sodium_crypto_stream_keygen','sodium_crypto_stream_xor','sodium_crypto_stream_xchacha20','sodium_crypto_stream_xchacha20_keygen','sodium_crypto_stream_xchacha20_xor','sodium_crypto_stream_xchacha20_xor_ic','sodium_add','sodium_compare','sodium_increment','sodium_memcmp','sodium_memzero','sodium_pad','sodium_unpad','sodium_bin2hex','sodium_hex2bin','sodium_bin2base64','sodium_base642bin','sodium_crypto_scalarmult_base') }
                         default { $null }
                     }
@@ -13078,7 +14526,8 @@
                                 Throw-PhpError 'TypeError' ($fnName + '(): Argument #' + $argNum + ' ($' + $paramName + ') must be of type array|string, ' + (Get-PhpBuiltinTypeName $v) + ' given')
                             }
                         }
-                        return (ConvertTo-PhpBuiltinBytes $v $fnName $argNum $paramName).ToArray()
+                        $outBytes = [byte[]]((ConvertTo-PhpBuiltinBytes $v $fnName $argNum $paramName).ToArray())
+                        return ,$outBytes
                     }
 
                     if ($pFn -ceq 'preg_match' -or $pFn -ceq 'preg_match_all') {
@@ -13315,7 +14764,7 @@
                                     return $null
                                 }
                                 if ($isFilter -and (-not $oneOut[1])) { continue }
-                                Set-PhpArrayItem $outArr (Get-PhpKeyValue $sk) ([AllPhp.ByteValues.PhpBytes]::FromBytes($oneOut[2])) $false
+                                Set-PhpArrayItem $outArr (Get-PhpKeyValue $sk) $(if ($null -eq $oneOut[2] -or $oneOut[2].Length -eq 0) { [AllPhp.ByteValues.PhpBytes]::Empty } else { [AllPhp.ByteValues.PhpBytes]::FromBytes($oneOut[2]) }) $false
                             }
                             if ($hasCountRef) { $callArgs[4].Value = [long]$script:pcreBatchTotalCount }
                             return $outArr
@@ -13326,6 +14775,7 @@
                         if ($hasCountRef) { $callArgs[4].Value = [long]$script:pcreBatchTotalCount }
                         if ($oneOut[0]) { return $null }
                         if ($isFilter -and (-not $oneOut[1])) { return $null }
+                        if ($null -eq $oneOut[2] -or $oneOut[2].Length -eq 0) { return [AllPhp.ByteValues.PhpBytes]::Empty }
                         return [AllPhp.ByteValues.PhpBytes]::FromBytes($oneOut[2])
                     }
 
@@ -15252,19 +16702,49 @@
                         else { $pFile = '/bin/sh'; $pArgs = '-c ' + (& $quoteWinArg $rawC) }
                     }
                     $outLogPath = ''
+                    $wantOutPipe = $false
+                    $wantErrPipe = $false
                     if (Is-PhpArray $descArr) {
                         foreach ($dk in $descArr.Items.Keys) {
                             if ($dk.IsInteger -and ($dk.IntegerValue -eq 1 -or $dk.IntegerValue -eq 2)) {
                                 $dv = $descArr.Items[$dk]; if (Is-PhpRefCell $dv) { $dv = $dv.Value }
-                                if ($null -ne $dv -and $dv -is [pscustomobject] -and $dv.PSObject.Properties['StreamPath'] -and -not [string]::IsNullOrEmpty([string]$dv.StreamPath)) {
-                                    $outLogPath = [string]$dv.StreamPath; break
+                                if (Is-PhpArray $dv -and $dv.Items.Count -ge 1) {
+                                    $firstItem = $null
+                                    foreach ($fv in $dv.Items.Values) { $firstItem = $fv; break }
+                                    if (Is-PhpRefCell $firstItem) { $firstItem = $firstItem.Value }
+                                    $specKind = Get-PhpHostText (To-PhpBytes $firstItem)
+                                    if ($specKind -ieq 'pipe') {
+                                        if ($dk.IntegerValue -eq 1) { $wantOutPipe = $true }
+                                        elseif ($dk.IntegerValue -eq 2) { $wantErrPipe = $true }
+                                    }
+                                } elseif ($null -ne $dv -and $dv -is [pscustomobject] -and $dv.PSObject.Properties['StreamPath'] -and -not [string]::IsNullOrEmpty([string]$dv.StreamPath)) {
+                                    $outLogPath = [string]$dv.StreamPath
                                 }
                             }
                         }
                     }
-                    $proc = [AllPhp.ProcessIo.ProcessPipeHelper]::StartWithFileLog($pFile, $pArgs, $cwdArg, $outLogPath)
+                    [AllPhp.ProcessIo.ProcessPipeBuffer]$outPipeBuf = $null
+                    [AllPhp.ProcessIo.ProcessPipeBuffer]$errPipeBuf = $null
+                    $proc = [AllPhp.ProcessIo.ProcessPipeHelper]::StartWithPipes($pFile, $pArgs, $cwdArg, $outLogPath, $wantOutPipe, $wantErrPipe, [ref]$outPipeBuf, [ref]$errPipeBuf)
                     if ($null -eq $proc) { return $false }
-                    if (Is-PhpRefCell $callArgs[2]) { $callArgs[2].Value = New-PhpArray }
+                    if (Is-PhpRefCell $callArgs[2]) {
+                        $pipesRes = New-PhpArray
+                        if ($wantOutPipe -and $null -ne $outPipeBuf) {
+                            $pRes1 = [pscustomobject]@{
+                                PhpType='resource'; ResourceId=(New-PhpResourceId); IsPhpResource=$true
+                                StreamKind='proc_pipe'; PipeBuffer=$outPipeBuf; StreamBlocked=$true; IsClosed=$false; StreamPath=''
+                            }
+                            Set-PhpArrayItem $pipesRes ([long]1) $pRes1 $false
+                        }
+                        if ($wantErrPipe -and $null -ne $errPipeBuf) {
+                            $pRes2 = [pscustomobject]@{
+                                PhpType='resource'; ResourceId=(New-PhpResourceId); IsPhpResource=$true
+                                StreamKind='proc_pipe'; PipeBuffer=$errPipeBuf; StreamBlocked=$true; IsClosed=$false; StreamPath=''
+                            }
+                            Set-PhpArrayItem $pipesRes ([long]2) $pRes2 $false
+                        }
+                        $callArgs[2].Value = $pipesRes
+                    }
                     if (-not $state.ContainsKey('SpawnedProcesses')) { $state['SpawnedProcesses'] = [System.Collections.Generic.List[object]]::new() }
                     [void]$state['SpawnedProcesses'].Add($proc)
                     return [pscustomobject]@{
@@ -15651,24 +17131,45 @@
                     Assert-PhpStringBuiltinArity 'header' $callArgs 1 3
                     $hdrStr = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'header' 1 'header')
                     $hdrReplace = if ($callArgs.Count -ge 2) { ConvertTo-PhpBuiltinBoolean $callArgs[1] 'header' 2 'replace' } else { $true }
+                    $hdrRespCode = if ($callArgs.Count -ge 3) { ConvertTo-PhpBuiltinInteger $callArgs[2] 'header' 3 'response_code' } else { [long]0 }
                     if ($state.ContainsKey('OutputStarted') -and [bool]$state['OutputStarted']) {
                         Write-PhpDiagnostic 2 ('Cannot modify header information - headers already sent by (output started at ' + [string]$state['OutputStartFile'] + ':' + [long]$state['OutputStartLine'] + ')')
                     } else {
                         if (-not $state.ContainsKey('SentHeaders') -or $null -eq $state['SentHeaders']) { $state['SentHeaders'] = [System.Collections.Generic.List[string]]::new() }
-                        if ($hdrReplace) {
-                            $colIdx = $hdrStr.IndexOf(':')
-                            if ($colIdx -gt 0) {
-                                $hPfx = $hdrStr.Substring(0, $colIdx + 1)
-                                for ($hi = $state['SentHeaders'].Count - 1; $hi -ge 0; $hi--) {
-                                    if ($state['SentHeaders'][$hi].StartsWith($hPfx, [System.StringComparison]::OrdinalIgnoreCase)) {
-                                        $state['SentHeaders'].RemoveAt($hi)
+                        if ($hdrStr -match '^HTTP/\d+(?:\.\d+)?\s+(\d{3})') {
+                            $state['HttpResponseCode'] = [long][int]$Matches[1]
+                        } else {
+                            if ($hdrReplace) {
+                                $colIdx = $hdrStr.IndexOf(':')
+                                if ($colIdx -gt 0) {
+                                    $hPfx = $hdrStr.Substring(0, $colIdx + 1)
+                                    for ($hi = $state['SentHeaders'].Count - 1; $hi -ge 0; $hi--) {
+                                        if ($state['SentHeaders'][$hi].StartsWith($hPfx, [System.StringComparison]::OrdinalIgnoreCase)) {
+                                            $state['SentHeaders'].RemoveAt($hi)
+                                        }
                                     }
                                 }
                             }
+                            [void]$state['SentHeaders'].Add($hdrStr)
+                            if ($hdrRespCode -gt 0) {
+                                $state['HttpResponseCode'] = [long]$hdrRespCode
+                            } elseif ($hdrStr -match '^Location\s*:') {
+                                $curRc = if ($state.ContainsKey('HttpResponseCode') -and $null -ne $state['HttpResponseCode']) { [long]$state['HttpResponseCode'] } else { [long]200 }
+                                if ($curRc -lt 300 -or $curRc -ge 400) { $state['HttpResponseCode'] = [long]302 }
+                            }
                         }
-                        [void]$state['SentHeaders'].Add($hdrStr)
                     }
                     return $null
+                }
+                'http_response_code' {
+                    if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('http_response_code() expects at most 1 argument, ' + $callArgs.Count + ' given') }
+                    $isHttpCtx = ($isCli -and ($CliContext.Keys -contains 'ServerVars') -and $null -ne $CliContext['ServerVars'] -and $CliContext['ServerVars'].ContainsKey('REQUEST_METHOD'))
+                    $prevCode = if ($state.ContainsKey('HttpResponseCode') -and $null -ne $state['HttpResponseCode']) { [long]$state['HttpResponseCode'] } elseif ($isHttpCtx) { [long]200 } else { $false }
+                    if ($callArgs.Count -ge 1 -and $null -ne $callArgs[0]) {
+                        $newCode = ConvertTo-PhpBuiltinInteger $callArgs[0] 'http_response_code' 1 'response_code'
+                        $state['HttpResponseCode'] = [long]$newCode
+                    }
+                    return $prevCode
                 }
                 'headers_list' {
                     if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('headers_list() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
@@ -18127,7 +19628,7 @@
                         [void]$sbInfo.Append("phpinfo()`nPHP Version => 8.5.12`n`n")
                     }
                     if (($piFlags -band 8) -ne 0) {
-                        [void]$sbInfo.Append("SimpleXML`n`nSimpleXML support => enabled`nSchema support => enabled`n`nsqlite3`n`nSQLite3 support => enabled`nSQLite Library => " + [AllPhp.Sqlite3Runtime.Sqlite3Db]::LibVersion() + "`n`nPDO`n`nPDO support => enabled`nPDO drivers => sqlite`n`npdo_sqlite`n`nPDO Driver for SQLite 3.x => enabled`nSQLite Library => " + [AllPhp.Sqlite3Runtime.Sqlite3Db]::LibVersion() + "`n`nxml`n`nXML Support => active`nXML Namespace Support => active`nlibxml2 Version => 2.11.9`n`nzlib`n`nZLib Support => enabled`nStream Wrapper => compress.zlib://`nStream Filter => zlib.inflate, zlib.deflate`nCompiled Version => 1.3.2`nLinked Version => 1.3.2`n`ngmp`n`ngmp support => enabled`nGMP version => 6.0.0`nMPIR version => 3.0.0`n`nbz2`n`nBZip2 Support => Enabled`nStream Wrapper support => compress.bzip2://`nStream Filter support => bzip2.decompress, bzip2.compress`nBZip2 Version => 1.0.8`n`nzip`n`nZip => enabled`nZip version => 1.22.5`nLibzip version => 1.11.2`nBZIP2 compression => Yes`nAES encryption => Yes`n`nfileinfo`n`nfileinfo support => enabled`nlibmagic => 545`n`ngettext`n`nGetText Support => enabled`n`nshmop`n`nshmop support => enabled`n`ndba`n`nDBA support => enabled`nSupported handlers => cdb cdb_make inifile flatfile `n`nsysvmsg`n`nsysvmsg support => enabled`n`nsysvsem`n`nsysvsem support => enabled`n`nsysvshm`n`nsysvshm support => enabled`n`nposix`n`nPOSIX support => enabled`n`ngd`n`nGD Support => enabled`nGD Version => bundled (2.1.0 compatible)`nFreeType Support => enabled`nFreeType Linkage => with freetype`nFreeType Version => 2.13.3`nGIF Read Support => enabled`nGIF Create Support => enabled`nJPEG Support => enabled`nlibJPEG Version => 9 compatible`nPNG Support => enabled`nlibPNG Version => 1.6.44`nWBMP Support => enabled`nXPM Support => enabled`nXBM Support => enabled`nBMP Support => enabled`nTGA Read Support => enabled`n`n")
+                        [void]$sbInfo.Append("SimpleXML`n`nSimpleXML support => enabled`nSchema support => enabled`n`ncurl`n`ncURL support => enabled`ncURL Information => 8.23.0`nAge => 11`nFeatures`nAsynchDNS => Yes`nCharConv => No`nDebug => No`nGSS-Negotiate => No`nIDN => Yes`nIPv6 => Yes`nkrb4 => No`nLargefile => Yes`nlibz => Yes`nNTLM => Yes`nNTLMWB => No`nSPNEGO => Yes`nSSL => Yes`nSSPI => Yes`nTLS-SRP => No`nHTTP2 => Yes`nGSSAPI => No`nKERBEROS5 => Yes`nUNIX_SOCKETS => Yes`nPSL => No`nHTTPS_PROXY => Yes`nMULTI_SSL => No`nBROTLI => Yes`nALTSVC => Yes`nHTTP3 => No`nUNICODE => No`nZSTD => Yes`nHSTS => Yes`nGSASL => No`nProtocols => dict, file, ftp, ftps, gopher, gophers, http, https, imap, imaps, ldap, ldaps, pop3, pop3s, rtsp, scp, sftp, smb, smbs, smtp, smtps, telnet, tftp, ws, wss`nHost => x86_64-pc-win32`nSSL Version => OpenSSL/3.5.9`nZLib Version => 1.3.2`nlibSSH Version => libssh2/1.11.1`n`nDirective => Local Value => Master Value`ncurl.cainfo => no value => no value`n`nsqlite3`n`nSQLite3 support => enabled`nSQLite Library => " + [AllPhp.Sqlite3Runtime.Sqlite3Db]::LibVersion() + "`n`nPDO`n`nPDO support => enabled`nPDO drivers => sqlite`n`npdo_sqlite`n`nPDO Driver for SQLite 3.x => enabled`nSQLite Library => " + [AllPhp.Sqlite3Runtime.Sqlite3Db]::LibVersion() + "`n`nxml`n`nXML Support => active`nXML Namespace Support => active`nlibxml2 Version => 2.11.9`n`nzlib`n`nZLib Support => enabled`nStream Wrapper => compress.zlib://`nStream Filter => zlib.inflate, zlib.deflate`nCompiled Version => 1.3.2`nLinked Version => 1.3.2`n`ngmp`n`ngmp support => enabled`nGMP version => 6.0.0`nMPIR version => 3.0.0`n`nbz2`n`nBZip2 Support => Enabled`nStream Wrapper support => compress.bzip2://`nStream Filter support => bzip2.decompress, bzip2.compress`nBZip2 Version => 1.0.8`n`nzip`n`nZip => enabled`nZip version => 1.22.5`nLibzip version => 1.11.2`nBZIP2 compression => Yes`nAES encryption => Yes`n`nfileinfo`n`nfileinfo support => enabled`nlibmagic => 545`n`ngettext`n`nGetText Support => enabled`n`nshmop`n`nshmop support => enabled`n`ndba`n`nDBA support => enabled`nSupported handlers => cdb cdb_make inifile flatfile `n`nsysvmsg`n`nsysvmsg support => enabled`n`nsysvsem`n`nsysvsem support => enabled`n`nsysvshm`n`nsysvshm support => enabled`n`nposix`n`nPOSIX support => enabled`n`ngd`n`nGD Support => enabled`nGD Version => bundled (2.1.0 compatible)`nFreeType Support => enabled`nFreeType Linkage => with freetype`nFreeType Version => 2.13.3`nGIF Read Support => enabled`nGIF Create Support => enabled`nJPEG Support => enabled`nlibJPEG Version => 9 compatible`nPNG Support => enabled`nlibPNG Version => 1.6.44`nWBMP Support => enabled`nXPM Support => enabled`nXBM Support => enabled`nBMP Support => enabled`nTGA Read Support => enabled`n`n")
                     }
                     Write-PhpBytes ([AllPhp.ByteValues.PhpBytes]::FromUtf8($sbInfo.ToString()))
                     return $true
@@ -20615,7 +22116,7 @@
                             StreamPath=$fileText; StreamKind='stdio'; StreamMode='w'; IsPhpResource=$true; StreamPos=[long]0
                         }))
                     }
-                    if ($fileText -ieq 'php://temp' -or $fileText -ieq 'php://memory' -or $fileText -ieq 'php://input') {
+                    if ($fileText -ieq 'php://temp' -or $fileText -imatch '^php://temp/maxmemory[:=]\d+$' -or $fileText -ieq 'php://memory' -or $fileText -ieq 'php://input') {
                         $memBytes = if ($fileText -ieq 'php://input' -and $isCli -and ($CliContext.Keys -contains 'PhpInputBytes') -and $null -ne $CliContext['PhpInputBytes']) {
                             [byte[]]$CliContext['PhpInputBytes']
                         } else { [byte[]]@() }
@@ -20713,6 +22214,13 @@
                         if ($stRes.PSObject.Properties['LockedByXml'] -and [bool]$stRes.LockedByXml) {
                             Write-PhpDiagnostic 2 'fclose(): cannot close the provided stream, as it must not be manually closed'
                             return $false
+                        }
+                        if ($stRes.PSObject.Properties['StreamKind'] -and $stRes.StreamKind -ceq 'proc_pipe') {
+                            if ($stRes.PSObject.Properties['PipeBuffer'] -and $null -ne $stRes.PipeBuffer) {
+                                $stRes.PipeBuffer.Close()
+                            }
+                            $stRes | Add-Member -NotePropertyName IsClosed -NotePropertyValue $true -Force
+                            return $true
                         }
                         if ($stRes.PSObject.Properties['StreamKind'] -and $stRes.StreamKind -ceq 'php_socket') {
                             if ($stRes.PSObject.Properties['PhpSocketHandle'] -and $null -ne $stRes.PhpSocketHandle) {
@@ -21302,6 +22810,12 @@
                     if ($readLen -le 0) {
                         Throw-PhpError 'ValueError' 'fread(): Argument #2 ($length) must be greater than 0'
                     }
+                    if ($stream.PSObject.Properties['StreamKind'] -and $stream.StreamKind -ceq 'proc_pipe') {
+                        $ppBlk = if ($stream.PSObject.Properties['StreamBlocked']) { [bool]$stream.StreamBlocked } else { $true }
+                        $ppb = $stream.PipeBuffer.ReadBytes([int]$readLen, $ppBlk)
+                        if ($null -eq $ppb) { return $false }
+                        return ([AllPhp.ByteValues.PhpBytes]::FromBytes($ppb))
+                    }
                     if ($stream.PSObject.Properties['StreamKind'] -and $stream.StreamKind -ceq 'zlib') {
                         $zb = $stream.GzStream.Read([int]$readLen)
                         if ($null -eq $zb) { return $false }
@@ -21407,6 +22921,9 @@
                     if ($null -eq $stream -or -not ($stream -is [pscustomobject] -and (($stream.PSObject.Properties['IsPhpResource'] -and [bool]$stream.IsPhpResource) -or ($stream.PSObject.Properties['PhpType'] -and $stream.PhpType -ceq 'resource')))) {
                         Throw-PhpError 'TypeError' ('feof(): Argument #1 ($stream) must be of type resource, ' + (Get-PhpBuiltinTypeName $stream) + ' given')
                     }
+                    if ($stream.PSObject.Properties['StreamKind'] -and $stream.StreamKind -ceq 'proc_pipe') {
+                        return [bool]$stream.PipeBuffer.IsEof()
+                    }
                     if ($stream.PSObject.Properties['StreamKind'] -and $stream.StreamKind -ceq 'zlib') {
                         return [bool]$stream.GzStream.IsEof
                     }
@@ -21464,6 +22981,13 @@
                         if ($reqLen -le 0) { Throw-PhpError 'ValueError' 'fgets(): Argument #2 ($length) must be greater than 0' }
                         if ($reqLen -eq 1) { return [AllPhp.ByteValues.PhpBytes]::Empty }
                         $maxRead = $reqLen - 1
+                    }
+                    if ($stream.PSObject.Properties['StreamKind'] -and $stream.StreamKind -ceq 'proc_pipe') {
+                        $ppBlk = if ($stream.PSObject.Properties['StreamBlocked']) { [bool]$stream.StreamBlocked } else { $true }
+                        $ppMax = if ($maxRead -eq [long]::MaxValue) { -1 } else { [int]$maxRead }
+                        $ppLine = $stream.PipeBuffer.ReadLine($ppMax, $ppBlk)
+                        if ($null -eq $ppLine) { return $false }
+                        return ([AllPhp.ByteValues.PhpBytes]::FromBytes($ppLine))
                     }
                     if ($stream.PSObject.Properties['StreamKind'] -and $stream.StreamKind -ceq 'zlib') {
                         $zMaxL = if ($maxRead -eq [long]::MaxValue) { -1 } else { [int]($maxRead + 1) }
@@ -24801,6 +26325,9 @@
                 { $_ -in @('sodium_crypto_aead_aes256gcm_is_available','sodium_crypto_aead_aes256gcm_decrypt','sodium_crypto_aead_aes256gcm_encrypt','sodium_crypto_aead_aes256gcm_keygen','sodium_crypto_aead_aegis128l_decrypt','sodium_crypto_aead_aegis128l_encrypt','sodium_crypto_aead_aegis128l_keygen','sodium_crypto_aead_aegis256_decrypt','sodium_crypto_aead_aegis256_encrypt','sodium_crypto_aead_aegis256_keygen','sodium_crypto_aead_chacha20poly1305_decrypt','sodium_crypto_aead_chacha20poly1305_encrypt','sodium_crypto_aead_chacha20poly1305_keygen','sodium_crypto_aead_chacha20poly1305_ietf_decrypt','sodium_crypto_aead_chacha20poly1305_ietf_encrypt','sodium_crypto_aead_chacha20poly1305_ietf_keygen','sodium_crypto_aead_xchacha20poly1305_ietf_decrypt','sodium_crypto_aead_xchacha20poly1305_ietf_keygen','sodium_crypto_aead_xchacha20poly1305_ietf_encrypt','sodium_crypto_auth','sodium_crypto_auth_keygen','sodium_crypto_auth_verify','sodium_crypto_box','sodium_crypto_box_keypair','sodium_crypto_box_seed_keypair','sodium_crypto_box_keypair_from_secretkey_and_publickey','sodium_crypto_box_open','sodium_crypto_box_publickey','sodium_crypto_box_publickey_from_secretkey','sodium_crypto_box_seal','sodium_crypto_box_seal_open','sodium_crypto_box_secretkey','sodium_crypto_core_ristretto255_add','sodium_crypto_core_ristretto255_from_hash','sodium_crypto_core_ristretto255_is_valid_point','sodium_crypto_core_ristretto255_random','sodium_crypto_core_ristretto255_scalar_add','sodium_crypto_core_ristretto255_scalar_complement','sodium_crypto_core_ristretto255_scalar_invert','sodium_crypto_core_ristretto255_scalar_mul','sodium_crypto_core_ristretto255_scalar_negate','sodium_crypto_core_ristretto255_scalar_random','sodium_crypto_core_ristretto255_scalar_reduce','sodium_crypto_core_ristretto255_scalar_sub','sodium_crypto_core_ristretto255_sub','sodium_crypto_kx_keypair','sodium_crypto_kx_publickey','sodium_crypto_kx_secretkey','sodium_crypto_kx_seed_keypair','sodium_crypto_kx_client_session_keys','sodium_crypto_kx_server_session_keys','sodium_crypto_generichash','sodium_crypto_generichash_keygen','sodium_crypto_generichash_init','sodium_crypto_generichash_update','sodium_crypto_generichash_final','sodium_crypto_kdf_derive_from_key','sodium_crypto_kdf_keygen','sodium_crypto_pwhash','sodium_crypto_pwhash_str','sodium_crypto_pwhash_str_verify','sodium_crypto_pwhash_str_needs_rehash','sodium_crypto_pwhash_scryptsalsa208sha256','sodium_crypto_pwhash_scryptsalsa208sha256_str','sodium_crypto_pwhash_scryptsalsa208sha256_str_verify','sodium_crypto_scalarmult','sodium_crypto_scalarmult_ristretto255','sodium_crypto_scalarmult_ristretto255_base','sodium_crypto_secretbox','sodium_crypto_secretbox_keygen','sodium_crypto_secretbox_open','sodium_crypto_secretstream_xchacha20poly1305_keygen','sodium_crypto_secretstream_xchacha20poly1305_init_push','sodium_crypto_secretstream_xchacha20poly1305_push','sodium_crypto_secretstream_xchacha20poly1305_init_pull','sodium_crypto_secretstream_xchacha20poly1305_pull','sodium_crypto_secretstream_xchacha20poly1305_rekey','sodium_crypto_shorthash','sodium_crypto_shorthash_keygen','sodium_crypto_sign','sodium_crypto_sign_detached','sodium_crypto_sign_ed25519_pk_to_curve25519','sodium_crypto_sign_ed25519_sk_to_curve25519','sodium_crypto_sign_keypair','sodium_crypto_sign_keypair_from_secretkey_and_publickey','sodium_crypto_sign_open','sodium_crypto_sign_publickey','sodium_crypto_sign_secretkey','sodium_crypto_sign_publickey_from_secretkey','sodium_crypto_sign_seed_keypair','sodium_crypto_sign_verify_detached','sodium_crypto_stream','sodium_crypto_stream_keygen','sodium_crypto_stream_xor','sodium_crypto_stream_xchacha20','sodium_crypto_stream_xchacha20_keygen','sodium_crypto_stream_xchacha20_xor','sodium_crypto_stream_xchacha20_xor_ic','sodium_add','sodium_compare','sodium_increment','sodium_memcmp','sodium_memzero','sodium_pad','sodium_unpad','sodium_bin2hex','sodium_hex2bin','sodium_bin2base64','sodium_base642bin','sodium_crypto_scalarmult_base') } {
                     return (Invoke-PhpSodiumBuiltin (ConvertTo-PhpAsciiLower $name) $callArgs)
                 }
+                { $_ -in @('curl_close','curl_copy_handle','curl_errno','curl_error','curl_escape','curl_unescape','curl_multi_setopt','curl_exec','curl_file_create','curl_getinfo','curl_init','curl_upkeep','curl_multi_add_handle','curl_multi_get_handles','curl_multi_close','curl_multi_errno','curl_multi_exec','curl_multi_getcontent','curl_multi_info_read','curl_multi_init','curl_multi_remove_handle','curl_multi_select','curl_multi_strerror','curl_pause','curl_reset','curl_setopt_array','curl_setopt','curl_share_close','curl_share_errno','curl_share_init','curl_share_setopt','curl_share_strerror','curl_share_init_persistent','curl_strerror','curl_version') } {
+                    return (Invoke-PhpCurlBuiltin (ConvertTo-PhpAsciiLower $name) $callArgs)
+                }
                 'readfile' {
                     Assert-PhpStringBuiltinArity 'readfile' $callArgs 1 3
                     $fileText = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'readfile' 1 'filename')
@@ -25615,6 +27142,13 @@
                     }
                     $maxLen = if ($callArgs.Count -ge 2 -and $null -ne $callArgs[1]) { ConvertTo-PhpBuiltinInteger $callArgs[1] 'stream_get_contents' 2 'length' $true } else { [long]-1 }
                     $reqOffset = if ($callArgs.Count -ge 3) { ConvertTo-PhpBuiltinInteger $callArgs[2] 'stream_get_contents' 3 'offset' } else { [long]-1 }
+                    if ($stream.PSObject.Properties['StreamKind'] -and $stream.StreamKind -ceq 'proc_pipe') {
+                        $ppBlk = if ($stream.PSObject.Properties['StreamBlocked']) { [bool]$stream.StreamBlocked } else { $true }
+                        $ppMax = if ($maxLen -lt 0) { [int]::MaxValue } else { [int]$maxLen }
+                        $ppAll = $stream.PipeBuffer.ReadBytes($ppMax, $ppBlk)
+                        if ($null -eq $ppAll) { return [AllPhp.ByteValues.PhpBytes]::Empty }
+                        return ([AllPhp.ByteValues.PhpBytes]::FromBytes($ppAll))
+                    }
                     if ($stream.PSObject.Properties['StreamKind'] -and $stream.StreamKind -ceq 'zlib') {
                         if ($reqOffset -ge 0) { [void]$stream.GzStream.Seek($reqOffset, 0) }
                         $zAll = if ($maxLen -ge 0) { $stream.GzStream.Read([int]$maxLen) } else { $stream.GzStream.ReadToEnd() }
@@ -26332,8 +27866,17 @@
                     Throw-PhpError 'TypeError' ('clone(): Argument #2 ($withProperties) must be of type array, ' + (Get-PhpStrictUnionActualType $withVal) + ' given')
                 }
             }
-            if ($original.PSObject.Properties['EnumCase'] -or $original.Class -in @('Fiber','Generator','Random\Engine\Secure','WeakReference','WeakMapIterator')) {
+            if ($original.PSObject.Properties['EnumCase'] -or $original.Class -in @('Fiber','Generator','Random\Engine\Secure','WeakReference','WeakMapIterator','CurlMultiHandle','CurlShareHandle','CurlSharePersistentHandle')) {
                 Throw-PhpError 'Error' ('Trying to clone an uncloneable object of class ' + $original.Class) 'ALL PHP: Trying to clone an uncloneable object of class enum'
+            }
+            if ($original.Class -ceq 'CurlHandle' -and $original.PSObject.Properties['CurlEasy'] -and $null -ne $original.CurlEasy) {
+                if ($hasWith) {
+                    if ($withVal.Items.Count -gt 0) {
+                        $firstWithK = @($withVal.Items.Keys)[0]
+                        Throw-PhpError 'Error' ('Cannot create dynamic property CurlHandle::$' + (Get-PhpKeyHostText $firstWithK))
+                    }
+                }
+                return (New-PhpCurlCopyObject $original)
             }
             if ($original.PSObject.Properties['LazyState'] -and $null -ne $original.LazyState) {
                 [void](Initialize-PhpLazyObject $original)

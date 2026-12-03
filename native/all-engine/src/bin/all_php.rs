@@ -13,6 +13,27 @@ use std::process::{Command, ExitCode, Stdio};
 
 fn main() -> ExitCode {
     let raw_args: Vec<String> = env::args().skip(1).collect();
+    if raw_args.iter().any(|a| a == "-S") {
+        let runner_name = if cfg!(windows) { "all_runner.exe" } else { "all_runner" };
+        let runner_path = env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.join(runner_name)))
+            .filter(|p| p.is_file())
+            .unwrap_or_else(|| PathBuf::from(runner_name));
+        match Command::new(&runner_path)
+            .args(&raw_args)
+            .stdin(Stdio::inherit())
+            .stdout(Stdio::inherit())
+            .stderr(Stdio::inherit())
+            .status()
+        {
+            Ok(st) => return ExitCode::from((st.code().unwrap_or(1) & 0xFF) as u8),
+            Err(e) => {
+                eprintln!("ALL-PHP server delegation failed ({}): {}", runner_path.display(), e);
+                return ExitCode::from(1);
+            }
+        }
+    }
     let mut ini: HashMap<String, String> = HashMap::new();
     let mut run_code: Option<String> = None;
     let mut script_file: Option<String> = None;
@@ -37,7 +58,7 @@ fn main() -> ExitCode {
         }
         if arg == "-m" {
             let modules = [
-                "bcmath", "calendar", "Core", "ctype", "date", "dba", "dom", "enchant", "exif", "fileinfo", "filter", "gd", "gettext", "hash",
+                "bcmath", "calendar", "Core", "ctype", "curl", "date", "dba", "dom", "enchant", "exif", "fileinfo", "filter", "gd", "gettext", "hash",
                 "iconv", "json", "libxml", "mbstring", "pcre", "PDO", "pdo_sqlite", "Phar", "posix",
                 "random", "Reflection", "session", "shmop", "SimpleXML", "sockets", "sodium", "SPL", "sqlite3", "standard",
                 "sysvmsg", "sysvsem", "sysvshm", "tidy", "tokenizer", "uri", "xml", "xmlreader", "xmlwriter", "zlib",

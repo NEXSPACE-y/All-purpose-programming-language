@@ -917,6 +917,105 @@ final class EnchantDictionary {
 }
 class SodiumException extends Exception {
 }
+final class CurlHandle {
+    public function __construct() {
+        throw new Error('Cannot directly construct CurlHandle, use curl_init() instead');
+    }
+    public function __sleep(): array {
+        throw new Exception('Serialization of \'' . static::class . '\' is not allowed');
+    }
+    public function __wakeup(): void {
+        throw new Exception('Unserialization of \'' . static::class . '\' is not allowed');
+    }
+}
+final class CurlMultiHandle {
+    public function __construct() {
+        throw new Error('Cannot directly construct CurlMultiHandle, use curl_multi_init() instead');
+    }
+    public function __clone(): void {
+        throw new Error('Trying to clone an uncloneable object of class ' . static::class);
+    }
+    public function __sleep(): array {
+        throw new Exception('Serialization of \'' . static::class . '\' is not allowed');
+    }
+    public function __wakeup(): void {
+        throw new Exception('Unserialization of \'' . static::class . '\' is not allowed');
+    }
+}
+final class CurlShareHandle {
+    public function __construct() {
+        throw new Error('Cannot directly construct CurlShareHandle, use curl_share_init() instead');
+    }
+    public function __clone(): void {
+        throw new Error('Trying to clone an uncloneable object of class ' . static::class);
+    }
+    public function __sleep(): array {
+        throw new Exception('Serialization of \'' . static::class . '\' is not allowed');
+    }
+    public function __wakeup(): void {
+        throw new Exception('Unserialization of \'' . static::class . '\' is not allowed');
+    }
+}
+final class CurlSharePersistentHandle {
+    public protected(set) readonly array $options;
+    public function __construct() {
+        throw new Error('Cannot directly construct CurlSharePersistentHandle, use curl_share_init_persistent() instead');
+    }
+    public function __clone(): void {
+        throw new Error('Trying to clone an uncloneable object of class ' . static::class);
+    }
+    public function __sleep(): array {
+        throw new Exception('Serialization of \'' . static::class . '\' is not allowed');
+    }
+    public function __wakeup(): void {
+        throw new Exception('Unserialization of \'' . static::class . '\' is not allowed');
+    }
+}
+class CURLFile {
+    public string $name = '';
+    public string $mime = '';
+    public string $postname = '';
+    public function __construct(string $filename, ?string $mime_type = null, ?string $posted_filename = null) {
+        $this->name = $filename;
+        if ($mime_type !== null) {
+            $this->mime = $mime_type;
+        }
+        if ($posted_filename !== null) {
+            $this->postname = $posted_filename;
+        }
+    }
+    public function getFilename(): string {
+        return $this->name;
+    }
+    public function getMimeType(): string {
+        return $this->mime;
+    }
+    public function getPostFilename(): string {
+        return $this->postname;
+    }
+    public function setMimeType(string $mime_type): void {
+        $this->mime = $mime_type;
+    }
+    public function setPostFilename(string $posted_filename): void {
+        $this->postname = $posted_filename;
+    }
+    public function __sleep(): array {
+        throw new Exception('Serialization of \'' . static::class . '\' is not allowed');
+    }
+    public function __wakeup(): void {
+        throw new Exception('Unserialization of \'' . static::class . '\' is not allowed');
+    }
+}
+class CURLStringFile {
+    public string $data;
+    public string $postname;
+    public string $mime;
+    public function __construct(string $data, string $postname, string $mime = 'application/octet-stream') {
+        $this->data = $data;
+        $this->postname = $postname;
+        $this->mime = $mime;
+    }
+}
 final class GdImage {
     public function __construct() {
         throw new Error('You cannot initialize a GdImage object except through helper functions');
@@ -2724,7 +2823,7 @@ class SessionHandler implements SessionHandlerInterface, SessionIdInterface {
                 'DomainException','InvalidArgumentException','LengthException','OutOfRangeException',
                 'OutOfBoundsException','OverflowException','RangeException','UnderflowException',
                 'UnexpectedValueException','JsonException','TypeError','ArgumentCountError','ValueError',
-                'ArithmeticError','DivisionByZeroError','AssertionError','UnhandledMatchError','Traversable','Iterator','EmptyIterator','OuterIterator','RecursiveIterator','IteratorAggregate','Countable','JsonSerializable','ArrayAccess','Serializable','__PHP_Incomplete_Class','Attribute','AllowDynamicProperties','Deprecated','NoDiscard','Override','DelayedTargetValidation','ReturnTypeWillChange','SensitiveParameter','SensitiveParameterValue','WeakReference','WeakMap','WeakMapIterator','MultipleIterator','Random\Engine','Random\CryptoSafeEngine','Random\RandomError','Random\BrokenRandomEngineError','Random\RandomException','Random\Engine\Mt19937','Random\Engine\PcgOneseq128XslRr64','Random\Engine\Xoshiro256StarStar','Random\Engine\Secure','Random\IntervalBoundary','Random\Randomizer','Filter\FilterException','Filter\FilterFailedException','FilterException','FilterFailedException','Generator','ClosedGeneratorException','Fiber','FiberError','ReflectionException','ReflectionType','ReflectionNamedType','ReflectionUnionType','ReflectionIntersectionType','ReflectionAttribute','ReflectionParameter','ReflectionProperty','ReflectionFunction','ReflectionMethod','ReflectionClass','ReflectionObject','ReflectionConstant','ReflectionClassConstant','UnitEnum','BackedEnum','PropertyHookType','RoundingMode','ReflectionEnum','ReflectionEnumUnitCase','ReflectionEnumBackedCase','SplObjectStorage','ArrayIterator','ArrayObject','IteratorIterator','InfiniteIterator','LimitIterator','SplFileInfo','RecursiveDirectoryIterator','FilterIterator','CallbackFilterIterator','RegexIterator','RecursiveArrayIterator','RecursiveIteratorIterator','SplDoublyLinkedList','SplStack','SplFixedArray','SplObserver','SplSubject','ReflectionReference','php_user_filter','Closure','DateTimeInterface','DateInterval','DateTimeZone','DateTime','DateTimeImmutable','Uri\UriComparisonMode','Uri\UriError','Uri\UriException','Uri\InvalidUriException','Uri\Rfc3986\Uri','Uri\WhatWg\UrlValidationErrorType','Uri\WhatWg\UrlValidationError','Uri\WhatWg\InvalidUrlException','Uri\WhatWg\Url','Directory','PhpToken','HashContext','BcMath\Number','BcMath','Number','XMLWriter','XmlWriter','XMLReader','XmlReader','XMLParser','XmlParser','DeflateContext','InflateContext','LibXMLError','libxml_get_errors','libxml_get_last_error','xml_parser_create','xml_parser_create_ns','deflate_init','inflate_init','xmlwriter_open_uri','xmlwriter_open_memory','GMP','gmp_init','gmp_import','gmp_export','gmp_intval','gmp_strval','gmp_add','gmp_sub','gmp_mul','gmp_div','gmp_div_q','gmp_div_r','gmp_div_qr','gmp_mod','gmp_divexact','gmp_pow','gmp_powm','gmp_sqrt','gmp_sqrtrem','gmp_root','gmp_rootrem','gmp_gcd','gmp_gcdext','gmp_lcm','gmp_invert','gmp_random_bits','gmp_random_range','ZipArchive','zip_open','SimpleXMLElement','SimpleXMLIterator','simplexml_load_string','simplexml_load_file','simplexml_import_dom','SQLite3','SQLite3Stmt','SQLite3Result','SQLite3Exception','PDO','PDOStatement','PDOException','PDORow','Pdo\Sqlite','PDO\Sqlite','Sqlite','pdo_drivers','SessionHandler','SessionHandlerInterface','SessionIdInterface','SessionUpdateTimestampHandlerInterface','session_set_save_handler','session_start','session_module_name','finfo','Finfo','finfo_open','finfo_close','finfo_set_flags','finfo_file','finfo_buffer','Shmop','shmop_open','Dba\Connection','Dba','dba_open','dba_popen','dba_handlers','dba_list','SysvSemaphore','SysvMessageQueue','SysvSharedMemory','sem_get','msg_get_queue','shm_attach','Socket','AddressInfo','socket_create','socket_create_listen','socket_create_pair','socket_addrinfo_lookup','socket_import_stream','socket_wsaprotocol_info_import','tidy','Tidy','tidyNode','tidy_parse_string','tidy_parse_file','tidy_repair_string','tidy_repair_file','tidy_get_release','ob_tidyhandler','EnchantBroker','EnchantDictionary','enchant_broker_init','enchant_broker_request_dict','enchant_broker_request_pwl_dict','SodiumException','GdImage','GdFont','imagecreate','imagecreatetruecolor','imagecreatefrompng','imagecreatefromjpeg','imagecreatefromgif','imagecreatefrombmp','imagecreatefromwbmp','imagecreatefromxbm','imagecreatefromxpm','imagecreatefromgd','imagecreatefromgd2','imagecreatefromgd2part','imagecreatefromtga','imagecreatefromstring','imageloadfont','gd_info','dir','yield')) {
+                'ArithmeticError','DivisionByZeroError','AssertionError','UnhandledMatchError','Traversable','Iterator','EmptyIterator','OuterIterator','RecursiveIterator','IteratorAggregate','Countable','JsonSerializable','ArrayAccess','Serializable','__PHP_Incomplete_Class','Attribute','AllowDynamicProperties','Deprecated','NoDiscard','Override','DelayedTargetValidation','ReturnTypeWillChange','SensitiveParameter','SensitiveParameterValue','WeakReference','WeakMap','WeakMapIterator','MultipleIterator','Random\Engine','Random\CryptoSafeEngine','Random\RandomError','Random\BrokenRandomEngineError','Random\RandomException','Random\Engine\Mt19937','Random\Engine\PcgOneseq128XslRr64','Random\Engine\Xoshiro256StarStar','Random\Engine\Secure','Random\IntervalBoundary','Random\Randomizer','Filter\FilterException','Filter\FilterFailedException','FilterException','FilterFailedException','Generator','ClosedGeneratorException','Fiber','FiberError','ReflectionException','ReflectionType','ReflectionNamedType','ReflectionUnionType','ReflectionIntersectionType','ReflectionAttribute','ReflectionParameter','ReflectionProperty','ReflectionFunction','ReflectionMethod','ReflectionClass','ReflectionObject','ReflectionConstant','ReflectionClassConstant','UnitEnum','BackedEnum','PropertyHookType','RoundingMode','ReflectionEnum','ReflectionEnumUnitCase','ReflectionEnumBackedCase','SplObjectStorage','ArrayIterator','ArrayObject','IteratorIterator','InfiniteIterator','LimitIterator','SplFileInfo','RecursiveDirectoryIterator','FilterIterator','CallbackFilterIterator','RegexIterator','RecursiveArrayIterator','RecursiveIteratorIterator','SplDoublyLinkedList','SplStack','SplFixedArray','SplObserver','SplSubject','ReflectionReference','php_user_filter','Closure','DateTimeInterface','DateInterval','DateTimeZone','DateTime','DateTimeImmutable','Uri\UriComparisonMode','Uri\UriError','Uri\UriException','Uri\InvalidUriException','Uri\Rfc3986\Uri','Uri\WhatWg\UrlValidationErrorType','Uri\WhatWg\UrlValidationError','Uri\WhatWg\InvalidUrlException','Uri\WhatWg\Url','Directory','PhpToken','HashContext','BcMath\Number','BcMath','Number','XMLWriter','XmlWriter','XMLReader','XmlReader','XMLParser','XmlParser','DeflateContext','InflateContext','LibXMLError','libxml_get_errors','libxml_get_last_error','xml_parser_create','xml_parser_create_ns','deflate_init','inflate_init','xmlwriter_open_uri','xmlwriter_open_memory','GMP','gmp_init','gmp_import','gmp_export','gmp_intval','gmp_strval','gmp_add','gmp_sub','gmp_mul','gmp_div','gmp_div_q','gmp_div_r','gmp_div_qr','gmp_mod','gmp_divexact','gmp_pow','gmp_powm','gmp_sqrt','gmp_sqrtrem','gmp_root','gmp_rootrem','gmp_gcd','gmp_gcdext','gmp_lcm','gmp_invert','gmp_random_bits','gmp_random_range','ZipArchive','zip_open','SimpleXMLElement','SimpleXMLIterator','simplexml_load_string','simplexml_load_file','simplexml_import_dom','SQLite3','SQLite3Stmt','SQLite3Result','SQLite3Exception','PDO','PDOStatement','PDOException','PDORow','Pdo\Sqlite','PDO\Sqlite','Sqlite','pdo_drivers','SessionHandler','SessionHandlerInterface','SessionIdInterface','SessionUpdateTimestampHandlerInterface','session_set_save_handler','session_start','session_module_name','finfo','Finfo','finfo_open','finfo_close','finfo_set_flags','finfo_file','finfo_buffer','Shmop','shmop_open','Dba\Connection','Dba','dba_open','dba_popen','dba_handlers','dba_list','SysvSemaphore','SysvMessageQueue','SysvSharedMemory','sem_get','msg_get_queue','shm_attach','Socket','AddressInfo','socket_create','socket_create_listen','socket_create_pair','socket_addrinfo_lookup','socket_import_stream','socket_wsaprotocol_info_import','tidy','Tidy','tidyNode','tidy_parse_string','tidy_parse_file','tidy_repair_string','tidy_repair_file','tidy_get_release','ob_tidyhandler','EnchantBroker','EnchantDictionary','enchant_broker_init','enchant_broker_request_dict','enchant_broker_request_pwl_dict','SodiumException','CurlHandle','CurlMultiHandle','CurlShareHandle','CurlSharePersistentHandle','CURLFile','CurlFile','CURLStringFile','curl_init','curl_multi_init','curl_share_init','curl_share_init_persistent','curl_file_create','curl_version','GdImage','GdFont','imagecreate','imagecreatetruecolor','imagecreatefrompng','imagecreatefromjpeg','imagecreatefromgif','imagecreatefrombmp','imagecreatefromwbmp','imagecreatefromxbm','imagecreatefromxpm','imagecreatefromgd','imagecreatefromgd2','imagecreatefromgd2part','imagecreatefromtga','imagecreatefromstring','imageloadfont','gd_info','dir','yield')) {
                 [void]$triggers.Add($word)
             }
             $script:ALLPhpPreludeTriggersV19 = $triggers

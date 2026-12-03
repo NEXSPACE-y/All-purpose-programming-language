@@ -1293,15 +1293,150 @@ namespace AllPhp.FiberRuntime
         if (-not ('AllPhp.ProcessIo.ProcessPipeHelper' -as [type])) {
             Import-AllPhpCachedTypeBlock 'procio' @'
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Threading;
 namespace AllPhp.ProcessIo
 {
+    public sealed class ProcessPipeBuffer
+    {
+        private readonly object _sync = new object();
+        private readonly List<byte> _buf = new List<byte>();
+        private int _pos = 0;
+        private bool _eof = false;
+        private bool _closed = false;
+
+        public void Write(byte[] data, int count)
+        {
+            if (data == null || count <= 0) return;
+            lock (_sync)
+            {
+                if (_closed) return;
+                for (int i = 0; i < count; i++) _buf.Add(data[i]);
+                Monitor.PulseAll(_sync);
+            }
+        }
+
+        public void MarkEof()
+        {
+            lock (_sync)
+            {
+                _eof = true;
+                Monitor.PulseAll(_sync);
+            }
+        }
+
+        public void Close()
+        {
+            lock (_sync)
+            {
+                _closed = true;
+                _eof = true;
+                Monitor.PulseAll(_sync);
+            }
+        }
+
+        public bool IsEof()
+        {
+            lock (_sync)
+            {
+                return (_eof || _closed) && (_pos >= _buf.Count);
+            }
+        }
+
+        private void CompactIfNeeded()
+        {
+            if (_pos > 4096)
+            {
+                _buf.RemoveRange(0, _pos);
+                _pos = 0;
+            }
+        }
+
+        public byte[] ReadLine(int maxBytes, bool blocking)
+        {
+            lock (_sync)
+            {
+                while (true)
+                {
+                    if (_closed) return null;
+                    int avail = _buf.Count - _pos;
+                    if (avail > 0)
+                    {
+                        int limit = (maxBytes > 0 && maxBytes < avail) ? maxBytes : avail;
+                        int take = 0;
+                        bool foundNl = false;
+                        while (take < limit)
+                        {
+                            byte b = _buf[_pos + take];
+                            take++;
+                            if (b == 10) { foundNl = true; break; }
+                        }
+                        if (foundNl || (maxBytes > 0 && take >= maxBytes) || _eof || !blocking)
+                        {
+                            byte[] res = new byte[take];
+                            _buf.CopyTo(_pos, res, 0, take);
+                            _pos += take;
+                            CompactIfNeeded();
+                            return res;
+                        }
+                    }
+                    else
+                    {
+                        if (_eof) return null;
+                        if (!blocking) return null;
+                    }
+                    Monitor.Wait(_sync, 50);
+                }
+            }
+        }
+
+        public byte[] ReadBytes(int maxBytes, bool blocking)
+        {
+            lock (_sync)
+            {
+                while (true)
+                {
+                    if (_closed) return null;
+                    int avail = _buf.Count - _pos;
+                    if (avail > 0)
+                    {
+                        int take = (maxBytes > 0 && maxBytes < avail) ? maxBytes : avail;
+                        byte[] res = new byte[take];
+                        _buf.CopyTo(_pos, res, 0, take);
+                        _pos += take;
+                        CompactIfNeeded();
+                        return res;
+                    }
+                    if (_eof) return new byte[0];
+                    if (!blocking) return new byte[0];
+                    Monitor.Wait(_sync, 50);
+                }
+            }
+        }
+    }
+
     public static class ProcessPipeHelper
     {
         public static Process StartWithFileLog(string fileName, string arguments, string workDir, string logPath)
         {
+            ProcessPipeBuffer b1, b2;
+            return StartWithPipes(fileName, arguments, workDir, logPath, false, false, out b1, out b2);
+        }
+
+        public static Process StartWithPipes(
+            string fileName,
+            string arguments,
+            string workDir,
+            string logPath,
+            bool captureStdout,
+            bool captureStderr,
+            out ProcessPipeBuffer stdoutBuf,
+            out ProcessPipeBuffer stderrBuf)
+        {
+            stdoutBuf = captureStdout ? new ProcessPipeBuffer() : null;
+            stderrBuf = captureStderr ? new ProcessPipeBuffer() : null;
             var psi = new ProcessStartInfo();
             psi.FileName = fileName;
             psi.Arguments = arguments;
@@ -1314,11 +1449,14 @@ namespace AllPhp.ProcessIo
             var proc = Process.Start(psi);
             if (proc == null) return null;
             var sync = new object();
-            Action<Stream> pump = (src) => {
+            var outRef = stdoutBuf;
+            var errRef = stderrBuf;
+            Action<Stream, ProcessPipeBuffer> pump = (src, targetBuf) => {
                 var buf = new byte[4096];
                 try {
                     int n;
                     while ((n = src.Read(buf, 0, buf.Length)) > 0) {
+                        if (targetBuf != null) targetBuf.Write(buf, n);
                         if (!string.IsNullOrEmpty(logPath)) {
                             lock (sync) {
                                 using (var fs = new FileStream(logPath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete)) {
@@ -1329,13 +1467,17 @@ namespace AllPhp.ProcessIo
                         }
                     }
                 } catch { }
+                finally {
+                    if (targetBuf != null) targetBuf.MarkEof();
+                }
             };
-            var t1 = new Thread(() => pump(proc.StandardOutput.BaseStream)) { IsBackground = true };
-            var t2 = new Thread(() => pump(proc.StandardError.BaseStream)) { IsBackground = true };
+            var t1 = new Thread(() => pump(proc.StandardOutput.BaseStream, outRef)) { IsBackground = true };
+            var t2 = new Thread(() => pump(proc.StandardError.BaseStream, errRef)) { IsBackground = true };
             t1.Start();
             t2.Start();
             return proc;
         }
+
         public static void KillProcessTree(Process proc)
         {
             if (proc == null) return;

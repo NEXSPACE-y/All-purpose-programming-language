@@ -4298,6 +4298,9 @@
                             }
                             return [long]0
                         }
+                        if ((Is-PhpObject $value) -and $value.Class -in @('CurlHandle','CurlMultiHandle','CurlShareHandle','CurlSharePersistentHandle')) {
+                            return [long]$value.Id
+                        }
                         if ($isCli -or $PhpDiagnostics) {
                             $castCls = if (Is-PhpObject $value) { Format-PhpClassDisplayName ([string]$value.Class) } else { 'Closure' }
                             Write-PhpDiagnostic 2 ('Object of class ' + $castCls + ' could not be converted to int')

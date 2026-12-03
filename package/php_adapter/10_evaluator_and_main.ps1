@@ -7626,15 +7626,66 @@
                 $state.Globals[$sgInitName] = New-PhpArray
             }
         }
+        if ($isCli) {
+            $convertCliInputToPhp = $null
+            $convertCliInputToPhp = {
+                param($val)
+                if ($null -eq $val) { return [AllPhp.ByteValues.PhpBytes]::Empty }
+                if ($val -is [long] -or $val -is [int]) { return [long]$val }
+                if ($val -is [bool]) { return [bool]$val }
+                if ($val -is [byte[]]) { return ([AllPhp.ByteValues.PhpBytes]::FromBytes([byte[]]$val)) }
+                if ($val -is [System.Collections.IDictionary]) {
+                    $arrOut = New-PhpArray
+                    foreach ($dk in $val.Keys) {
+                        $convVal = & $convertCliInputToPhp $val[$dk]
+                        if ($dk -is [long] -or $dk -is [int]) {
+                            Set-PhpArrayItem $arrOut ([long]$dk) $convVal $false
+                        } else {
+                            Set-PhpArrayItem $arrOut ([string]$dk) $convVal $false
+                        }
+                    }
+                    return $arrOut
+                }
+                if ($val -is [System.Collections.IList]) {
+                    $arrOut = New-PhpArray
+                    foreach ($item in $val) {
+                        Set-PhpArrayItem $arrOut $null (& $convertCliInputToPhp $item) $true
+                    }
+                    return $arrOut
+                }
+                return (To-PhpBytes ([string]$val))
+            }
+            if ($CliContext.Keys -contains 'GetVars' -and $null -ne $CliContext['GetVars']) {
+                $getPhp = & $convertCliInputToPhp $CliContext['GetVars']
+                if (Is-PhpArray $getPhp) { $state.Globals['_GET'] = $getPhp }
+            }
+            if ($CliContext.Keys -contains 'PostVars' -and $null -ne $CliContext['PostVars']) {
+                $postPhp = & $convertCliInputToPhp $CliContext['PostVars']
+                if (Is-PhpArray $postPhp) { $state.Globals['_POST'] = $postPhp }
+            }
+            if ($CliContext.Keys -contains 'CookieVars' -and $null -ne $CliContext['CookieVars']) {
+                $cookiePhp = & $convertCliInputToPhp $CliContext['CookieVars']
+                if (Is-PhpArray $cookiePhp) { $state.Globals['_COOKIE'] = $cookiePhp }
+            }
+            if ($CliContext.Keys -contains 'FilesVars' -and $null -ne $CliContext['FilesVars']) {
+                $filesPhp = & $convertCliInputToPhp $CliContext['FilesVars']
+                if (Is-PhpArray $filesPhp) { $state.Globals['_FILES'] = $filesPhp }
+            }
+            $reqArr = $state.Globals['_REQUEST']
+            foreach ($srcSg in @('_GET','_POST','_COOKIE')) {
+                $sgObj = $state.Globals[$srcSg]
+                if (Is-PhpArray $sgObj) {
+                    foreach ($rk in $sgObj.Items.Keys) {
+                        $reqKeyVal = if ($rk.IsInteger) { [long]$rk.IntegerValue } else { $rk.BytesValue }
+                        Set-PhpArrayItem $reqArr $reqKeyVal (Copy-PhpValue $sgObj.Items[$rk]) $false
+                    }
+                }
+            }
+        }
         if ($isCli -and ($varsOrderIni -cmatch '[Ss]')) {
             $server = $state.Globals['_SERVER']
             foreach ($evEntry in ([System.Environment]::GetEnvironmentVariables()).GetEnumerator()) {
                 Set-PhpArrayItem $server ([string]$evEntry.Key) (To-PhpBytes ([string]$evEntry.Value)) $false
-            }
-            if ($CliContext.Keys -contains 'ServerVars' -and $null -ne $CliContext['ServerVars']) {
-                foreach ($sk in $CliContext['ServerVars'].Keys) {
-                    Set-PhpArrayItem $server ([string]$sk) (To-PhpBytes ([string]$CliContext['ServerVars'][$sk])) $false
-                }
             }
             if ($CliContext.Keys -contains 'ScriptArguments') {
                 $scriptArguments = @($CliContext['ScriptArguments'])
@@ -7654,6 +7705,11 @@
                 Set-PhpArrayItem $server 'PHP_SELF' (To-PhpBytes $phpSelfVal) $false
                 Set-PhpArrayItem $server 'SCRIPT_NAME' (To-PhpBytes $phpSelfVal) $false
                 Set-PhpArrayItem $server 'SCRIPT_FILENAME' (To-PhpBytes $phpSelfVal) $false
+            }
+            if ($CliContext.Keys -contains 'ServerVars' -and $null -ne $CliContext['ServerVars']) {
+                foreach ($sk in $CliContext['ServerVars'].Keys) {
+                    Set-PhpArrayItem $server ([string]$sk) (To-PhpBytes ([string]$CliContext['ServerVars'][$sk])) $false
+                }
             }
         }
         if ($varsOrderIni -cmatch '[Ee]') {
@@ -8304,6 +8360,14 @@
             }
             if ($null -ne $state -and $state.ContainsKey('InitialEnvCwd') -and -not [string]::IsNullOrEmpty([string]$state['InitialEnvCwd'])) {
                 try { [Environment]::CurrentDirectory = [string]$state['InitialEnvCwd'] } catch {}
+            }
+            if ($isCli -and $null -ne $CliContext) {
+                if ($null -ne $state -and $state.ContainsKey('SentHeaders') -and $null -ne $state['SentHeaders']) {
+                    $CliContext['ResponseHeaders'] = @($state['SentHeaders'])
+                }
+                if ($null -ne $state -and $state.ContainsKey('HttpResponseCode') -and $null -ne $state['HttpResponseCode']) {
+                    $CliContext['HttpResponseCode'] = [int]$state['HttpResponseCode']
+                }
             }
             if ($null -ne $global:AllPolyglotContext) {
                 try { Sync-PhpStateToPolyglot } catch {}
