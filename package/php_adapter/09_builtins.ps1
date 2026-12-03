@@ -3170,6 +3170,77 @@
             }
             return $null
         }
+        function Get-PhpGettextState {
+            if (-not $state.ContainsKey('Gettext') -or $null -eq $state['Gettext']) {
+                $state['Gettext'] = @{
+                    CurrentDomain = 'messages'
+                    Domains = [System.Collections.Generic.Dictionary[string,string]]::new([System.StringComparer]::Ordinal)
+                    Codesets = [System.Collections.Generic.Dictionary[string,string]]::new([System.StringComparer]::Ordinal)
+                }
+            }
+            return $state['Gettext']
+        }
+        function Read-PhpGettextStringArg($val, [string]$caller, [int]$pIdx, [string]$paramName, [bool]$checkEmpty) {
+            $rawArr = (ConvertTo-PhpBuiltinBytes $val $caller $pIdx $paramName).ToArray()
+            if ($rawArr.Length -gt 4096) {
+                Throw-PhpError 'ValueError' ($caller + '(): Argument #' + $pIdx + ' ($' + $paramName + ') is too long')
+            }
+            if ([Array]::IndexOf($rawArr, [byte]0) -ge 0) {
+                Throw-PhpError 'ValueError' ($caller + '(): Argument #' + $pIdx + ' ($' + $paramName + ') must not contain any null bytes')
+            }
+            $txt = [System.Text.Encoding]::UTF8.GetString($rawArr)
+            if ($checkEmpty -and [string]::IsNullOrEmpty($txt)) {
+                Throw-PhpError 'ValueError' ($caller + '(): Argument #' + $pIdx + ' ($' + $paramName + ') must not be empty')
+            }
+            return [pscustomobject]@{ Text=$txt; Bytes=$rawArr }
+        }
+        function Resolve-PhpGettextLocale([string]$catName) {
+            $stateLoc = if ($state.ContainsKey('Locale') -and -not [string]::IsNullOrEmpty([string]$state.Locale)) { [string]$state.Locale } else { 'C' }
+            if ($stateLoc -cne 'C' -and $stateLoc -cne 'POSIX') { return $stateLoc }
+            foreach ($ev in @('LC_ALL', $catName, 'LANG')) {
+                if ([string]::IsNullOrEmpty($ev)) { continue }
+                $v = [Environment]::GetEnvironmentVariable($ev)
+                if (-not [string]::IsNullOrEmpty($v)) { return $v }
+            }
+            return $stateLoc
+        }
+        function Get-PhpGettextCategoryName([long]$catId, [string]$caller, [int]$pIdx) {
+            if ($catId -eq 0) {
+                Throw-PhpError 'ValueError' ($caller + '(): Argument #' + $pIdx + ' ($category) cannot be LC_ALL')
+            }
+            switch ($catId) {
+                1 { return 'LC_COLLATE' }
+                2 { return 'LC_CTYPE' }
+                3 { return 'LC_MONETARY' }
+                4 { return 'LC_NUMERIC' }
+                5 { return 'LC_TIME' }
+                6 { return 'LC_MESSAGES' }
+                default { return 'LC_MESSAGES' }
+            }
+        }
+        function Invoke-PhpGettextLookup([string]$domain, [byte[]]$msgBytes, [string]$catName) {
+            $gt = Get-PhpGettextState
+            if (-not $gt.Domains.ContainsKey($domain)) { return (,$msgBytes) }
+            $baseDir = [string]$gt.Domains[$domain]
+            $loc = Resolve-PhpGettextLocale $catName
+            $mo = [AllPhp.GettextCore.GettextOps]::ResolveMoPath($baseDir, $loc, $catName, $domain)
+            if ($null -eq $mo) { return (,$msgBytes) }
+            $tr = [AllPhp.GettextCore.GettextOps]::LookupSingular($mo, $msgBytes)
+            if ($null -ne $tr) { return (,$tr) }
+            return (,$msgBytes)
+        }
+        function Invoke-PhpGettextPluralLookup([string]$domain, [byte[]]$singBytes, [byte[]]$plurBytes, [long]$count, [string]$catName) {
+            $gt = Get-PhpGettextState
+            $fallback = if ($count -eq 1) { $singBytes } else { $plurBytes }
+            if (-not $gt.Domains.ContainsKey($domain)) { return (,$fallback) }
+            $baseDir = [string]$gt.Domains[$domain]
+            $loc = Resolve-PhpGettextLocale $catName
+            $mo = [AllPhp.GettextCore.GettextOps]::ResolveMoPath($baseDir, $loc, $catName, $domain)
+            if ($null -eq $mo) { return (,$fallback) }
+            $tr = [AllPhp.GettextCore.GettextOps]::LookupPlural($mo, $singBytes, $plurBytes, $count)
+            if ($null -ne $tr) { return (,$tr) }
+            return (,$fallback)
+        }
         function Get-PhpMbstringState {
             if (-not $state.ContainsKey('Mbstring') -or $null -eq $state['Mbstring']) {
                 $initIntEnc = 'UTF-8'
@@ -6131,14 +6202,14 @@
                 'extension_loaded' {
                     if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('extension_loaded() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
                     $extName = (Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'extension_loaded' 1 'extension')).ToLowerInvariant()
-                    return ($extName -in @('bcmath','bz2','calendar','core','ctype','date','exif','fileinfo','filter','gmp','hash','iconv','json','libxml','mbstring','pcre','pdo','pdo_sqlite','random','readline','reflection','session','simplexml','spl','sqlite3','standard','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib'))
+                    return ($extName -in @('bcmath','bz2','calendar','core','ctype','date','exif','fileinfo','filter','gettext','gmp','hash','iconv','json','libxml','mbstring','pcre','pdo','pdo_sqlite','random','readline','reflection','session','simplexml','spl','sqlite3','standard','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib'))
                 }
                 'get_loaded_extensions' {
                     if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('get_loaded_extensions() expects at most 1 argument, ' + $callArgs.Count + ' given') }
                     $zendExt = if ($callArgs.Count -eq 1) { ConvertTo-PhpBuiltinBoolean $callArgs[0] 'get_loaded_extensions' 1 'zend_extensions' } else { $false }
                     $arr = New-PhpArray
                     if (-not $zendExt) {
-                        foreach ($en in @('Core','bcmath','bz2','calendar','ctype','date','exif','fileinfo','filter','gmp','hash','iconv','json','libxml','mbstring','pcre','PDO','pdo_sqlite','random','readline','Reflection','session','SimpleXML','SPL','sqlite3','standard','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib')) {
+                        foreach ($en in @('Core','bcmath','bz2','calendar','ctype','date','exif','fileinfo','filter','gettext','gmp','hash','iconv','json','libxml','mbstring','pcre','PDO','pdo_sqlite','random','readline','Reflection','session','SimpleXML','SPL','sqlite3','standard','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib')) {
                             Set-PhpArrayItem $arr $null (To-PhpBytes $en) $true
                         }
                     }
@@ -6665,6 +6736,7 @@
                         'mbstring' { @('mb_convert_encoding','mb_strlen','mb_substr','mb_strcut','mb_strpos','mb_strrpos','mb_stripos','mb_strripos','mb_strstr','mb_stristr','mb_strrchr','mb_strrichr','mb_substr_count','mb_str_split','mb_strwidth','mb_strimwidth','mb_str_pad','mb_trim','mb_ltrim','mb_rtrim','mb_ucfirst','mb_lcfirst','mb_ord','mb_chr','mb_scrub','mb_check_encoding','mb_convert_case','mb_strtoupper','mb_strtolower','mb_convert_kana','mb_convert_variables','mb_detect_encoding','mb_detect_order','mb_internal_encoding','mb_substitute_character','mb_language','mb_http_input','mb_http_output','mb_get_info','mb_list_encodings','mb_encoding_aliases','mb_preferred_mime_name','mb_encode_numericentity','mb_decode_numericentity','mb_encode_mimeheader','mb_decode_mimeheader','mb_parse_str','mb_output_handler','mb_send_mail','mb_regex_encoding','mb_regex_set_options','mb_ereg','mb_eregi','mb_ereg_match','mb_ereg_replace','mb_eregi_replace','mb_ereg_replace_callback','mb_split','mb_ereg_search','mb_ereg_search_init','mb_ereg_search_pos','mb_ereg_search_regs','mb_ereg_search_getpos','mb_ereg_search_setpos','mb_ereg_search_getregs') }
                         'exif' { @('exif_read_data','exif_thumbnail','exif_tagname','exif_imagetype') }
                         'fileinfo' { @('finfo_open','finfo_close','finfo_set_flags','finfo_file','finfo_buffer','mime_content_type') }
+                        'gettext' { @('textdomain','gettext','_','dgettext','dcgettext','bindtextdomain','ngettext','dngettext','dcngettext','bind_textdomain_codeset') }
                         default { $null }
                     }
                     if ($null -eq $modList) { return $false }
@@ -14890,7 +14962,7 @@
                         [void]$sbInfo.Append("phpinfo()`nPHP Version => 8.5.12`n`n")
                     }
                     if (($piFlags -band 8) -ne 0) {
-                        [void]$sbInfo.Append("SimpleXML`n`nSimpleXML support => enabled`nSchema support => enabled`n`nsqlite3`n`nSQLite3 support => enabled`nSQLite Library => " + [AllPhp.Sqlite3Runtime.Sqlite3Db]::LibVersion() + "`n`nPDO`n`nPDO support => enabled`nPDO drivers => sqlite`n`npdo_sqlite`n`nPDO Driver for SQLite 3.x => enabled`nSQLite Library => " + [AllPhp.Sqlite3Runtime.Sqlite3Db]::LibVersion() + "`n`nxml`n`nXML Support => active`nXML Namespace Support => active`nlibxml2 Version => 2.11.9`n`nzlib`n`nZLib Support => enabled`nStream Wrapper => compress.zlib://`nStream Filter => zlib.inflate, zlib.deflate`nCompiled Version => 1.3.2`nLinked Version => 1.3.2`n`ngmp`n`ngmp support => enabled`nGMP version => 6.0.0`nMPIR version => 3.0.0`n`nbz2`n`nBZip2 Support => Enabled`nStream Wrapper support => compress.bzip2://`nStream Filter support => bzip2.decompress, bzip2.compress`nBZip2 Version => 1.0.8`n`nzip`n`nZip => enabled`nZip version => 1.22.5`nLibzip version => 1.11.2`nBZIP2 compression => Yes`nAES encryption => Yes`n`nfileinfo`n`nfileinfo support => enabled`nlibmagic => 545`n")
+                        [void]$sbInfo.Append("SimpleXML`n`nSimpleXML support => enabled`nSchema support => enabled`n`nsqlite3`n`nSQLite3 support => enabled`nSQLite Library => " + [AllPhp.Sqlite3Runtime.Sqlite3Db]::LibVersion() + "`n`nPDO`n`nPDO support => enabled`nPDO drivers => sqlite`n`npdo_sqlite`n`nPDO Driver for SQLite 3.x => enabled`nSQLite Library => " + [AllPhp.Sqlite3Runtime.Sqlite3Db]::LibVersion() + "`n`nxml`n`nXML Support => active`nXML Namespace Support => active`nlibxml2 Version => 2.11.9`n`nzlib`n`nZLib Support => enabled`nStream Wrapper => compress.zlib://`nStream Filter => zlib.inflate, zlib.deflate`nCompiled Version => 1.3.2`nLinked Version => 1.3.2`n`ngmp`n`ngmp support => enabled`nGMP version => 6.0.0`nMPIR version => 3.0.0`n`nbz2`n`nBZip2 Support => Enabled`nStream Wrapper support => compress.bzip2://`nStream Filter support => bzip2.decompress, bzip2.compress`nBZip2 Version => 1.0.8`n`nzip`n`nZip => enabled`nZip version => 1.22.5`nLibzip version => 1.11.2`nBZIP2 compression => Yes`nAES encryption => Yes`n`nfileinfo`n`nfileinfo support => enabled`nlibmagic => 545`n`ngettext`n`nGetText Support => enabled`n")
                     }
                     Write-PhpBytes ([AllPhp.ByteValues.PhpBytes]::FromUtf8($sbInfo.ToString()))
                     return $true
@@ -18724,6 +18796,132 @@
                     $inp = Resolve-PhpFinfoInput $callArgs[0] 'mime_content_type' $true
                     if (-not $inp.Ok) { return $false }
                     return (Invoke-PhpFinfoDetect ([byte[]]$inp.Bytes) ([long]16) ([bool]$inp.IsDirectory))
+                }
+                'textdomain' {
+                    if ($callArgs.Count -ne 1) {
+                        Throw-PhpError 'ArgumentCountError' ('textdomain() expects exactly 1 argument, ' + $callArgs.Count + ' given')
+                    }
+                    $gt = Get-PhpGettextState
+                    $domVal = $callArgs[0]; if (Is-PhpRefCell $domVal) { $domVal = $domVal.Value }
+                    if ($null -eq $domVal) {
+                        return (To-PhpBytes ([string]$gt.CurrentDomain))
+                    }
+                    $d = Read-PhpGettextStringArg $domVal 'textdomain' 1 'domain' $true
+                    if ($d.Text -ceq '0') {
+                        Throw-PhpError 'ValueError' 'textdomain(): Argument #1 ($domain) cannot be zero'
+                    }
+                    $gt.CurrentDomain = $d.Text
+                    return ([AllPhp.ByteValues.PhpBytes]::FromBytes([byte[]]$d.Bytes))
+                }
+                { $_ -in @('gettext','_') } {
+                    $fnDisp = if ($name -ceq '_') { '_' } else { 'gettext' }
+                    if ($callArgs.Count -ne 1) {
+                        Throw-PhpError 'ArgumentCountError' ($fnDisp + '() expects exactly 1 argument, ' + $callArgs.Count + ' given')
+                    }
+                    $m = Read-PhpGettextStringArg $callArgs[0] $fnDisp 1 'message' $false
+                    $gt = Get-PhpGettextState
+                    $outB = Invoke-PhpGettextLookup ([string]$gt.CurrentDomain) ([byte[]]$m.Bytes) 'LC_MESSAGES'
+                    if ($null -eq $outB -or $outB.Length -eq 0) { return [AllPhp.ByteValues.PhpBytes]::Empty }
+                    return ([AllPhp.ByteValues.PhpBytes]::FromBytes([byte[]]$outB))
+                }
+                'dgettext' {
+                    if ($callArgs.Count -ne 2) {
+                        Throw-PhpError 'ArgumentCountError' ('dgettext() expects exactly 2 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    $d = Read-PhpGettextStringArg $callArgs[0] 'dgettext' 1 'domain' $true
+                    $m = Read-PhpGettextStringArg $callArgs[1] 'dgettext' 2 'message' $false
+                    $outB = Invoke-PhpGettextLookup $d.Text ([byte[]]$m.Bytes) 'LC_MESSAGES'
+                    if ($null -eq $outB -or $outB.Length -eq 0) { return [AllPhp.ByteValues.PhpBytes]::Empty }
+                    return ([AllPhp.ByteValues.PhpBytes]::FromBytes([byte[]]$outB))
+                }
+                'dcgettext' {
+                    if ($callArgs.Count -ne 3) {
+                        Throw-PhpError 'ArgumentCountError' ('dcgettext() expects exactly 3 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    $d = Read-PhpGettextStringArg $callArgs[0] 'dcgettext' 1 'domain' $true
+                    $m = Read-PhpGettextStringArg $callArgs[1] 'dcgettext' 2 'message' $false
+                    $catId = ConvertTo-PhpBuiltinInteger $callArgs[2] 'dcgettext' 3 'category'
+                    $catName = Get-PhpGettextCategoryName $catId 'dcgettext' 3
+                    $outB = Invoke-PhpGettextLookup $d.Text ([byte[]]$m.Bytes) $catName
+                    if ($null -eq $outB -or $outB.Length -eq 0) { return [AllPhp.ByteValues.PhpBytes]::Empty }
+                    return ([AllPhp.ByteValues.PhpBytes]::FromBytes([byte[]]$outB))
+                }
+                'ngettext' {
+                    if ($callArgs.Count -ne 3) {
+                        Throw-PhpError 'ArgumentCountError' ('ngettext() expects exactly 3 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    $s = Read-PhpGettextStringArg $callArgs[0] 'ngettext' 1 'singular' $false
+                    $p = Read-PhpGettextStringArg $callArgs[1] 'ngettext' 2 'plural' $false
+                    $cnt = ConvertTo-PhpBuiltinInteger $callArgs[2] 'ngettext' 3 'count'
+                    $gt = Get-PhpGettextState
+                    $outB = Invoke-PhpGettextPluralLookup ([string]$gt.CurrentDomain) ([byte[]]$s.Bytes) ([byte[]]$p.Bytes) $cnt 'LC_MESSAGES'
+                    if ($null -eq $outB -or $outB.Length -eq 0) { return [AllPhp.ByteValues.PhpBytes]::Empty }
+                    return ([AllPhp.ByteValues.PhpBytes]::FromBytes([byte[]]$outB))
+                }
+                'dngettext' {
+                    if ($callArgs.Count -ne 4) {
+                        Throw-PhpError 'ArgumentCountError' ('dngettext() expects exactly 4 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    $d = Read-PhpGettextStringArg $callArgs[0] 'dngettext' 1 'domain' $true
+                    $s = Read-PhpGettextStringArg $callArgs[1] 'dngettext' 2 'singular' $false
+                    $p = Read-PhpGettextStringArg $callArgs[2] 'dngettext' 3 'plural' $false
+                    $cnt = ConvertTo-PhpBuiltinInteger $callArgs[3] 'dngettext' 4 'count'
+                    $outB = Invoke-PhpGettextPluralLookup $d.Text ([byte[]]$s.Bytes) ([byte[]]$p.Bytes) $cnt 'LC_MESSAGES'
+                    if ($null -eq $outB -or $outB.Length -eq 0) { return [AllPhp.ByteValues.PhpBytes]::Empty }
+                    return ([AllPhp.ByteValues.PhpBytes]::FromBytes([byte[]]$outB))
+                }
+                'dcngettext' {
+                    if ($callArgs.Count -ne 5) {
+                        Throw-PhpError 'ArgumentCountError' ('dcngettext() expects exactly 5 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    $d = Read-PhpGettextStringArg $callArgs[0] 'dcngettext' 1 'domain' $true
+                    $s = Read-PhpGettextStringArg $callArgs[1] 'dcngettext' 2 'singular' $false
+                    $p = Read-PhpGettextStringArg $callArgs[2] 'dcngettext' 3 'plural' $false
+                    $cnt = ConvertTo-PhpBuiltinInteger $callArgs[3] 'dcngettext' 4 'count'
+                    $catId = ConvertTo-PhpBuiltinInteger $callArgs[4] 'dcngettext' 5 'category'
+                    $catName = Get-PhpGettextCategoryName $catId 'dcngettext' 5
+                    $outB = Invoke-PhpGettextPluralLookup $d.Text ([byte[]]$s.Bytes) ([byte[]]$p.Bytes) $cnt $catName
+                    if ($null -eq $outB -or $outB.Length -eq 0) { return [AllPhp.ByteValues.PhpBytes]::Empty }
+                    return ([AllPhp.ByteValues.PhpBytes]::FromBytes([byte[]]$outB))
+                }
+                'bindtextdomain' {
+                    if ($callArgs.Count -ne 2) {
+                        Throw-PhpError 'ArgumentCountError' ('bindtextdomain() expects exactly 2 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    $d = Read-PhpGettextStringArg $callArgs[0] 'bindtextdomain' 1 'domain' $true
+                    $gt = Get-PhpGettextState
+                    $dirVal = $callArgs[1]; if (Is-PhpRefCell $dirVal) { $dirVal = $dirVal.Value }
+                    if ($null -eq $dirVal) {
+                        if ($gt.Domains.ContainsKey($d.Text)) {
+                            return (To-PhpBytes ([string]$gt.Domains[$d.Text]))
+                        }
+                        return (To-PhpBytes '/usr/share/locale')
+                    }
+                    $dirArg = Read-PhpGettextStringArg $dirVal 'bindtextdomain' 2 'directory' $false
+                    $candDir = if ([string]::IsNullOrEmpty($dirArg.Text)) { '.' } else { $dirArg.Text }
+                    $resolved = Resolve-PhpFilesystemPath $candDir $false
+                    if (-not [IO.Directory]::Exists($resolved) -and -not [IO.File]::Exists($resolved)) {
+                        return $false
+                    }
+                    $gt.Domains[$d.Text] = $resolved
+                    return (To-PhpBytes $resolved)
+                }
+                'bind_textdomain_codeset' {
+                    if ($callArgs.Count -ne 2) {
+                        Throw-PhpError 'ArgumentCountError' ('bind_textdomain_codeset() expects exactly 2 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    $d = Read-PhpGettextStringArg $callArgs[0] 'bind_textdomain_codeset' 1 'domain' $true
+                    $gt = Get-PhpGettextState
+                    $csVal = $callArgs[1]; if (Is-PhpRefCell $csVal) { $csVal = $csVal.Value }
+                    if ($null -eq $csVal) {
+                        if ($gt.Codesets.ContainsKey($d.Text)) {
+                            return (To-PhpBytes ([string]$gt.Codesets[$d.Text]))
+                        }
+                        return $false
+                    }
+                    $csArg = Read-PhpGettextStringArg $csVal 'bind_textdomain_codeset' 2 'codeset' $false
+                    $gt.Codesets[$d.Text] = $csArg.Text
+                    return ([AllPhp.ByteValues.PhpBytes]::FromBytes([byte[]]$csArg.Bytes))
                 }
                 'readfile' {
                     Assert-PhpStringBuiltinArity 'readfile' $callArgs 1 3

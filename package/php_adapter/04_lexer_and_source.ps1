@@ -2360,6 +2360,7 @@
             $cachedConstants['LC_MONETARY'] = [long]3
             $cachedConstants['LC_NUMERIC'] = [long]4
             $cachedConstants['LC_TIME'] = [long]5
+            $cachedConstants['LC_MESSAGES'] = [long]6
             $cachedConstants['JSON_HEX_TAG'] = [long]1
             $cachedConstants['JSON_HEX_AMP'] = [long]2
             $cachedConstants['JSON_HEX_APOS'] = [long]4
@@ -2691,6 +2692,7 @@
                 'get_extension_funcs','sscanf','stream_filter_register','stream_bucket_make_writeable','stream_bucket_append','stream_bucket_new','readfile','getimagesize',
                 'exif_read_data','exif_thumbnail','exif_imagetype','exif_tagname','popen','pclose',
                 'finfo_open','finfo_close','finfo_set_flags','finfo_file','finfo_buffer','mime_content_type',
+                'textdomain','gettext','_','dgettext','dcgettext','bindtextdomain','ngettext','dngettext','dcngettext','bind_textdomain_codeset',
                 'ctype_alnum','ctype_alpha','ctype_cntrl','ctype_digit','ctype_graph','ctype_lower','ctype_print','ctype_punct','ctype_space','ctype_upper','ctype_xdigit',
                 'token_get_all','token_name','__all_php_tokenize',
                 'bcadd','bcsub','bcmul','bcdiv','bcmod','bcdivmod','bcpowmod','bcpow','bcsqrt','bccomp','bcscale','bcfloor','bcceil','bcround',
