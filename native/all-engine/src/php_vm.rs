@@ -3961,14 +3961,18 @@ impl<'a> Vm<'a> {
                     fn_low.as_str(),
                     "sem_get" | "sem_acquire" | "sem_release" | "sem_remove" | "msg_get_queue" | "msg_send" | "msg_receive" | "msg_remove_queue" | "msg_stat_queue" | "msg_set_queue" | "msg_queue_exists" | "shm_attach" | "shm_detach" | "shm_has_var" | "shm_put_var" | "shm_get_var" | "shm_remove_var" | "shm_remove" | "getmyuid" | "getmygid" | "getmypid"
                 );
-                Ok(PhpVal::Bool(is_rl || is_mb || is_std_extra || is_exif || is_fileinfo || is_gettext || is_shmop || is_dba || is_sysv || self.functions.contains_key(&fn_low) || is_fast_vm_builtin(&fn_low)))
+                let is_posix = matches!(
+                    fn_low.as_str(),
+                    "posix_access" | "posix_ctermid" | "posix_eaccess" | "posix_errno" | "posix_fpathconf" | "posix_get_last_error" | "posix_getcwd" | "posix_getegid" | "posix_geteuid" | "posix_getgid" | "posix_getgrgid" | "posix_getgrnam" | "posix_getgroups" | "posix_getlogin" | "posix_getpgid" | "posix_getpgrp" | "posix_getpid" | "posix_getppid" | "posix_getpwnam" | "posix_getpwuid" | "posix_getrlimit" | "posix_getsid" | "posix_getuid" | "posix_initgroups" | "posix_isatty" | "posix_kill" | "posix_mkfifo" | "posix_mknod" | "posix_pathconf" | "posix_setegid" | "posix_seteuid" | "posix_setgid" | "posix_setpgid" | "posix_setrlimit" | "posix_setsid" | "posix_setuid" | "posix_strerror" | "posix_sysconf" | "posix_times" | "posix_ttyname" | "posix_uname"
+                );
+                Ok(PhpVal::Bool(is_rl || is_mb || is_std_extra || is_exif || is_fileinfo || is_gettext || is_shmop || is_dba || is_sysv || is_posix || self.functions.contains_key(&fn_low) || is_fast_vm_builtin(&fn_low)))
             }
             "extension_loaded" => {
                 let [n] = expect_1(args, "extension_loaded")?;
                 let ext = String::from_utf8_lossy(&n.to_bytes()?).to_ascii_lowercase();
                 let loaded = matches!(
                     ext.as_str(),
-                    "core" | "date" | "pcre" | "reflection" | "spl" | "standard" | "json" | "filter" | "hash" | "random" | "ctype" | "tokenizer" | "uri" | "calendar" | "bcmath" | "xmlwriter" | "iconv" | "libxml" | "xmlreader" | "xml" | "zlib" | "gmp" | "bz2" | "zip" | "simplexml" | "sqlite3" | "pdo" | "pdo_sqlite" | "session" | "readline" | "mbstring" | "exif" | "fileinfo" | "gettext" | "shmop" | "dba" | "sysvmsg" | "sysvsem" | "sysvshm"
+                    "core" | "date" | "pcre" | "reflection" | "spl" | "standard" | "json" | "filter" | "hash" | "random" | "ctype" | "tokenizer" | "uri" | "calendar" | "bcmath" | "xmlwriter" | "iconv" | "libxml" | "xmlreader" | "xml" | "zlib" | "gmp" | "bz2" | "zip" | "simplexml" | "sqlite3" | "pdo" | "pdo_sqlite" | "session" | "readline" | "mbstring" | "exif" | "fileinfo" | "gettext" | "shmop" | "dba" | "sysvmsg" | "sysvsem" | "sysvshm" | "posix"
                 );
                 Ok(PhpVal::Bool(loaded))
             }

@@ -3487,6 +3487,105 @@
             }
             return $sv
         }
+        function Get-PhpPosixState {
+            if (-not $state.ContainsKey('Posix') -or $null -eq $state['Posix']) {
+                $rlims = [System.Collections.Generic.Dictionary[long,object]]::new()
+                $rlims[[long]0] = [pscustomobject]@{ Name='cpu'; Soft=[long]-1; Hard=[long]-1 }
+                $rlims[[long]1] = [pscustomobject]@{ Name='fsize'; Soft=[long]-1; Hard=[long]-1 }
+                $rlims[[long]2] = [pscustomobject]@{ Name='data'; Soft=[long]-1; Hard=[long]-1 }
+                $rlims[[long]3] = [pscustomobject]@{ Name='stack'; Soft=[long]8388608; Hard=[long]-1 }
+                $rlims[[long]4] = [pscustomobject]@{ Name='core'; Soft=[long]0; Hard=[long]-1 }
+                $rlims[[long]5] = [pscustomobject]@{ Name='rss'; Soft=[long]-1; Hard=[long]-1 }
+                $rlims[[long]6] = [pscustomobject]@{ Name='nproc'; Soft=[long]4096; Hard=[long]4096 }
+                $rlims[[long]7] = [pscustomobject]@{ Name='nofile'; Soft=[long]1024; Hard=[long]4096 }
+                $rlims[[long]8] = [pscustomobject]@{ Name='memlock'; Soft=[long]65536; Hard=[long]65536 }
+                $rlims[[long]9] = [pscustomobject]@{ Name='as'; Soft=[long]-1; Hard=[long]-1 }
+                $rlims[[long]10] = [pscustomobject]@{ Name='locks'; Soft=[long]-1; Hard=[long]-1 }
+                $rlims[[long]11] = [pscustomobject]@{ Name='sigpending'; Soft=[long]4096; Hard=[long]4096 }
+                $rlims[[long]12] = [pscustomobject]@{ Name='msgqueue'; Soft=[long]819200; Hard=[long]819200 }
+                $rlims[[long]13] = [pscustomobject]@{ Name='nice'; Soft=[long]0; Hard=[long]0 }
+                $rlims[[long]14] = [pscustomobject]@{ Name='rtprio'; Soft=[long]0; Hard=[long]0 }
+                $state['Posix'] = @{
+                    LastError = [long]0
+                    Uid = [long]1000
+                    Euid = [long]1000
+                    Gid = [long]1000
+                    Egid = [long]1000
+                    Rlimits = $rlims
+                }
+            }
+            return $state['Posix']
+        }
+        function Resolve-PhpPosixFdArg($argVal, [string]$caller, [bool]$throwOnBadType) {
+            $v = $argVal; if (Is-PhpRefCell $v) { $v = $v.Value }
+            if ($null -ne $v -and ($v -is [pscustomobject]) -and (($v.PSObject.Properties['IsPhpResource'] -and [bool]$v.IsPhpResource) -or ($v.PSObject.Properties['PhpType'] -and $v.PhpType -ceq 'resource'))) {
+                if (($v.PSObject.Properties['IsClosed'] -and [bool]$v.IsClosed) -or ($v.PSObject.Properties['Class'] -and $v.Class -cne 'stream')) {
+                    Throw-PhpError 'TypeError' ($caller + '(): supplied resource is not a valid stream resource')
+                }
+                if ($v.PSObject.Properties['StreamKind'] -and $v.StreamKind -ceq 'user') {
+                    Write-PhpDiagnostic 2 ($caller + "(): Could not use stream of type 'user-space'")
+                    return [pscustomobject]@{ Kind='fail' }
+                }
+                return [pscustomobject]@{ Kind='stream'; Resource=$v }
+            }
+            if ($null -eq $v) {
+                Write-PhpDiagnostic 8192 ($caller + '(): Passing null to parameter #1 ($file_descriptor) of type int is deprecated')
+                return [pscustomobject]@{ Kind='fd'; Fd=[long]0 }
+            }
+            if ($v -is [bool]) {
+                return [pscustomobject]@{ Kind='fd'; Fd=$(if ($v) { [long]1 } else { [long]0 }) }
+            }
+            if ($v -is [long]) {
+                return [pscustomobject]@{ Kind='fd'; Fd=$v }
+            }
+            if ($v -is [double]) {
+                if ([double]::IsNaN($v) -or [double]::IsInfinity($v) -or $v -lt -9223372036854775808.0 -or $v -ge 9223372036854775808.0) {
+                    return [pscustomobject]@{ Kind='fd'; Fd=[long]0 }
+                }
+                $iv = To-PhpInt $v
+                if ([double]$iv -ne $v) {
+                    Write-PhpDiagnostic 8192 ('Implicit conversion from float ' + (Format-PhpFloat $v 14) + ' to int loses precision')
+                }
+                return [pscustomobject]@{ Kind='fd'; Fd=$iv }
+            }
+            if (Is-PhpStringValue $v) {
+                $num = ConvertFrom-PhpNumericString $v $false
+                if ($null -ne $num) {
+                    if ($num -is [long]) { return [pscustomobject]@{ Kind='fd'; Fd=$num } }
+                    if ($num -is [double] -and -not [double]::IsNaN($num) -and -not [double]::IsInfinity($num) -and $num -ge -9223372036854775808.0 -and $num -lt 9223372036854775808.0) {
+                        $iv = To-PhpInt $num
+                        if ([double]$iv -ne $num) {
+                            Write-PhpDiagnostic 8192 ('Implicit conversion from float-string "' + (Get-PhpHostText (To-PhpBytes $v)) + '" to int loses precision')
+                        }
+                        return [pscustomobject]@{ Kind='fd'; Fd=$iv }
+                    }
+                }
+            }
+            $msg = $caller + '(): Argument #1 ($file_descriptor) must be of type int|resource, ' + (Get-PhpBuiltinTypeName $v) + ' given'
+            if ($throwOnBadType) {
+                Throw-PhpError 'TypeError' $msg
+            }
+            Write-PhpDiagnostic 2 $msg
+            if ($caller -ceq 'posix_ttyname' -and (Is-PhpObject $v) -and -not (Test-PhpNameEqual ([string]$v.Class) 'GMP')) {
+                Write-PhpDiagnostic 2 ('Object of class ' + (Format-PhpClassDisplayName $v.Class) + ' could not be converted to int')
+            }
+            return [pscustomobject]@{ Kind='fail' }
+        }
+        function Get-PhpPosixPathconfValue([long]$pcId) {
+            switch ($pcId) {
+                0 { return [long]255 }
+                1 { return [long]255 }
+                2 { return [long]255 }
+                3 { return [long]255 }
+                4 { return [long]4096 }
+                5 { return [long]4096 }
+                6 { return [long]1 }
+                7 { return [long]1 }
+                8 { return [long]0 }
+                19 { return [long]40 }
+                default { return $null }
+            }
+        }
         function Read-PhpGettextStringArg($val, [string]$caller, [int]$pIdx, [string]$paramName, [bool]$checkEmpty) {
             $rawArr = (ConvertTo-PhpBuiltinBytes $val $caller $pIdx $paramName).ToArray()
             if ($rawArr.Length -gt 4096) {
@@ -6521,14 +6620,14 @@
                 'extension_loaded' {
                     if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('extension_loaded() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
                     $extName = (Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'extension_loaded' 1 'extension')).ToLowerInvariant()
-                    return ($extName -in @('bcmath','bz2','calendar','core','ctype','date','dba','exif','fileinfo','filter','gettext','gmp','hash','iconv','json','libxml','mbstring','pcre','pdo','pdo_sqlite','random','readline','reflection','session','shmop','simplexml','spl','sqlite3','standard','sysvmsg','sysvsem','sysvshm','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib'))
+                    return ($extName -in @('bcmath','bz2','calendar','core','ctype','date','dba','exif','fileinfo','filter','gettext','gmp','hash','iconv','json','libxml','mbstring','pcre','pdo','pdo_sqlite','posix','random','readline','reflection','session','shmop','simplexml','spl','sqlite3','standard','sysvmsg','sysvsem','sysvshm','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib'))
                 }
                 'get_loaded_extensions' {
                     if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('get_loaded_extensions() expects at most 1 argument, ' + $callArgs.Count + ' given') }
                     $zendExt = if ($callArgs.Count -eq 1) { ConvertTo-PhpBuiltinBoolean $callArgs[0] 'get_loaded_extensions' 1 'zend_extensions' } else { $false }
                     $arr = New-PhpArray
                     if (-not $zendExt) {
-                        foreach ($en in @('Core','bcmath','bz2','calendar','ctype','date','dba','exif','fileinfo','filter','gettext','gmp','hash','iconv','json','libxml','mbstring','pcre','PDO','pdo_sqlite','random','readline','Reflection','session','shmop','SimpleXML','SPL','sqlite3','standard','sysvmsg','sysvsem','sysvshm','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib')) {
+                        foreach ($en in @('Core','bcmath','bz2','calendar','ctype','date','dba','exif','fileinfo','filter','gettext','gmp','hash','iconv','json','libxml','mbstring','pcre','PDO','pdo_sqlite','posix','random','readline','Reflection','session','shmop','SimpleXML','SPL','sqlite3','standard','sysvmsg','sysvsem','sysvshm','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib')) {
                             Set-PhpArrayItem $arr $null (To-PhpBytes $en) $true
                         }
                     }
@@ -7061,6 +7160,7 @@
                         'sysvsem' { @('sem_get','sem_acquire','sem_release','sem_remove') }
                         'sysvmsg' { @('msg_get_queue','msg_send','msg_receive','msg_remove_queue','msg_stat_queue','msg_set_queue','msg_queue_exists') }
                         'sysvshm' { @('shm_attach','shm_detach','shm_has_var','shm_put_var','shm_get_var','shm_remove_var','shm_remove') }
+                        'posix' { @('posix_access','posix_ctermid','posix_eaccess','posix_errno','posix_fpathconf','posix_get_last_error','posix_getcwd','posix_getegid','posix_geteuid','posix_getgid','posix_getgrgid','posix_getgrnam','posix_getgroups','posix_getlogin','posix_getpgid','posix_getpgrp','posix_getpid','posix_getppid','posix_getpwnam','posix_getpwuid','posix_getrlimit','posix_getsid','posix_getuid','posix_initgroups','posix_isatty','posix_kill','posix_mkfifo','posix_mknod','posix_pathconf','posix_setegid','posix_seteuid','posix_setgid','posix_setpgid','posix_setrlimit','posix_setsid','posix_setuid','posix_strerror','posix_sysconf','posix_times','posix_ttyname','posix_uname') }
                         default { $null }
                     }
                     if ($null -eq $modList) { return $false }
@@ -15286,7 +15386,7 @@
                         [void]$sbInfo.Append("phpinfo()`nPHP Version => 8.5.12`n`n")
                     }
                     if (($piFlags -band 8) -ne 0) {
-                        [void]$sbInfo.Append("SimpleXML`n`nSimpleXML support => enabled`nSchema support => enabled`n`nsqlite3`n`nSQLite3 support => enabled`nSQLite Library => " + [AllPhp.Sqlite3Runtime.Sqlite3Db]::LibVersion() + "`n`nPDO`n`nPDO support => enabled`nPDO drivers => sqlite`n`npdo_sqlite`n`nPDO Driver for SQLite 3.x => enabled`nSQLite Library => " + [AllPhp.Sqlite3Runtime.Sqlite3Db]::LibVersion() + "`n`nxml`n`nXML Support => active`nXML Namespace Support => active`nlibxml2 Version => 2.11.9`n`nzlib`n`nZLib Support => enabled`nStream Wrapper => compress.zlib://`nStream Filter => zlib.inflate, zlib.deflate`nCompiled Version => 1.3.2`nLinked Version => 1.3.2`n`ngmp`n`ngmp support => enabled`nGMP version => 6.0.0`nMPIR version => 3.0.0`n`nbz2`n`nBZip2 Support => Enabled`nStream Wrapper support => compress.bzip2://`nStream Filter support => bzip2.decompress, bzip2.compress`nBZip2 Version => 1.0.8`n`nzip`n`nZip => enabled`nZip version => 1.22.5`nLibzip version => 1.11.2`nBZIP2 compression => Yes`nAES encryption => Yes`n`nfileinfo`n`nfileinfo support => enabled`nlibmagic => 545`n`ngettext`n`nGetText Support => enabled`n`nshmop`n`nshmop support => enabled`n`ndba`n`nDBA support => enabled`nSupported handlers => cdb cdb_make inifile flatfile `n`nsysvmsg`n`nsysvmsg support => enabled`n`nsysvsem`n`nsysvsem support => enabled`n`nsysvshm`n`nsysvshm support => enabled`n")
+                        [void]$sbInfo.Append("SimpleXML`n`nSimpleXML support => enabled`nSchema support => enabled`n`nsqlite3`n`nSQLite3 support => enabled`nSQLite Library => " + [AllPhp.Sqlite3Runtime.Sqlite3Db]::LibVersion() + "`n`nPDO`n`nPDO support => enabled`nPDO drivers => sqlite`n`npdo_sqlite`n`nPDO Driver for SQLite 3.x => enabled`nSQLite Library => " + [AllPhp.Sqlite3Runtime.Sqlite3Db]::LibVersion() + "`n`nxml`n`nXML Support => active`nXML Namespace Support => active`nlibxml2 Version => 2.11.9`n`nzlib`n`nZLib Support => enabled`nStream Wrapper => compress.zlib://`nStream Filter => zlib.inflate, zlib.deflate`nCompiled Version => 1.3.2`nLinked Version => 1.3.2`n`ngmp`n`ngmp support => enabled`nGMP version => 6.0.0`nMPIR version => 3.0.0`n`nbz2`n`nBZip2 Support => Enabled`nStream Wrapper support => compress.bzip2://`nStream Filter support => bzip2.decompress, bzip2.compress`nBZip2 Version => 1.0.8`n`nzip`n`nZip => enabled`nZip version => 1.22.5`nLibzip version => 1.11.2`nBZIP2 compression => Yes`nAES encryption => Yes`n`nfileinfo`n`nfileinfo support => enabled`nlibmagic => 545`n`ngettext`n`nGetText Support => enabled`n`nshmop`n`nshmop support => enabled`n`ndba`n`nDBA support => enabled`nSupported handlers => cdb cdb_make inifile flatfile `n`nsysvmsg`n`nsysvmsg support => enabled`n`nsysvsem`n`nsysvsem support => enabled`n`nsysvshm`n`nsysvshm support => enabled`n`nposix`n`nPOSIX support => enabled`n")
                     }
                     Write-PhpBytes ([AllPhp.ByteValues.PhpBytes]::FromUtf8($sbInfo.ToString()))
                     return $true
@@ -20071,6 +20171,424 @@
                         return $false
                     }
                     return $true
+                }
+                { $_ -in @('posix_errno','posix_get_last_error') } {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ($name.ToLowerInvariant() + '() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    return ([long](Get-PhpPosixState).LastError)
+                }
+                'posix_strerror' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('posix_strerror() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $ec = ConvertTo-PhpBuiltinInteger $callArgs[0] 'posix_strerror' 1 'error_code'
+                    $msg = switch ($ec) {
+                        0 { 'Success' }
+                        1 { 'Operation not permitted' }
+                        2 { 'No such file or directory' }
+                        3 { 'No such process' }
+                        9 { 'Bad file descriptor' }
+                        13 { 'Permission denied' }
+                        17 { 'File exists' }
+                        22 { 'Invalid argument' }
+                        36 { 'File name too long' }
+                        default { 'Unknown error ' + $ec }
+                    }
+                    return (To-PhpBytes $msg)
+                }
+                { $_ -in @('posix_getuid','posix_geteuid','posix_getgid','posix_getegid') } {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ($name.ToLowerInvariant() + '() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    $psx = Get-PhpPosixState
+                    switch ($name.ToLowerInvariant()) {
+                        'posix_getuid' { return [long]$psx.Uid }
+                        'posix_geteuid' { return [long]$psx.Euid }
+                        'posix_getgid' { return [long]$psx.Gid }
+                        'posix_getegid' { return [long]$psx.Egid }
+                    }
+                }
+                { $_ -in @('posix_setuid','posix_seteuid','posix_setgid','posix_setegid') } {
+                    $fnL = $name.ToLowerInvariant()
+                    $pN = if ($fnL -like '*uid') { 'user_id' } else { 'group_id' }
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ($fnL + '() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $idV = ConvertTo-PhpBuiltinInteger $callArgs[0] $fnL 1 $pN
+                    $psx = Get-PhpPosixState
+                    $curV = switch ($fnL) {
+                        'posix_setuid' { [long]$psx.Uid }
+                        'posix_seteuid' { [long]$psx.Euid }
+                        'posix_setgid' { [long]$psx.Gid }
+                        'posix_setegid' { [long]$psx.Egid }
+                    }
+                    if ($idV -eq $curV) { return $true }
+                    $psx.LastError = [long]1
+                    return $false
+                }
+                'posix_getpid' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('posix_getpid() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    return ([long][System.Diagnostics.Process]::GetCurrentProcess().Id)
+                }
+                'posix_getppid' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('posix_getppid() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    return ([long]1)
+                }
+                'posix_getpgrp' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('posix_getpgrp() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    return ([long][System.Diagnostics.Process]::GetCurrentProcess().Id)
+                }
+                'posix_setsid' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('posix_setsid() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    return ([long][System.Diagnostics.Process]::GetCurrentProcess().Id)
+                }
+                'posix_getpgid' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('posix_getpgid() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $pidA = ConvertTo-PhpBuiltinInteger $callArgs[0] 'posix_getpgid' 1 'process_id'
+                    if ($pidA -lt 0 -or $pidA -gt 2147483647) {
+                        (Get-PhpPosixState).LastError = [long]3
+                        return $false
+                    }
+                    return ([long][System.Diagnostics.Process]::GetCurrentProcess().Id)
+                }
+                'posix_getsid' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('posix_getsid() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $pidA = ConvertTo-PhpBuiltinInteger $callArgs[0] 'posix_getsid' 1 'process_id'
+                    if ($pidA -lt 0 -or $pidA -gt 2147483647) {
+                        Throw-PhpError 'ValueError' 'posix_getsid(): Argument #1 ($process_id) must be between 0 and 2147483647'
+                    }
+                    return ([long][System.Diagnostics.Process]::GetCurrentProcess().Id)
+                }
+                'posix_setpgid' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ('posix_setpgid() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $pidA = ConvertTo-PhpBuiltinInteger $callArgs[0] 'posix_setpgid' 1 'process_id'
+                    if ($pidA -lt 0 -or $pidA -gt 2147483647) {
+                        Throw-PhpError 'ValueError' 'posix_setpgid(): Argument #1 ($process_id) must be between 0 and 2147483647'
+                    }
+                    $pgidA = ConvertTo-PhpBuiltinInteger $callArgs[1] 'posix_setpgid' 2 'process_group_id'
+                    if ($pgidA -lt 0 -or $pgidA -gt 2147483647) {
+                        Throw-PhpError 'ValueError' 'posix_setpgid(): Argument #2 ($process_group_id) must be between 0 and 2147483647'
+                    }
+                    return $true
+                }
+                'posix_kill' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ('posix_kill() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $pidA = ConvertTo-PhpBuiltinInteger $callArgs[0] 'posix_kill' 1 'process_id'
+                    if ($pidA -lt -2147483648 -or $pidA -gt 2147483647) {
+                        Throw-PhpError 'ValueError' 'posix_kill(): Argument #1 ($process_id) must be between -2147483648 and 2147483647'
+                    }
+                    $sigA = ConvertTo-PhpBuiltinInteger $callArgs[1] 'posix_kill' 2 'signal'
+                    $psx = Get-PhpPosixState
+                    if ($sigA -lt 0 -or $sigA -gt 64) {
+                        $psx.LastError = [long]22
+                        return $false
+                    }
+                    if ($pidA -le 0) {
+                        $psx.LastError = [long]3
+                        return $false
+                    }
+                    $curPid = [long][System.Diagnostics.Process]::GetCurrentProcess().Id
+                    if ($pidA -eq $curPid -and $sigA -eq 0) { return $true }
+                    $psx.LastError = [long]3
+                    return $false
+                }
+                'posix_getpwuid' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('posix_getpwuid() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $uidA = ConvertTo-PhpBuiltinInteger $callArgs[0] 'posix_getpwuid' 1 'user_id'
+                    $homeDir = if (-not [string]::IsNullOrEmpty($env:USERPROFILE)) { $env:USERPROFILE } else { '/home/user' }
+                    if ($uidA -eq 1000) {
+                        $arr = New-PhpArray
+                        Set-PhpArrayItem $arr (To-PhpBytes 'name') (To-PhpBytes 'user') $false
+                        Set-PhpArrayItem $arr (To-PhpBytes 'passwd') (To-PhpBytes 'x') $false
+                        Set-PhpArrayItem $arr (To-PhpBytes 'uid') ([long]1000) $false
+                        Set-PhpArrayItem $arr (To-PhpBytes 'gid') ([long]1000) $false
+                        Set-PhpArrayItem $arr (To-PhpBytes 'gecos') (To-PhpBytes 'user') $false
+                        Set-PhpArrayItem $arr (To-PhpBytes 'dir') (To-PhpBytes $homeDir) $false
+                        Set-PhpArrayItem $arr (To-PhpBytes 'shell') (To-PhpBytes '/bin/sh') $false
+                        return $arr
+                    } elseif ($uidA -eq 0) {
+                        $arr = New-PhpArray
+                        Set-PhpArrayItem $arr (To-PhpBytes 'name') (To-PhpBytes 'root') $false
+                        Set-PhpArrayItem $arr (To-PhpBytes 'passwd') (To-PhpBytes 'x') $false
+                        Set-PhpArrayItem $arr (To-PhpBytes 'uid') ([long]0) $false
+                        Set-PhpArrayItem $arr (To-PhpBytes 'gid') ([long]0) $false
+                        Set-PhpArrayItem $arr (To-PhpBytes 'gecos') (To-PhpBytes 'root') $false
+                        Set-PhpArrayItem $arr (To-PhpBytes 'dir') (To-PhpBytes '/root') $false
+                        Set-PhpArrayItem $arr (To-PhpBytes 'shell') (To-PhpBytes '/bin/sh') $false
+                        return $arr
+                    }
+                    return $false
+                }
+                'posix_getpwnam' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('posix_getpwnam() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $uName = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'posix_getpwnam' 1 'username')
+                    $homeDir = if (-not [string]::IsNullOrEmpty($env:USERPROFILE)) { $env:USERPROFILE } else { '/home/user' }
+                    if ($uName -ceq 'user') {
+                        $arr = New-PhpArray
+                        Set-PhpArrayItem $arr (To-PhpBytes 'name') (To-PhpBytes 'user') $false
+                        Set-PhpArrayItem $arr (To-PhpBytes 'passwd') (To-PhpBytes 'x') $false
+                        Set-PhpArrayItem $arr (To-PhpBytes 'uid') ([long]1000) $false
+                        Set-PhpArrayItem $arr (To-PhpBytes 'gid') ([long]1000) $false
+                        Set-PhpArrayItem $arr (To-PhpBytes 'gecos') (To-PhpBytes 'user') $false
+                        Set-PhpArrayItem $arr (To-PhpBytes 'dir') (To-PhpBytes $homeDir) $false
+                        Set-PhpArrayItem $arr (To-PhpBytes 'shell') (To-PhpBytes '/bin/sh') $false
+                        return $arr
+                    } elseif ($uName -ceq 'root') {
+                        $arr = New-PhpArray
+                        Set-PhpArrayItem $arr (To-PhpBytes 'name') (To-PhpBytes 'root') $false
+                        Set-PhpArrayItem $arr (To-PhpBytes 'passwd') (To-PhpBytes 'x') $false
+                        Set-PhpArrayItem $arr (To-PhpBytes 'uid') ([long]0) $false
+                        Set-PhpArrayItem $arr (To-PhpBytes 'gid') ([long]0) $false
+                        Set-PhpArrayItem $arr (To-PhpBytes 'gecos') (To-PhpBytes 'root') $false
+                        Set-PhpArrayItem $arr (To-PhpBytes 'dir') (To-PhpBytes '/root') $false
+                        Set-PhpArrayItem $arr (To-PhpBytes 'shell') (To-PhpBytes '/bin/sh') $false
+                        return $arr
+                    }
+                    return $false
+                }
+                'posix_getgrgid' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('posix_getgrgid() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $gidA = ConvertTo-PhpBuiltinInteger $callArgs[0] 'posix_getgrgid' 1 'group_id'
+                    if ($gidA -eq 0 -or $gidA -eq 1000) {
+                        $gName = if ($gidA -eq 0) { 'root' } else { 'user' }
+                        $memArr = New-PhpArray
+                        if ($gidA -eq 1000) { Set-PhpArrayItem $memArr $null (To-PhpBytes 'user') $true }
+                        $arr = New-PhpArray
+                        Set-PhpArrayItem $arr (To-PhpBytes 'name') (To-PhpBytes $gName) $false
+                        Set-PhpArrayItem $arr (To-PhpBytes 'passwd') (To-PhpBytes 'x') $false
+                        Set-PhpArrayItem $arr (To-PhpBytes 'members') $memArr $false
+                        Set-PhpArrayItem $arr (To-PhpBytes 'gid') ([long]$gidA) $false
+                        return $arr
+                    }
+                    return $false
+                }
+                'posix_getgrnam' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('posix_getgrnam() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $gName = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'posix_getgrnam' 1 'name')
+                    if ($gName -ceq 'root' -or $gName -ceq 'user') {
+                        $gidV = if ($gName -ceq 'root') { [long]0 } else { [long]1000 }
+                        $memArr = New-PhpArray
+                        if ($gidV -eq 1000) { Set-PhpArrayItem $memArr $null (To-PhpBytes 'user') $true }
+                        $arr = New-PhpArray
+                        Set-PhpArrayItem $arr (To-PhpBytes 'name') (To-PhpBytes $gName) $false
+                        Set-PhpArrayItem $arr (To-PhpBytes 'passwd') (To-PhpBytes 'x') $false
+                        Set-PhpArrayItem $arr (To-PhpBytes 'members') $memArr $false
+                        Set-PhpArrayItem $arr (To-PhpBytes 'gid') $gidV $false
+                        return $arr
+                    }
+                    return $false
+                }
+                'posix_getgroups' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('posix_getgroups() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    $arr = New-PhpArray
+                    Set-PhpArrayItem $arr $null ([long]1000) $true
+                    return $arr
+                }
+                'posix_getlogin' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('posix_getlogin() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    return (To-PhpBytes 'user')
+                }
+                'posix_getcwd' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('posix_getcwd() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    return (To-PhpBytes (Get-PhpCwd))
+                }
+                'posix_ctermid' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('posix_ctermid() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    return (To-PhpBytes '/dev/tty')
+                }
+                'posix_initgroups' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ('posix_initgroups() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $uN = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'posix_initgroups' 1 'username')
+                    [void](ConvertTo-PhpBuiltinInteger $callArgs[1] 'posix_initgroups' 2 'base_group_id')
+                    if ([string]::IsNullOrEmpty($uN)) { return $false }
+                    return $false
+                }
+                { $_ -in @('posix_isatty','posix_ttyname') } {
+                    $fnL = $name.ToLowerInvariant()
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ($fnL + '() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $fdRes = Resolve-PhpPosixFdArg $callArgs[0] $fnL $false
+                    if ($fdRes.Kind -ceq 'fail') { return $false }
+                    if ($fdRes.Kind -ceq 'fd') {
+                        $fdNum = [long]$fdRes.Fd
+                        $psx = Get-PhpPosixState
+                        if ($fdNum -lt 0 -or $fdNum -gt 2147483647) {
+                            $psx.LastError = [long]9
+                            Write-PhpDiagnostic 2 ($fnL + '(): Argument #1 ($file_descriptor) must be between 0 and 2147483647')
+                            return $false
+                        }
+                        if ($fdNum -gt 2) {
+                            $psx.LastError = [long]9
+                        }
+                        return $false
+                    }
+                    return $false
+                }
+                'posix_fpathconf' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ('posix_fpathconf() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $fdRes = Resolve-PhpPosixFdArg $callArgs[0] 'posix_fpathconf' $true
+                    $pcName = ConvertTo-PhpBuiltinInteger $callArgs[1] 'posix_fpathconf' 2 'name'
+                    if ($fdRes.Kind -ceq 'fail') { return $false }
+                    $psx = Get-PhpPosixState
+                    if ($fdRes.Kind -ceq 'fd') {
+                        $fdNum = [long]$fdRes.Fd
+                        if ($fdNum -lt 0 -or $fdNum -gt 2147483647) {
+                            $psx.LastError = [long]9
+                            Write-PhpDiagnostic 2 'posix_fpathconf(): Argument #1 ($file_descriptor) must be between 0 and 2147483647'
+                            return $false
+                        }
+                        if ($fdNum -gt 2) {
+                            $psx.LastError = [long]9
+                            return $false
+                        }
+                    }
+                    $pcv = Get-PhpPosixPathconfValue $pcName
+                    if ($null -eq $pcv) { $psx.LastError = [long]22; return [long]-1 }
+                    return $pcv
+                }
+                'posix_pathconf' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ('posix_pathconf() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $pBytes = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'posix_pathconf' 1 'path').ToArray()
+                    $pRaw = [System.Text.Encoding]::UTF8.GetString($pBytes)
+                    $pcName = ConvertTo-PhpBuiltinInteger $callArgs[1] 'posix_pathconf' 2 'name'
+                    if ($pRaw.Length -eq 0) {
+                        Throw-PhpError 'ValueError' 'posix_pathconf(): Argument #1 ($path) must not be empty'
+                    }
+                    $psx = Get-PhpPosixState
+                    if ($pBytes.Length -gt 4096) {
+                        $psx.LastError = [long]36
+                        return $false
+                    }
+                    $resP = Resolve-PhpFilesystemPath $pRaw $false
+                    if ([string]::IsNullOrEmpty($resP) -or (-not [IO.File]::Exists($resP) -and -not [IO.Directory]::Exists($resP))) {
+                        $psx.LastError = [long]2
+                        return $false
+                    }
+                    $pcv = Get-PhpPosixPathconfValue $pcName
+                    if ($null -eq $pcv) { $psx.LastError = [long]22; return [long]-1 }
+                    return $pcv
+                }
+                'posix_access' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 2) { Throw-PhpError 'ArgumentCountError' ('posix_access() expects between 1 and 2 arguments, ' + $callArgs.Count + ' given') }
+                    $pBytes = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'posix_access' 1 'filename').ToArray()
+                    $flags = if ($callArgs.Count -ge 2) { ConvertTo-PhpBuiltinInteger $callArgs[1] 'posix_access' 2 'flags' } else { [long]0 }
+                    $psx = Get-PhpPosixState
+                    if ($pBytes.Length -eq 0) { return $false }
+                    if ($pBytes.Length -gt 4096) { $psx.LastError = [long]36; return $false }
+                    $pRaw = [System.Text.Encoding]::UTF8.GetString($pBytes)
+                    $resP = Resolve-PhpFilesystemPath $pRaw $false
+                    if ([string]::IsNullOrEmpty($resP) -or (-not [IO.File]::Exists($resP) -and -not [IO.Directory]::Exists($resP))) {
+                        $psx.LastError = [long]2
+                        return $false
+                    }
+                    if (($flags -band 2) -ne 0 -and [IO.File]::Exists($resP)) {
+                        $attrs = [IO.File]::GetAttributes($resP)
+                        if (($attrs -band [IO.FileAttributes]::ReadOnly) -ne 0) { $psx.LastError = [long]13; return $false }
+                    }
+                    return $true
+                }
+                'posix_eaccess' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 2) { Throw-PhpError 'ArgumentCountError' ('posix_eaccess() expects between 1 and 2 arguments, ' + $callArgs.Count + ' given') }
+                    $pBytes = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'posix_eaccess' 1 'filename').ToArray()
+                    if ($pBytes.Length -eq 0 -or $pBytes.Length -gt 4096) {
+                        Throw-PhpError 'ValueError' 'posix_eaccess(): Argument #1 ($filename) must not be empty'
+                    }
+                    $flags = if ($callArgs.Count -ge 2) { ConvertTo-PhpBuiltinInteger $callArgs[1] 'posix_eaccess' 2 'flags' } else { [long]0 }
+                    $psx = Get-PhpPosixState
+                    $pRaw = [System.Text.Encoding]::UTF8.GetString($pBytes)
+                    $resP = Resolve-PhpFilesystemPath $pRaw $false
+                    if ([string]::IsNullOrEmpty($resP) -or (-not [IO.File]::Exists($resP) -and -not [IO.Directory]::Exists($resP))) {
+                        $psx.LastError = [long]2
+                        return $false
+                    }
+                    return $true
+                }
+                { $_ -in @('posix_mknod','posix_mkfifo') } {
+                    $fnL = $name.ToLowerInvariant()
+                    $pBytes = (ConvertTo-PhpBuiltinBytes $callArgs[0] $fnL 1 'filename').ToArray()
+                    if ($pBytes.Length -eq 0) { return $false }
+                    (Get-PhpPosixState).LastError = [long]1
+                    return $false
+                }
+                'posix_sysconf' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('posix_sysconf() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $scId = ConvertTo-PhpBuiltinInteger $callArgs[0] 'posix_sysconf' 1 'conf_id'
+                    switch ($scId) {
+                        0 { return [long]2097152 }
+                        2 { return [long]100 }
+                        4 { return [long]1024 }
+                        30 { return [long]4096 }
+                        83 { return [long][Environment]::ProcessorCount }
+                        84 { return [long][Environment]::ProcessorCount }
+                        default { return [long]-1 }
+                    }
+                }
+                'posix_getrlimit' {
+                    if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('posix_getrlimit() expects at most 1 argument, ' + $callArgs.Count + ' given') }
+                    $psx = Get-PhpPosixState
+                    if ($callArgs.Count -ge 1) {
+                        $rv = $callArgs[0]; if (Is-PhpRefCell $rv) { $rv = $rv.Value }
+                        if ($null -ne $rv) {
+                            $resId = ConvertTo-PhpBuiltinInteger $rv 'posix_getrlimit' 1 'resource'
+                            if (-not $psx.Rlimits.ContainsKey($resId)) {
+                                Throw-PhpError 'ValueError' 'posix_getrlimit(): Argument #1 ($resource) must be a valid POSIX_RLIMIT_* constant'
+                            }
+                            $entry = $psx.Rlimits[$resId]
+                            $out = New-PhpArray
+                            $sVal = if ([long]$entry.Soft -lt 0) { To-PhpBytes 'unlimited' } else { [long]$entry.Soft }
+                            $hVal = if ([long]$entry.Hard -lt 0) { To-PhpBytes 'unlimited' } else { [long]$entry.Hard }
+                            Set-PhpArrayItem $out $null $sVal $true
+                            Set-PhpArrayItem $out $null $hVal $true
+                            return $out
+                        }
+                    }
+                    $arr = New-PhpArray
+                    foreach ($kv in $psx.Rlimits.GetEnumerator()) {
+                        $e = $kv.Value
+                        $sVal = if ([long]$e.Soft -lt 0) { To-PhpBytes 'unlimited' } else { [long]$e.Soft }
+                        $hVal = if ([long]$e.Hard -lt 0) { To-PhpBytes 'unlimited' } else { [long]$e.Hard }
+                        Set-PhpArrayItem $arr (To-PhpBytes ('soft ' + $e.Name)) $sVal $false
+                        Set-PhpArrayItem $arr (To-PhpBytes ('hard ' + $e.Name)) $hVal $false
+                    }
+                    return $arr
+                }
+                'posix_setrlimit' {
+                    if ($callArgs.Count -ne 3) { Throw-PhpError 'ArgumentCountError' ('posix_setrlimit() expects exactly 3 arguments, ' + $callArgs.Count + ' given') }
+                    $resId = ConvertTo-PhpBuiltinInteger $callArgs[0] 'posix_setrlimit' 1 'resource'
+                    $softL = ConvertTo-PhpBuiltinInteger $callArgs[1] 'posix_setrlimit' 2 'soft_limit'
+                    $hardL = ConvertTo-PhpBuiltinInteger $callArgs[2] 'posix_setrlimit' 3 'hard_limit'
+                    $psx = Get-PhpPosixState
+                    if (-not $psx.Rlimits.ContainsKey($resId)) {
+                        Throw-PhpError 'ValueError' 'posix_setrlimit(): Argument #1 ($resource) must be a valid POSIX_RLIMIT_* constant'
+                    }
+                    if ($softL -lt -1) {
+                        Throw-PhpError 'ValueError' 'posix_setrlimit(): Argument #2 ($soft_limit) must be greater or equal to -1'
+                    }
+                    if ($hardL -lt -1) {
+                        Throw-PhpError 'ValueError' 'posix_setrlimit(): Argument #3 ($hard_limit) must be greater or equal to -1'
+                    }
+                    if ($hardL -ge 0 -and ($softL -eq -1 -or $softL -gt $hardL)) {
+                        Throw-PhpError 'ValueError' ('posix_setrlimit(): Argument #2 ($soft_limit) must be lower or equal to ' + $hardL)
+                    }
+                    $psx.Rlimits[$resId].Soft = $softL
+                    $psx.Rlimits[$resId].Hard = $hardL
+                    return $true
+                }
+                'posix_times' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('posix_times() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    $proc = [System.Diagnostics.Process]::GetCurrentProcess()
+                    $ticks = [long]([Environment]::TickCount -band 0x7FFFFFFF)
+                    $ut = [long][Math]::Max(0, [Math]::Round($proc.UserProcessorTime.TotalMilliseconds / 10.0))
+                    $st = [long][Math]::Max(0, [Math]::Round($proc.PrivilegedProcessorTime.TotalMilliseconds / 10.0))
+                    $arr = New-PhpArray
+                    Set-PhpArrayItem $arr (To-PhpBytes 'ticks') $ticks $false
+                    Set-PhpArrayItem $arr (To-PhpBytes 'utime') $ut $false
+                    Set-PhpArrayItem $arr (To-PhpBytes 'stime') $st $false
+                    Set-PhpArrayItem $arr (To-PhpBytes 'cutime') ([long]0) $false
+                    Set-PhpArrayItem $arr (To-PhpBytes 'cstime') ([long]0) $false
+                    return $arr
+                }
+                'posix_uname' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('posix_uname() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    $arr = New-PhpArray
+                    Set-PhpArrayItem $arr (To-PhpBytes 'sysname') (To-PhpBytes 'Windows NT') $false
+                    Set-PhpArrayItem $arr (To-PhpBytes 'nodename') (To-PhpBytes ([Environment]::MachineName)) $false
+                    Set-PhpArrayItem $arr (To-PhpBytes 'release') (To-PhpBytes ([Environment]::OSVersion.Version.ToString(2))) $false
+                    Set-PhpArrayItem $arr (To-PhpBytes 'version') (To-PhpBytes ([Environment]::OSVersion.VersionString)) $false
+                    Set-PhpArrayItem $arr (To-PhpBytes 'machine') (To-PhpBytes 'x86_64') $false
+                    return $arr
                 }
                 'readfile' {
                     Assert-PhpStringBuiltinArity 'readfile' $callArgs 1 3

@@ -2636,6 +2636,47 @@
             $cachedConstants['MSG_NOERROR'] = [long]2
             $cachedConstants['MSG_EXCEPT'] = [long]4
             $cachedConstants['FILEINFO_EXTENSION'] = [long]16777216
+            $cachedConstants['POSIX_F_OK'] = [long]0
+            $cachedConstants['POSIX_X_OK'] = [long]1
+            $cachedConstants['POSIX_W_OK'] = [long]2
+            $cachedConstants['POSIX_R_OK'] = [long]4
+            $cachedConstants['POSIX_S_IFREG'] = [long]32768
+            $cachedConstants['POSIX_S_IFCHR'] = [long]8192
+            $cachedConstants['POSIX_S_IFBLK'] = [long]24576
+            $cachedConstants['POSIX_S_IFIFO'] = [long]4096
+            $cachedConstants['POSIX_S_IFSOCK'] = [long]49152
+            $cachedConstants['POSIX_RLIMIT_CPU'] = [long]0
+            $cachedConstants['POSIX_RLIMIT_FSIZE'] = [long]1
+            $cachedConstants['POSIX_RLIMIT_DATA'] = [long]2
+            $cachedConstants['POSIX_RLIMIT_STACK'] = [long]3
+            $cachedConstants['POSIX_RLIMIT_CORE'] = [long]4
+            $cachedConstants['POSIX_RLIMIT_RSS'] = [long]5
+            $cachedConstants['POSIX_RLIMIT_NPROC'] = [long]6
+            $cachedConstants['POSIX_RLIMIT_NOFILE'] = [long]7
+            $cachedConstants['POSIX_RLIMIT_MEMLOCK'] = [long]8
+            $cachedConstants['POSIX_RLIMIT_AS'] = [long]9
+            $cachedConstants['POSIX_RLIMIT_LOCKS'] = [long]10
+            $cachedConstants['POSIX_RLIMIT_SIGPENDING'] = [long]11
+            $cachedConstants['POSIX_RLIMIT_MSGQUEUE'] = [long]12
+            $cachedConstants['POSIX_RLIMIT_NICE'] = [long]13
+            $cachedConstants['POSIX_RLIMIT_RTPRIO'] = [long]14
+            $cachedConstants['POSIX_RLIMIT_INFINITY'] = [long]-1
+            $cachedConstants['POSIX_SC_ARG_MAX'] = [long]0
+            $cachedConstants['POSIX_SC_CLK_TCK'] = [long]2
+            $cachedConstants['POSIX_SC_OPEN_MAX'] = [long]4
+            $cachedConstants['POSIX_SC_PAGESIZE'] = [long]30
+            $cachedConstants['POSIX_SC_NPROCESSORS_CONF'] = [long]83
+            $cachedConstants['POSIX_SC_NPROCESSORS_ONLN'] = [long]84
+            $cachedConstants['POSIX_PC_LINK_MAX'] = [long]0
+            $cachedConstants['POSIX_PC_MAX_CANON'] = [long]1
+            $cachedConstants['POSIX_PC_MAX_INPUT'] = [long]2
+            $cachedConstants['POSIX_PC_NAME_MAX'] = [long]3
+            $cachedConstants['POSIX_PC_PATH_MAX'] = [long]4
+            $cachedConstants['POSIX_PC_PIPE_BUF'] = [long]5
+            $cachedConstants['POSIX_PC_CHOWN_RESTRICTED'] = [long]6
+            $cachedConstants['POSIX_PC_NO_TRUNC'] = [long]7
+            $cachedConstants['POSIX_PC_VDISABLE'] = [long]8
+            $cachedConstants['POSIX_PC_SYMLINK_MAX'] = [long]19
             $script:ALLPhpConstantsCacheV11 = $cachedConstants
         }
         $phpConstants = $script:ALLPhpConstantsCacheV11
@@ -2704,6 +2745,7 @@
                 'msg_get_queue','msg_send','msg_receive','msg_remove_queue','msg_stat_queue','msg_set_queue','msg_queue_exists',
                 'shm_attach','shm_detach','shm_has_var','shm_put_var','shm_get_var','shm_remove_var','shm_remove',
                 'getmyuid','getmygid','getmypid',
+                'posix_access','posix_ctermid','posix_eaccess','posix_errno','posix_fpathconf','posix_get_last_error','posix_getcwd','posix_getegid','posix_geteuid','posix_getgid','posix_getgrgid','posix_getgrnam','posix_getgroups','posix_getlogin','posix_getpgid','posix_getpgrp','posix_getpid','posix_getppid','posix_getpwnam','posix_getpwuid','posix_getrlimit','posix_getsid','posix_getuid','posix_initgroups','posix_isatty','posix_kill','posix_mkfifo','posix_mknod','posix_pathconf','posix_setegid','posix_seteuid','posix_setgid','posix_setpgid','posix_setrlimit','posix_setsid','posix_setuid','posix_strerror','posix_sysconf','posix_times','posix_ttyname','posix_uname',
                 'ctype_alnum','ctype_alpha','ctype_cntrl','ctype_digit','ctype_graph','ctype_lower','ctype_print','ctype_punct','ctype_space','ctype_upper','ctype_xdigit',
                 'token_get_all','token_name','__all_php_tokenize',
                 'bcadd','bcsub','bcmul','bcdiv','bcmod','bcdivmod','bcpowmod','bcpow','bcsqrt','bccomp','bcscale','bcfloor','bcceil','bcround',

@@ -1580,6 +1580,47 @@
                 'shm_put_var' { @((New-PhpBuiltinSigParam 'shm' $false $false $false $true $null 'SysvSharedMemory'), (New-PhpBuiltinSigParam 'key' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'value' $false $false $false $true $null)) }
                 'shm_get_var' { @((New-PhpBuiltinSigParam 'shm' $false $false $false $true $null 'SysvSharedMemory'), (New-PhpBuiltinSigParam 'key' $false $false $false $true $null 'int')) }
                 'shm_remove_var' { @((New-PhpBuiltinSigParam 'shm' $false $false $false $true $null 'SysvSharedMemory'), (New-PhpBuiltinSigParam 'key' $false $false $false $true $null 'int')) }
+                'posix_access' { @((New-PhpBuiltinSigParam 'filename' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'flags' $true $false $false $true ([long]0) 'int')) }
+                'posix_ctermid' { @() }
+                'posix_eaccess' { @((New-PhpBuiltinSigParam 'filename' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'flags' $true $false $false $true ([long]0) 'int')) }
+                'posix_errno' { @() }
+                'posix_fpathconf' { @((New-PhpBuiltinSigParam 'file_descriptor' $false $false $false $true $null), (New-PhpBuiltinSigParam 'name' $false $false $false $true $null 'int')) }
+                'posix_get_last_error' { @() }
+                'posix_getcwd' { @() }
+                'posix_getegid' { @() }
+                'posix_geteuid' { @() }
+                'posix_getgid' { @() }
+                'posix_getgrgid' { @((New-PhpBuiltinSigParam 'group_id' $false $false $false $true $null 'int')) }
+                'posix_getgrnam' { @((New-PhpBuiltinSigParam 'name' $false $false $false $true $null 'string')) }
+                'posix_getgroups' { @() }
+                'posix_getlogin' { @() }
+                'posix_getpgid' { @((New-PhpBuiltinSigParam 'process_id' $false $false $false $true $null 'int')) }
+                'posix_getpgrp' { @() }
+                'posix_getpid' { @() }
+                'posix_getppid' { @() }
+                'posix_getpwnam' { @((New-PhpBuiltinSigParam 'username' $false $false $false $true $null 'string')) }
+                'posix_getpwuid' { @((New-PhpBuiltinSigParam 'user_id' $false $false $false $true $null 'int')) }
+                'posix_getrlimit' { @((New-PhpBuiltinSigParam 'resource' $true $false $false $true $null '?int')) }
+                'posix_getsid' { @((New-PhpBuiltinSigParam 'process_id' $false $false $false $true $null 'int')) }
+                'posix_getuid' { @() }
+                'posix_initgroups' { @((New-PhpBuiltinSigParam 'username' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'base_group_id' $false $false $false $true $null 'int')) }
+                'posix_isatty' { @((New-PhpBuiltinSigParam 'file_descriptor' $false $false $false $true $null)) }
+                'posix_kill' { @((New-PhpBuiltinSigParam 'process_id' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'signal' $false $false $false $true $null 'int')) }
+                'posix_mkfifo' { @((New-PhpBuiltinSigParam 'filename' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'permissions' $false $false $false $true $null 'int')) }
+                'posix_mknod' { @((New-PhpBuiltinSigParam 'filename' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'flags' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'major' $true $false $false $true ([long]0) 'int'), (New-PhpBuiltinSigParam 'minor' $true $false $false $true ([long]0) 'int')) }
+                'posix_pathconf' { @((New-PhpBuiltinSigParam 'path' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'name' $false $false $false $true $null 'int')) }
+                'posix_setegid' { @((New-PhpBuiltinSigParam 'group_id' $false $false $false $true $null 'int')) }
+                'posix_seteuid' { @((New-PhpBuiltinSigParam 'user_id' $false $false $false $true $null 'int')) }
+                'posix_setgid' { @((New-PhpBuiltinSigParam 'group_id' $false $false $false $true $null 'int')) }
+                'posix_setpgid' { @((New-PhpBuiltinSigParam 'process_id' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'process_group_id' $false $false $false $true $null 'int')) }
+                'posix_setrlimit' { @((New-PhpBuiltinSigParam 'resource' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'soft_limit' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'hard_limit' $false $false $false $true $null 'int')) }
+                'posix_setsid' { @() }
+                'posix_setuid' { @((New-PhpBuiltinSigParam 'user_id' $false $false $false $true $null 'int')) }
+                'posix_strerror' { @((New-PhpBuiltinSigParam 'error_code' $false $false $false $true $null 'int')) }
+                'posix_sysconf' { @((New-PhpBuiltinSigParam 'conf_id' $false $false $false $true $null 'int')) }
+                'posix_times' { @() }
+                'posix_ttyname' { @((New-PhpBuiltinSigParam 'file_descriptor' $false $false $false $true $null)) }
+                'posix_uname' { @() }
                 'hash' { @((New-PhpBuiltinSigParam 'algo' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'binary' $true $false $false $true $false 'bool'), (New-PhpBuiltinSigParam 'options' $true $false $false $true (New-PhpArray) 'array')) }
                 'hash_file' { @((New-PhpBuiltinSigParam 'algo' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'filename' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'binary' $true $false $false $true $false 'bool'), (New-PhpBuiltinSigParam 'options' $true $false $false $true (New-PhpArray) 'array')) }
                 'hash_hmac' { @((New-PhpBuiltinSigParam 'algo' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'key' $false $false $false $true $null 'string' $sensAttr), (New-PhpBuiltinSigParam 'binary' $true $false $false $true $false 'bool')) }
