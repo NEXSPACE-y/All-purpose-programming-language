@@ -1395,7 +1395,12 @@
             $exprKind = $node.Kind
             if ($exprKind -ceq 'literal') {
                 $lv = $node.Value
-                if ($lv -is [string]) { return [AllPhp.ByteValues.PhpBytes]::FromUtf8($lv) }
+                if ($lv -is [string]) {
+                    if ([bool]$state['SourceIsRawBytes'] -or (-not [string]::IsNullOrEmpty([string]$state['SourceInternalEncoding']) -and [string]$state['SourceInternalEncoding'] -cne 'UTF-8')) {
+                        return [AllPhp.ByteValues.PhpBytes]::FromBytes((ConvertTo-PhpLiteralBytes $lv))
+                    }
+                    return [AllPhp.ByteValues.PhpBytes]::FromUtf8($lv)
+                }
                 return $lv
             }
             if ($exprKind -ceq 'variable') {
@@ -1410,10 +1415,15 @@
             if ($exprKind -ceq 'double_string') {
                 if (-not ($node.PSObject.Properties['IsBody'] -and [bool]$node.IsBody)) {
                     $rawDs = [string]$node.Raw
+                    $dsNeedMb = ([bool]$state['SourceIsRawBytes']) -or (-not [string]::IsNullOrEmpty([string]$state['SourceInternalEncoding']) -and [string]$state['SourceInternalEncoding'] -cne 'UTF-8')
                     if ($rawDs -ceq '""') { return [AllPhp.ByteValues.PhpBytes]::Empty }
-                    if ($rawDs -ceq '"\n"') { return [AllPhp.ByteValues.PhpBytes]::FromUtf8("`n") }
-                    if ($rawDs.Length -ge 2 -and $rawDs[0] -eq '"' -and $rawDs[$rawDs.Length - 1] -eq '"' -and $rawDs.IndexOfAny([char[]]@('$','{','\')) -lt 0) {
-                        return [AllPhp.ByteValues.PhpBytes]::FromUtf8($rawDs.Substring(1, $rawDs.Length - 2))
+                    if (-not $dsNeedMb) {
+                        if ($rawDs -ceq '"\n"') { return [AllPhp.ByteValues.PhpBytes]::FromUtf8("`n") }
+                        if ($rawDs.Length -ge 2 -and $rawDs[0] -eq '"' -and $rawDs[$rawDs.Length - 1] -eq '"' -and $rawDs.IndexOfAny([char[]]@('$','{','\')) -lt 0) {
+                            return [AllPhp.ByteValues.PhpBytes]::FromUtf8($rawDs.Substring(1, $rawDs.Length - 2))
+                        }
+                    } elseif ($rawDs.Length -ge 2 -and $rawDs[0] -eq '"' -and $rawDs[$rawDs.Length - 1] -eq '"' -and $rawDs.IndexOfAny([char[]]@('$','{','\')) -lt 0) {
+                        return [AllPhp.ByteValues.PhpBytes]::FromBytes((ConvertTo-PhpLiteralBytes $rawDs.Substring(1, $rawDs.Length - 2)))
                     }
                 }
             }
@@ -3215,7 +3225,11 @@
                                     if ($rawEl -is [pscustomobject] -and $rawEl.PSObject.Properties['PhpType'] -and $rawEl.PhpType -ceq 'array') {
                                         $rawEl = Copy-PhpValue $rawEl
                                     } elseif ($rawEl -is [string]) {
-                                        $rawEl = [AllPhp.ByteValues.PhpBytes]::FromUtf8($rawEl)
+                                        if ([bool]$state['SourceIsRawBytes'] -or (-not [string]::IsNullOrEmpty([string]$state['SourceInternalEncoding']) -and [string]$state['SourceInternalEncoding'] -cne 'UTF-8')) {
+                                            $rawEl = [AllPhp.ByteValues.PhpBytes]::FromBytes((ConvertTo-PhpLiteralBytes $rawEl))
+                                        } else {
+                                            $rawEl = [AllPhp.ByteValues.PhpBytes]::FromUtf8($rawEl)
+                                        }
                                     }
                                     if ($sk.IsInteger) {
                                         $ni = [long]$array.NextIndex
@@ -6021,7 +6035,7 @@
                                             }
                                             return $null
                                         }
-                                        if ($e.Kind -ceq 'double_string' -and -not ($e.PSObject.Properties['IsBody'] -and [bool]$e.IsBody) -and -not [bool]$e.Heredoc) {
+                                        if ($e.Kind -ceq 'double_string' -and -not ($e.PSObject.Properties['IsBody'] -and [bool]$e.IsBody) -and -not [bool]$e.Heredoc -and -not [bool]$state['SourceIsRawBytes'] -and ([string]::IsNullOrEmpty([string]$state['SourceInternalEncoding']) -or [string]$state['SourceInternalEncoding'] -ceq 'UTF-8')) {
                                             $rawT = [string]$e.Raw
                                             if ($rawT.Length -ge 2 -and $rawT[0] -eq '"' -and $rawT[$rawT.Length - 1] -eq '"' -and $rawT.IndexOfAny([char[]]@('$','{','\')) -lt 0) {
                                                 return $rawT.Substring(1, $rawT.Length - 2)
@@ -6207,7 +6221,7 @@
                                             $pcArrName = [string]$pcAsg.Target.Base.Name
                                             $pcArrObj = & $getUnsharedArrayVar $pcArrName
                                             $pcRaw = [string]$pcAsg.Value.Raw
-                                            if ($null -ne $pcArrObj -and $pcRaw.Length -ge 2 -and $pcRaw[0] -eq '"' -and $pcRaw[$pcRaw.Length - 1] -eq '"') {
+                                            if ($null -ne $pcArrObj -and -not [bool]$state['SourceIsRawBytes'] -and ([string]::IsNullOrEmpty([string]$state['SourceInternalEncoding']) -or [string]$state['SourceInternalEncoding'] -ceq 'UTF-8') -and $pcRaw.Length -ge 2 -and $pcRaw[0] -eq '"' -and $pcRaw[$pcRaw.Length - 1] -eq '"') {
                                                 $pcInner = $pcRaw.Substring(1, $pcRaw.Length - 2)
                                                 if ($pcInner.IndexOfAny([char[]]@('{','}','\')) -lt 0) {
                                                     $dPos = $pcInner.IndexOf('$')
@@ -7922,6 +7936,18 @@
                 }
                 Sync-PhpStateToPolyglot
                 return
+            }
+            if ($state.Ini.ContainsKey('output_handler') -and -not [string]::IsNullOrWhiteSpace([string]$state.Ini['output_handler'])) {
+                $iniOh = ([string]$state.Ini['output_handler']).Trim().TrimStart('\')
+                if (-not [string]::IsNullOrEmpty($iniOh) -and ($state.Functions.ContainsKey($iniOh) -or $phpBuiltinNames.Contains($iniOh))) {
+                    $ohCb = To-PhpBytes $iniOh
+                    $ohIdx = [long]$state.OutputBuffers.Count
+                    [void]$state.OutputBuffers.Add([pscustomobject]@{
+                        Builder=[AllPhp.ByteValues.PhpByteBuilder]::new(); Callback=$ohCb
+                        Name=$iniOh; HandlerType=[long]1; HandlerIndex=$ohIdx
+                        ChunkSize=[long]0; BufferSize=[long]16384; Flags=[long]112; Started=$false; Disabled=$false
+                    })
+                }
             }
             Invoke-PhpStatementList $statements
             if ($null -ne $state -and $state.ContainsKey('PendingOomBytes') -and [long]$state['PendingOomBytes'] -gt 0) {

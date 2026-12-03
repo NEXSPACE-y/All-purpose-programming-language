@@ -157,14 +157,14 @@
                     if (-not $mbOn) {
                         [void]$state.LiteralWarnings.Add([pscustomobject]@{ Level=[long]2; Message='declare(encoding=...) ignored because Zend multibyte feature is turned off by settings'; Line=$line })
                     }
-                    if (-not $state.StrictDirectivePrefix.Positions.Contains([int]$node.DeclarePosition)) {
+                    if (-not $node.BlockMode -and -not $state.StrictDirectivePrefix.Positions.Contains([int]$node.DeclarePosition)) {
                         Throw-PhpStrictCompileError 'Encoding declaration pragma must be the very first statement in the script' $line
                     }
                     if ($mbOn) {
                         $encText = if ($expression.Kind -ceq 'double_string') {
                             $isEncBody = ($expression.PSObject.Properties['IsBody'] -and [bool]$expression.IsBody)
                             $isEncHere = ($expression.PSObject.Properties['Heredoc'] -and [bool]$expression.Heredoc)
-                            To-PhpText (Expand-PhpDoubleString $expression.Raw $isEncBody $isEncHere $false $line)
+                            Get-PhpHostText (Expand-PhpDoubleString $expression.Raw $isEncBody $isEncHere $false $line)
                         } elseif (Is-PhpBytes $expression.Value) {
                             Get-PhpHostText $expression.Value
                         } elseif ($expression.Value -is [string]) {
@@ -2047,7 +2047,7 @@
 
 
         # Predefined constants. PHP_EOL is CRLF because the compatibility target is PHP on Windows.
-        if ($null -eq $script:ALLPhpConstantsCacheV10) {
+        if ($null -eq $script:ALLPhpConstantsCacheV11) {
             $cachedConstants = [System.Collections.Generic.Dictionary[string,object]]::new(
                 [AllPhp.ValidTextSymbols.Comparers]::Constant)
             $cachedConstants['PHP_EOL'] = "`r`n"
@@ -2312,6 +2312,9 @@
             $cachedConstants['ENT_COMPAT'] = [long]2
             $cachedConstants['ENT_QUOTES'] = [long]3
             $cachedConstants['ENT_NOQUOTES'] = [long]0
+            $cachedConstants['ENT_IGNORE'] = [long]4
+            $cachedConstants['ENT_SUBSTITUTE'] = [long]8
+            $cachedConstants['ENT_DISALLOWED'] = [long]128
             $cachedConstants['ENT_HTML401'] = [long]0
             $cachedConstants['ENT_XML1'] = [long]16
             $cachedConstants['ENT_XHTML'] = [long]32
@@ -2584,14 +2587,23 @@
             $cachedConstants['PATHINFO_FILENAME'] = [long]8
             $cachedConstants['PATHINFO_ALL'] = [long]15
             $cachedConstants['READLINE_LIB'] = 'readline'
-            $script:ALLPhpConstantsCacheV10 = $cachedConstants
+            $cachedConstants['MB_CASE_UPPER'] = [long]0
+            $cachedConstants['MB_CASE_LOWER'] = [long]1
+            $cachedConstants['MB_CASE_TITLE'] = [long]2
+            $cachedConstants['MB_CASE_FOLD'] = [long]3
+            $cachedConstants['MB_CASE_UPPER_SIMPLE'] = [long]4
+            $cachedConstants['MB_CASE_LOWER_SIMPLE'] = [long]5
+            $cachedConstants['MB_CASE_TITLE_SIMPLE'] = [long]6
+            $cachedConstants['MB_CASE_FOLD_SIMPLE'] = [long]7
+            $cachedConstants['MB_ONIGURUMA_VERSION'] = '6.9.9'
+            $script:ALLPhpConstantsCacheV11 = $cachedConstants
         }
-        $phpConstants = $script:ALLPhpConstantsCacheV10
+        $phpConstants = $script:ALLPhpConstantsCacheV11
 
         # Names backed by the builtin dispatcher below. Unlike declarations collected while
         # parsing, these functions exist before execution, even if a call raises an exception.
-        if (($isCli -and $null -eq $script:ALLPhpBuiltinNamesCliV23) -or
-            (-not $isCli -and $null -eq $script:ALLPhpBuiltinNamesNonCliV23)) {
+        if (($isCli -and $null -eq $script:ALLPhpBuiltinNamesCliV24) -or
+            (-not $isCli -and $null -eq $script:ALLPhpBuiltinNamesNonCliV24)) {
             $builtNames = [System.Collections.Generic.HashSet[string]]::new([AllPhp.ValidTextSymbols.Comparers]::Ascii)
             foreach ($builtinName in @(
                 'get_included_files','get_required_files','get_include_path','set_include_path',
@@ -2611,7 +2623,7 @@
                 'pow','sqrt','floor','ceil','is_nan','is_infinite','is_finite','strval',
                 'sizeof','is_scalar','is_object','is_callable','is_iterable','is_countable','get_debug_type','settype',
                 'min','max','round','exp','log','log10','sin','cos','tan','pi','deg2rad','rad2deg','hypot',
-                'rand','mt_rand','random_int','random_bytes','srand','mt_srand','lcg_value','mt_getrandmax','getrandmax','array_rand','pack',
+                'rand','mt_rand','random_int','random_bytes','srand','mt_srand','lcg_value','mt_getrandmax','getrandmax','array_rand','shuffle','pack','unpack',
                 'filter_has_var','filter_input','filter_var','filter_input_array','filter_var_array','filter_list','filter_id',
                 'md5','md5_file','sha1','crc32','hash','hash_file','hash_hmac','hash_hmac_file','hash_init','hash_update','hash_update_stream','hash_update_file','hash_final','hash_copy','hash_algos','hash_hmac_algos','hash_pbkdf2','hash_equals','hash_hkdf','levenshtein','soundex','str_rot13','str_shuffle',
                 'sprintf','printf','vsprintf','vprintf','fprintf','number_format','ord','chr','hex2bin','dechex','nl2br',
@@ -2625,7 +2637,7 @@
                 'current','pos','key','next','prev','reset','end','array_walk','array_walk_recursive',
                 'ob_start','ob_get_contents','ob_end_clean','ob_get_clean','ob_clean','ob_flush','ob_end_flush','ob_get_flush','ob_get_length','ob_get_level','ob_get_status','ob_list_handlers','flush','ob_implicit_flush','output_add_rewrite_var','phpcredits','stream_isatty','sapi_windows_vt100_support',
                 'get_declared_classes','get_declared_interfaces','get_declared_traits','get_defined_functions','get_defined_constants','get_defined_vars',
-                'zend_version','php_sapi_name','debug_backtrace','debug_print_backtrace','set_time_limit','register_shutdown_function','register_tick_function','unregister_tick_function',
+                'zend_version','phpversion','php_sapi_name','debug_backtrace','debug_print_backtrace','set_time_limit','register_shutdown_function','register_tick_function','unregister_tick_function',
                 'memory_get_usage','memory_get_peak_usage','memory_reset_peak_usage','gc_collect_cycles','gc_enable','gc_disable','gc_enabled','gc_status',
                 'date_default_timezone_set','date_default_timezone_get','time','mktime','gmmktime','date','gmdate','microtime','hrtime','strtotime','date_diff','checkdate','setlocale','localeconv',
                 'fopen','fclose','fseek','fread','dirname','file_get_contents','file_put_contents','file','php_strip_whitespace','unlink','getenv','stream_wrapper_register','stream_wrapper_unregister','stream_get_contents',
@@ -2660,17 +2672,18 @@
                 'headers_list','output_reset_rewrite_vars',
                 'session_name','session_module_name','session_save_path','session_id','session_create_id','session_regenerate_id','session_decode','session_encode','session_destroy','session_unset','session_gc','session_get_cookie_params','session_set_cookie_params','session_write_close','session_commit','session_abort','session_reset','session_status','session_register_shutdown','session_set_save_handler','session_cache_limiter','session_cache_expire','session_start',
                 'readline','readline_info','readline_add_history','readline_clear_history','readline_list_history','readline_read_history','readline_write_history','readline_completion_function','readline_callback_handler_install','readline_callback_read_char','readline_callback_handler_remove','readline_redisplay','readline_on_new_line',
+                'mb_convert_encoding','mb_strlen','mb_substr','mb_strcut','mb_strpos','mb_strrpos','mb_stripos','mb_strripos','mb_strstr','mb_stristr','mb_strrchr','mb_strrichr','mb_substr_count','mb_str_split','mb_strwidth','mb_strimwidth','mb_str_pad','mb_trim','mb_ltrim','mb_rtrim','mb_ucfirst','mb_lcfirst','mb_ord','mb_chr','mb_scrub','mb_check_encoding','mb_convert_case','mb_strtoupper','mb_strtolower','mb_convert_kana','mb_convert_variables','mb_detect_encoding','mb_detect_order','mb_internal_encoding','mb_substitute_character','mb_language','mb_http_input','mb_http_output','mb_get_info','mb_list_encodings','mb_encoding_aliases','mb_preferred_mime_name','mb_encode_numericentity','mb_decode_numericentity','mb_encode_mimeheader','mb_decode_mimeheader','mb_parse_str','mb_output_handler','mb_send_mail','mb_regex_encoding','mb_regex_set_options','mb_ereg','mb_eregi','mb_ereg_match','mb_ereg_replace','mb_eregi_replace','mb_ereg_replace_callback','mb_split','mb_ereg_search','mb_ereg_search_init','mb_ereg_search_pos','mb_ereg_search_regs','mb_ereg_search_getpos','mb_ereg_search_setpos','mb_ereg_search_getregs',
                 'all_eval','all_call','__all_inline_exec'
             )) { [void]$builtNames.Add($builtinName) }
             if ($isCli) {
                 [void]$builtNames.Add('exit')
                 [void]$builtNames.Add('die')
-                $script:ALLPhpBuiltinNamesCliV23 = $builtNames
+                $script:ALLPhpBuiltinNamesCliV24 = $builtNames
             } else {
-                $script:ALLPhpBuiltinNamesNonCliV23 = $builtNames
+                $script:ALLPhpBuiltinNamesNonCliV24 = $builtNames
             }
         }
-        if ($isCli) { $phpBuiltinNames = $script:ALLPhpBuiltinNamesCliV23 } else { $phpBuiltinNames = $script:ALLPhpBuiltinNamesNonCliV23 }
+        if ($isCli) { $phpBuiltinNames = $script:ALLPhpBuiltinNamesCliV24 } else { $phpBuiltinNames = $script:ALLPhpBuiltinNamesNonCliV24 }
 
         if ($null -eq $script:ALLPhpNullsafeSentinel) {
             $script:ALLPhpNullsafeSentinel = [pscustomobject]@{ PhpType='nullsafe_short_circuit' }
@@ -2706,8 +2719,26 @@
             }
             throw ('ALL PHP: '+$message)
         }
+        $phpLiteralLatin1 = [System.Text.Encoding]::GetEncoding(28591)
+        function ConvertTo-PhpLiteralBytes([string]$text) {
+            if ([string]::IsNullOrEmpty($text)) { return ,([byte[]]@()) }
+            if ($null -ne $state -and $state.ContainsKey('SourceIsRawBytes') -and [bool]$state['SourceIsRawBytes']) {
+                return ,($phpLiteralLatin1.GetBytes($text))
+            }
+            $u8 = $phpLiteralUtf8.GetBytes($text)
+            if ($null -ne $state -and $state.ContainsKey('SourceInternalEncoding') -and -not [string]::IsNullOrEmpty([string]$state['SourceInternalEncoding'])) {
+                $tEnc = [string]$state['SourceInternalEncoding']
+                if ($tEnc -cne 'UTF-8' -and ('AllPhp.MbstringCore.MbOps' -as [type])) {
+                    $subM = if ($state.ContainsKey('MbstringState') -and $null -ne $state['MbstringState']) { [int]$state['MbstringState'].SubMode } else { 0 }
+                    $subC = if ($state.ContainsKey('MbstringState') -and $null -ne $state['MbstringState']) { [int]$state['MbstringState'].SubChar } else { 0x3F }
+                    $cr = [AllPhp.MbstringCore.MbOps]::ConvertEncoding($u8, $tEnc, 'UTF-8', $subM, $subC)
+                    if ($null -ne $cr -and $null -ne $cr.Bytes) { return ,($cr.Bytes) }
+                }
+            }
+            return ,($u8)
+        }
         function Add-PhpLiteralText($bytes,[string]$text) {
-            foreach ($b in $phpLiteralUtf8.GetBytes($text)) { [void]$bytes.Add($b) }
+            foreach ($b in (ConvertTo-PhpLiteralBytes $text)) { [void]$bytes.Add($b) }
         }
         function Read-PhpDocToken([string]$text,[int]$offset,[long]$line) {
             $start=$offset

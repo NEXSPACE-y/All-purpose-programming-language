@@ -2746,6 +2746,187 @@
             }
             return $state['Readline']
         }
+        function Get-PhpMbstringIniDefault([string]$iniName) {
+            switch -Exact -CaseSensitive ($iniName) {
+                'mbstring.language' { return 'neutral' }
+                'mbstring.internal_encoding' { return '' }
+                'mbstring.http_input' { return '' }
+                'mbstring.http_output' { return '' }
+                'mbstring.http_output_conv_mimetypes' { return '^(text/|application/xhtml\+xml)' }
+                'mbstring.encoding_translation' { return '0' }
+                'mbstring.detect_order' { return '' }
+                'mbstring.substitute_character' { return '' }
+                'mbstring.strict_detection' { return '0' }
+                'mbstring.regex_stack_limit' { return '100000' }
+                'mbstring.regex_retry_limit' { return '1000000' }
+                default { return $null }
+            }
+        }
+        function Get-PhpMbstringState {
+            if (-not $state.ContainsKey('Mbstring') -or $null -eq $state['Mbstring']) {
+                $initIntEnc = 'UTF-8'
+                foreach ($kCand in @('mbstring.internal_encoding','internal_encoding','default_charset')) {
+                    if ($state.Ini.ContainsKey($kCand) -and -not [string]::IsNullOrWhiteSpace([string]$state.Ini[$kCand])) {
+                        $cRes = [AllPhp.MbstringCore.MbOps]::ResolveCanonicalEncoding([string]$state.Ini[$kCand])
+                        if ($null -ne $cRes) { $initIntEnc = $cRes; break }
+                    }
+                }
+                $initHttpIn = 'pass'
+                foreach ($kIn in @('mbstring.http_input','input_encoding')) {
+                    if ($state.Ini.ContainsKey($kIn) -and -not [string]::IsNullOrWhiteSpace([string]$state.Ini[$kIn])) {
+                        $rawInSpec = [string]$state.Ini[$kIn]
+                        if ($rawInSpec.IndexOf(',') -ge 0 -or $rawInSpec -ieq 'auto' -or $rawInSpec -ieq 'pass') {
+                            $validInList = [System.Collections.Generic.List[string]]::new()
+                            foreach ($pIn in $rawInSpec.Split(',')) {
+                                $tIn = $pIn.Trim()
+                                if ($tIn -eq '') { continue }
+                                if ($tIn -ieq 'auto' -or $tIn -ieq 'pass') { [void]$validInList.Add($tIn.ToLowerInvariant()); continue }
+                                $cPart = if ($tIn.IndexOf([char]0) -ge 0) { $null } else { [AllPhp.MbstringCore.MbOps]::ResolveCanonicalEncoding($tIn) }
+                                if ($null -ne $cPart) { [void]$validInList.Add($cPart) }
+                            }
+                            if ($validInList.Count -gt 0) { $initHttpIn = ($validInList -join ','); break }
+                        } else {
+                            $cIn = if ($rawInSpec.IndexOf([char]0) -ge 0) { $null } else { [AllPhp.MbstringCore.MbOps]::ResolveCanonicalEncoding($rawInSpec) }
+                            if ($null -ne $cIn) { $initHttpIn = $cIn; break }
+                        }
+                    }
+                }
+                $initHttpOut = 'pass'
+                foreach ($kOut in @('mbstring.http_output','output_encoding')) {
+                    if ($state.Ini.ContainsKey($kOut) -and -not [string]::IsNullOrWhiteSpace([string]$state.Ini[$kOut])) {
+                        $cOut = [AllPhp.MbstringCore.MbOps]::ResolveCanonicalEncoding([string]$state.Ini[$kOut])
+                        if ($null -ne $cOut) { $initHttpOut = $cOut; break }
+                    }
+                }
+                $initLang = 'neutral'
+                $initOrder = @('ASCII','UTF-8')
+                if ($state.Ini.ContainsKey('mbstring.language') -and -not [string]::IsNullOrWhiteSpace([string]$state.Ini['mbstring.language'])) {
+                    $rl = ([string]$state.Ini['mbstring.language']).Trim()
+                    if ($rl -imatch '^(Japanese|ja)$') { $initLang = 'Japanese'; $initOrder = @('ASCII','JIS','UTF-8','EUC-JP','SJIS') }
+                    elseif ($rl -imatch '^(English|en)$') { $initLang = 'English'; $initOrder = @('ASCII','UTF-8') }
+                    elseif ($rl -imatch '^(uni|neutral)$') { $initLang = 'neutral'; $initOrder = @('ASCII','UTF-8') }
+                    else { $initLang = $rl }
+                }
+                if ($state.Ini.ContainsKey('mbstring.detect_order') -and -not [string]::IsNullOrWhiteSpace([string]$state.Ini['mbstring.detect_order'])) {
+                    $parts = @(([string]$state.Ini['mbstring.detect_order']).Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
+                    if ($parts.Count -gt 0) { $initOrder = $parts }
+                }
+                $initSubMode = 3; $initSubChar = 63
+                if ($state.Ini.ContainsKey('mbstring.substitute_character') -and -not [string]::IsNullOrWhiteSpace([string]$state.Ini['mbstring.substitute_character'])) {
+                    $scRaw = ([string]$state.Ini['mbstring.substitute_character']).Trim()
+                    if ($scRaw -ieq 'none') { $initSubMode = 0 }
+                    elseif ($scRaw -ieq 'long') { $initSubMode = 1 }
+                    elseif ($scRaw -ieq 'entity') { $initSubMode = 2 }
+                    else {
+                        [int]$scNum = 63
+                        if ([int]::TryParse($scRaw, [ref]$scNum) -and $scNum -ge 0 -and $scNum -le 0x10FFFF) { $initSubMode = 3; $initSubChar = $scNum }
+                    }
+                }
+                $state['Mbstring'] = @{
+                    InternalEncoding = $initIntEnc
+                    InternalEncodingExplicit = $false
+                    Language = $initLang
+                    DetectOrder = $initOrder
+                    SubMode = $initSubMode
+                    SubChar = $initSubChar
+                    HttpInput = $initHttpIn
+                    HttpOutput = $initHttpOut
+                    RegexEncoding = 'UTF-8'
+                    RegexOptions = 'pr'
+                    IllegalChars = [long]0
+                    SearchBytes = [byte[]]@()
+                    SearchPos = 0
+                    SearchInitialized = $false
+                    SearchSubjectInvalid = $false
+                    SearchPatternBytes = [byte[]]@()
+                    SearchOptions = ''
+                    SearchLastRegs = $null
+                    LastUsedEncodingName = $null
+                    DeprecatedEncWarned = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+                }
+            }
+            return $state['Mbstring']
+        }
+        function Resolve-PhpMbArgEncoding($encArg, [string]$caller, [int]$argPos, [string]$paramName = 'encoding') {
+            $mb = Get-PhpMbstringState
+            if ($null -eq $encArg) { return [string]$mb.InternalEncoding }
+            $encStr = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $encArg $caller $argPos $paramName)
+            $canon = if ($encStr.IndexOf([char]0) -ge 0) { $null } else { [AllPhp.MbstringCore.MbOps]::ResolveCanonicalEncoding($encStr) }
+            if ($null -eq $canon) {
+                $dispEnc = ($encStr -split [char]0, 2)[0]
+                Throw-PhpError 'ValueError' ($caller + '(): Argument #' + $argPos + ' ($' + $paramName + ') must be a valid encoding, "' + $dispEnc + '" given')
+            }
+            if ($caller -cne 'mb_internal_encoding') {
+                $isNewUsed = ($null -eq $mb.LastUsedEncodingName -or $mb.LastUsedEncodingName -cne $encStr)
+                $mb.LastUsedEncodingName = $encStr
+                if ($isNewUsed -and $canon -cin @('BASE64','UUENCODE','HTML-ENTITIES','Quoted-Printable')) {
+                    Write-PhpDiagnostic 8192 ($caller + '(): Handling ' + $(if ($canon -ceq 'HTML-ENTITIES') { 'HTML entities' } elseif ($canon -ceq 'BASE64') { 'Base64' } elseif ($canon -ceq 'UUENCODE') { 'Uuencode' } else { 'QPrint' }) + ' via mbstring is deprecated; use ' + $(if ($canon -ceq 'HTML-ENTITIES') { 'htmlspecialchars, htmlentities, or mb_encode_numericentity/mb_decode_numericentity' } elseif ($canon -ceq 'BASE64') { 'base64_encode/base64_decode' } elseif ($canon -ceq 'UUENCODE') { 'convert_uuencode/convert_uudecode' } else { 'quoted_printable_encode/quoted_printable_decode' }) + ' instead')
+                }
+            }
+            return $canon
+        }
+        function New-PhpMbRegexResultArray($mr) {
+            $regsA = New-PhpArray
+            for ($gi = 0; $gi -lt $mr.Groups.Length; $gi++) {
+                $gb = $mr.Groups[$gi]
+                $gv = if ($null -eq $gb -or ($gi -gt 0 -and $gb.Length -eq 0)) { $false } else { [AllPhp.ByteValues.PhpBytes]::FromBytes($gb) }
+                Set-PhpArrayItem $regsA $null $gv $true
+            }
+            if ($null -ne $mr.GroupNames) {
+                $namedMatched = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+                for ($gi = 0; $gi -lt $mr.Groups.Length; $gi++) {
+                    $gName = $mr.GroupNames[$gi]
+                    if (-not [string]::IsNullOrEmpty($gName)) {
+                        $gb = $mr.Groups[$gi]
+                        $gv = if ($null -eq $gb -or ($gi -gt 0 -and $gb.Length -eq 0)) { $false } else { [AllPhp.ByteValues.PhpBytes]::FromBytes($gb) }
+                        if ($gv -isnot [bool] -or $gv -ne $false) {
+                            [void]$namedMatched.Add($gName)
+                            Set-PhpArrayItem $regsA $gName $gv $false
+                        } elseif (-not $namedMatched.Contains($gName)) {
+                            Set-PhpArrayItem $regsA $gName $false $false
+                        }
+                    }
+                }
+            }
+            return $regsA
+        }
+        function Invoke-PhpMbConvertBytesWithSpec([byte[]]$rawBytes, [string]$toEnc, $fromArg, [string]$caller, [int]$fromArgPos) {
+            $mb = Get-PhpMbstringState
+            $strictDet = ($state.Ini.ContainsKey('mbstring.strict_detection') -and ([string]$state.Ini['mbstring.strict_detection']).Trim().ToLowerInvariant() -in @('1','on','true','yes'))
+            $fromSpec = $null
+            if ($null -eq $fromArg) {
+                $fromSpec = $mb.InternalEncoding
+            } elseif (Is-PhpArray $fromArg) {
+                $cands = @($fromArg.Items.Values | ForEach-Object { $v = if (Is-PhpRefCell $_) { $_.Value } else { $_ }; Get-PhpHostText (To-PhpBytes $v) })
+                $det = [AllPhp.MbstringCore.MbOps]::DetectEncoding($rawBytes, [string[]]$cands, $strictDet)
+                if ($null -eq $det) {
+                    if ($cands.Count -gt 0) {
+                        return [pscustomobject]@{ Ok = $false; DetectionFailed = $true; Bytes = $null; IllegalCharsCount = 0 }
+                    }
+                    $det = $mb.InternalEncoding
+                }
+                $fromSpec = $det
+            } else {
+                $fStr = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $fromArg $caller $fromArgPos 'from_encoding')
+                if ($fStr.IndexOf(',') -ge 0 -or $fStr -ieq 'auto') {
+                    $cands = if ($fStr -ieq 'auto') { [string[]]$mb.DetectOrder } else { [string[]]@($fStr.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' }) }
+                    $det = [AllPhp.MbstringCore.MbOps]::DetectEncoding($rawBytes, $cands, $strictDet)
+                    if ($null -eq $det) {
+                        return [pscustomobject]@{ Ok = $false; DetectionFailed = $true; Bytes = $null; IllegalCharsCount = 0 }
+                    }
+                    $fromSpec = $det
+                } else {
+                    $fc = [AllPhp.MbstringCore.MbOps]::ResolveCanonicalEncoding($fStr)
+                    if ($null -eq $fc) {
+                        Throw-PhpError 'ValueError' ($caller + '(): Argument #' + $fromArgPos + ' ($from_encoding) contains invalid encoding "' + $fStr + '"')
+                    }
+                    $fromSpec = $fc
+                }
+            }
+            $res = [AllPhp.MbstringCore.MbOps]::ConvertEncoding($rawBytes, $toEnc, $fromSpec, [int]$mb.SubMode, [int]$mb.SubChar)
+            if ($res.IllegalCharsCount -gt 0) { $mb.IllegalChars = [long]$mb.IllegalChars + [long]$res.IllegalCharsCount }
+            return $res
+        }
         function Get-PhpSessionStartedSuffix($sess) {
             if ($sess.ContainsKey('StartedAuto') -and [bool]$sess['StartedAuto']) {
                 return '(session started automatically)'
@@ -5123,6 +5304,137 @@
                         $state.Ini[$iniName] = $sValRes.Value
                         return $previous
                     }
+                    if ($iniName -in @('internal_encoding','input_encoding','output_encoding')) {
+                        $mb = Get-PhpMbstringState
+                        if ($newVal -ceq '') {
+                            if ($iniName -ceq 'internal_encoding') {
+                                if (-not ($state.Ini.ContainsKey('mbstring.internal_encoding') -and -not [string]::IsNullOrWhiteSpace([string]$state.Ini['mbstring.internal_encoding'])) -and -not [bool]$mb.InternalEncodingExplicit) {
+                                    $mb.InternalEncoding = if ($state.Ini.ContainsKey('default_charset') -and -not [string]::IsNullOrWhiteSpace([string]$state.Ini['default_charset'])) { [string]([AllPhp.MbstringCore.MbOps]::ResolveCanonicalEncoding([string]$state.Ini['default_charset'])) } else { 'UTF-8' }
+                                    if ([string]::IsNullOrEmpty($mb.InternalEncoding)) { $mb.InternalEncoding = 'UTF-8' }
+                                }
+                            }
+                            elseif ($iniName -ceq 'output_encoding') { $mb.HttpOutput = 'pass' }
+                            elseif ($iniName -ceq 'input_encoding') { $mb.HttpInput = 'pass' }
+                        } else {
+                            $cE = if ($newVal.IndexOf([char]0) -ge 0) { $null } else { [AllPhp.MbstringCore.MbOps]::ResolveCanonicalEncoding($newVal) }
+                            if ($null -eq $cE) {
+                                $dispN = ($newVal -split [char]0, 2)[0]
+                                Write-PhpDiagnostic 2 ('ini_set(): INI setting contains invalid encoding "' + $dispN + '"')
+                                return $false
+                            }
+                            if ($iniName -ceq 'internal_encoding') {
+                                if (-not ($state.Ini.ContainsKey('mbstring.internal_encoding') -and -not [string]::IsNullOrWhiteSpace([string]$state.Ini['mbstring.internal_encoding'])) -and -not [bool]$mb.InternalEncodingExplicit) {
+                                    $mb.InternalEncoding = $cE
+                                }
+                            }
+                            elseif ($iniName -ceq 'output_encoding') { $mb.HttpOutput = $cE }
+                            elseif ($iniName -ceq 'input_encoding') { $mb.HttpInput = $cE }
+                        }
+                        $state.Ini[$iniName] = $newVal
+                        return $previous
+                    }
+                    $mbIniDef = Get-PhpMbstringIniDefault $iniName
+                    if ($null -ne $mbIniDef) {
+                        $previous = if ($state.Ini.ContainsKey($iniName)) { $state.Ini[$iniName] } else { $mbIniDef }
+                        $mb = Get-PhpMbstringState
+                        if ($iniName -ceq 'mbstring.internal_encoding') {
+                            if ($newVal -cne '') {
+                                if ($newVal.IndexOf([char]0) -ge 0 -or $null -eq [AllPhp.MbstringCore.MbOps]::ResolveCanonicalEncoding($newVal)) {
+                                    $dispN = ($newVal -split [char]0, 2)[0]
+                                    Write-PhpDiagnostic 2 ('ini_set(): INI setting contains invalid encoding "' + $dispN + '"')
+                                    return $false
+                                }
+                                $canonMb = [AllPhp.MbstringCore.MbOps]::ResolveCanonicalEncoding($newVal)
+                                Write-PhpDiagnostic 8192 'ini_set(): Use of mbstring.internal_encoding is deprecated'
+                                $mb.InternalEncoding = $canonMb
+                                $mb.InternalEncodingExplicit = $false
+                                $state.Ini[$iniName] = $canonMb
+                            } else {
+                                Write-PhpDiagnostic 8192 'ini_set(): Use of mbstring.internal_encoding is deprecated'
+                                $mb.InternalEncodingExplicit = $false
+                                $fbInt = 'UTF-8'
+                                foreach ($kFb in @('internal_encoding','default_charset')) {
+                                    if ($state.Ini.ContainsKey($kFb) -and -not [string]::IsNullOrWhiteSpace([string]$state.Ini[$kFb])) {
+                                        $cFb = [AllPhp.MbstringCore.MbOps]::ResolveCanonicalEncoding([string]$state.Ini[$kFb])
+                                        if ($null -ne $cFb) { $fbInt = $cFb; break }
+                                    }
+                                }
+                                $mb.InternalEncoding = $fbInt
+                                $state.Ini[$iniName] = ''
+                            }
+                            return $previous
+                        } elseif ($iniName -ceq 'mbstring.http_output') {
+                            Write-PhpDiagnostic 8192 'ini_set(): Use of mbstring.http_output is deprecated'
+                            if ($newVal.IndexOf([char]0) -ge 0) {
+                                return $false
+                            }
+                            if ($newVal -cne '') {
+                                $canonOut = [AllPhp.MbstringCore.MbOps]::ResolveCanonicalEncoding($newVal)
+                                if ($null -eq $canonOut) {
+                                    Write-PhpDiagnostic 2 ('ini_set(): INI setting contains invalid encoding "' + $newVal + '"')
+                                    return $false
+                                }
+                                $mb.HttpOutput = $canonOut
+                                $state.Ini[$iniName] = $canonOut
+                            } else {
+                                $mb.HttpOutput = 'pass'
+                                $state.Ini[$iniName] = ''
+                            }
+                            return $previous
+                        } elseif ($iniName -ceq 'mbstring.http_input') {
+                            Write-PhpDiagnostic 8192 'ini_set(): Use of mbstring.http_input is deprecated'
+                            if ($newVal.IndexOf([char]0) -ge 0) {
+                                $dispN = ($newVal -split [char]0, 2)[0]
+                                Write-PhpDiagnostic 2 ('ini_set(): INI setting contains invalid encoding "' + $dispN + '"')
+                                return $false
+                            }
+                            $mb.HttpInput = if ($newVal -ceq '') { 'pass' } else { $newVal }
+                            $state.Ini[$iniName] = $newVal
+                            return $previous
+                        } elseif ($iniName -ceq 'mbstring.substitute_character') {
+                            $scRaw = $newVal.Trim()
+                            if ($scRaw -ieq 'none') { $mb.SubMode = 0 }
+                            elseif ($scRaw -ieq 'long') { $mb.SubMode = 1 }
+                            elseif ($scRaw -ieq 'entity') { $mb.SubMode = 2 }
+                            elseif ($scRaw -ceq '') { $mb.SubMode = 3; $mb.SubChar = 63 }
+                            else {
+                                [long]$scN = 0
+                                if (-not [long]::TryParse($scRaw, [ref]$scN) -or $scN -lt 0 -or $scN -gt 0x10FFFF -or ($scN -ge 0xD800 -and $scN -le 0xDFFF)) { return $false }
+                                $mb.SubMode = 3; $mb.SubChar = [int]$scN
+                            }
+                            $state.Ini[$iniName] = $newVal
+                            return $previous
+                        } elseif ($iniName -ceq 'mbstring.detect_order') {
+                            if ($newVal.IndexOf([char]0) -ge 0) {
+                                $dispN = ($newVal -split [char]0, 2)[0]
+                                Write-PhpDiagnostic 2 ('ini_set(): INI setting contains invalid encoding "' + $dispN + '"')
+                                return $false
+                            }
+                            if ([string]::IsNullOrWhiteSpace($newVal)) { $mb.DetectOrder = @('ASCII','UTF-8') }
+                            else {
+                                $tmpOrd = [System.Collections.Generic.List[string]]::new()
+                                foreach ($partO in $newVal.Split(',')) {
+                                    $ptO = $partO.Trim()
+                                    if ($ptO -ceq '') { continue }
+                                    $cO = [AllPhp.MbstringCore.MbOps]::ResolveCanonicalEncoding($ptO)
+                                    if ($null -eq $cO) {
+                                        Write-PhpDiagnostic 2 ('ini_set(): INI setting contains invalid encoding "' + $ptO + '"')
+                                        return $false
+                                    }
+                                    [void]$tmpOrd.Add($cO)
+                                }
+                                if ($tmpOrd.Count -eq 0) { return $false }
+                                $mb.DetectOrder = $tmpOrd.ToArray()
+                            }
+                            $state.Ini[$iniName] = $newVal
+                            return $previous
+                        } elseif ($iniName -ceq 'mbstring.language') {
+                            $mb.Language = $newVal
+                            if ($newVal -imatch '^(Japanese|ja)$') { $mb.DetectOrder = @('ASCII','JIS','UTF-8','EUC-JP','SJIS') }
+                            $state.Ini[$iniName] = $newVal
+                            return $previous
+                        }
+                    }
                     $state.Ini[$iniName] = $newVal
                     if ($iniName -ceq 'error_reporting') { $state.ErrorReporting = To-PhpInt (To-Number $callArgs[1]) }
                     elseif ($iniName -ceq 'zlib.output_compression') {
@@ -5172,6 +5484,8 @@
                     if ($iniName -ceq 'sqlite3.extension_dir') { return [AllPhp.ByteValues.PhpBytes]::Empty }
                     $sessDefGet = Get-PhpSessionIniDefault $iniName
                     if ($null -ne $sessDefGet) { return (To-PhpBytes $sessDefGet) }
+                    $mbDefGet = Get-PhpMbstringIniDefault $iniName
+                    if ($null -ne $mbDefGet) { return (To-PhpBytes $mbDefGet) }
                     return $false
                 }
                 'ini_restore' {
@@ -5401,14 +5715,14 @@
                 'extension_loaded' {
                     if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('extension_loaded() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
                     $extName = (Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'extension_loaded' 1 'extension')).ToLowerInvariant()
-                    return ($extName -in @('bcmath','bz2','calendar','core','ctype','date','filter','gmp','hash','iconv','json','libxml','pcre','pdo','pdo_sqlite','random','readline','reflection','session','simplexml','spl','sqlite3','standard','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib'))
+                    return ($extName -in @('bcmath','bz2','calendar','core','ctype','date','filter','gmp','hash','iconv','json','libxml','mbstring','pcre','pdo','pdo_sqlite','random','readline','reflection','session','simplexml','spl','sqlite3','standard','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib'))
                 }
                 'get_loaded_extensions' {
                     if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('get_loaded_extensions() expects at most 1 argument, ' + $callArgs.Count + ' given') }
                     $zendExt = if ($callArgs.Count -eq 1) { ConvertTo-PhpBuiltinBoolean $callArgs[0] 'get_loaded_extensions' 1 'zend_extensions' } else { $false }
                     $arr = New-PhpArray
                     if (-not $zendExt) {
-                        foreach ($en in @('Core','bcmath','bz2','calendar','ctype','date','filter','gmp','hash','iconv','json','libxml','pcre','PDO','pdo_sqlite','random','readline','Reflection','session','SimpleXML','SPL','sqlite3','standard','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib')) {
+                        foreach ($en in @('Core','bcmath','bz2','calendar','ctype','date','filter','gmp','hash','iconv','json','libxml','mbstring','pcre','PDO','pdo_sqlite','random','readline','Reflection','session','SimpleXML','SPL','sqlite3','standard','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib')) {
                             Set-PhpArrayItem $arr $null (To-PhpBytes $en) $true
                         }
                     }
@@ -5902,7 +6216,7 @@
                     $modList = switch ($extLow) {
                         'standard' { @('fopen','fclose','fread','fwrite','fgets','feof','file_get_contents','file_put_contents','strlen','strpos','substr','str_replace','sprintf','sscanf','gettype','var_dump','print_r','count','is_array','array_merge','constant','define','defined','extension_loaded','get_extension_funcs','get_loaded_extensions','get_resource_type','get_resources','stream_filter_register','stream_filter_append') }
                         'zend' { @('zend_version','func_num_args','func_get_arg','func_get_args','get_defined_functions','get_defined_constants','get_defined_vars','get_declared_classes','get_declared_interfaces','get_declared_traits','get_class','get_called_class','debug_backtrace','debug_print_backtrace','error_reporting') }
-                        'core' { @('zend_version','strlen','strcmp','strcasecmp','func_num_args','func_get_arg','func_get_args','get_defined_functions','get_defined_constants','get_defined_vars','get_declared_classes','get_declared_interfaces','get_declared_traits','get_class','get_called_class','error_reporting','define','defined','extension_loaded','get_extension_funcs','get_loaded_extensions','get_resource_type','get_resources') }
+                        'core' { @('zend_version','phpversion','strlen','strcmp','strcasecmp','func_num_args','func_get_arg','func_get_args','get_defined_functions','get_defined_constants','get_defined_vars','get_declared_classes','get_declared_interfaces','get_declared_traits','get_class','get_called_class','error_reporting','define','defined','extension_loaded','get_extension_funcs','get_loaded_extensions','get_resource_type','get_resources') }
                         'bcmath' { @('bcadd','bcsub','bcmul','bcdiv','bcmod','bcdivmod','bcpowmod','bcpow','bcsqrt','bccomp','bcscale','bcfloor','bcceil','bcround') }
                         'ctype' { @('ctype_alnum','ctype_alpha','ctype_cntrl','ctype_digit','ctype_graph','ctype_lower','ctype_print','ctype_punct','ctype_space','ctype_upper','ctype_xdigit') }
                         'calendar' { @('cal_days_in_month','cal_from_jd','cal_info','cal_to_jd','easter_date','easter_days','frenchtojd','gregoriantojd','jddayofweek','jdmonthname','jdtofrench','jdtogregorian','jdtojewish','jdtojulian','jdtounix','jewishtojd','juliantojd','unixtojd') }
@@ -5932,6 +6246,7 @@
                         'pdo_sqlite' { @() }
                         'session' { @('session_name','session_module_name','session_save_path','session_id','session_create_id','session_regenerate_id','session_decode','session_encode','session_destroy','session_unset','session_gc','session_get_cookie_params','session_set_cookie_params','session_write_close','session_commit','session_abort','session_reset','session_status','session_register_shutdown','session_set_save_handler','session_cache_limiter','session_cache_expire','session_start') }
                         'readline' { @('readline','readline_info','readline_add_history','readline_clear_history','readline_list_history','readline_read_history','readline_write_history','readline_completion_function','readline_callback_handler_install','readline_callback_read_char','readline_callback_handler_remove','readline_redisplay','readline_on_new_line') }
+                        'mbstring' { @('mb_convert_encoding','mb_strlen','mb_substr','mb_strcut','mb_strpos','mb_strrpos','mb_stripos','mb_strripos','mb_strstr','mb_stristr','mb_strrchr','mb_strrichr','mb_substr_count','mb_str_split','mb_strwidth','mb_strimwidth','mb_str_pad','mb_trim','mb_ltrim','mb_rtrim','mb_ucfirst','mb_lcfirst','mb_ord','mb_chr','mb_scrub','mb_check_encoding','mb_convert_case','mb_strtoupper','mb_strtolower','mb_convert_kana','mb_convert_variables','mb_detect_encoding','mb_detect_order','mb_internal_encoding','mb_substitute_character','mb_language','mb_http_input','mb_http_output','mb_get_info','mb_list_encodings','mb_encoding_aliases','mb_preferred_mime_name','mb_encode_numericentity','mb_decode_numericentity','mb_encode_mimeheader','mb_decode_mimeheader','mb_parse_str','mb_output_handler','mb_send_mail','mb_regex_encoding','mb_regex_set_options','mb_ereg','mb_eregi','mb_ereg_match','mb_ereg_replace','mb_eregi_replace','mb_ereg_replace_callback','mb_split','mb_ereg_search','mb_ereg_search_init','mb_ereg_search_pos','mb_ereg_search_regs','mb_ereg_search_getpos','mb_ereg_search_setpos','mb_ereg_search_getregs') }
                         default { $null }
                     }
                     if ($null -eq $modList) { return $false }
@@ -6410,6 +6725,64 @@
                         }
                         throw
                     }
+                }
+                'unpack' {
+                    if ($callArgs.Count -lt 2 -or $callArgs.Count -gt 3) {
+                        Throw-PhpError 'ArgumentCountError' ('unpack() expects between 2 and 3 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    $fmtStr = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'unpack' 1 'format')
+                    $dataBytes = (ConvertTo-PhpBuiltinBytes $callArgs[1] 'unpack' 2 'string').ToArray()
+                    $offVal = if ($callArgs.Count -ge 3) { ConvertTo-PhpBuiltinInteger $callArgs[2] 'unpack' 3 'offset' } else { [long]0 }
+                    if ($offVal -lt 0 -or $offVal -gt $dataBytes.Length) {
+                        Throw-PhpError 'ValueError' 'unpack(): Argument #3 ($offset) must be contained in argument #2 ($string)'
+                    }
+                    try {
+                        $pairs = [AllPhp.RandomRuntime.PhpRandomOps]::UnpackBoxed($fmtStr, $dataBytes, [int]$offVal)
+                        $uArr = New-PhpArray
+                        for ($pi = 0; $pi + 1 -lt $pairs.Count; $pi += 2) {
+                            $pk = $pairs[$pi]
+                            $pv = $pairs[$pi + 1]
+                            if ($pv -is [byte[]]) { $pv = [AllPhp.ByteValues.PhpBytes]::FromBytes($pv) }
+                            Set-PhpArrayItem $uArr $pk $pv $false
+                        }
+                        return $uArr
+                    } catch {
+                        $curEx = $_.Exception
+                        while ($null -ne $curEx) {
+                            if ($curEx -is [AllPhp.RandomRuntime.PhpRandomValueException]) {
+                                Throw-PhpError 'ValueError' $curEx.Message
+                            }
+                            $curEx = $curEx.InnerException
+                        }
+                        throw
+                    }
+                }
+                'shuffle' {
+                    Assert-PhpStringBuiltinArity 'shuffle' $callArgs 1 1
+                    $arr = Assert-PhpBuiltinArrayArg $callArgs[0] 'shuffle' 1 'array'
+                    Separate-PhpReferenceBacking $arr
+                    $vals = [System.Collections.Generic.List[object]]::new($arr.Items.Count)
+                    foreach ($ak in @($arr.Items.Keys)) {
+                        $iv = $arr.Items[$ak]
+                        [void]$vals.Add($(if (Is-PhpRefCell $iv) { $iv.Value } else { $iv }))
+                    }
+                    if ($vals.Count -gt 1) {
+                        $rngSh = [System.Random]::new()
+                        for ($si = $vals.Count - 1; $si -gt 0; $si--) {
+                            $sj = $rngSh.Next($si + 1)
+                            $tmpS = $vals[$si]; $vals[$si] = $vals[$sj]; $vals[$sj] = $tmpS
+                        }
+                    }
+                    $replacement = New-PhpArray
+                    foreach ($sv in $vals) { Set-PhpArrayItem $replacement $null $sv $true }
+                    $arr.Items = $replacement.Items
+                    $arr.NextIndex = $replacement.NextIndex
+                    if ($null -ne $arr.TraversalStorage -and $null -ne $replacement.TraversalStorage) {
+                        $arr.TraversalStorage.Entries = $replacement.TraversalStorage.Entries
+                        $arr.TraversalStorage.Live = $replacement.TraversalStorage.Live
+                    }
+                    $arr.ReferenceCellsKnownAbsent = $replacement.ReferenceCellsKnownAbsent
+                    return $true
                 }
                 'random_int' {
                     if ($callArgs.Count -ne 2) {
@@ -7247,6 +7620,9 @@
                     $needle = (ConvertTo-PhpBuiltinBytes $callArgs[1] 'stripos' 2 'needle').LowerAscii()
                     $offset = if ($callArgs.Count -eq 3) { ConvertTo-PhpBuiltinInteger $callArgs[2] 'stripos' 3 'offset' } else { [long]0 }
                     if ($offset -lt 0) { $offset = $hay.Length + $offset }
+                    if ($offset -lt 0 -or $offset -gt $hay.Length) {
+                        Throw-PhpError 'ValueError' 'stripos(): Argument #3 ($offset) must be contained in argument #1 ($haystack)'
+                    }
                     $pos = Find-PhpBytes $hay $needle $offset
                     if ($pos -lt 0) { return $false }
                     return [long]$pos
@@ -7341,9 +7717,28 @@
                     Assert-PhpStringBuiltinArity 'strrpos' $callArgs 2 3
                     $hay = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'strrpos' 1 'haystack').ToArray()
                     $needle = (ConvertTo-PhpBuiltinBytes $callArgs[1] 'strrpos' 2 'needle').ToArray()
+                    $off = if ($callArgs.Count -eq 3) { ConvertTo-PhpBuiltinInteger $callArgs[2] 'strrpos' 3 'offset' } else { [long]0 }
+                    if ($off -gt $hay.Length -or $off -lt -$hay.Length) {
+                        if (-not ($hay.Length -eq 0 -and $off -eq 0)) {
+                            Throw-PhpError 'ValueError' 'strrpos(): Argument #3 ($offset) must be contained in argument #1 ($haystack)'
+                        }
+                    }
+                    if ($needle.Length -eq 0) {
+                        if ($off -lt 0) { return [long]([Math]::Max(0, $hay.Length + $off)) }
+                        return [long]$hay.Length
+                    }
+                    if ($needle.Length -gt $hay.Length) { return $false }
                     $sHay = [Text.Encoding]::GetEncoding(28591).GetString($hay)
                     $sNeedle = [Text.Encoding]::GetEncoding(28591).GetString($needle)
-                    $pos = $sHay.LastIndexOf($sNeedle, [StringComparison]::Ordinal)
+                    if ($off -ge 0) {
+                        if ($off -gt ($hay.Length - $needle.Length)) { return $false }
+                        $pos = $sHay.LastIndexOf($sNeedle, $hay.Length - 1, $hay.Length - [int]$off, [StringComparison]::Ordinal)
+                    } else {
+                        $endLimit = $hay.Length + [int]$off
+                        $startSearch = [Math]::Min($endLimit + $needle.Length - 1, $hay.Length - 1)
+                        if ($startSearch -lt 0) { return $false }
+                        $pos = $sHay.LastIndexOf($sNeedle, $startSearch, [StringComparison]::Ordinal)
+                    }
                     if ($pos -lt 0) { return $false }
                     return [long]$pos
                 }
@@ -7351,9 +7746,28 @@
                     Assert-PhpStringBuiltinArity 'strripos' $callArgs 2 3
                     $hay = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'strripos' 1 'haystack').LowerAscii().ToArray()
                     $needle = (ConvertTo-PhpBuiltinBytes $callArgs[1] 'strripos' 2 'needle').LowerAscii().ToArray()
+                    $off = if ($callArgs.Count -eq 3) { ConvertTo-PhpBuiltinInteger $callArgs[2] 'strripos' 3 'offset' } else { [long]0 }
+                    if ($off -gt $hay.Length -or $off -lt -$hay.Length) {
+                        if (-not ($hay.Length -eq 0 -and $off -eq 0)) {
+                            Throw-PhpError 'ValueError' 'strripos(): Argument #3 ($offset) must be contained in argument #1 ($haystack)'
+                        }
+                    }
+                    if ($needle.Length -eq 0) {
+                        if ($off -lt 0) { return [long]([Math]::Max(0, $hay.Length + $off)) }
+                        return [long]$hay.Length
+                    }
+                    if ($needle.Length -gt $hay.Length) { return $false }
                     $sHay = [Text.Encoding]::GetEncoding(28591).GetString($hay)
                     $sNeedle = [Text.Encoding]::GetEncoding(28591).GetString($needle)
-                    $pos = $sHay.LastIndexOf($sNeedle, [StringComparison]::Ordinal)
+                    if ($off -ge 0) {
+                        if ($off -gt ($hay.Length - $needle.Length)) { return $false }
+                        $pos = $sHay.LastIndexOf($sNeedle, $hay.Length - 1, $hay.Length - [int]$off, [StringComparison]::Ordinal)
+                    } else {
+                        $endLimit = $hay.Length + [int]$off
+                        $startSearch = [Math]::Min($endLimit + $needle.Length - 1, $hay.Length - 1)
+                        if ($startSearch -lt 0) { return $false }
+                        $pos = $sHay.LastIndexOf($sNeedle, $startSearch, [StringComparison]::Ordinal)
+                    }
                     if ($pos -lt 0) { return $false }
                     return [long]$pos
                 }
@@ -7560,7 +7974,15 @@
                     }
                     $doubleEncode = if ($callArgs.Count -ge 4) { Is-Truthy $callArgs[3] } else { $true }
                     $isLatin1 = ($encArg -imatch '^(cp1252|windows-1252|iso-8859-1|iso8859-1|latin1)$')
-                    $s = if ($isLatin1) { [Text.Encoding]::GetEncoding(28591).GetString($inBytes) } else { [Text.Encoding]::UTF8.GetString($inBytes) }
+                    $s = if ($isLatin1) {
+                        [Text.Encoding]::GetEncoding(28591).GetString($inBytes)
+                    } elseif (($flags -band 8) -ne 0) {
+                        # ENT_SUBSTITUTE: replace ill-formed UTF-8 sequences with U+FFFD (per sequence/byte)
+                        $u8Rep = [Text.Encoding]::GetEncoding(65001, [Text.EncoderFallback]::ReplacementFallback, [Text.DecoderReplacementFallback]::new([string][char]0xFFFD))
+                        $u8Rep.GetString($inBytes)
+                    } else {
+                        [Text.Encoding]::UTF8.GetString($inBytes)
+                    }
                     if ($doubleEncode) {
                         $s = $s.Replace('&', '&amp;')
                     } else {
@@ -7611,7 +8033,15 @@
                         $encArg = if ($state.Ini.ContainsKey('default_charset') -and -not [string]::IsNullOrEmpty([string]$state.Ini['default_charset'])) { [string]$state.Ini['default_charset'] } else { 'UTF-8' }
                     }
                     $isLatin1 = ($encArg -imatch '^(cp1252|windows-1252|iso-8859-1|iso8859-1|latin1)$')
-                    $s = if ($isLatin1) { [Text.Encoding]::GetEncoding(28591).GetString($inBytes) } else { [Text.Encoding]::UTF8.GetString($inBytes) }
+                    $s = if ($isLatin1) {
+                        [Text.Encoding]::GetEncoding(28591).GetString($inBytes)
+                    } elseif (($flags -band 8) -ne 0) {
+                        # ENT_SUBSTITUTE: replace ill-formed UTF-8 sequences with U+FFFD (per sequence/byte)
+                        $u8Rep = [Text.Encoding]::GetEncoding(65001, [Text.EncoderFallback]::ReplacementFallback, [Text.DecoderReplacementFallback]::new([string][char]0xFFFD))
+                        $u8Rep.GetString($inBytes)
+                    } else {
+                        [Text.Encoding]::UTF8.GetString($inBytes)
+                    }
                     $dec = [System.Net.WebUtility]::HtmlDecode($s)
                     if ($isLatin1) { return ([AllPhp.ByteValues.PhpBytes]::FromBytes([Text.Encoding]::GetEncoding(28591).GetBytes($dec))) }
                     return (To-PhpBytes $dec)
@@ -12207,6 +12637,1460 @@
                 'readline_on_new_line' {
                     if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('readline_on_new_line() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
                     return $null
+                }
+                'mb_list_encodings' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('mb_list_encodings() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    $arrEnc = New-PhpArray
+                    foreach ($en in [AllPhp.MbstringCore.MbOps]::ListEncodings()) {
+                        Set-PhpArrayItem $arrEnc $null (To-PhpBytes $en) $true
+                    }
+                    return $arrEnc
+                }
+                'mb_encoding_aliases' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('mb_encoding_aliases() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $encStr = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'mb_encoding_aliases' 1 'encoding')
+                    $al = [AllPhp.MbstringCore.MbOps]::GetAliases($encStr)
+                    if ($null -eq $al) { Throw-PhpError 'ValueError' ('mb_encoding_aliases(): Argument #1 ($encoding) must be a valid encoding, "' + $encStr + '" given') }
+                    $arrAl = New-PhpArray
+                    foreach ($a in $al) { Set-PhpArrayItem $arrAl $null (To-PhpBytes $a) $true }
+                    return $arrAl
+                }
+                'mb_preferred_mime_name' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('mb_preferred_mime_name() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $encStr = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'mb_preferred_mime_name' 1 'encoding')
+                    $mm = [AllPhp.MbstringCore.MbOps]::PreferredMimeName($encStr)
+                    if ($null -eq $mm) { Throw-PhpError 'ValueError' ('mb_preferred_mime_name(): Argument #1 ($encoding) must be a valid encoding, "' + $encStr + '" given') }
+                    if ($mm -ceq '') { return $false }
+                    return (To-PhpBytes $mm)
+                }
+                'mb_internal_encoding' {
+                    if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('mb_internal_encoding() expects at most 1 argument, ' + $callArgs.Count + ' given') }
+                    $mb = Get-PhpMbstringState
+                    if ($callArgs.Count -eq 0 -or $null -eq $callArgs[0]) { return (To-PhpBytes $mb.InternalEncoding) }
+                    $encCanon = Resolve-PhpMbArgEncoding $callArgs[0] 'mb_internal_encoding' 1 'encoding'
+                    $mb.InternalEncoding = $encCanon
+                    $mb.InternalEncodingExplicit = $true
+                    return $true
+                }
+                'mb_language' {
+                    if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('mb_language() expects at most 1 argument, ' + $callArgs.Count + ' given') }
+                    $mb = Get-PhpMbstringState
+                    if ($callArgs.Count -eq 0 -or $null -eq $callArgs[0]) { return (To-PhpBytes $mb.Language) }
+                    $langRaw = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'mb_language' 1 'language')
+                    $langNorm = switch -Regex ($langRaw.Trim().ToLowerInvariant()) {
+                        '^(japanese|ja)$' { 'Japanese'; break }
+                        '^(english|en)$' { 'English'; break }
+                        '^(neutral|uni)$' { 'neutral'; break }
+                        '^(russian|ru)$' { 'Russian'; break }
+                        '^(simplified chinese|zh-cn)$' { 'Simplified Chinese'; break }
+                        '^(traditional chinese|zh-tw)$' { 'Traditional Chinese'; break }
+                        '^(korean|ko)$' { 'Korean'; break }
+                        '^(german|de)$' { 'German'; break }
+                        default { $null }
+                    }
+                    if ($null -eq $langNorm) {
+                        $mb.Language = 'neutral'
+                        Throw-PhpError 'ValueError' ('mb_language(): Argument #1 ($language) must be a valid language, "' + $langRaw + '" given')
+                    }
+                    $mb.Language = $langNorm
+                    if ($langNorm -ceq 'Japanese') { $mb.DetectOrder = @('ASCII','JIS','UTF-8','EUC-JP','SJIS') }
+                    elseif ($langNorm -ceq 'neutral' -or $langNorm -ceq 'English') { $mb.DetectOrder = @('ASCII','UTF-8') }
+                    return $true
+                }
+                'mb_detect_order' {
+                    if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('mb_detect_order() expects at most 1 argument, ' + $callArgs.Count + ' given') }
+                    $mb = Get-PhpMbstringState
+                    if ($callArgs.Count -eq 0 -or $null -eq $callArgs[0]) {
+                        $outO = New-PhpArray
+                        foreach ($o in $mb.DetectOrder) { Set-PhpArrayItem $outO $null (To-PhpBytes $o) $true }
+                        return $outO
+                    }
+                    $newOrder = [System.Collections.Generic.List[string]]::new()
+                    if (Is-PhpArray $callArgs[0]) {
+                        foreach ($v in $callArgs[0].Items.Values) {
+                            $vv = if (Is-PhpRefCell $v) { $v.Value } else { $v }
+                            $es = Get-PhpHostText (To-PhpBytes $vv)
+                            $ec = if ($es.IndexOf([char]0) -ge 0) { $null } else { [AllPhp.MbstringCore.MbOps]::ResolveCanonicalEncoding($es) }
+                            if ($null -eq $ec) {
+                                $dispEs = ($es -split [char]0, 2)[0]
+                                Throw-PhpError 'ValueError' ('mb_detect_order(): Argument #1 ($encoding) contains invalid encoding "' + $dispEs + '"')
+                            }
+                            [void]$newOrder.Add($ec)
+                        }
+                    } else {
+                        $ordStr = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'mb_detect_order' 1 'encoding')
+                        if ($ordStr.Trim() -ieq 'auto') {
+                            $defOrd = if ([string]$mb.Language -ceq 'Japanese') { @('ASCII','JIS','UTF-8','EUC-JP','SJIS') } else { @('ASCII','UTF-8') }
+                            foreach ($dEnc in $defOrd) { [void]$newOrder.Add($dEnc) }
+                        } else {
+                            foreach ($p in $ordStr.Split(',')) {
+                                $pt = $p.Trim()
+                                if ($pt -ceq '') { continue }
+                                $ec = if ($pt.IndexOf([char]0) -ge 0) { $null } else { [AllPhp.MbstringCore.MbOps]::ResolveCanonicalEncoding($pt) }
+                                if ($null -eq $ec) {
+                                    $dispPt = ($pt -split [char]0, 2)[0]
+                                    Throw-PhpError 'ValueError' ('mb_detect_order(): Argument #1 ($encoding) contains invalid encoding "' + $dispPt + '"')
+                                }
+                                [void]$newOrder.Add($ec)
+                            }
+                        }
+                    }
+                    if ($newOrder.Count -eq 0) { Throw-PhpError 'ValueError' 'mb_detect_order(): Argument #1 ($encoding) must specify at least one encoding' }
+                    $mb.DetectOrder = $newOrder.ToArray()
+                    return $true
+                }
+                'mb_substitute_character' {
+                    if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('mb_substitute_character() expects at most 1 argument, ' + $callArgs.Count + ' given') }
+                    $mb = Get-PhpMbstringState
+                    if ($callArgs.Count -eq 0 -or $null -eq $callArgs[0]) {
+                        if ($mb.SubMode -eq 0) { return (To-PhpBytes 'none') }
+                        if ($mb.SubMode -eq 1) { return (To-PhpBytes 'long') }
+                        if ($mb.SubMode -eq 2) { return (To-PhpBytes 'entity') }
+                        return [long]$mb.SubChar
+                    }
+                    $argSub = $callArgs[0]; if (Is-PhpRefCell $argSub) { $argSub = $argSub.Value }
+                    if ($callPolicy.ArgumentStrict -and $argSub -isnot [long] -and -not (Is-PhpStringValue $argSub)) {
+                        Throw-PhpError 'TypeError' ('mb_substitute_character(): Argument #1 ($substitute_character) must be of type string|int|null, ' + (Get-PhpBuiltinTypeName $argSub) + ' given')
+                    }
+                    if ($argSub -is [long] -or $argSub -is [double]) {
+                        if ($argSub -is [double]) {
+                            if ([double]::IsNaN($argSub) -or [double]::IsInfinity($argSub) -or $argSub -lt [double][long]::MinValue -or $argSub -ge 9223372036854775808.0) {
+                                Throw-PhpError 'ValueError' 'mb_substitute_character(): Argument #1 ($substitute_character) is not a valid codepoint'
+                            }
+                        }
+                        $iv = [long]$argSub
+                        if ($iv -lt 0 -or $iv -gt 0x10FFFF -or ($iv -ge 0xD800 -and $iv -le 0xDFFF)) {
+                            Throw-PhpError 'ValueError' 'mb_substitute_character(): Argument #1 ($substitute_character) is not a valid codepoint'
+                        }
+                        $mb.SubMode = 3; $mb.SubChar = [int]$iv
+                    } else {
+                        $sSub = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $argSub 'mb_substitute_character' 1 'substitute_character')
+                        if ($sSub -ieq 'none') { $mb.SubMode = 0 }
+                        elseif ($sSub -ieq 'long') { $mb.SubMode = 1 }
+                        elseif ($sSub -ieq 'entity') { $mb.SubMode = 2 }
+                        else {
+                            Throw-PhpError 'ValueError' ('mb_substitute_character(): Argument #1 ($substitute_character) must be "none", "long", "entity" or a valid codepoint')
+                        }
+                    }
+                    return $true
+                }
+                'mb_http_input' {
+                    if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('mb_http_input() expects at most 1 argument, ' + $callArgs.Count + ' given') }
+                    $mb = Get-PhpMbstringState
+                    if ($callArgs.Count -ge 1 -and $null -ne $callArgs[0]) {
+                        $hiType = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'mb_http_input' 1 'type')
+                        if ($hiType -cnotin @('G','g','P','p','C','c','S','s','I','i','L','l')) {
+                            Throw-PhpError 'ValueError' 'mb_http_input(): Argument #1 ($type) must be one of "G", "P", "C", "S", "I", or "L"'
+                        }
+                        if ($hiType -ceq 'L') {
+                            if ($mb.HttpInput -ceq 'pass' -or [string]::IsNullOrEmpty([string]$mb.HttpInput)) { return $false }
+                            $laArr = New-PhpArray
+                            foreach ($liPart in ([string]$mb.HttpInput).Split(',')) {
+                                $lt = $liPart.Trim()
+                                if ($lt -ne '') { Set-PhpArrayItem $laArr $null (To-PhpBytes $lt) $true }
+                            }
+                            if ($laArr.Items.Count -eq 0) { return $false }
+                            return $laArr
+                        }
+                    }
+                    if ($mb.HttpInput -ceq 'pass' -or [string]::IsNullOrEmpty([string]$mb.HttpInput)) { return $false }
+                    return (To-PhpBytes $mb.HttpInput)
+                }
+                'mb_http_output' {
+                    if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('mb_http_output() expects at most 1 argument, ' + $callArgs.Count + ' given') }
+                    $mb = Get-PhpMbstringState
+                    if ($callArgs.Count -eq 0 -or $null -eq $callArgs[0]) { return (To-PhpBytes $mb.HttpOutput) }
+                    $encOut = Resolve-PhpMbArgEncoding $callArgs[0] 'mb_http_output' 1 'encoding'
+                    $mb.HttpOutput = $encOut
+                    return $true
+                }
+                'mb_get_info' {
+                    if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('mb_get_info() expects at most 1 argument, ' + $callArgs.Count + ' given') }
+                    $mb = Get-PhpMbstringState
+                    $tStr = if ($callArgs.Count -eq 1 -and $null -ne $callArgs[0]) { Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'mb_get_info' 1 'type') } else { 'all' }
+                    $dArr = New-PhpArray
+                    foreach ($doItem in $mb.DetectOrder) { Set-PhpArrayItem $dArr $null (To-PhpBytes $doItem) $true }
+                    $subVal = if ($mb.SubMode -eq 0) { To-PhpBytes 'none' } elseif ($mb.SubMode -eq 1) { To-PhpBytes 'long' } elseif ($mb.SubMode -eq 2) { To-PhpBytes 'entity' } else { [long]$mb.SubChar }
+                    $mailCs = 'UTF-8'; $mailHdrEnc = 'BASE64'; $mailBodyEnc = 'BASE64'
+                    switch -Exact ([string]$mb.Language) {
+                        'Japanese' { $mailCs = 'ISO-2022-JP'; $mailHdrEnc = 'BASE64'; $mailBodyEnc = '7bit' }
+                        'Korean' { $mailCs = 'ISO-2022-KR'; $mailHdrEnc = 'BASE64'; $mailBodyEnc = '7bit' }
+                        'English' { $mailCs = 'ISO-8859-1'; $mailHdrEnc = 'Q'; $mailBodyEnc = '8bit' }
+                        'German' { $mailCs = 'ISO-8859-15'; $mailHdrEnc = 'Q'; $mailBodyEnc = '8bit' }
+                        'Traditional Chinese' { $mailCs = 'BIG-5'; $mailHdrEnc = 'BASE64'; $mailBodyEnc = '8bit' }
+                        'Simplified Chinese' { $mailCs = 'HZ-GB-2312'; $mailHdrEnc = 'BASE64'; $mailBodyEnc = '7bit' }
+                        'Turkish' { $mailCs = 'ISO-8859-9'; $mailHdrEnc = 'Q'; $mailBodyEnc = '7bit' }
+                        'Russian' { $mailCs = 'KOI8-R'; $mailHdrEnc = 'BASE64'; $mailBodyEnc = '8bit' }
+                    }
+                    $encTransOn = ($state.Ini.ContainsKey('mbstring.encoding_translation') -and ([string]$state.Ini['mbstring.encoding_translation']).Trim().ToLowerInvariant() -in @('1','on','true','yes'))
+                    $strictDetOn = ($state.Ini.ContainsKey('mbstring.strict_detection') -and ([string]$state.Ini['mbstring.strict_detection']).Trim().ToLowerInvariant() -in @('1','on','true','yes'))
+                    $httpInVal = if ($mb.HttpInput -ceq 'pass' -or [string]::IsNullOrEmpty([string]$mb.HttpInput)) { $null } else { To-PhpBytes $mb.HttpInput }
+                    $allMap = [ordered]@{
+                        'internal_encoding' = (To-PhpBytes $mb.InternalEncoding)
+                        'http_input' = $httpInVal
+                        'http_output' = (To-PhpBytes $mb.HttpOutput)
+                        'http_output_conv_mimetypes' = (To-PhpBytes $(if ($state.Ini.ContainsKey('mbstring.http_output_conv_mimetypes')) { [string]$state.Ini['mbstring.http_output_conv_mimetypes'] } else { '^(text/|application/xhtml\+xml)' }))
+                        'mail_charset' = (To-PhpBytes $mailCs)
+                        'mail_header_encoding' = (To-PhpBytes $mailHdrEnc)
+                        'mail_body_encoding' = (To-PhpBytes $mailBodyEnc)
+                        'illegal_chars' = ([long]$mb.IllegalChars)
+                        'encoding_translation' = (To-PhpBytes $(if ($encTransOn) { 'On' } else { 'Off' }))
+                        'language' = (To-PhpBytes $mb.Language)
+                        'detect_order' = $dArr
+                        'substitute_character' = $subVal
+                        'strict_detection' = (To-PhpBytes $(if ($strictDetOn) { 'On' } else { 'Off' }))
+                    }
+                    if ($tStr -ieq 'all') {
+                        $outInf = New-PhpArray
+                        foreach ($mk in $allMap.Keys) { Set-PhpArrayItem $outInf $mk $allMap[$mk] $false }
+                        return $outInf
+                    }
+                    $tl = $tStr.ToLowerInvariant()
+                    if ($allMap.Contains($tl)) { return $allMap[$tl] }
+                    Write-PhpDiagnostic 2 'mb_get_info(): argument #1 ($type) must be a valid type'
+                    return $false
+                }
+                'mb_convert_encoding' {
+                    if ($callArgs.Count -lt 2 -or $callArgs.Count -gt 3) { Throw-PhpError 'ArgumentCountError' ('mb_convert_encoding() expects between 2 and 3 arguments, ' + $callArgs.Count + ' given') }
+                    $fromArg = if ($callArgs.Count -ge 3) { $callArgs[2] } else { $null }
+                    # Validate $from_encoding first if non-null scalar/array (matches PHP 8.x parameter check expectations)
+                    if ($null -ne $fromArg) {
+                        if (Is-PhpArray $fromArg) {
+                            if ($fromArg.Items.Count -eq 0) {
+                                Throw-PhpError 'ValueError' 'mb_convert_encoding(): Argument #3 ($from_encoding) must specify at least one encoding'
+                            }
+                            foreach ($fvCheck in $fromArg.Items.Values) {
+                                $fvv = if (Is-PhpRefCell $fvCheck) { $fvCheck.Value } else { $fvCheck }
+                                $fvs = Get-PhpHostText (To-PhpBytes $fvv)
+                                if ($fvs -cne '' -and $fvs -ine 'auto' -and ($fvs.IndexOf([char]0) -ge 0 -or $null -eq [AllPhp.MbstringCore.MbOps]::ResolveCanonicalEncoding($fvs))) {
+                                    $dispFv = ($fvs -split [char]0, 2)[0]
+                                    Throw-PhpError 'ValueError' ('mb_convert_encoding(): Argument #3 ($from_encoding) contains invalid encoding "' + $dispFv + '"')
+                                }
+                            }
+                        } else {
+                            $fStrCheck = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $fromArg 'mb_convert_encoding' 3 'from_encoding')
+                            if ([string]::IsNullOrWhiteSpace($fStrCheck)) {
+                                Throw-PhpError 'ValueError' 'mb_convert_encoding(): Argument #3 ($from_encoding) must specify at least one encoding'
+                            }
+                            if ($fStrCheck.IndexOf(',') -lt 0 -and $fStrCheck -ine 'auto') {
+                                $fcCheck = if ($fStrCheck.IndexOf([char]0) -ge 0) { $null } else { [AllPhp.MbstringCore.MbOps]::ResolveCanonicalEncoding($fStrCheck) }
+                                if ($null -eq $fcCheck) {
+                                    $dispFs = ($fStrCheck -split [char]0, 2)[0]
+                                    Throw-PhpError 'ValueError' ('mb_convert_encoding(): Argument #3 ($from_encoding) contains invalid encoding "' + $dispFs + '"')
+                                }
+                            }
+                        }
+                    }
+                    $toEnc = Resolve-PhpMbArgEncoding $callArgs[1] 'mb_convert_encoding' 2 'to_encoding'
+                    $activeConvStack = [System.Collections.Generic.List[object]]::new()
+                    $hasConvActive = {
+                        param($tObj)
+                        foreach ($eObj in $activeConvStack) {
+                            if ([object]::ReferenceEquals($eObj, $tObj)) { return $true }
+                        }
+                        return $false
+                    }
+                    $convDetFailed = [pscustomobject]@{ Hit = $false }
+                    $convRec = $null
+                    $convRec = {
+                        param($val, $detRef = $null)
+                        if (Is-PhpRefCell $val) { $val = $val.Value }
+                        if (Is-PhpArray $val) {
+                            if (& $hasConvActive $val) {
+                                Write-PhpDiagnostic 2 'mb_convert_encoding(): Cannot convert recursively referenced values'
+                                return $val
+                            }
+                            [void]$activeConvStack.Add($val)
+                            try {
+                                $na = New-PhpArray
+                                foreach ($ak in $val.Items.Keys) {
+                                    $dstAk = $ak
+                                    if (-not $ak.IsInteger) {
+                                        $kRb = $ak.BytesValue.ToArray()
+                                        $crK = Invoke-PhpMbConvertBytesWithSpec $kRb $toEnc $fromArg 'mb_convert_encoding' 3
+                                        if (-not $crK.Ok -and $crK.PSObject.Properties['DetectionFailed'] -and [bool]$crK.DetectionFailed) {
+                                            Write-PhpDiagnostic 2 'mb_convert_encoding(): Unable to detect character encoding'
+                                            continue
+                                        }
+                                        $dstAk = [AllPhp.ByteValues.PhpKey]::FromString([AllPhp.ByteValues.PhpBytes]::FromBytes($crK.Bytes))
+                                    }
+                                    $itemRaw = $val.Items[$ak]
+                                    $itemDetHit = $false
+                                    $nv = & $convRec $itemRaw ([ref]$itemDetHit)
+                                    if ($itemDetHit) { continue }
+                                    Set-PhpArrayItem $na $dstAk $nv $false
+                                }
+                                return $na
+                            } finally {
+                                $activeConvStack.RemoveAt($activeConvStack.Count - 1)
+                            }
+                        }
+                        if (Is-PhpObject $val) {
+                            Write-PhpDiagnostic 2 'mb_convert_encoding(): Object is not supported'
+                            return $val
+                        }
+                        if (Is-PhpStringValue $val -or $null -eq $val -or $val -is [bool] -or $val -is [long] -or $val -is [double]) {
+                            $rb = (To-PhpBytes $val).ToArray()
+                            if ($state.MemoryLimitBytes -ge 0 -and $rb.Length -gt 65536) { Add-PhpMemoryAllocation ([long]$rb.Length * 4) }
+                            $cr = Invoke-PhpMbConvertBytesWithSpec $rb $toEnc $fromArg 'mb_convert_encoding' 3
+                            if (-not $cr.Ok -and $cr.PSObject.Properties['DetectionFailed'] -and [bool]$cr.DetectionFailed) {
+                                Write-PhpDiagnostic 2 'mb_convert_encoding(): Unable to detect character encoding'
+                                $convDetFailed.Hit = $true
+                                if ($null -ne $detRef -and $detRef -is [ref]) { $detRef.Value = $true }
+                                return $false
+                            }
+                            return ([AllPhp.ByteValues.PhpBytes]::FromBytes($cr.Bytes))
+                        }
+                        return $val
+                    }
+                    return (& $convRec $callArgs[0] $null)
+                }
+                'mb_convert_variables' {
+                    if ($callArgs.Count -lt 3) { Throw-PhpError 'ArgumentCountError' ('mb_convert_variables() expects at least 3 arguments, ' + $callArgs.Count + ' given') }
+                    $mb = Get-PhpMbstringState
+                    $fromArg = $callArgs[1]
+                    $sampleBytes = [byte[]]@()
+                    $findSample = $null
+                    $findSample = {
+                        param($x, $seenSample)
+                        if (Is-PhpRefCell $x) { $x = $x.Value }
+                        if (Is-PhpStringValue $x) { return (To-PhpBytes $x).ToArray() }
+                        if ((Is-PhpArray $x) -or (Is-PhpObject $x)) {
+                            foreach ($so in $seenSample) { if ([object]::ReferenceEquals($so, $x)) { return $null } }
+                            [void]$seenSample.Add($x)
+                            try {
+                                $valsColl = if (Is-PhpArray $x) { $x.Items.Values } else { $x.Props.Values }
+                                foreach ($vItem in $valsColl) {
+                                    $resS = & $findSample $vItem $seenSample
+                                    if ($null -ne $resS) { return $resS }
+                                }
+                            } finally {
+                                $seenSample.RemoveAt($seenSample.Count - 1)
+                            }
+                        }
+                        return $null
+                    }
+                    $sampleInitSet = [System.Collections.Generic.List[object]]::new()
+                    for ($si0 = 2; $si0 -lt $callArgs.Count; $si0++) {
+                        $candSb = & $findSample $callArgs[$si0] $sampleInitSet
+                        if ($null -ne $candSb) { $sampleBytes = $candSb; break }
+                    }
+                    $detEnc = $mb.InternalEncoding
+                    $strictDetCv = ($state.Ini.ContainsKey('mbstring.strict_detection') -and ([string]$state.Ini['mbstring.strict_detection']).Trim().ToLowerInvariant() -in @('1','on','true','yes'))
+                    if (Is-PhpArray $fromArg) {
+                        if ($fromArg.Items.Count -eq 0) {
+                            Throw-PhpError 'ValueError' 'mb_convert_variables(): Argument #2 ($from_encoding) must specify at least one encoding'
+                        }
+                        $cands = @($fromArg.Items.Values | ForEach-Object { $v = if (Is-PhpRefCell $_) { $_.Value } else { $_ }; (Get-PhpHostText (To-PhpBytes $v)) })
+                        foreach ($cItem in $cands) {
+                            if ($cItem -cne '' -and $cItem -ine 'auto' -and ($cItem.IndexOf([char]0) -ge 0 -or $null -eq [AllPhp.MbstringCore.MbOps]::ResolveCanonicalEncoding($cItem))) {
+                                $dispC = ($cItem -split [char]0, 2)[0]
+                                Throw-PhpError 'ValueError' ('mb_convert_variables(): Argument #2 ($from_encoding) contains invalid encoding "' + $dispC + '"')
+                            }
+                        }
+                        $d = [AllPhp.MbstringCore.MbOps]::DetectEncoding($sampleBytes, [string[]]$cands, $strictDetCv)
+                        if ($null -eq $d) {
+                            Write-PhpDiagnostic 2 'mb_convert_variables(): Unable to detect encoding'
+                            return $false
+                        }
+                        $detEnc = $d
+                    } elseif ($null -ne $fromArg) {
+                        $fs = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $fromArg 'mb_convert_variables' 2 'from_encoding')
+                        if ([string]::IsNullOrWhiteSpace($fs)) {
+                            Throw-PhpError 'ValueError' 'mb_convert_variables(): Argument #2 ($from_encoding) must specify at least one encoding'
+                        }
+                        if ($fs.IndexOf(',') -ge 0 -or $fs -ieq 'auto') {
+                            $cands = if ($fs -ieq 'auto') { [string[]]$mb.DetectOrder } else { [string[]]@($fs.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' }) }
+                            $d = [AllPhp.MbstringCore.MbOps]::DetectEncoding($sampleBytes, $cands, $strictDetCv)
+                            if ($null -eq $d) {
+                                Write-PhpDiagnostic 2 'mb_convert_variables(): Unable to detect encoding'
+                                return $false
+                            }
+                            $detEnc = $d
+                        } else {
+                            $fc = if ($fs.IndexOf([char]0) -ge 0) { $null } else { [AllPhp.MbstringCore.MbOps]::ResolveCanonicalEncoding($fs) }
+                            if ($null -eq $fc) {
+                                $dispFs = ($fs -split [char]0, 2)[0]
+                                Throw-PhpError 'ValueError' ('mb_convert_variables(): Argument #2 ($from_encoding) contains invalid encoding "' + $dispFs + '"')
+                            }
+                            $detEnc = $fc
+                        }
+                    }
+                    $toEnc = Resolve-PhpMbArgEncoding $callArgs[0] 'mb_convert_variables' 1 'to_encoding'
+                    $activeStack = [System.Collections.Generic.List[object]]::new()
+                    $hasInActiveStack = {
+                        param($targetObj)
+                        foreach ($existingObj in $activeStack) {
+                            if ([object]::ReferenceEquals($existingObj, $targetObj)) { return $true }
+                        }
+                        return $false
+                    }
+                    $recurBox = [pscustomobject]@{ Hit = $false; Count = [long]0 }
+                    $cvRec = $null
+                    $cvRec = {
+                        param($v, [int]$depth)
+                        if ($depth -gt 256) {
+                            $recurBox.Hit = $true
+                            return $v
+                        }
+                        if (Is-PhpRefCell $v) {
+                            if ($depth -gt 0) {
+                                return (& $cvRec $v.Value ($depth + 1))
+                            }
+                            $v.Value = (& $cvRec $v.Value ($depth + 1))
+                            return $v
+                        }
+                        if (Is-PhpArray $v) {
+                            if (& $hasInActiveStack $v) {
+                                Write-PhpDiagnostic 2 'mb_convert_variables(): Cannot handle recursive references'
+                                $recurBox.Hit = $true
+                                return $v
+                            }
+                            [void]$activeStack.Add($v)
+                            try {
+                                Separate-PhpReferenceBacking $v
+                                Separate-PhpTraversalStorage $v
+                                foreach ($ak in @($v.Items.Keys)) {
+                                    $v.Items[$ak] = (& $cvRec $v.Items[$ak] ($depth + 1))
+                                    if ($recurBox.Hit) { return $v }
+                                }
+                            } finally {
+                                $activeStack.RemoveAt($activeStack.Count - 1)
+                            }
+                            return $v
+                        }
+                        if (Is-PhpObject $v) {
+                            if (& $hasInActiveStack $v) {
+                                Write-PhpDiagnostic 2 'mb_convert_variables(): Cannot handle recursive references'
+                                $recurBox.Hit = $true
+                                return $v
+                            }
+                            [void]$activeStack.Add($v)
+                            try {
+                                foreach ($pk in @($v.Props.Keys)) {
+                                    $v.Props[$pk] = (& $cvRec $v.Props[$pk] ($depth + 1))
+                                    if ($recurBox.Hit) { return $v }
+                                }
+                            } finally {
+                                $activeStack.RemoveAt($activeStack.Count - 1)
+                            }
+                            return $v
+                        }
+                        if (Is-PhpStringValue $v) {
+                            $rb = (To-PhpBytes $v).ToArray()
+                            if ($state.MemoryLimitBytes -ge 0) {
+                                if ($rb.Length -gt 65536) { Add-PhpMemoryAllocation ([long]$rb.Length * 4) }
+                                else {
+                                    $recurBox.Count++
+                                    if (($recurBox.Count -band 1023) -eq 0) { Add-PhpMemoryAllocation ([long]65536) }
+                                }
+                            }
+                            $cr = [AllPhp.MbstringCore.MbOps]::ConvertEncoding($rb, $toEnc, $detEnc, [int]$mb.SubMode, [int]$mb.SubChar)
+                            if ($cr.IllegalCharsCount -gt 0) { $mb.IllegalChars = [long]$mb.IllegalChars + [long]$cr.IllegalCharsCount }
+                            return ([AllPhp.ByteValues.PhpBytes]::FromBytes($cr.Bytes))
+                        }
+                        return $v
+                    }
+                    for ($vi = 2; $vi -lt $callArgs.Count; $vi++) {
+                        $updated = & $cvRec $callArgs[$vi] 0
+                        if (Is-PhpRefCell $callArgs[$vi]) {
+                            $callArgs[$vi].Value = if (Is-PhpRefCell $updated) { $updated.Value } else { $updated }
+                        }
+                        if ($recurBox.Hit) { return $false }
+                    }
+                    return (To-PhpBytes $detEnc)
+                }
+                'mb_check_encoding' {
+                    if ($callArgs.Count -gt 2) { Throw-PhpError 'ArgumentCountError' ('mb_check_encoding() expects at most 2 arguments, ' + $callArgs.Count + ' given') }
+                    if ($callArgs.Count -eq 0) {
+                        Write-PhpDiagnostic 8192 'mb_check_encoding(): Calling mb_check_encoding() without argument is deprecated'
+                        return $true
+                    }
+                    $encC = Resolve-PhpMbArgEncoding $(if ($callArgs.Count -ge 2) { $callArgs[1] } else { $null }) 'mb_check_encoding' 2 'encoding'
+                    if ($callArgs.Count -ge 2 -and $null -ne $callArgs[1] -and $encC -ceq 'pass') {
+                        $rawEncChk = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'mb_check_encoding' 2 'encoding')
+                        Throw-PhpError 'ValueError' ('mb_check_encoding(): Argument #2 ($encoding) must be a valid encoding, "' + $rawEncChk + '" given')
+                    }
+                    $chkArg0 = $callArgs[0]
+                    if (Is-PhpRefCell $chkArg0) { $chkArg0 = $chkArg0.Value }
+                    if ($null -eq $chkArg0) { return $true }
+                    if (-not (Is-PhpArray $chkArg0)) {
+                        $rbChk = (ConvertTo-PhpBuiltinBytes $chkArg0 'mb_check_encoding' 1 'value').ToArray()
+                        return [AllPhp.MbstringCore.MbOps]::CheckEncoding($rbChk, $encC)
+                    }
+                    $activeChkStack = [System.Collections.Generic.List[object]]::new()
+                    $chkRec = $null
+                    $chkRec = {
+                        param($val)
+                        if (Is-PhpRefCell $val) { $val = $val.Value }
+                        if (Is-PhpArray $val) {
+                            foreach ($eChk in $activeChkStack) {
+                                if ([object]::ReferenceEquals($eChk, $val)) {
+                                    Write-PhpDiagnostic 2 'mb_check_encoding(): Cannot not handle circular references'
+                                    return $false
+                                }
+                            }
+                            [void]$activeChkStack.Add($val)
+                            try {
+                                foreach ($ak in $val.Items.Keys) {
+                                    if (-not $ak.IsInteger) {
+                                        if (-not [AllPhp.MbstringCore.MbOps]::CheckEncoding($ak.BytesValue.ToArray(), $encC)) { return $false }
+                                    }
+                                    if (-not (& $chkRec $val.Items[$ak])) { return $false }
+                                }
+                                return $true
+                            } finally {
+                                $activeChkStack.RemoveAt($activeChkStack.Count - 1)
+                            }
+                        }
+                        if (Is-PhpObject $val) {
+                            return $false
+                        }
+                        $rb = (To-PhpBytes $val).ToArray()
+                        return [AllPhp.MbstringCore.MbOps]::CheckEncoding($rb, $encC)
+                    }
+                    return (& $chkRec $callArgs[0])
+                }
+                'mb_scrub' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 2) { Throw-PhpError 'ArgumentCountError' ('mb_scrub() expects between 1 and 2 arguments, ' + $callArgs.Count + ' given') }
+                    $mb = Get-PhpMbstringState
+                    $rawB = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'mb_scrub' 1 'string').ToArray()
+                    $encC = Resolve-PhpMbArgEncoding $(if ($callArgs.Count -ge 2) { $callArgs[1] } else { $null }) 'mb_scrub' 2 'encoding'
+                    $sr = [AllPhp.MbstringCore.MbOps]::Scrub($rawB, $encC, [int]$mb.SubMode, [int]$mb.SubChar)
+                    return ([AllPhp.ByteValues.PhpBytes]::FromBytes($sr.Bytes))
+                }
+                'mb_strlen' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 2) { Throw-PhpError 'ArgumentCountError' ('mb_strlen() expects between 1 and 2 arguments, ' + $callArgs.Count + ' given') }
+                    $rawB = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'mb_strlen' 1 'string').ToArray()
+                    $encC = Resolve-PhpMbArgEncoding $(if ($callArgs.Count -ge 2) { $callArgs[1] } else { $null }) 'mb_strlen' 2 'encoding'
+                    $r = [AllPhp.MbstringCore.MbOps]::StrLen($rawB, $encC)
+                    return [long]$r.IntValue
+                }
+                'mb_substr' {
+                    if ($callArgs.Count -lt 2 -or $callArgs.Count -gt 4) { Throw-PhpError 'ArgumentCountError' ('mb_substr() expects between 2 and 4 arguments, ' + $callArgs.Count + ' given') }
+                    $mb = Get-PhpMbstringState
+                    $rawB = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'mb_substr' 1 'string').ToArray()
+                    $start = ConvertTo-PhpBuiltinInteger $callArgs[1] 'mb_substr' 2 'start'
+                    if ($start -eq [long]::MinValue) {
+                        Throw-PhpError 'ValueError' ('mb_substr(): Argument #2 ($start) must be between ' + ([long]::MinValue + 1) + ' and ' + [long]::MaxValue)
+                    }
+                    $hasLen = ($callArgs.Count -ge 3 -and $null -ne $callArgs[2])
+                    $lenVal = if ($hasLen) { ConvertTo-PhpBuiltinInteger $callArgs[2] 'mb_substr' 3 'length' } else { [long]0 }
+                    if ($hasLen -and $lenVal -eq [long]::MinValue) {
+                        Throw-PhpError 'ValueError' ('mb_substr(): Argument #3 ($length) must be between ' + ([long]::MinValue + 1) + ' and ' + [long]::MaxValue)
+                    }
+                    $encC = Resolve-PhpMbArgEncoding $(if ($callArgs.Count -ge 4) { $callArgs[3] } else { $null }) 'mb_substr' 4 'encoding'
+                    $r = [AllPhp.MbstringCore.MbOps]::SubStr($rawB, $start, $hasLen, $lenVal, $encC, [int]$mb.SubMode, [int]$mb.SubChar)
+                    return ([AllPhp.ByteValues.PhpBytes]::FromBytes($r.Bytes))
+                }
+                'mb_strcut' {
+                    if ($callArgs.Count -lt 2 -or $callArgs.Count -gt 4) { Throw-PhpError 'ArgumentCountError' ('mb_strcut() expects between 2 and 4 arguments, ' + $callArgs.Count + ' given') }
+                    $rawB = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'mb_strcut' 1 'string').ToArray()
+                    $start = ConvertTo-PhpBuiltinInteger $callArgs[1] 'mb_strcut' 2 'start'
+                    $hasLen = ($callArgs.Count -ge 3 -and $null -ne $callArgs[2])
+                    $lenVal = if ($hasLen) { ConvertTo-PhpBuiltinInteger $callArgs[2] 'mb_strcut' 3 'length' } else { [long]0 }
+                    $encC = Resolve-PhpMbArgEncoding $(if ($callArgs.Count -ge 4) { $callArgs[3] } else { $null }) 'mb_strcut' 4 'encoding'
+                    if ($state.MemoryLimitBytes -ge 0 -and $rawB.Length -gt 0) {
+                        $cutMult = if ($encC -in @('UTF-7','UTF7-IMAP')) { 5 } else { 2 }
+                        $estCut = [long]$rawB.Length * $cutMult
+                        if ($estCut -gt 65536 -or ($state.MemoryBytes + $estCut) -gt $state.MemoryLimitBytes) { Add-PhpMemoryAllocation $estCut }
+                    }
+                    $r = [AllPhp.MbstringCore.MbOps]::StrCut($rawB, $start, $hasLen, $lenVal, $encC)
+                    return ([AllPhp.ByteValues.PhpBytes]::FromBytes($r.Bytes))
+                }
+                { $_ -in @('mb_strpos','mb_strrpos','mb_stripos','mb_strripos') } {
+                    $fnL = $name.ToLowerInvariant()
+                    if ($callArgs.Count -lt 2 -or $callArgs.Count -gt 4) { Throw-PhpError 'ArgumentCountError' ($fnL + '() expects between 2 and 4 arguments, ' + $callArgs.Count + ' given') }
+                    $hayB = (ConvertTo-PhpBuiltinBytes $callArgs[0] $fnL 1 'haystack').ToArray()
+                    $neeB = (ConvertTo-PhpBuiltinBytes $callArgs[1] $fnL 2 'needle').ToArray()
+                    $offRaw = if ($callArgs.Count -ge 3) { $v3 = $callArgs[2]; if (Is-PhpRefCell $v3) { $v3.Value } else { $v3 } } else { [long]0 }
+                    if ($callArgs.Count -ge 3 -and $null -eq $offRaw) {
+                        Write-PhpDiagnostic 8192 ($fnL + '(): Passing null to parameter #3 ($offset) of type int is deprecated')
+                    }
+                    $off = if ($callArgs.Count -ge 3 -and $null -ne $offRaw) { ConvertTo-PhpBuiltinInteger $offRaw $fnL 3 'offset' } else { [long]0 }
+                    $encC = Resolve-PhpMbArgEncoding $(if ($callArgs.Count -ge 4) { $callArgs[3] } else { $null }) $fnL 4 'encoding'
+                    $rev = ($fnL -ceq 'mb_strrpos' -or $fnL -ceq 'mb_strripos')
+                    $ic = ($fnL -ceq 'mb_stripos' -or $fnL -ceq 'mb_strripos')
+                    $r = [AllPhp.MbstringCore.MbOps]::FindPos($hayB, $neeB, $off, $rev, $ic, $encC)
+                    if (-not $r.Ok) {
+                        if ($r.ErrorKind -ceq 'offset') { Throw-PhpError 'ValueError' ($fnL + '(): Argument #3 ($offset) must be contained in argument #1 ($haystack)') }
+                        return $false
+                    }
+                    if ($r.IntValue -lt 0) { return $false }
+                    return [long]$r.IntValue
+                }
+                { $_ -in @('mb_strstr','mb_stristr','mb_strrchr','mb_strrichr') } {
+                    $fnL = $name.ToLowerInvariant()
+                    if ($callArgs.Count -lt 2 -or $callArgs.Count -gt 4) { Throw-PhpError 'ArgumentCountError' ($fnL + '() expects between 2 and 4 arguments, ' + $callArgs.Count + ' given') }
+                    $mb = Get-PhpMbstringState
+                    $hayB = (ConvertTo-PhpBuiltinBytes $callArgs[0] $fnL 1 'haystack').ToArray()
+                    $neeB = (ConvertTo-PhpBuiltinBytes $callArgs[1] $fnL 2 'needle').ToArray()
+                    $befRaw = if ($callArgs.Count -ge 3) { $v3 = $callArgs[2]; if (Is-PhpRefCell $v3) { $v3.Value } else { $v3 } } else { $false }
+                    if ($callArgs.Count -ge 3 -and $null -eq $befRaw) {
+                        Write-PhpDiagnostic 8192 ($fnL + '(): Passing null to parameter #3 ($before_needle) of type bool is deprecated')
+                    }
+                    $bef = if ($callArgs.Count -ge 3 -and $null -ne $befRaw) { ConvertTo-PhpBuiltinBoolean $befRaw $fnL 3 'before_needle' } else { $false }
+                    $encC = Resolve-PhpMbArgEncoding $(if ($callArgs.Count -ge 4) { $callArgs[3] } else { $null }) $fnL 4 'encoding'
+                    $rev = ($fnL -ceq 'mb_strrchr' -or $fnL -ceq 'mb_strrichr')
+                    $ic = ($fnL -ceq 'mb_stristr' -or $fnL -ceq 'mb_strrichr')
+                    $r = [AllPhp.MbstringCore.MbOps]::StrStr($hayB, $neeB, $bef, $rev, $ic, $encC, [int]$mb.SubMode, [int]$mb.SubChar)
+                    if ($null -eq $r.Bytes) { return $false }
+                    return ([AllPhp.ByteValues.PhpBytes]::FromBytes($r.Bytes))
+                }
+                'mb_substr_count' {
+                    if ($callArgs.Count -lt 2 -or $callArgs.Count -gt 3) { Throw-PhpError 'ArgumentCountError' ('mb_substr_count() expects between 2 and 3 arguments, ' + $callArgs.Count + ' given') }
+                    $hayB = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'mb_substr_count' 1 'haystack').ToArray()
+                    $neeB = (ConvertTo-PhpBuiltinBytes $callArgs[1] 'mb_substr_count' 2 'needle').ToArray()
+                    $encC = Resolve-PhpMbArgEncoding $(if ($callArgs.Count -ge 3) { $callArgs[2] } else { $null }) 'mb_substr_count' 3 'encoding'
+                    if ($state.MemoryLimitBytes -ge 0) {
+                        $estSc = ([long]$hayB.Length + [long]$neeB.Length) * 4
+                        if ($estSc -gt 65536 -or ($state.MemoryBytes + $estSc) -gt $state.MemoryLimitBytes) { Add-PhpMemoryAllocation $estSc }
+                    }
+                    $r = [AllPhp.MbstringCore.MbOps]::SubStrCount($hayB, $neeB, $encC)
+                    if (-not $r.Ok -and $r.ErrorKind -ceq 'empty') { Throw-PhpError 'ValueError' 'mb_substr_count(): Argument #2 ($needle) must not be empty' }
+                    return [long]$r.IntValue
+                }
+                'mb_str_split' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 3) { Throw-PhpError 'ArgumentCountError' ('mb_str_split() expects between 1 and 3 arguments, ' + $callArgs.Count + ' given') }
+                    $mb = Get-PhpMbstringState
+                    $rawB = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'mb_str_split' 1 'string').ToArray()
+                    $clenL = if ($callArgs.Count -ge 2 -and $null -ne $callArgs[1]) { ConvertTo-PhpBuiltinInteger $callArgs[1] 'mb_str_split' 2 'length' } else { [long]1 }
+                    if ($clenL -lt 1) { Throw-PhpError 'ValueError' 'mb_str_split(): Argument #2 ($length) must be greater than 0' }
+                    $clen = [int][Math]::Min([long][int]::MaxValue, $clenL)
+                    $encC = Resolve-PhpMbArgEncoding $(if ($callArgs.Count -ge 3) { $callArgs[2] } else { $null }) 'mb_str_split' 3 'encoding'
+                    if ($state.MemoryLimitBytes -ge 0 -and $rawB.Length -gt 65536) { Add-PhpMemoryAllocation ([long]$rawB.Length * 8) }
+                    $r = [AllPhp.MbstringCore.MbOps]::StrSplit($rawB, $clen, $encC, [int]$mb.SubMode, [int]$mb.SubChar)
+                    $outSp = New-PhpArray
+                    $ba = $r.ByteArray
+                    if ($ba.Length -le 256) {
+                        foreach ($ch in $ba) { Set-PhpArrayItem $outSp $null ([AllPhp.ByteValues.PhpBytes]::FromBytes($ch)) $true }
+                    } else {
+                        $outSp.TraversalStorage = $null
+                        $itemsSp = $outSp.Items
+                        for ($si = 0; $si -lt $ba.Length; $si++) {
+                            $itemsSp[[AllPhp.ByteValues.PhpKey]::FromInteger($si)] = [AllPhp.ByteValues.PhpBytes]::FromBytes($ba[$si])
+                        }
+                        $outSp.NextIndex = [long]$ba.Length
+                    }
+                    return $outSp
+                }
+                'mb_strwidth' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 2) { Throw-PhpError 'ArgumentCountError' ('mb_strwidth() expects between 1 and 2 arguments, ' + $callArgs.Count + ' given') }
+                    $rawB = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'mb_strwidth' 1 'string').ToArray()
+                    $encC = Resolve-PhpMbArgEncoding $(if ($callArgs.Count -ge 2) { $callArgs[1] } else { $null }) 'mb_strwidth' 2 'encoding'
+                    $r = [AllPhp.MbstringCore.MbOps]::StrWidth($rawB, $encC)
+                    return [long]$r.IntValue
+                }
+                'mb_strimwidth' {
+                    if ($callArgs.Count -lt 3 -or $callArgs.Count -gt 5) { Throw-PhpError 'ArgumentCountError' ('mb_strimwidth() expects between 3 and 5 arguments, ' + $callArgs.Count + ' given') }
+                    $mb = Get-PhpMbstringState
+                    $rawB = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'mb_strimwidth' 1 'string').ToArray()
+                    $stL = ConvertTo-PhpBuiltinInteger $callArgs[1] 'mb_strimwidth' 2 'start'
+                    $wiL = ConvertTo-PhpBuiltinInteger $callArgs[2] 'mb_strimwidth' 3 'width'
+                    if ($wiL -lt 0) {
+                        Write-PhpDiagnostic 8192 'mb_strimwidth(): passing a negative integer to argument #3 ($width) is deprecated'
+                    }
+                    $st = [int][Math]::Max([long][int]::MinValue, [Math]::Min([long][int]::MaxValue, $stL))
+                    $wi = [int][Math]::Max([long][int]::MinValue, [Math]::Min([long][int]::MaxValue, $wiL))
+                    $mkRaw = if ($callArgs.Count -ge 4) { $v4 = $callArgs[3]; if (Is-PhpRefCell $v4) { $v4.Value } else { $v4 } } else { '' }
+                    if ($callArgs.Count -ge 4 -and $null -eq $mkRaw) {
+                        Write-PhpDiagnostic 8192 'mb_strimwidth(): Passing null to parameter #4 ($trim_marker) of type string is deprecated'
+                    }
+                    $mkB = if ($callArgs.Count -ge 4 -and $null -ne $mkRaw) { (ConvertTo-PhpBuiltinBytes $mkRaw 'mb_strimwidth' 4 'trim_marker').ToArray() } else { [byte[]]@() }
+                    $encC = Resolve-PhpMbArgEncoding $(if ($callArgs.Count -ge 5) { $callArgs[4] } else { $null }) 'mb_strimwidth' 5 'encoding'
+                    if ($state.MemoryLimitBytes -ge 0 -and ($rawB.Length -gt 65536 -or $mkB.Length -gt 65536)) { Add-PhpMemoryAllocation ([long]($rawB.Length + $mkB.Length) * 4) }
+                    $r = [AllPhp.MbstringCore.MbOps]::StrImWidth($rawB, $st, $wi, $mkB, $encC, [int]$mb.SubMode, [int]$mb.SubChar)
+                    if (-not $r.Ok) {
+                        if ($r.ErrorKind -ceq 'start') { Throw-PhpError 'ValueError' 'mb_strimwidth(): Argument #2 ($start) is out of range' }
+                        Throw-PhpError 'ValueError' 'mb_strimwidth(): Argument #3 ($width) is out of range'
+                    }
+                    return ([AllPhp.ByteValues.PhpBytes]::FromBytes($r.Bytes))
+                }
+                'mb_str_pad' {
+                    if ($callArgs.Count -lt 2 -or $callArgs.Count -gt 5) { Throw-PhpError 'ArgumentCountError' ('mb_str_pad() expects between 2 and 5 arguments, ' + $callArgs.Count + ' given') }
+                    $mb = Get-PhpMbstringState
+                    $rawB = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'mb_str_pad' 1 'string').ToArray()
+                    $lenPL = ConvertTo-PhpBuiltinInteger $callArgs[1] 'mb_str_pad' 2 'length'
+                    $padB = if ($callArgs.Count -ge 3 -and $null -ne $callArgs[2]) { (ConvertTo-PhpBuiltinBytes $callArgs[2] 'mb_str_pad' 3 'pad_string').ToArray() } else { [byte[]]@(32) }
+                    $pType = if ($callArgs.Count -ge 4 -and $null -ne $callArgs[3]) { ConvertTo-PhpBuiltinInteger $callArgs[3] 'mb_str_pad' 4 'pad_type' } else { [long]1 }
+                    if ($pType -notin @([long]0,[long]1,[long]2)) { Throw-PhpError 'ValueError' 'mb_str_pad(): Argument #4 ($pad_type) must be STR_PAD_LEFT, STR_PAD_RIGHT, or STR_PAD_BOTH' }
+                    $encC = Resolve-PhpMbArgEncoding $(if ($callArgs.Count -ge 5) { $callArgs[4] } else { $null }) 'mb_str_pad' 5 'encoding'
+                    if ($state.MemoryLimitBytes -ge 0 -and ($lenPL -gt 65536 -or $rawB.Length -gt 65536)) {
+                        $estPadB = [long]([Math]::Max([long]$rawB.Length, $lenPL * 4))
+                        Add-PhpMemoryAllocation $estPadB
+                    }
+                    $lenP = [int][Math]::Max([long][int]::MinValue, [Math]::Min([long][int]::MaxValue, $lenPL))
+                    $r = [AllPhp.MbstringCore.MbOps]::StrPad($rawB, $lenP, $padB, [int]$pType, $encC, [int]$mb.SubMode, [int]$mb.SubChar)
+                    if (-not $r.Ok -and $r.ErrorKind -ceq 'empty_pad') { Throw-PhpError 'ValueError' 'mb_str_pad(): Argument #3 ($pad_string) must not be empty' }
+                    return ([AllPhp.ByteValues.PhpBytes]::FromBytes($r.Bytes))
+                }
+                { $_ -in @('mb_trim','mb_ltrim','mb_rtrim') } {
+                    $fnL = $name.ToLowerInvariant()
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 3) { Throw-PhpError 'ArgumentCountError' ($fnL + '() expects between 1 and 3 arguments, ' + $callArgs.Count + ' given') }
+                    $mb = Get-PhpMbstringState
+                    $rawB = (ConvertTo-PhpBuiltinBytes $callArgs[0] $fnL 1 'string').ToArray()
+                    $hasCh = ($callArgs.Count -ge 2 -and $null -ne $callArgs[1])
+                    $chB = if ($hasCh) { (ConvertTo-PhpBuiltinBytes $callArgs[1] $fnL 2 'characters').ToArray() } else { [byte[]]@() }
+                    $encC = Resolve-PhpMbArgEncoding $(if ($callArgs.Count -ge 3) { $callArgs[2] } else { $null }) $fnL 3 'encoding'
+                    $tl = ($fnL -ceq 'mb_trim' -or $fnL -ceq 'mb_ltrim')
+                    $tr = ($fnL -ceq 'mb_trim' -or $fnL -ceq 'mb_rtrim')
+                    $r = [AllPhp.MbstringCore.MbOps]::Trim($rawB, $hasCh, $chB, $tl, $tr, $encC, [int]$mb.SubMode, [int]$mb.SubChar)
+                    return ([AllPhp.ByteValues.PhpBytes]::FromBytes($r.Bytes))
+                }
+                { $_ -in @('mb_ucfirst','mb_lcfirst') } {
+                    $fnL = $name.ToLowerInvariant()
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 2) { Throw-PhpError 'ArgumentCountError' ($fnL + '() expects between 1 and 2 arguments, ' + $callArgs.Count + ' given') }
+                    $mb = Get-PhpMbstringState
+                    $rawB = (ConvertTo-PhpBuiltinBytes $callArgs[0] $fnL 1 'string').ToArray()
+                    $encC = Resolve-PhpMbArgEncoding $(if ($callArgs.Count -ge 2) { $callArgs[1] } else { $null }) $fnL 2 'encoding'
+                    $r = [AllPhp.MbstringCore.MbOps]::UcFirstLcFirst($rawB, ($fnL -ceq 'mb_ucfirst'), $encC, [int]$mb.SubMode, [int]$mb.SubChar)
+                    return ([AllPhp.ByteValues.PhpBytes]::FromBytes($r.Bytes))
+                }
+                'mb_ord' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 2) { Throw-PhpError 'ArgumentCountError' ('mb_ord() expects between 1 and 2 arguments, ' + $callArgs.Count + ' given') }
+                    $rawB = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'mb_ord' 1 'string').ToArray()
+                    $encC = Resolve-PhpMbArgEncoding $(if ($callArgs.Count -ge 2) { $callArgs[1] } else { $null }) 'mb_ord' 2 'encoding'
+                    if ($encC -ceq 'pass') {
+                        $rawEncO = if ($callArgs.Count -ge 2 -and $null -ne $callArgs[1]) { Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'mb_ord' 2 'encoding') } else { 'pass' }
+                        Throw-PhpError 'ValueError' ('mb_ord(): Argument #2 ($encoding) must be a valid encoding, "' + $rawEncO + '" given')
+                    }
+                    if ($encC -in @('UTF-7','UTF7-IMAP','BASE64','UUENCODE','HTML-ENTITIES','Quoted-Printable','7bit','JIS','JIS-ms','CP50220','CP50220raw','CP50221','CP50222','ISO-2022-JP','ISO-2022-JP-MS','ISO-2022-JP-2004','ISO-2022-KR','HZ')) {
+                        Throw-PhpError 'ValueError' ('mb_ord() does not support the "' + $encC + '" encoding')
+                    }
+                    $r = [AllPhp.MbstringCore.MbOps]::Ord($rawB, $encC)
+                    if (-not $r.Ok -and $r.ErrorKind -ceq 'empty') { Throw-PhpError 'ValueError' 'mb_ord(): Argument #1 ($string) must not be empty' }
+                    if ($r.IntValue -lt 0) { return $false }
+                    return [long]$r.IntValue
+                }
+                'mb_chr' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 2) { Throw-PhpError 'ArgumentCountError' ('mb_chr() expects between 1 and 2 arguments, ' + $callArgs.Count + ' given') }
+                    $cp = ConvertTo-PhpBuiltinInteger $callArgs[0] 'mb_chr' 1 'codepoint'
+                    $encC = Resolve-PhpMbArgEncoding $(if ($callArgs.Count -ge 2) { $callArgs[1] } else { $null }) 'mb_chr' 2 'encoding'
+                    if ($encC -ceq 'pass') {
+                        $rawEncC = if ($callArgs.Count -ge 2 -and $null -ne $callArgs[1]) { Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'mb_chr' 2 'encoding') } else { 'pass' }
+                        Throw-PhpError 'ValueError' ('mb_chr(): Argument #2 ($encoding) must be a valid encoding, "' + $rawEncC + '" given')
+                    }
+                    if ($encC -in @('UTF-7','UTF7-IMAP','BASE64','UUENCODE','HTML-ENTITIES','Quoted-Printable','7bit','JIS','JIS-ms','CP50220','CP50220raw','CP50221','CP50222','ISO-2022-JP','ISO-2022-JP-MS','ISO-2022-JP-2004','ISO-2022-KR','HZ')) {
+                        Throw-PhpError 'ValueError' ('mb_chr() does not support the "' + $encC + '" encoding')
+                    }
+                    $r = [AllPhp.MbstringCore.MbOps]::Chr($cp, $encC)
+                    if ($null -eq $r.Bytes) { return $false }
+                    return ([AllPhp.ByteValues.PhpBytes]::FromBytes($r.Bytes))
+                }
+                'mb_convert_case' {
+                    if ($callArgs.Count -lt 2 -or $callArgs.Count -gt 3) { Throw-PhpError 'ArgumentCountError' ('mb_convert_case() expects between 2 and 3 arguments, ' + $callArgs.Count + ' given') }
+                    $mb = Get-PhpMbstringState
+                    $rawB = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'mb_convert_case' 1 'string').ToArray()
+                    $modeL = ConvertTo-PhpBuiltinInteger $callArgs[1] 'mb_convert_case' 2 'mode'
+                    if ($modeL -lt 0 -or $modeL -gt 7) { Throw-PhpError 'ValueError' 'mb_convert_case(): Argument #2 ($mode) must be one of the MB_CASE_* constants' }
+                    $encC = Resolve-PhpMbArgEncoding $(if ($callArgs.Count -ge 3) { $callArgs[2] } else { $null }) 'mb_convert_case' 3 'encoding'
+                    if ($state.MemoryLimitBytes -ge 0 -and $rawB.Length -gt 65536) { Add-PhpMemoryAllocation ([long]$rawB.Length * 4) }
+                    $r = [AllPhp.MbstringCore.MbOps]::ConvertCase($rawB, [int]$modeL, $encC, [int]$mb.SubMode, [int]$mb.SubChar)
+                    return ([AllPhp.ByteValues.PhpBytes]::FromBytes($r.Bytes))
+                }
+                { $_ -in @('mb_strtoupper','mb_strtolower') } {
+                    $fnL = $name.ToLowerInvariant()
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 2) { Throw-PhpError 'ArgumentCountError' ($fnL + '() expects between 1 and 2 arguments, ' + $callArgs.Count + ' given') }
+                    $mb = Get-PhpMbstringState
+                    $rawB = (ConvertTo-PhpBuiltinBytes $callArgs[0] $fnL 1 'string').ToArray()
+                    $encC = Resolve-PhpMbArgEncoding $(if ($callArgs.Count -ge 2) { $callArgs[1] } else { $null }) $fnL 2 'encoding'
+                    if ($state.MemoryLimitBytes -ge 0 -and $rawB.Length -gt 65536) { Add-PhpMemoryAllocation ([long]$rawB.Length * 4) }
+                    $modeC = if ($fnL -ceq 'mb_strtoupper') { 0 } else { 1 }
+                    $r = [AllPhp.MbstringCore.MbOps]::ConvertCase($rawB, $modeC, $encC, [int]$mb.SubMode, [int]$mb.SubChar)
+                    return ([AllPhp.ByteValues.PhpBytes]::FromBytes($r.Bytes))
+                }
+                'mb_convert_kana' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 3) { Throw-PhpError 'ArgumentCountError' ('mb_convert_kana() expects between 1 and 3 arguments, ' + $callArgs.Count + ' given') }
+                    $mb = Get-PhpMbstringState
+                    $rawB = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'mb_convert_kana' 1 'string').ToArray()
+                    $modeK = if ($callArgs.Count -ge 2 -and $null -ne $callArgs[1]) { Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'mb_convert_kana' 2 'mode') } else { 'KV' }
+                    $encC = Resolve-PhpMbArgEncoding $(if ($callArgs.Count -ge 3) { $callArgs[2] } else { $null }) 'mb_convert_kana' 3 'encoding'
+                    $r = [AllPhp.MbstringCore.MbOps]::ConvertKana($rawB, $modeK, $encC, [int]$mb.SubMode, [int]$mb.SubChar)
+                    if (-not $r.Ok) {
+                        if ($r.ErrorKind -ceq 'value') { Throw-PhpError 'ValueError' $r.ErrorMessage }
+                        Throw-PhpError 'ValueError' ('mb_convert_kana(): Argument #3 ($encoding) must be a valid encoding, "' + $encC + '" given')
+                    }
+                    return ([AllPhp.ByteValues.PhpBytes]::FromBytes($r.Bytes))
+                }
+                'mb_detect_encoding' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 3) { Throw-PhpError 'ArgumentCountError' ('mb_detect_encoding() expects between 1 and 3 arguments, ' + $callArgs.Count + ' given') }
+                    $mb = Get-PhpMbstringState
+                    $rawB = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'mb_detect_encoding' 1 'string').ToArray()
+                    $cands = [string[]]$mb.DetectOrder
+                    if ($callArgs.Count -ge 2 -and $null -ne $callArgs[1]) {
+                        if (Is-PhpArray $callArgs[1]) {
+                            $cList = [System.Collections.Generic.List[string]]::new()
+                            foreach ($v in $callArgs[1].Items.Values) {
+                                $vv = if (Is-PhpRefCell $v) { $v.Value } else { $v }
+                                $es = Get-PhpHostText (To-PhpBytes $vv)
+                                if ($es -cne '' -and $es -ine 'auto' -and ($es.IndexOf([char]0) -ge 0 -or $null -eq [AllPhp.MbstringCore.MbOps]::ResolveCanonicalEncoding($es))) {
+                                    $dispEs = ($es -split [char]0, 2)[0]
+                                    Throw-PhpError 'ValueError' ('mb_detect_encoding(): Argument #2 ($encodings) contains invalid encoding "' + $dispEs + '"')
+                                }
+                                [void]$cList.Add($es)
+                            }
+                            if ($cList.Count -eq 0) {
+                                Throw-PhpError 'ValueError' 'mb_detect_encoding(): Argument #2 ($encodings) must specify at least one encoding'
+                            }
+                            $cands = $cList.ToArray()
+                        } else {
+                            $esStr = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'mb_detect_encoding' 2 'encodings')
+                            $cList = [System.Collections.Generic.List[string]]::new()
+                            foreach ($p in $esStr.Split(',')) {
+                                $pt = $p.Trim()
+                                if ($pt -ceq '') { continue }
+                                if ($pt -ine 'auto' -and ($pt.IndexOf([char]0) -ge 0 -or $null -eq [AllPhp.MbstringCore.MbOps]::ResolveCanonicalEncoding($pt))) {
+                                    $dispPt = ($pt -split [char]0, 2)[0]
+                                    Throw-PhpError 'ValueError' ('mb_detect_encoding(): Argument #2 ($encodings) contains invalid encoding "' + $dispPt + '"')
+                                }
+                                [void]$cList.Add($pt)
+                            }
+                            if ($cList.Count -eq 0) {
+                                Throw-PhpError 'ValueError' 'mb_detect_encoding(): Argument #2 ($encodings) must specify at least one encoding'
+                            }
+                            $cands = $cList.ToArray()
+                        }
+                    }
+                    $strictD = if ($callArgs.Count -ge 3 -and $null -ne $callArgs[2]) { ConvertTo-PhpBuiltinBoolean $callArgs[2] 'mb_detect_encoding' 3 'strict' } else { ($state.Ini.ContainsKey('mbstring.strict_detection') -and [string]$state.Ini['mbstring.strict_detection'] -ceq '1') }
+                    $det = [AllPhp.MbstringCore.MbOps]::DetectEncoding($rawB, $cands, $strictD)
+                    if ($null -eq $det) { return $false }
+                    return (To-PhpBytes $det)
+                }
+                { $_ -in @('mb_encode_numericentity','mb_decode_numericentity') } {
+                    $fnL = $name.ToLowerInvariant()
+                    $isEnc = ($fnL -ceq 'mb_encode_numericentity')
+                    $maxA = if ($isEnc) { 4 } else { 3 }
+                    if ($callArgs.Count -lt 2 -or $callArgs.Count -gt $maxA) { Throw-PhpError 'ArgumentCountError' ($fnL + '() expects between 2 and ' + $maxA + ' arguments, ' + $callArgs.Count + ' given') }
+                    $mb = Get-PhpMbstringState
+                    $rawB = (ConvertTo-PhpBuiltinBytes $callArgs[0] $fnL 1 'string').ToArray()
+                    $mapArg = $callArgs[1]; if (Is-PhpRefCell $mapArg) { $mapArg = $mapArg.Value }
+                    if (-not (Is-PhpArray $mapArg)) { Throw-PhpError 'TypeError' ($fnL + '(): Argument #2 ($map) must be of type array, ' + (Get-PhpBuiltinTypeName $mapArg) + ' given') }
+                    $cmap = [System.Collections.Generic.List[long]]::new()
+                    foreach ($mv in $mapArg.Items.Values) {
+                        $mvv = if (Is-PhpRefCell $mv) { $mv.Value } else { $mv }
+                        if ($mvv -isnot [long]) { Throw-PhpError 'ValueError' ($fnL + '(): Argument #2 ($map) must only be composed of values of type int') }
+                        [void]$cmap.Add([long]$mvv)
+                    }
+                    if (($cmap.Count % 4) -ne 0) { Throw-PhpError 'ValueError' ($fnL + '(): Argument #2 ($map) must have a multiple of 4 elements') }
+                    $encC = Resolve-PhpMbArgEncoding $(if ($callArgs.Count -ge 3) { $callArgs[2] } else { $null }) $fnL 3 'encoding'
+                    $isHex = ($isEnc -and $callArgs.Count -ge 4 -and $null -ne $callArgs[3] -and (ConvertTo-PhpBuiltinBoolean $callArgs[3] $fnL 4 'hex'))
+                    if ($state.MemoryLimitBytes -ge 0 -and $rawB.Length -gt 65536) { Add-PhpMemoryAllocation ([long]$rawB.Length * 4) }
+                    $r = [AllPhp.MbstringCore.MbOps]::NumericEntity($rawB, $cmap.ToArray(), $isEnc, $isHex, $encC, [int]$mb.SubMode, [int]$mb.SubChar)
+                    return ([AllPhp.ByteValues.PhpBytes]::FromBytes($r.Bytes))
+                }
+                'mb_encode_mimeheader' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 5) { Throw-PhpError 'ArgumentCountError' ('mb_encode_mimeheader() expects between 1 and 5 arguments, ' + $callArgs.Count + ' given') }
+                    $mb = Get-PhpMbstringState
+                    $rawB = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'mb_encode_mimeheader' 1 'string').ToArray()
+                    $cs = if ($callArgs.Count -ge 2 -and $null -ne $callArgs[1]) { Resolve-PhpMbArgEncoding $callArgs[1] 'mb_encode_mimeheader' 2 'charset' } elseif ($mb.Language -ceq 'Japanese') { 'ISO-2022-JP' } else { 'UTF-8' }
+                    $te = if ($callArgs.Count -ge 3 -and $null -ne $callArgs[2]) { Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[2] 'mb_encode_mimeheader' 3 'transfer_encoding') } else { 'B' }
+                    $nl = if ($callArgs.Count -ge 4 -and $null -ne $callArgs[3]) { Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[3] 'mb_encode_mimeheader' 4 'newline') } else { "`r`n" }
+                    $indL = if ($callArgs.Count -ge 5 -and $null -ne $callArgs[4]) { ConvertTo-PhpBuiltinInteger $callArgs[4] 'mb_encode_mimeheader' 5 'indent' } else { [long]0 }
+                    if ($state.MemoryLimitBytes -ge 0 -and $rawB.Length -gt 65536) { Add-PhpMemoryAllocation ([long]$rawB.Length * 4) }
+                    $r = [AllPhp.MbstringCore.MbOps]::EncodeMimeHeader($rawB, $mb.InternalEncoding, $cs, $te, $nl, $indL, [int]$mb.SubMode, [int]$mb.SubChar)
+                    if (-not $r.Ok) {
+                        if ($r.ErrorKind -ceq 'invalid_charset') {
+                            Throw-PhpError 'ValueError' ('mb_encode_mimeheader(): Argument #2 ($charset) "' + $r.ErrorMessage + '" cannot be used for MIME header encoding')
+                        }
+                        Throw-PhpError 'ValueError' ('mb_encode_mimeheader(): Argument #3 ($transfer_encoding) must be either "B" or "Q"')
+                    }
+                    return ([AllPhp.ByteValues.PhpBytes]::FromBytes($r.Bytes))
+                }
+                'mb_decode_mimeheader' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('mb_decode_mimeheader() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $mb = Get-PhpMbstringState
+                    $rawB = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'mb_decode_mimeheader' 1 'string').ToArray()
+                    if ($state.MemoryLimitBytes -ge 0 -and $rawB.Length -gt 65536) { Add-PhpMemoryAllocation ([long]$rawB.Length * 4) }
+                    $r = [AllPhp.MbstringCore.MbOps]::DecodeMimeHeader($rawB, $mb.InternalEncoding, [int]$mb.SubMode, [int]$mb.SubChar)
+                    return ([AllPhp.ByteValues.PhpBytes]::FromBytes($r.Bytes))
+                }
+                'mb_parse_str' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ('mb_parse_str() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $mb = Get-PhpMbstringState
+                    $qBytes = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'mb_parse_str' 1 'string').ToArray()
+                    if ($state.MemoryLimitBytes -ge 0 -and $qBytes.Length -gt 65536) { Add-PhpMemoryAllocation ([long]$qBytes.Length * 4) }
+                    $resArr = New-PhpArray
+                    $urlDecodeRaw = {
+                        param([byte[]]$rawSeg, [int]$sIdx, [int]$lenSeg)
+                        $bl = [System.Collections.Generic.List[byte]]::new($lenSeg)
+                        $bi = $sIdx
+                        $endIdx = $sIdx + $lenSeg
+                        while ($bi -lt $endIdx) {
+                            $cb = $rawSeg[$bi]
+                            if ($cb -eq 43) { [void]$bl.Add([byte]32); $bi++; continue }
+                            if ($cb -eq 37 -and $bi + 2 -lt $endIdx) {
+                                $c1 = $rawSeg[$bi + 1]; $c2 = $rawSeg[$bi + 2]
+                                $isH1 = (($c1 -ge 48 -and $c1 -le 57) -or ($c1 -ge 65 -and $c1 -le 70) -or ($c1 -ge 97 -and $c1 -le 102))
+                                $isH2 = (($c2 -ge 48 -and $c2 -le 57) -or ($c2 -ge 65 -and $c2 -le 70) -or ($c2 -ge 97 -and $c2 -le 102))
+                                if ($isH1 -and $isH2) {
+                                    $v1 = if ($c1 -ge 97) { $c1 - 87 } elseif ($c1 -ge 65) { $c1 - 55 } else { $c1 - 48 }
+                                    $v2 = if ($c2 -ge 97) { $c2 - 87 } elseif ($c2 -ge 65) { $c2 - 55 } else { $c2 - 48 }
+                                    [void]$bl.Add([byte](($v1 -shl 4) -bor $v2))
+                                    $bi += 3
+                                    continue
+                                }
+                            }
+                            [void]$bl.Add($cb); $bi++
+                        }
+                        return ,([byte[]]$bl.ToArray())
+                    }
+                    $argSepStr = if ($state.Ini.ContainsKey('arg_separator.input') -and -not [string]::IsNullOrEmpty([string]$state.Ini['arg_separator.input'])) { [string]$state.Ini['arg_separator.input'] } else { '&' }
+                    $argSepBytes = [System.Text.Encoding]::ASCII.GetBytes($argSepStr)
+                    if ($argSepBytes.Length -eq 0) { $argSepBytes = [byte[]]@(38) }
+                    $kvList = [System.Collections.Generic.List[object]]::new()
+                    $pos = 0
+                    while ($pos -le $qBytes.Length) {
+                        $ampIdx = -1
+                        if ($argSepBytes.Length -eq 1) {
+                            $ampIdx = [Array]::IndexOf($qBytes, $argSepBytes[0], $pos)
+                        } else {
+                            for ($si = $pos; $si -lt $qBytes.Length; $si++) {
+                                if ([Array]::IndexOf($argSepBytes, $qBytes[$si]) -ge 0) { $ampIdx = $si; break }
+                            }
+                        }
+                        $segEnd = if ($ampIdx -lt 0) { $qBytes.Length } else { $ampIdx }
+                        if ($segEnd -gt $pos) {
+                            $eqIdx = [Array]::IndexOf($qBytes, [byte]61, $pos, $segEnd - $pos)
+                            if ($eqIdx -ge 0) {
+                                [byte[]]$kRawB = & $urlDecodeRaw $qBytes $pos ($eqIdx - $pos)
+                                [byte[]]$vRawB = & $urlDecodeRaw $qBytes ($eqIdx + 1) ($segEnd - ($eqIdx + 1))
+                            } else {
+                                [byte[]]$kRawB = & $urlDecodeRaw $qBytes $pos ($segEnd - $pos)
+                                [byte[]]$vRawB = [byte[]]@()
+                            }
+                            if ($kRawB.Length -gt 0) {
+                                [void]$kvList.Add([pscustomobject]@{ K = $kRawB; V = $vRawB })
+                            }
+                        }
+                        if ($ampIdx -lt 0) { break }
+                        $pos = $ampIdx + 1
+                    }
+                    $srcEncPS = $mb.InternalEncoding
+                    $hiSpec = [string]$mb.HttpInput
+                    if ($hiSpec -cne 'pass' -and $hiSpec -cne '' -and $kvList.Count -gt 0) {
+                        $allRaw = [System.Collections.Generic.List[byte]]::new()
+                        foreach ($item in $kvList) {
+                            [byte[]]$kBytes = $item.K
+                            if ($null -ne $kBytes -and $kBytes.Length -gt 0) { $allRaw.AddRange($kBytes); [void]$allRaw.Add([byte]10) }
+                            [byte[]]$vBytes = $item.V
+                            if ($null -ne $vBytes -and $vBytes.Length -gt 0) { $allRaw.AddRange($vBytes); [void]$allRaw.Add([byte]10) }
+                        }
+                        $candsPS = if ($hiSpec -ieq 'auto') { [string[]]$mb.DetectOrder } else { [string[]]@($hiSpec.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' }) }
+                        $detPS = $null
+                        if ($candsPS.Count -eq 1) {
+                            $detPS = [AllPhp.MbstringCore.MbOps]::ResolveCanonicalEncoding($candsPS[0])
+                        } else {
+                            $detPS = [AllPhp.MbstringCore.MbOps]::DetectEncoding($allRaw.ToArray(), $candsPS, $true)
+                            if ($null -eq $detPS) { $detPS = [AllPhp.MbstringCore.MbOps]::DetectEncoding($allRaw.ToArray(), $candsPS, $false) }
+                        }
+                        if ($null -ne $detPS) { $srcEncPS = $detPS }
+                    }
+                    foreach ($item in $kvList) {
+                        $convK = ([AllPhp.MbstringCore.MbOps]::ConvertEncoding($item.K, $mb.InternalEncoding, $srcEncPS, [int]$mb.SubMode, [int]$mb.SubChar)).Bytes
+                        $convV = ([AllPhp.MbstringCore.MbOps]::ConvertEncoding($item.V, $mb.InternalEncoding, $srcEncPS, [int]$mb.SubMode, [int]$mb.SubChar)).Bytes
+                        if ($null -ne $convK -and $convK.Length -gt 0) {
+                            # Replace leading spaces / space / dot in top-level variable names like PHP parse_str when simple ASCII-keyed
+                            $kPhpB = [AllPhp.ByteValues.PhpBytes]::FromBytes($convK)
+                            $vPhpB = [AllPhp.ByteValues.PhpBytes]::FromBytes($convV)
+                            $kTxt = $null
+                            if ($kPhpB.TryDecodeUtf8([ref]$kTxt) -and $kTxt.Contains('[')) {
+                                # Handle basic nested key foo[bar][]
+                                $brIdx = $kTxt.IndexOf('[')
+                                $baseK = $kTxt.Substring(0, $brIdx).TrimStart(' ').Replace(' ', '_').Replace('.', '_')
+                                if ($baseK.Length -gt 0) {
+                                    $restK = $kTxt.Substring($brIdx)
+                                    $segs = @()
+                                    $curTarget = $resArr
+                                    $rxBr = [regex]::Matches($restK, '\[([^\]]*)\]')
+                                    if ($rxBr.Count -gt 0) {
+                                        $kBasePhp = [AllPhp.ByteValues.PhpKey]::FromString((To-PhpBytes $baseK))
+                                        for ($bi2 = 0; $bi2 -lt $rxBr.Count; $bi2++) {
+                                            $subKey = $rxBr[$bi2].Groups[1].Value
+                                            $isLast = ($bi2 -eq $rxBr.Count - 1)
+                                            if ($bi2 -eq 0) {
+                                                if (-not $curTarget.Items.Contains($kBasePhp) -or -not (Is-PhpArray $curTarget.Items[$kBasePhp])) {
+                                                    $curTarget.Items[$kBasePhp] = New-PhpArray
+                                                    Add-PhpTraversalEntry $curTarget $kBasePhp
+                                                }
+                                                $curTarget = $curTarget.Items[$kBasePhp]
+                                            }
+                                            if ($isLast) {
+                                                if ($subKey -ceq '') { Set-PhpArrayItem $curTarget $null $vPhpB $true }
+                                                else { Set-PhpArrayItem $curTarget $subKey $vPhpB $false }
+                                            } else {
+                                                if ($subKey -ceq '') {
+                                                    $subA = New-PhpArray
+                                                    Set-PhpArrayItem $curTarget $null $subA $true
+                                                    $curTarget = $subA
+                                                } else {
+                                                    $subKObj = [AllPhp.ByteValues.PhpKey]::FromString((To-PhpBytes $subKey))
+                                                    if (-not $curTarget.Items.Contains($subKObj) -or -not (Is-PhpArray $curTarget.Items[$subKObj])) {
+                                                        Set-PhpArrayItem $curTarget $subKey (New-PhpArray) $false
+                                                    }
+                                                    $curTarget = $curTarget.Items[$subKObj]
+                                                }
+                                            }
+                                        }
+                                        continue
+                                    }
+                                }
+                            }
+                            $kFinalB = $kPhpB
+                            if ($kPhpB.TryDecodeUtf8([ref]$kTxt)) {
+                                $kClean = $kTxt.TrimStart(' ').Replace(' ', '_').Replace('.', '_')
+                                if ($kClean.Length -gt 0) { $kFinalB = To-PhpBytes $kClean }
+                            }
+                            $pKey = [AllPhp.ByteValues.PhpKey]::FromString($kFinalB)
+                            $resArr.Items[$pKey] = $vPhpB
+                            Add-PhpTraversalEntry $resArr $pKey
+                        }
+                    }
+                    if (Is-PhpRefCell $callArgs[1]) { $callArgs[1].Value = $resArr }
+                    return ($kvList.Count -gt 0)
+                }
+                'mb_output_handler' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ('mb_output_handler() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $mb = Get-PhpMbstringState
+                    $rawBytes = ConvertTo-PhpBuiltinBytes $callArgs[0] 'mb_output_handler' 1 'string'
+                    if ($mb.HttpOutput -ieq 'pass') { return $rawBytes }
+                    # Only convert when a Content-Type header (or default_mimetype) matches mbstring.http_output_conv_mimetypes
+                    $mimePat = if ($state.Ini.ContainsKey('mbstring.http_output_conv_mimetypes') -and -not [string]::IsNullOrEmpty([string]$state.Ini['mbstring.http_output_conv_mimetypes'])) { [string]$state.Ini['mbstring.http_output_conv_mimetypes'] } else { '^(text/|application/xhtml\+xml)' }
+                    $sentMime = ''
+                    if ($state.ContainsKey('SentHeaders') -and $null -ne $state['SentHeaders']) {
+                        foreach ($shLine in $state['SentHeaders']) {
+                            if ($shLine -imatch '^\s*Content-Type\s*:\s*([^;\r\n]+)') {
+                                $sentMime = $Matches[1].Trim()
+                            }
+                        }
+                    }
+                    if ([string]::IsNullOrEmpty($sentMime)) {
+                        $sentMime = if ($state.Ini.ContainsKey('default_mimetype')) { [string]$state.Ini['default_mimetype'] } else { 'text/html' }
+                    }
+                    if ([string]::IsNullOrEmpty($sentMime)) { return $rawBytes }
+                    try {
+                        if (-not [regex]::IsMatch($sentMime, $mimePat, [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)) {
+                            return $rawBytes
+                        }
+                    } catch {
+                        return $rawBytes
+                    }
+                    $cr = [AllPhp.MbstringCore.MbOps]::ConvertEncoding($rawBytes.ToArray(), $mb.HttpOutput, $mb.InternalEncoding, [int]$mb.SubMode, [int]$mb.SubChar)
+                    if ($cr.IllegalCharsCount -gt 0) { $mb.IllegalChars = [long]$mb.IllegalChars + [long]$cr.IllegalCharsCount }
+                    return ([AllPhp.ByteValues.PhpBytes]::FromBytes($cr.Bytes))
+                }
+                'mb_send_mail' {
+                    if ($callArgs.Count -lt 3 -or $callArgs.Count -gt 5) { Throw-PhpError 'ArgumentCountError' ('mb_send_mail() expects between 3 and 5 arguments, ' + $callArgs.Count + ' given') }
+                    $mb = Get-PhpMbstringState
+                    $toBytes = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'mb_send_mail' 1 'to').ToArray()
+                    if ([Array]::IndexOf($toBytes, [byte]0) -ge 0) { Throw-PhpError 'ValueError' 'mb_send_mail(): Argument #1 ($to) must not contain any null bytes' }
+                    $subjBytes = (ConvertTo-PhpBuiltinBytes $callArgs[1] 'mb_send_mail' 2 'subject').ToArray()
+                    if ([Array]::IndexOf($subjBytes, [byte]0) -ge 0) { Throw-PhpError 'ValueError' 'mb_send_mail(): Argument #2 ($subject) must not contain any null bytes' }
+                    $msgBytes = (ConvertTo-PhpBuiltinBytes $callArgs[2] 'mb_send_mail' 3 'message').ToArray()
+                    if ([Array]::IndexOf($msgBytes, [byte]0) -ge 0) { Throw-PhpError 'ValueError' 'mb_send_mail(): Argument #3 ($message) must not contain any null bytes' }
+                    $extraHdrLines = [System.Collections.Generic.List[string]]::new()
+                    if ($callArgs.Count -ge 4 -and $null -ne $callArgs[3]) {
+                        $hdrArg = $callArgs[3]; if (Is-PhpRefCell $hdrArg) { $hdrArg = $hdrArg.Value }
+                        if (Is-PhpArray $hdrArg) {
+                            foreach ($hk in $hdrArg.Items.Keys) {
+                                $hvRaw = $hdrArg.Items[$hk]; if (Is-PhpRefCell $hvRaw) { $hvRaw = $hvRaw.Value }
+                                $hvB = (ConvertTo-PhpBuiltinBytes $hvRaw 'mb_send_mail' 4 'additional_headers').ToArray()
+                                if ([Array]::IndexOf($hvB, [byte]0) -ge 0) { Throw-PhpError 'ValueError' 'mb_send_mail(): Argument #4 ($additional_headers) must not contain any null bytes' }
+                                if (-not $hk.IsInteger) {
+                                    $hkB = $hk.BytesValue.ToArray()
+                                    if ([Array]::IndexOf($hkB, [byte]0) -ge 0) { Throw-PhpError 'ValueError' 'mb_send_mail(): Argument #4 ($additional_headers) must not contain any null bytes' }
+                                    [void]$extraHdrLines.Add(([System.Text.Encoding]::GetEncoding(28591).GetString($hkB)) + ': ' + ([System.Text.Encoding]::GetEncoding(28591).GetString($hvB)))
+                                } else {
+                                    [void]$extraHdrLines.Add([System.Text.Encoding]::GetEncoding(28591).GetString($hvB))
+                                }
+                            }
+                        } else {
+                            $hdrB = (ConvertTo-PhpBuiltinBytes $hdrArg 'mb_send_mail' 4 'additional_headers').ToArray()
+                            if ([Array]::IndexOf($hdrB, [byte]0) -ge 0) { Throw-PhpError 'ValueError' 'mb_send_mail(): Argument #4 ($additional_headers) must not contain any null bytes' }
+                            $hdrTxt = [System.Text.Encoding]::GetEncoding(28591).GetString($hdrB)
+                            foreach ($hl in ($hdrTxt -split "`r?`n")) {
+                                if (-not [string]::IsNullOrWhiteSpace($hl)) { [void]$extraHdrLines.Add($hl) }
+                            }
+                        }
+                    }
+                    if ($callArgs.Count -ge 5 -and $null -ne $callArgs[4]) {
+                        $pBytes = (ConvertTo-PhpBuiltinBytes $callArgs[4] 'mb_send_mail' 5 'additional_params').ToArray()
+                        if ([Array]::IndexOf($pBytes, [byte]0) -ge 0) { Throw-PhpError 'ValueError' 'mb_send_mail(): Argument #5 ($additional_params) must not contain any null bytes' }
+                    }
+                    $mailCs = 'UTF-8'; $mailHEnc = 'B'; $mailBEnc = 'BASE64'
+                    switch -Exact ([string]$mb.Language) {
+                        'Japanese' { $mailCs = 'ISO-2022-JP'; $mailHEnc = 'B'; $mailBEnc = '7bit' }
+                        'Korean' { $mailCs = 'ISO-2022-KR'; $mailHEnc = 'B'; $mailBEnc = '7bit' }
+                        'English' { $mailCs = 'ISO-8859-1'; $mailHEnc = 'Q'; $mailBEnc = '8bit' }
+                        'German' { $mailCs = 'ISO-8859-15'; $mailHEnc = 'Q'; $mailBEnc = '8bit' }
+                        'Traditional Chinese' { $mailCs = 'BIG5'; $mailHEnc = 'B'; $mailBEnc = '8bit' }
+                        'Simplified Chinese' { $mailCs = 'HZ-GB-2312'; $mailHEnc = 'B'; $mailBEnc = '7bit' }
+                        'Turkish' { $mailCs = 'ISO-8859-9'; $mailHEnc = 'Q'; $mailBEnc = '7bit' }
+                        'Russian' { $mailCs = 'KOI8-R'; $mailHEnc = 'B'; $mailBEnc = '8bit' }
+                    }
+                    $mixedLf = ($state.Ini.ContainsKey('mail.mixed_lf_and_crlf') -and ([string]$state.Ini['mail.mixed_lf_and_crlf']).Trim().ToLowerInvariant() -in @('1','on','true','yes'))
+                    $nlMail = "`r`n"
+                    $toClean = ([System.Text.Encoding]::GetEncoding(28591).GetString($toBytes)) -replace '[\r\n]+', ''
+                    if ([string]::IsNullOrWhiteSpace($toClean)) { return $false }
+                    $subjRes = [AllPhp.MbstringCore.MbOps]::EncodeMimeHeader($subjBytes, $mb.InternalEncoding, $mailCs, $mailHEnc, $nlMail, [long]9, [int]$mb.SubMode, [int]$mb.SubChar)
+                    $subjStr = if ($subjRes.Ok -and $null -ne $subjRes.Bytes) { [System.Text.Encoding]::ASCII.GetString($subjRes.Bytes) } else { [System.Text.Encoding]::GetEncoding(28591).GetString($subjBytes) }
+                    $bodyRes = [AllPhp.MbstringCore.MbOps]::ConvertEncoding($msgBytes, $mailCs, $mb.InternalEncoding, [int]$mb.SubMode, [int]$mb.SubChar)
+                    $bodyRaw = if ($bodyRes.Ok -and $null -ne $bodyRes.Bytes) { $bodyRes.Bytes } else { $msgBytes }
+                    if ($mailBEnc -ceq 'BASE64') {
+                        $b64 = [Convert]::ToBase64String($bodyRaw)
+                        $b64Lines = [System.Collections.Generic.List[string]]::new()
+                        for ($bi = 0; $bi -lt $b64.Length; $bi += 76) {
+                            [void]$b64Lines.Add($b64.Substring($bi, [Math]::Min(76, $b64.Length - $bi)))
+                        }
+                        $bodyRaw = [System.Text.Encoding]::ASCII.GetBytes(($b64Lines -join $nlMail))
+                    }
+                    $seenHdrs = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+                    $extraHdrOut = [System.Collections.Generic.List[string]]::new()
+                    foreach ($eh in $extraHdrLines) {
+                        if ($eh -match '^([^:\s]+)\s*:') { [void]$seenHdrs.Add($Matches[1]) }
+                        [void]$extraHdrOut.Add($eh)
+                    }
+                    if (-not $seenHdrs.Contains('MIME-Version')) { [void]$extraHdrOut.Add('MIME-Version: 1.0') }
+                    if (-not $seenHdrs.Contains('Content-Type')) { [void]$extraHdrOut.Add('Content-Type: text/plain; charset=' + $mailCs) }
+                    if (-not $seenHdrs.Contains('Content-Transfer-Encoding')) { [void]$extraHdrOut.Add('Content-Transfer-Encoding: ' + $mailBEnc) }
+                    $spRaw = if ($state.Ini.ContainsKey('sendmail_path')) { [string]$state.Ini['sendmail_path'] } else { '' }
+                    if ($spRaw -match '^\{MAIL:(.+)\}$') {
+                        $mPath = $Matches[1].Trim()
+                        $pwdDir = if (-not [string]::IsNullOrEmpty([string]$state.ScriptName) -and [System.IO.File]::Exists([string]$state.ScriptName)) { [System.IO.Path]::GetDirectoryName([string]$state.ScriptName) } else { [string]$state.Cwd }
+                        $mPath = $mPath.Replace('{PWD}', $pwdDir)
+                        $mDir = [System.IO.Path]::GetDirectoryName($mPath)
+                        if (-not [string]::IsNullOrEmpty($mDir) -and -not [System.IO.Directory]::Exists($mDir)) { [void][System.IO.Directory]::CreateDirectory($mDir) }
+                        $hdrJoined = if ($mixedLf) {
+                            'To: ' + $toClean + "`r`n" + 'Subject: ' + $subjStr + "`r`n" + ($extraHdrOut -join "`n") + "`n`n"
+                        } else {
+                            'To: ' + $toClean + "`r`n" + 'Subject: ' + $subjStr + "`r`n" + ($extraHdrOut -join "`r`n") + "`r`n`r`n"
+                        }
+                        $hdrBytes = [System.Text.Encoding]::GetEncoding(28591).GetBytes($hdrJoined)
+                        $fullMail = New-Object byte[] ($hdrBytes.Length + $bodyRaw.Length + 2)
+                        [Array]::Copy($hdrBytes, 0, $fullMail, 0, $hdrBytes.Length)
+                        if ($bodyRaw.Length -gt 0) { [Array]::Copy($bodyRaw, 0, $fullMail, $hdrBytes.Length, $bodyRaw.Length) }
+                        $fullMail[$fullMail.Length - 2] = [byte]13
+                        $fullMail[$fullMail.Length - 1] = [byte]10
+                        [System.IO.File]::WriteAllBytes($mPath, $fullMail)
+                        return $true
+                    }
+                    return $false
+                }
+                'mb_regex_encoding' {
+                    if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('mb_regex_encoding() expects at most 1 argument, ' + $callArgs.Count + ' given') }
+                    $mb = Get-PhpMbstringState
+                    if ($callArgs.Count -eq 0 -or $null -eq $callArgs[0]) { return (To-PhpBytes $mb.RegexEncoding) }
+                    $rawReEnc = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'mb_regex_encoding' 1 'encoding')
+                    $canonRe = if ($rawReEnc.IndexOf([char]0) -ge 0) { $null } else { [AllPhp.MbstringCore.MbOps]::ResolveCanonicalEncoding($rawReEnc) }
+                    $onigEnc = if ($null -eq $canonRe) { $null } else {
+                        switch -Exact -CaseSensitive ($canonRe) {
+                            'UCS-4' { 'UCS-4' }
+                            'UTF-32' { 'UCS-4' }
+                            'UTF-32BE' { 'UCS-4' }
+                            'UCS-4LE' { 'UCS-4LE' }
+                            'UTF-32LE' { 'UCS-4LE' }
+                            'UTF-16' { 'UTF-16' }
+                            'UTF-16BE' { 'UTF-16' }
+                            'UTF-16LE' { 'UTF-16LE' }
+                            'UTF-8' { 'UTF-8' }
+                            'ASCII' { 'ASCII' }
+                            'EUC-JP' { 'EUC-JP' }
+                            'eucJP-win' { 'EUC-JP' }
+                            'EUC-JP-2004' { 'EUC-JP' }
+                            'CP51932' { 'EUC-JP' }
+                            'SJIS' { 'SJIS' }
+                            'SJIS-win' { 'SJIS' }
+                            'CP932' { 'SJIS' }
+                            'SJIS-2004' { 'SJIS' }
+                            'SJIS-mac' { 'SJIS' }
+                            'ISO-8859-1' { 'ISO-8859-1' }
+                            'ISO-8859-2' { 'ISO-8859-2' }
+                            'ISO-8859-3' { 'ISO-8859-3' }
+                            'ISO-8859-4' { 'ISO-8859-4' }
+                            'ISO-8859-5' { 'ISO-8859-5' }
+                            'ISO-8859-6' { 'ISO-8859-6' }
+                            'ISO-8859-7' { 'ISO-8859-7' }
+                            'ISO-8859-8' { 'ISO-8859-8' }
+                            'ISO-8859-9' { 'ISO-8859-9' }
+                            'ISO-8859-10' { 'ISO-8859-10' }
+                            'ISO-8859-13' { 'ISO-8859-13' }
+                            'ISO-8859-14' { 'ISO-8859-14' }
+                            'ISO-8859-15' { 'ISO-8859-15' }
+                            'ISO-8859-16' { 'ISO-8859-16' }
+                            'EUC-CN' { 'EUC-CN' }
+                            'EUC-TW' { 'EUC-TW' }
+                            'BIG-5' { 'BIG5' }
+                            'EUC-KR' { 'EUC-KR' }
+                            'KOI8-R' { 'KOI8R' }
+                            'KOI8-U' { 'KOI8U' }
+                            'GB18030' { 'GB18030' }
+                            default { $null }
+                        }
+                    }
+                    if ($null -eq $onigEnc) {
+                        $dispReEnc = ($rawReEnc -split [char]0, 2)[0]
+                        Throw-PhpError 'ValueError' ('mb_regex_encoding(): Argument #1 ($encoding) must be a valid encoding, "' + $dispReEnc + '" given')
+                    }
+                    $mb.RegexEncoding = $onigEnc
+                    return $true
+                }
+                'mb_regex_set_options' {
+                    if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('mb_regex_set_options() expects at most 1 argument, ' + $callArgs.Count + ' given') }
+                    $mb = Get-PhpMbstringState
+                    $prevOpt = [string]$mb.RegexOptions
+                    if ($callArgs.Count -eq 1 -and $null -ne $callArgs[0]) {
+                        $newOptRaw = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'mb_regex_set_options' 1 'options')
+                        $badCh = [char]0
+                        $normOpt = [AllPhp.MbstringCore.MbOps]::ValidateAndNormalizeRegexOptions($newOptRaw, [ref]$badCh)
+                        if ($null -eq $normOpt) {
+                            Throw-PhpError 'ValueError' ('Option "' + $badCh + '" is not supported')
+                        }
+                        $mb.RegexOptions = $normOpt
+                    }
+                    return (To-PhpBytes $prevOpt)
+                }
+                { $_ -in @('mb_ereg','mb_eregi') } {
+                    $fnL = $name.ToLowerInvariant()
+                    if ($callArgs.Count -lt 2 -or $callArgs.Count -gt 3) { Throw-PhpError 'ArgumentCountError' ($fnL + '() expects between 2 and 3 arguments, ' + $callArgs.Count + ' given') }
+                    $mb = Get-PhpMbstringState
+                    $patB = (ConvertTo-PhpBuiltinBytes $callArgs[0] $fnL 1 'pattern').ToArray()
+                    if ($patB.Length -eq 0) { Throw-PhpError 'ValueError' ($fnL + '(): Argument #1 ($pattern) must not be empty') }
+                    $strB = (ConvertTo-PhpBuiltinBytes $callArgs[1] $fnL 2 'string').ToArray()
+                    $mb.SearchLastRegs = $null
+                    $mr = [AllPhp.MbstringCore.MbOps]::EregMatchAt($patB, $strB, 0, $mb.RegexOptions, ($fnL -ceq 'mb_eregi'), $mb.RegexEncoding)
+                    if (-not [string]::IsNullOrEmpty($mr.ErrorMessage)) {
+                        if ($mr.ErrorKind -cne 'invalid_subject') {
+                            Write-PhpDiagnostic 2 ($fnL + '(): ' + $mr.ErrorMessage)
+                        }
+                        if ($callArgs.Count -ge 3 -and (Is-PhpRefCell $callArgs[2])) {
+                            $callArgs[2].Value = (New-PhpArray)
+                        }
+                        return $false
+                    }
+                    if (-not $mr.Matched) {
+                        if ($callArgs.Count -ge 3 -and (Is-PhpRefCell $callArgs[2])) {
+                            $callArgs[2].Value = (New-PhpArray)
+                        }
+                        return $false
+                    }
+                    if ($callArgs.Count -ge 3 -and (Is-PhpRefCell $callArgs[2])) {
+                        $callArgs[2].Value = (New-PhpMbRegexResultArray $mr)
+                    }
+                    return $true
+                }
+                'mb_ereg_match' {
+                    if ($callArgs.Count -lt 2 -or $callArgs.Count -gt 3) { Throw-PhpError 'ArgumentCountError' ('mb_ereg_match() expects between 2 and 3 arguments, ' + $callArgs.Count + ' given') }
+                    $mb = Get-PhpMbstringState
+                    $patB = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'mb_ereg_match' 1 'pattern').ToArray()
+                    $strB = (ConvertTo-PhpBuiltinBytes $callArgs[1] 'mb_ereg_match' 2 'string').ToArray()
+                    $opts = if ($callArgs.Count -ge 3 -and $null -ne $callArgs[2]) { Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[2] 'mb_ereg_match' 3 'options') } else { $mb.RegexOptions }
+                    $badChM = [char]0
+                    if ($null -eq [AllPhp.MbstringCore.MbOps]::ValidateAndNormalizeRegexOptions($opts, [ref]$badChM)) {
+                        Throw-PhpError 'ValueError' ('Option "' + $badChM + '" is not supported')
+                    }
+                    $mr = [AllPhp.MbstringCore.MbOps]::EregMatchAt($patB, $strB, 0, $opts, $false, $mb.RegexEncoding)
+                    if (-not [string]::IsNullOrEmpty($mr.ErrorMessage)) {
+                        if ($mr.ErrorKind -cne 'invalid_subject') { Write-PhpDiagnostic 2 ('mb_ereg_match(): ' + $mr.ErrorMessage) }
+                        return $false
+                    }
+                    return ($mr.Matched -and $mr.StartByte -eq 0)
+                }
+                { $_ -in @('mb_ereg_replace','mb_eregi_replace') } {
+                    $fnL = $name.ToLowerInvariant()
+                    if ($callArgs.Count -lt 3 -or $callArgs.Count -gt 4) { Throw-PhpError 'ArgumentCountError' ($fnL + '() expects between 3 and 4 arguments, ' + $callArgs.Count + ' given') }
+                    $mb = Get-PhpMbstringState
+                    $patB = (ConvertTo-PhpBuiltinBytes $callArgs[0] $fnL 1 'pattern').ToArray()
+                    $repB = (ConvertTo-PhpBuiltinBytes $callArgs[1] $fnL 2 'replacement').ToArray()
+                    $strB = (ConvertTo-PhpBuiltinBytes $callArgs[2] $fnL 3 'string').ToArray()
+                    $opts = if ($callArgs.Count -ge 4 -and $null -ne $callArgs[3]) { Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[3] $fnL 4 'options') } else { $mb.RegexOptions }
+                    $badChR = [char]0
+                    if ($null -eq [AllPhp.MbstringCore.MbOps]::ValidateAndNormalizeRegexOptions($opts, [ref]$badChR)) {
+                        Throw-PhpError 'ValueError' ('Option "' + $badChR + '" is not supported')
+                    }
+                    if ($state.MemoryLimitBytes -ge 0 -and $strB.Length -gt 65536) { Add-PhpMemoryAllocation ([long]$strB.Length * 8) }
+                    $mb.SearchLastRegs = $null
+                    if ($mb.SearchHasPattern -and $mb.SearchPatternBytes.Length -eq $patB.Length) {
+                        $sameP = $true
+                        for ($pi = 0; $pi -lt $patB.Length; $pi++) { if ($mb.SearchPatternBytes[$pi] -ne $patB[$pi]) { $sameP = $false; break } }
+                        if ($sameP) { $mb.SearchHasPattern = $false }
+                    }
+                    $r = [AllPhp.MbstringCore.MbOps]::EregReplaceFixed($patB, $repB, $strB, $opts, ($fnL -ceq 'mb_eregi_replace'), $mb.RegexEncoding)
+                    if (-not $r.Ok) {
+                        if ($r.ErrorKind -ceq 'invalid_subject') { return $null }
+                        if (-not [string]::IsNullOrEmpty($r.ErrorMessage)) { Write-PhpDiagnostic 2 ($fnL + '(): ' + $r.ErrorMessage) }
+                        return $false
+                    }
+                    return ([AllPhp.ByteValues.PhpBytes]::FromBytes($r.Bytes))
+                }
+                'mb_ereg_replace_callback' {
+                    if ($callArgs.Count -lt 3 -or $callArgs.Count -gt 4) { Throw-PhpError 'ArgumentCountError' ('mb_ereg_replace_callback() expects between 3 and 4 arguments, ' + $callArgs.Count + ' given') }
+                    $mb = Get-PhpMbstringState
+                    $patB = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'mb_ereg_replace_callback' 1 'pattern').ToArray()
+                    $cbFn = Assert-PhpValueCallable $callArgs[1] 'mb_ereg_replace_callback'
+                    $strB = (ConvertTo-PhpBuiltinBytes $callArgs[2] 'mb_ereg_replace_callback' 3 'string').ToArray()
+                    $opts = if ($callArgs.Count -ge 4 -and $null -ne $callArgs[3]) { Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[3] 'mb_ereg_replace_callback' 4 'options') } else { $mb.RegexOptions }
+                    $badChC = [char]0
+                    if ($null -eq [AllPhp.MbstringCore.MbOps]::ValidateAndNormalizeRegexOptions($opts, [ref]$badChC)) {
+                        Throw-PhpError 'ValueError' ('Option "' + $badChC + '" is not supported')
+                    }
+                    $outBuf = [System.Collections.Generic.List[byte]]::new($strB.Length)
+                    $curByte = 0
+                    $savedEregCb = $state.ActiveBuiltinFrame
+                    if ($null -ne $savedEregCb) { [void]$state.CallStack.Add($savedEregCb); $state.ActiveBuiltinFrame = $null }
+                    try {
+                        while ($curByte -le $strB.Length) {
+                            $mr = [AllPhp.MbstringCore.MbOps]::EregMatchAt($patB, $strB, $curByte, $opts, $false, $mb.RegexEncoding)
+                            if (-not [string]::IsNullOrEmpty($mr.ErrorMessage)) {
+                                if ($mr.ErrorKind -cne 'invalid_subject') { Write-PhpDiagnostic 2 ('mb_ereg_replace_callback(): ' + $mr.ErrorMessage) }
+                                return $false
+                            }
+                            if (-not $mr.Matched) { break }
+                            for ($bi = $curByte; $bi -lt $mr.StartByte; $bi++) { [void]$outBuf.Add($strB[$bi]) }
+                            $regsA = New-PhpMbRegexResultArray $mr
+                            [object[]]$prepA = Prepare-PhpCallbackValues $cbFn @($regsA) 'mb_ereg_replace_callback'
+                            $repVal = Invoke-PhpValueCallable $cbFn $prepA 'mb_ereg_replace_callback' (New-PhpInternalCallPolicy) $true
+                            [byte[]]$repBytes = (To-PhpBytes $repVal).ToArray()
+                            if ($null -ne $repBytes -and $repBytes.Length -gt 0) { $outBuf.AddRange($repBytes) }
+                            if ($mr.EndByte -gt $curByte) {
+                                $curByte = $mr.EndByte
+                            } else {
+                                if ($curByte -ge $strB.Length) { break }
+                                [void]$outBuf.Add($strB[$curByte])
+                                $curByte++
+                            }
+                        }
+                        for ($bi = $curByte; $bi -lt $strB.Length; $bi++) { [void]$outBuf.Add($strB[$bi]) }
+                    } finally {
+                        if ($null -ne $savedEregCb) {
+                            if ($state.CallStack.Count -gt 0) { $state.CallStack.RemoveAt($state.CallStack.Count - 1) }
+                            $state.ActiveBuiltinFrame = $savedEregCb
+                        }
+                    }
+                    return ([AllPhp.ByteValues.PhpBytes]::FromBytes($outBuf.ToArray()))
+                }
+                'mb_split' {
+                    if ($callArgs.Count -lt 2 -or $callArgs.Count -gt 3) { Throw-PhpError 'ArgumentCountError' ('mb_split() expects between 2 and 3 arguments, ' + $callArgs.Count + ' given') }
+                    $mb = Get-PhpMbstringState
+                    $patB = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'mb_split' 1 'pattern').ToArray()
+                    $strB = (ConvertTo-PhpBuiltinBytes $callArgs[1] 'mb_split' 2 'string').ToArray()
+                    $limL = if ($callArgs.Count -ge 3 -and $null -ne $callArgs[2]) { ConvertTo-PhpBuiltinInteger $callArgs[2] 'mb_split' 3 'limit' } else { [long]-1 }
+                    if ($patB.Length -eq 0) { return $false }
+                    if ($state.MemoryLimitBytes -ge 0 -and $strB.Length -gt 65536) { Add-PhpMemoryAllocation ([long]$strB.Length * 8) }
+                    $r = [AllPhp.MbstringCore.MbOps]::EregSplit($patB, $strB, $limL, $mb.RegexOptions, $mb.RegexEncoding)
+                    if (-not $r.Ok) {
+                        if ($r.ErrorKind -cne 'invalid_subject' -and -not [string]::IsNullOrEmpty($r.ErrorMessage)) { Write-PhpDiagnostic 2 ('mb_split(): ' + $r.ErrorMessage) }
+                        return $false
+                    }
+                    $outSp = New-PhpArray
+                    foreach ($ch in $r.ByteArray) { Set-PhpArrayItem $outSp $null ([AllPhp.ByteValues.PhpBytes]::FromBytes($ch)) $true }
+                    return $outSp
+                }
+                'mb_ereg_search_init' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 3) { Throw-PhpError 'ArgumentCountError' ('mb_ereg_search_init() expects between 1 and 3 arguments, ' + $callArgs.Count + ' given') }
+                    $mb = Get-PhpMbstringState
+                    $initStrB = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'mb_ereg_search_init' 1 'string').ToArray()
+                    $mb.SearchBytes = $initStrB
+                    $mb.SearchPos = 0
+                    $mb.SearchNextBump = $false
+                    $mb.SearchLastRegs = $null
+                    $mb.SearchHasPattern = $false
+                    $mb.SearchPatternBytes = [byte[]]@()
+                    $mb.SearchSubjectInvalid = $false
+                    if ($callArgs.Count -ge 2 -and $null -ne $callArgs[1]) {
+                        $initPatB = (ConvertTo-PhpBuiltinBytes $callArgs[1] 'mb_ereg_search_init' 2 'pattern').ToArray()
+                        if ($initPatB.Length -eq 0) {
+                            Throw-PhpError 'ValueError' 'mb_ereg_search_init(): Argument #2 ($pattern) must not be empty'
+                        }
+                        $mb.SearchPatternBytes = $initPatB
+                        $mb.SearchHasPattern = $true
+                    }
+                    if ($callArgs.Count -ge 3 -and $null -ne $callArgs[2]) {
+                        $mb.SearchOptions = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[2] 'mb_ereg_search_init' 3 'options')
+                    } else {
+                        $mb.SearchOptions = $mb.RegexOptions
+                    }
+                    if (-not [AllPhp.MbstringCore.MbOps]::CheckEncoding($initStrB, $mb.RegexEncoding)) {
+                        $mb.SearchInitialized = $false
+                        $mb.SearchSubjectInvalid = $true
+                        return $false
+                    }
+                    $mb.SearchInitialized = $true
+                    return $true
+                }
+                { $_ -in @('mb_ereg_search','mb_ereg_search_pos','mb_ereg_search_regs') } {
+                    $fnL = $name.ToLowerInvariant()
+                    if ($callArgs.Count -gt 2) { Throw-PhpError 'ArgumentCountError' ($fnL + '() expects at most 2 arguments, ' + $callArgs.Count + ' given') }
+                    $mb = Get-PhpMbstringState
+                    if ($callArgs.Count -ge 1 -and $null -ne $callArgs[0]) {
+                        $patB = (ConvertTo-PhpBuiltinBytes $callArgs[0] $fnL 1 'pattern').ToArray()
+                        $mb.SearchPatternBytes = $patB
+                        $mb.SearchHasPattern = $true
+                    } elseif ($mb.SearchHasPattern) {
+                        $patB = [byte[]]$mb.SearchPatternBytes
+                    } else {
+                        Throw-PhpError 'ValueError' 'No pattern was provided'
+                    }
+                    if ([bool]$mb.SearchSubjectInvalid) {
+                        $mb.SearchLastRegs = $null
+                        return $false
+                    }
+                    $opts = if ($callArgs.Count -ge 2 -and $null -ne $callArgs[1]) { Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] $fnL 2 'options') } else { [string]$mb.SearchOptions }
+                    $searchFrom = [int]$mb.SearchPos
+                    $mr = [AllPhp.MbstringCore.MbOps]::EregMatchAt($patB, [byte[]]$mb.SearchBytes, $searchFrom, $opts, $false, $mb.RegexEncoding)
+                    if (-not [string]::IsNullOrEmpty($mr.ErrorMessage)) {
+                        $mb.SearchLastRegs = $null
+                        if ($mr.ErrorKind -cne 'invalid_subject') { Write-PhpDiagnostic 2 ($fnL + '(): ' + $mr.ErrorMessage) }
+                        return $false
+                    }
+                    if (-not $mr.Matched) {
+                        $mb.SearchLastRegs = $null
+                        if ($callArgs.Count -ge 3 -and (Is-PhpRefCell $callArgs[2])) {
+                            $callArgs[2].Value = (New-PhpArray)
+                        }
+                        return $false
+                    }
+                    $regsA = New-PhpMbRegexResultArray $mr
+                    $mb.SearchLastRegs = $regsA
+                    $mb.SearchPos = $mr.EndByte
+                    $mb.SearchNextBump = $false
+                    if ($fnL -ceq 'mb_ereg_search') { return $true }
+                    if ($fnL -ceq 'mb_ereg_search_pos') {
+                        $posArr = New-PhpArray
+                        Set-PhpArrayItem $posArr $null ([long]$mr.StartByte) $true
+                        Set-PhpArrayItem $posArr $null ([long]($mr.EndByte - $mr.StartByte)) $true
+                        return $posArr
+                    }
+                    return $regsA
+                }
+                'mb_ereg_search_getpos' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('mb_ereg_search_getpos() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    return [long](Get-PhpMbstringState).SearchPos
+                }
+                'mb_ereg_search_setpos' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('mb_ereg_search_setpos() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $mb = Get-PhpMbstringState
+                    $pOff = ConvertTo-PhpBuiltinInteger $callArgs[0] 'mb_ereg_search_setpos' 1 'offset'
+                    if (-not [bool]$mb.SearchInitialized) {
+                        if ($pOff -lt 0) {
+                            Throw-PhpError 'ValueError' 'mb_ereg_search_setpos(): Argument #1 ($offset) is out of range'
+                        }
+                        $mb.SearchPos = [int][Math]::Min([long][int]::MaxValue, $pOff)
+                        $mb.SearchNextBump = $false
+                        return $true
+                    }
+                    $sLen = ([byte[]]$mb.SearchBytes).Length
+                    if ($pOff -lt 0) { $pOff = [long]$sLen + $pOff }
+                    if ($pOff -lt 0 -or $pOff -gt $sLen) {
+                        Throw-PhpError 'ValueError' 'mb_ereg_search_setpos(): Argument #1 ($offset) is out of range'
+                    }
+                    $mb.SearchPos = [int]$pOff
+                    $mb.SearchNextBump = $false
+                    return $true
+                }
+                'mb_ereg_search_getregs' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('mb_ereg_search_getregs() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    $mb = Get-PhpMbstringState
+                    if ($null -eq $mb.SearchLastRegs) { return $false }
+                    return $mb.SearchLastRegs
                 }
                 'headers_sent' {
                     if ($callArgs.Count -gt 2) {
@@ -16892,6 +18776,20 @@
                             Throw-PhpError 'ValueError' ('assert_options(): Argument #1 ($option) must be an ASSERT_* constant')
                         }
                     }
+                }
+                'phpversion' {
+                    if ($callArgs.Count -gt 1) {
+                        Throw-PhpError 'ArgumentCountError' ('phpversion() expects at most 1 argument, ' + $callArgs.Count + ' given')
+                    }
+                    $verVal = if ($state.Constants.ContainsKey('PHP_VERSION')) { $state.Constants['PHP_VERSION'] } else { To-PhpBytes '8.5.12' }
+                    if ($callArgs.Count -eq 0 -or $null -eq $callArgs[0]) {
+                        return $verVal
+                    }
+                    $extNm = (Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'phpversion' 1 'extension')).ToLowerInvariant()
+                    if ($extNm -in @('core','standard','date','pcre','spl','reflection','mbstring','json','ctype','hash','session','pdo','pdo_sqlite','sqlite3','readline','zlib','gmp','bcmath','tokenizer','xml','dom','libxml','simplexml','iconv','exif','filter','openssl','curl','random','posix')) {
+                        return $verVal
+                    }
+                    return $false
                 }
                 'php_sapi_name' {
                     Assert-PhpStringBuiltinArity 'php_sapi_name' $callArgs 0 0

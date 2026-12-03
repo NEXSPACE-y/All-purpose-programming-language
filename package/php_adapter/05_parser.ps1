@@ -761,7 +761,8 @@
                     [void]$sb.Append($ch)
                 }
             }
-            return [AllPhp.ByteValues.PhpBytes]::FromUtf8($sb.ToString())
+            if ($sb.Length -eq 0) { return [AllPhp.ByteValues.PhpBytes]::Empty }
+            return [AllPhp.ByteValues.PhpBytes]::FromBytes((ConvertTo-PhpLiteralBytes $sb.ToString()))
         }
         function Find-PhpClosingBrace([string]$body, [int]$openIndex) {
             $depth = 1
@@ -976,7 +977,8 @@
                         $vName=To-PhpText (Invoke-PhpInlineExprText $inner $interpLine)
                         $interpVal=Get-PhpVariableValue $vName
                     }
-                    $output.AddRange((To-PhpBytes $interpVal).ToArray())
+                    [byte[]]$tmpB = (To-PhpBytes $interpVal).ToArray()
+                    if ($tmpB.Length -gt 0) { $output.AddRange($tmpB) }
                     $i=$closeIdx;continue
                 }
                 if($ch-ceq'{'-and$i+1-lt$body.Length-and$body[$i+1]-ceq'$'){
@@ -990,11 +992,13 @@
                             $name=$matches[1]
                             $slot=Get-PhpVariableSlot $name
                             if($slot.Store.ContainsKey($slot.Key)-or$PhpDiagnostics-or$isCli){
-                                $output.AddRange((To-PhpBytes (Get-PhpVariableValue $name)).ToArray())
+                                [byte[]]$tmpB = (To-PhpBytes (Get-PhpVariableValue $name)).ToArray()
+                                if ($tmpB.Length -gt 0) { $output.AddRange($tmpB) }
                             }
                         }else{
                             $interpVal=Invoke-PhpInlineExprText $exprText $interpLine
-                            $output.AddRange((To-PhpBytes $interpVal).ToArray())
+                            [byte[]]$tmpB = (To-PhpBytes $interpVal).ToArray()
+                            if ($tmpB.Length -gt 0) { $output.AddRange($tmpB) }
                         }
                     }finally{$state.Line=$savedLine}
                     $i=$closeIdx;continue
@@ -1024,7 +1028,8 @@
                             "'" + $rawIdx.Replace('\', '\\').Replace("'", "\'") + "'"
                         }
                         $interpVal=Invoke-PhpInlineExprText ('$'+$name+'['+$evalIdx+']') $interpLine
-                        $output.AddRange((To-PhpBytes $interpVal).ToArray())
+                        [byte[]]$tmpB = (To-PhpBytes $interpVal).ToArray()
+                        if ($tmpB.Length -gt 0) { $output.AddRange($tmpB) }
                         $i=$closeBracket;continue
                     }
                     $propOpLen=0
@@ -1034,7 +1039,8 @@
                         $pEnd=$end+$propOpLen+1
                         while($pEnd-lt$body.Length-and[string]$body[$pEnd]-cmatch'[A-Za-z_0-9\x80-\uffff]'){$pEnd++}
                         $interpVal=Invoke-PhpInlineExprText ($body.Substring($i,$pEnd-$i)) $interpLine
-                        $output.AddRange((To-PhpBytes $interpVal).ToArray())
+                        [byte[]]$tmpB = (To-PhpBytes $interpVal).ToArray()
+                        if ($tmpB.Length -gt 0) { $output.AddRange($tmpB) }
                         $i=$pEnd-1;continue
                     }
                 }
@@ -1046,7 +1052,8 @@
                         # The existing default API intentionally omits the PHP
                         # notice/warning while CLI and PhpDiagnostics expose it.
                         if($slot.Store.ContainsKey($slot.Key)-or$PhpDiagnostics-or$isCli){
-                            $output.AddRange((To-PhpBytes (Get-PhpVariableValue $name)).ToArray())
+                            [byte[]]$tmpB = (To-PhpBytes (Get-PhpVariableValue $name)).ToArray()
+                            if ($tmpB.Length -gt 0) { $output.AddRange($tmpB) }
                         }
                     }
                     finally{$state.Line=$savedLine}
@@ -1449,7 +1456,7 @@
                         if ($sawSpread) {
                             Throw-PhpStrictCompileError 'Cannot use positional argument after argument unpacking' $argLine 'ALL PHP: Cannot use positional argument after argument unpacking'
                         }
-                        if ($first.Length -ge 2 -and $first[0] -ceq [char]"'" -and $first[$first.Length - 1] -ceq [char]"'" -and $first.IndexOf([char]'\') -lt 0 -and ($state.Pos + 1) -lt $state.Tokens.Count -and ($state.Tokens[$state.Pos + 1] -ceq ',' -or $state.Tokens[$state.Pos + 1] -ceq ')')) {
+                        if (-not [bool]$state['SourceIsRawBytes'] -and ([string]::IsNullOrEmpty([string]$state['SourceInternalEncoding']) -or [string]$state['SourceInternalEncoding'] -ceq 'UTF-8') -and $first.Length -ge 2 -and $first[0] -ceq [char]"'" -and $first[$first.Length - 1] -ceq [char]"'" -and $first.IndexOf([char]'\') -lt 0 -and ($state.Pos + 1) -lt $state.Tokens.Count -and ($state.Tokens[$state.Pos + 1] -ceq ',' -or $state.Tokens[$state.Pos + 1] -ceq ')')) {
                             [void]$callArgs.Add([pscustomobject]@{ Kind='literal'; Value=[AllPhp.ByteValues.PhpBytes]::FromUtf8($first.Substring(1, $first.Length - 2)) })
                             $state.Pos++
                         } else {
@@ -5577,7 +5584,8 @@
                 'Tokens','TokenLines','Pos','NamespaceFallbacks','NamespaceLeadingSlash','TokenDocs','InlineHtml','DocStrings',
                 'LiteralWarnings','ParsingInternalPrelude','StrictDirectivePrefix',
                 'CompiledStrictTypes','ActiveSourceUnit','BuiltinCallPolicy',
-                'ScriptName','Line','SourceCompileDescriptor','SourceCompileDiagnostic','ParameterTypeCompileEvents'
+                'ScriptName','Line','SourceCompileDescriptor','SourceCompileDiagnostic','ParameterTypeCompileEvents',
+                'SourceIsRawBytes','SourceInternalEncoding'
             )
             $saved=[Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
             foreach($name in $fieldNames) {
@@ -5611,6 +5619,8 @@
                 $State['SourceCompileDescriptor']=[pscustomobject]@{
                     DisplayPath=$DisplayPath;StartInPhpCode=$StartInPhpCode
                 }
+                if (-not $State.Contains('SourceIsRawBytes')) { $State['SourceIsRawBytes'] = $false }
+                if (-not $State.Contains('SourceInternalEncoding')) { $State['SourceInternalEncoding'] = $null }
                 if($null-ne$CliContext){$CliContext.Remove('CompileError')}
                 # The action receives text already decoded by an explicit source-byte
                 # boundary. Raw SourceBytes/path operands belong in its returned unit.
@@ -5710,14 +5720,56 @@
             }
             return $null
         }
+        function Convert-PhpSourceBytesForMultibyte([byte[]]$rawBytes) {
+            if ($null -eq $rawBytes -or $rawBytes.Length -eq 0) {
+                return [pscustomobject]@{ Text = ''; IsRaw = $false; InternalEnc = $null }
+            }
+            $mbOnRaw = if ($state.Ini.ContainsKey('zend.multibyte')) { ([string]$state.Ini['zend.multibyte']).Trim().ToLowerInvariant() } else { '0' }
+            $mbOn = ($mbOnRaw -notin @('0','false','off','no',''))
+            $intEnc = $null
+            if ($mbOn -and ('AllPhp.MbstringCore.MbOps' -as [type])) {
+                foreach ($ik in @('internal_encoding','mbstring.internal_encoding')) {
+                    if ($state.Ini.ContainsKey($ik) -and -not [string]::IsNullOrWhiteSpace([string]$state.Ini[$ik])) {
+                        $candI = [AllPhp.MbstringCore.MbOps]::ResolveCanonicalEncoding([string]$state.Ini[$ik])
+                        if ($null -ne $candI) { $intEnc = $candI; break }
+                    }
+                }
+                $scrEnc = $null
+                $asciiHead = [System.Text.Encoding]::ASCII.GetString($rawBytes, 0, [Math]::Min(512, $rawBytes.Length))
+                if ($asciiHead -imatch 'declare\s*\(\s*encoding\s*=\s*["'']([A-Za-z0-9_.:-]+)["'']\s*\)') {
+                    $declCand = [AllPhp.MbstringCore.MbOps]::ResolveCanonicalEncoding($Matches[1])
+                    if ($null -ne $declCand) { $scrEnc = $declCand }
+                }
+                if ($null -eq $scrEnc) {
+                    foreach ($sk in @('zend.script_encoding','mbstring.script_encoding')) {
+                        if ($state.Ini.ContainsKey($sk) -and -not [string]::IsNullOrWhiteSpace([string]$state.Ini[$sk])) {
+                            $candS = [AllPhp.MbstringCore.MbOps]::ResolveCanonicalEncoding([string]$state.Ini[$sk])
+                            if ($null -ne $candS) { $scrEnc = $candS; break }
+                        }
+                    }
+                }
+                if ($null -ne $scrEnc -and $scrEnc -cne 'UTF-8') {
+                    $conv = [AllPhp.MbstringCore.MbOps]::ConvertEncoding($rawBytes, 'UTF-8', $scrEnc, 3, 0x3F)
+                    if ($null -ne $conv -and $null -ne $conv.Bytes) {
+                        return [pscustomobject]@{ Text = [System.Text.Encoding]::UTF8.GetString($conv.Bytes); IsRaw = $false; InternalEnc = $(if ($null -ne $intEnc) { $intEnc } else { $scrEnc }) }
+                    }
+                }
+            }
+            $tmpBytes = [AllPhp.ByteValues.PhpBytes]::FromBytes($rawBytes)
+            $u8Text = $null
+            if ($tmpBytes.TryDecodeUtf8([ref]$u8Text)) {
+                return [pscustomobject]@{ Text = $u8Text; IsRaw = $false; InternalEnc = $intEnc }
+            }
+            $rawText = [System.Text.Encoding]::GetEncoding(28591).GetString($rawBytes)
+            return [pscustomobject]@{ Text = $rawText; IsRaw = $true; InternalEnc = $null }
+        }
         function Read-PhpLoadedSource([string]$path) {
             try {$raw=[IO.File]::ReadAllBytes($path)}
             catch [UnauthorizedAccessException] {Throw-PhpSourceUnsupported 'permission/open error diagnostic contract'}
             catch [IO.IOException] {Throw-PhpSourceUnsupported 'filesystem read error diagnostic contract'}
             $bytes=[AllPhp.ByteValues.PhpBytes]::FromBytes($raw)
-            $text=$null
-            if(-not$bytes.TryDecodeUtf8([ref]$text)){Throw-PhpSourceUnsupported 'raw non-UTF8 source lexer; original source bytes were not replaced'}
-            return [pscustomobject]@{Bytes=$bytes;Text=$text;PhysicalPath=$path}
+            $dec = Convert-PhpSourceBytesForMultibyte $raw
+            return [pscustomobject]@{Bytes=$bytes;Text=$dec.Text;PhysicalPath=$path;IsRawByteSource=[bool]$dec.IsRaw;SourceInternalEncoding=$dec.InternalEnc}
         }
         function Enter-PhpSourceUnitContext($unit) {
             $saved=[pscustomobject]@{
@@ -5725,7 +5777,7 @@
                 BuiltinCallPolicy=$state.BuiltinCallPolicy;LoadedUnitBody=$state.LoadedUnitBody
                 CompilerFields=[Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
             }
-            foreach($name in @('Tokens','TokenLines','Pos','NamespaceFallbacks','NamespaceLeadingSlash','TokenDocs','InlineHtml','DocStrings','LiteralWarnings','StrictDirectivePrefix','CompiledStrictTypes','ParsingInternalPrelude')) {
+            foreach($name in @('Tokens','TokenLines','Pos','NamespaceFallbacks','NamespaceLeadingSlash','TokenDocs','InlineHtml','DocStrings','LiteralWarnings','StrictDirectivePrefix','CompiledStrictTypes','ParsingInternalPrelude','SourceIsRawBytes','SourceInternalEncoding')) {
                 $saved.CompilerFields.Add($name,$state[$name])
             }
             if(-not[object]::ReferenceEquals($unit,$state.InternalSourceUnit)) {
@@ -5734,6 +5786,8 @@
                     $artifacts=$state.SourceUnitArtifacts[$unit]
                     foreach($name in @('Tokens','TokenLines','NamespaceFallbacks','TokenDocs','InlineHtml','DocStrings','LiteralWarnings','StrictDirectivePrefix','CompiledStrictTypes','ParsingInternalPrelude')){$state[$name]=$artifacts.$name}
                     $state['NamespaceLeadingSlash']=if($artifacts.PSObject.Properties['NamespaceLeadingSlash'] -and $null -ne $artifacts.NamespaceLeadingSlash){$artifacts.NamespaceLeadingSlash}else{[System.Collections.Generic.HashSet[int]]::new()}
+                    $state['SourceIsRawBytes']=if($artifacts.PSObject.Properties['SourceIsRawBytes']){[bool]$artifacts.SourceIsRawBytes}else{$false}
+                    if($artifacts.PSObject.Properties['SourceInternalEncoding'] -and $null -ne $artifacts.SourceInternalEncoding){$state['SourceInternalEncoding']=$artifacts.SourceInternalEncoding}
                     $state.Pos=$artifacts.Position
                 }
             }
@@ -5978,10 +6032,9 @@
                 $operand=To-PhpBytes (Invoke-PhpExpr $node.Operand)
                 $isEval=($node.Construct-ceq'eval')
                 if($isEval) {
-                    $text=$null
-                    if(-not$operand.TryDecodeUtf8([ref]$text)){Throw-PhpSourceUnsupported 'raw non-UTF8 eval source lexer; original bytes were not replaced'}
+                    $decEval = Convert-PhpSourceBytesForMultibyte ($operand.ToArray())
                     $display=$state.ScriptName+'('+$node.Line+") : eval()'d code"
-                    $compiled=Compile-PhpNestedSourceUnit $text $display $true
+                    $compiled=Compile-PhpNestedSourceUnit $decEval.Text $display $true ([bool]$decEval.IsRaw) $decEval.InternalEnc
                     if(-not$compiled.Succeeded){Raise-PhpLoadedCompileFailure $compiled}
                     $compiled|Add-Member -NotePropertyName RawSourceBytes -NotePropertyValue $operand
                     return (Invoke-PhpLoadedUnit $compiled $true 'eval' $operand)
@@ -6002,9 +6055,8 @@
                             [System.Text.Encoding]::UTF8.GetBytes([System.Uri]::UnescapeDataString($dataPayload))
                         }
                         $dataBytes = [AllPhp.ByteValues.PhpBytes]::FromBytes($rawBytes)
-                        $dataText = $null
-                        if (-not $dataBytes.TryDecodeUtf8([ref]$dataText)) { Throw-PhpSourceUnsupported 'raw non-UTF8 source lexer; original source bytes were not replaced' }
-                        $compiled = Compile-PhpNestedSourceUnit $dataText $pathText $false
+                        $decData = Convert-PhpSourceBytesForMultibyte $rawBytes
+                        $compiled = Compile-PhpNestedSourceUnit $decData.Text $pathText $false ([bool]$decData.IsRaw) $decData.InternalEnc
                         if (-not $compiled.Succeeded) { Raise-PhpLoadedCompileFailure $compiled }
                         $compiled | Add-Member -NotePropertyName RawSourceBytes -NotePropertyValue $dataBytes -Force
                         return (Invoke-PhpLoadedUnit $compiled $false $node.Construct $operand)
@@ -6135,10 +6187,9 @@
                             return $false
                         }
                         $fltPhpBytes = [AllPhp.ByteValues.PhpBytes]::FromBytes($curBytes)
-                        $filteredText = $null
-                        if (-not $fltPhpBytes.TryDecodeUtf8([ref]$filteredText)) { Throw-PhpSourceUnsupported 'raw non-UTF8 source lexer; original source bytes were not replaced' }
+                        $decFlt = Convert-PhpSourceBytesForMultibyte $curBytes
                         $once = ($node.Construct -cin @('include_once','require_once'))
-                        $compiled = Compile-PhpNestedSourceUnit $filteredText $pathText $false
+                        $compiled = Compile-PhpNestedSourceUnit $decFlt.Text $pathText $false ([bool]$decFlt.IsRaw) $decFlt.InternalEnc
                         if (-not $compiled.Succeeded) { Raise-PhpLoadedCompileFailure $compiled }
                         $compiled | Add-Member -NotePropertyName RawSourceBytes -NotePropertyValue $fltPhpBytes -Force
                         return (Invoke-PhpLoadedUnit $compiled $false $node.Construct $operand)
@@ -6234,7 +6285,7 @@
                     }
                 }
                 if ($null -eq $compiled) {
-                    $compiled=Compile-PhpNestedSourceUnit $input.Text $physical $false
+                    $compiled=Compile-PhpNestedSourceUnit $input.Text $physical $false ([bool]$input.IsRawByteSource) $input.SourceInternalEncoding
                     if(-not$compiled.Succeeded){Raise-PhpLoadedCompileFailure $compiled}
                     $compiled|Add-Member -NotePropertyName RawSourceBytes -NotePropertyValue $input.Bytes
                     if ($null -eq $compiled.CompileArtifacts.CompilerHaltOffset) {
@@ -6349,6 +6400,8 @@
                 CompiledStrictTypes=$state.CompiledStrictTypes
                 ParsingInternalPrelude=$state.ParsingInternalPrelude
                 CompilerHaltOffset=$state['LastCompiledHaltOffset']
+                SourceIsRawBytes=$(if ($state.ContainsKey('SourceIsRawBytes')) { [bool]$state['SourceIsRawBytes'] } else { $false })
+                SourceInternalEncoding=$(if ($state.ContainsKey('SourceInternalEncoding')) { $state['SourceInternalEncoding'] } else { $null })
             }
             $state.SourceUnitArtifacts[$state.ActiveSourceUnit]=$artifacts
             return [pscustomobject]@{
@@ -6358,12 +6411,14 @@
                 CompileArtifacts=$artifacts
             }
         }
-        function Compile-PhpNestedSourceUnit([string]$sourceText,[string]$displayPath,[bool]$startInPhpCode) {
+        function Compile-PhpNestedSourceUnit([string]$sourceText,[string]$displayPath,[bool]$startInPhpCode,[bool]$isRawByteSource=$false,[string]$internalEncoding=$null) {
             # No root renderer, process exit, fresh adapter or new global table.
             # This returns structured compile failure. Mapping it to a PHP nested
             # ParseError/CompileError is a later source-loader boundary, not enabled here.
             $compileAction={
                 param($nestedText,$nestedStartsInCode)
+                $state['SourceIsRawBytes'] = $isRawByteSource
+                $state['SourceInternalEncoding'] = $internalEncoding
                 $mode=if($nestedStartsInCode){'body'}else{'file'}
                 Compile-PhpSourceUnit $nestedText $mode
             }
@@ -6489,7 +6544,9 @@
                     $builder.AppendUtf8("<br />`n<b>" + $label + "</b>:  " + $htmlBody + ' in <b>' + $encFile + '</b> on line <b>' + $state.Line + "</b><br />`n")
                 } else {
                     $mergedCliStreams = ($isCli -and ($CliContext.Keys -contains 'OutputByteStream') -and ($CliContext.Keys -contains 'ErrorByteStream') -and $null -ne $CliContext['OutputByteStream'] -and [object]::ReferenceEquals($CliContext['OutputByteStream'], $CliContext['ErrorByteStream']))
-                    if (-not $isCli -or $level -eq 256 -or $mergedCliStreams) { $builder.AppendUtf8("`n") }
+                    $isFirstStartupDiag = ($state.ScriptName -ceq 'Unknown' -and [long]$state.Line -eq 0 -and -not ($state.ContainsKey('StartupDiagEmitted') -and [bool]$state['StartupDiagEmitted']))
+                    if ($state.ScriptName -ceq 'Unknown' -and [long]$state.Line -eq 0) { $state['StartupDiagEmitted'] = $true }
+                    if (-not $isCli -or $level -eq 256 -or ($mergedCliStreams -and -not $isFirstStartupDiag)) { $builder.AppendUtf8("`n") }
                     $builder.AppendUtf8($label+': ');$builder.Append($messageBytes)
                     $builder.AppendUtf8(' in '+$state.ScriptName+' on line '+$state.Line+"`n")
                 }
@@ -6555,6 +6612,51 @@
                     Write-PhpDiagnostic 8192 "Directive 'allow_url_include' is deprecated"
                 } finally {
                     $state.ScriptName = $svSn; $state.Line = $svLn
+                }
+            }
+            if ('AllPhp.MbstringCore.MbOps' -as [type]) {
+                $svSnMb = $state.ScriptName; $svLnMb = $state.Line
+                $state.ScriptName = 'Unknown'; $state.Line = [long]0
+                try {
+                    if ($CliContext['InitialIni'].ContainsKey('input_encoding') -and -not [string]::IsNullOrWhiteSpace([string]$CliContext['InitialIni']['input_encoding'])) {
+                        $inEncRaw = [string]$CliContext['InitialIni']['input_encoding']
+                        if ($inEncRaw.IndexOf([char]0) -ge 0 -or $null -eq [AllPhp.MbstringCore.MbOps]::ResolveCanonicalEncoding($inEncRaw)) {
+                            $dispInE = ($inEncRaw -split [char]0, 2)[0]
+                            Write-PhpDiagnostic 2 ('PHP Startup: INI setting contains invalid encoding "' + $dispInE + '"')
+                            Write-PhpDiagnostic 2 ('PHP Startup: INI setting contains invalid encoding "' + $dispInE + '"')
+                        }
+                    }
+                    if ($CliContext['InitialIni'].ContainsKey('mbstring.detect_order') -and -not [string]::IsNullOrWhiteSpace([string]$CliContext['InitialIni']['mbstring.detect_order'])) {
+                        $detIniRaw = [string]$CliContext['InitialIni']['mbstring.detect_order']
+                        foreach ($dpIni in $detIniRaw.Split(',')) {
+                            $dpt = $dpIni.Trim()
+                            if ($dpt -cne '' -and $dpt -ine 'auto' -and ($dpt.IndexOf([char]0) -ge 0 -or $null -eq [AllPhp.MbstringCore.MbOps]::ResolveCanonicalEncoding($dpt))) {
+                                Write-PhpDiagnostic 2 ('PHP Startup: INI setting contains invalid encoding "' + ($dpt -split [char]0, 2)[0] + '"')
+                            }
+                        }
+                    }
+                    if ($CliContext['InitialIni'].ContainsKey('mbstring.http_input') -and -not [string]::IsNullOrWhiteSpace([string]$CliContext['InitialIni']['mbstring.http_input'])) {
+                        Write-PhpDiagnostic 8192 'PHP Startup: Use of mbstring.http_input is deprecated'
+                        $hiIniRaw = [string]$CliContext['InitialIni']['mbstring.http_input']
+                        foreach ($hpIni in $hiIniRaw.Split(',')) {
+                            $hpt = $hpIni.Trim()
+                            if ($hpt -cne '' -and $hpt -ine 'auto' -and $hpt -ine 'pass' -and ($hpt.IndexOf([char]0) -ge 0 -or $null -eq [AllPhp.MbstringCore.MbOps]::ResolveCanonicalEncoding($hpt))) {
+                                Write-PhpDiagnostic 2 ('PHP Startup: INI setting contains invalid encoding "' + ($hpt -split [char]0, 2)[0] + '"')
+                            }
+                        }
+                    }
+                    if ($CliContext['InitialIni'].ContainsKey('mbstring.http_output') -and -not [string]::IsNullOrWhiteSpace([string]$CliContext['InitialIni']['mbstring.http_output'])) {
+                        Write-PhpDiagnostic 8192 'PHP Startup: Use of mbstring.http_output is deprecated'
+                    }
+                    if ($CliContext['InitialIni'].ContainsKey('mbstring.internal_encoding') -and -not [string]::IsNullOrWhiteSpace([string]$CliContext['InitialIni']['mbstring.internal_encoding'])) {
+                        Write-PhpDiagnostic 8192 'PHP Startup: Use of mbstring.internal_encoding is deprecated'
+                        $ieIniRaw = [string]$CliContext['InitialIni']['mbstring.internal_encoding']
+                        if ($ieIniRaw.IndexOf([char]0) -ge 0 -or $null -eq [AllPhp.MbstringCore.MbOps]::ResolveCanonicalEncoding($ieIniRaw)) {
+                            Write-PhpDiagnostic 2 ('PHP Startup: Unknown encoding "' + ($ieIniRaw -split [char]0, 2)[0] + '" in ini setting')
+                        }
+                    }
+                } finally {
+                    $state.ScriptName = $svSnMb; $state.Line = $svLnMb
                 }
             }
             if ($state.Ini.ContainsKey('fiber.stack_size')) {
@@ -6649,21 +6751,16 @@
                     $detectedMbEnc = 'UTF-32BE'
                 }
             }
+            $rootRawBytes = $null
             if ($null -eq $detectedMbEnc -and -not [string]::IsNullOrEmpty([string]$state.ScriptName) -and [System.IO.File]::Exists([string]$state.ScriptName)) {
                 try {
-                    $mbFs = [System.IO.File]::Open([string]$state.ScriptName, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
-                    try {
-                        $hdr4 = [byte[]]::new(4)
-                        $nRead4 = $mbFs.Read($hdr4, 0, 4)
-                        if ($nRead4 -eq 4) {
-                            if ($hdr4[0] -eq 0xFF -and $hdr4[1] -eq 0xFE -and $hdr4[2] -eq 0x00 -and $hdr4[3] -eq 0x00) {
-                                $detectedMbEnc = 'UTF-32LE'
-                            } elseif ($hdr4[0] -eq 0x00 -and $hdr4[1] -eq 0x00 -and $hdr4[2] -eq 0xFE -and $hdr4[3] -eq 0xFF) {
-                                $detectedMbEnc = 'UTF-32BE'
-                            }
+                    $rootRawBytes = [System.IO.File]::ReadAllBytes([string]$state.ScriptName)
+                    if ($rootRawBytes.Length -ge 4) {
+                        if ($rootRawBytes[0] -eq 0xFF -and $rootRawBytes[1] -eq 0xFE -and $rootRawBytes[2] -eq 0x00 -and $rootRawBytes[3] -eq 0x00) {
+                            $detectedMbEnc = 'UTF-32LE'
+                        } elseif ($rootRawBytes[0] -eq 0x00 -and $rootRawBytes[1] -eq 0x00 -and $rootRawBytes[2] -eq 0xFE -and $rootRawBytes[3] -eq 0xFF) {
+                            $detectedMbEnc = 'UTF-32BE'
                         }
-                    } finally {
-                        $mbFs.Dispose()
                     }
                 } catch {}
             }
@@ -6676,6 +6773,36 @@
                     return
                 }
                 throw ('ALL PHP: Could not convert script encoding ' + $detectedMbEnc)
+            }
+            if ($null -ne $rootRawBytes -and ('AllPhp.MbstringCore.MbOps' -as [type])) {
+                $mbRootDec = Convert-PhpSourceBytesForMultibyte $rootRawBytes
+                $source = $mbRootDec.Text
+                $state['SourceIsRawBytes'] = [bool]$mbRootDec.IsRaw
+                if ($null -ne $mbRootDec.InternalEnc) { $state['SourceInternalEncoding'] = $mbRootDec.InternalEnc }
+            } elseif ('AllPhp.MbstringCore.MbOps' -as [type]) {
+                foreach ($ikRoot in @('internal_encoding','mbstring.internal_encoding')) {
+                    if ($state.Ini.ContainsKey($ikRoot) -and -not [string]::IsNullOrWhiteSpace([string]$state.Ini[$ikRoot])) {
+                        $candIRoot = [AllPhp.MbstringCore.MbOps]::ResolveCanonicalEncoding([string]$state.Ini[$ikRoot])
+                        if ($null -ne $candIRoot) { $state['SourceInternalEncoding'] = $candIRoot; break }
+                    }
+                }
+            }
+        }
+        if ($isCli -and $CliContext.ContainsKey('SourceIsRawBytes') -and [bool]$CliContext['SourceIsRawBytes']) {
+            $state['SourceIsRawBytes'] = $true
+        }
+        # Note: if zend.multibyte is off and root file had non-UTF8 bytes decoded with U+FFFD, preserve raw bytes if needed
+        if (-not ($mbOptRaw -in @('1','on','true','yes')) -and -not [string]::IsNullOrEmpty([string]$state.ScriptName) -and [System.IO.File]::Exists([string]$state.ScriptName)) {
+            if ($source.IndexOf([char]0xFFFD) -ge 0) {
+                try {
+                    $rawRootFallback = [System.IO.File]::ReadAllBytes([string]$state.ScriptName)
+                    $tmpFb = [AllPhp.ByteValues.PhpBytes]::FromBytes($rawRootFallback)
+                    $u8Fb = $null
+                    if (-not $tmpFb.TryDecodeUtf8([ref]$u8Fb)) {
+                        $source = [System.Text.Encoding]::GetEncoding(28591).GetString($rawRootFallback)
+                        $state['SourceIsRawBytes'] = $true
+                    }
+                } catch {}
             }
         }
         # Root compilation uses the same compile-only entry as future nested units.

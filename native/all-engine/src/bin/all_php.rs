@@ -211,21 +211,45 @@ fn main() -> ExitCode {
     // 3. Fall back to ALL's own PHP adapter (`languages/php.ps1` / `ALL_PHP_v3_12_adapter.ps1`) — NEVER stock `php.exe`!
     if let Some(adapter) = locate_all_php_adapter() {
         let code_b64 = base64_encode(&source_bytes);
+        let is_utf8 = std::str::from_utf8(&source_bytes).is_ok();
+        let mut ini_lit = String::from("@{");
+        for (k, v) in &ini {
+            ini_lit.push_str(&format!("'{}'='{}';", k.replace('\'', "''"), v.replace('\'', "''")));
+        }
+        ini_lit.push('}');
+        let mut args_lit = String::from("@(");
+        for (idx, a) in full_argv.iter().enumerate() {
+            if idx > 0 {
+                args_lit.push(',');
+            }
+            args_lit.push_str(&format!("'{}'", a.replace('\'', "''")));
+        }
+        args_lit.push(')');
+        let decode_expr = if is_utf8 {
+            format!("[System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{}'))", code_b64)
+        } else {
+            format!("[System.Text.Encoding]::GetEncoding(28591).GetString([Convert]::FromBase64String('{}'))", code_b64)
+        };
+        let raw_flag = if is_utf8 { "$false" } else { "$true" };
         let ps_cmd = format!(
             "$ErrorActionPreference='Stop'; \
              $ad = & '{}'; \
              $outMs = [System.IO.MemoryStream]::new(); \
              $errMs = [System.IO.MemoryStream]::new(); \
-             $ini = @{{}}; \
-             $ctx = @{{ SourceMode='file'; SourcePath='{}'; OutputByteStream=$outMs; ErrorByteStream=$errMs; InitialIni=$ini; ScriptArguments=@() }}; \
-             $src = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{}')); \
+             $ini = {}; \
+             $sargs = [string[]]{}; \
+             $ctx = @{{ SourceMode='file'; SourcePath='{}'; OutputByteStream=$outMs; ErrorByteStream=$errMs; InitialIni=$ini; ScriptArguments=$sargs; SourceIsRawBytes={} }}; \
+             $src = {}; \
              & $ad.Run -Code $src -PhpDiagnostics -CliContext $ctx; \
              $rawOut = $outMs.ToArray(); if ($rawOut.Length -gt 0) {{ [Console]::OpenStandardOutput().Write($rawOut, 0, $rawOut.Length) }}; \
              $rawErr = $errMs.ToArray(); if ($rawErr.Length -gt 0) {{ [Console]::OpenStandardError().Write($rawErr, 0, $rawErr.Length) }}; \
              exit ([int]$ctx['ExitCode'])",
             adapter.to_string_lossy().replace('\'', "''"),
+            ini_lit,
+            args_lit,
             source_path.replace('\'', "''"),
-            code_b64
+            raw_flag,
+            decode_expr
         );
         let shells: &[&str] = if cfg!(windows) { &["pwsh.exe", "powershell.exe"] } else { &["pwsh"] };
         for shell in shells {

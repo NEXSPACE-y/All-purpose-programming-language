@@ -1322,6 +1322,239 @@ namespace AllPhp.RandomRuntime
             return outBuf.ToArray();
         }
 
+        public static object[] UnpackBoxed(string format, byte[] data, int offset)
+        {
+            if (data == null) data = new byte[0];
+            if (offset < 0 || offset > data.Length)
+            {
+                throw new PhpRandomValueException("unpack(): Argument #3 ($offset) must be contained in argument #2 ($string)");
+            }
+            if (string.IsNullOrEmpty(format)) return new object[0];
+
+            List<object> pairs = new List<object>(); // [keyStringOrLong, valueObject, ...]
+            string[] segments = format.Split('/');
+            int pos = offset;
+            for (int si = 0; si < segments.Length; si++)
+            {
+                string seg = segments[si];
+                if (string.IsNullOrEmpty(seg)) continue;
+                int siPos = 0;
+                while (siPos < seg.Length && char.IsWhiteSpace(seg[siPos])) siPos++;
+                if (siPos >= seg.Length) continue;
+                char code = seg[siPos++];
+                bool isStar = false;
+                int rep = 1;
+                bool hasRep = false;
+                if (siPos < seg.Length)
+                {
+                    if (seg[siPos] == '*')
+                    {
+                        isStar = true;
+                        hasRep = true;
+                        siPos++;
+                    }
+                    else if (seg[siPos] >= '0' && seg[siPos] <= '9')
+                    {
+                        int dStart = siPos;
+                        while (siPos < seg.Length && seg[siPos] >= '0' && seg[siPos] <= '9') siPos++;
+                        rep = int.Parse(seg.Substring(dStart, siPos - dStart), CultureInfo.InvariantCulture);
+                        hasRep = true;
+                    }
+                }
+                string label = seg.Substring(siPos);
+
+                if (code == 'a' || code == 'A' || code == 'Z')
+                {
+                    int avail = data.Length - pos;
+                    int take = isStar ? avail : Math.Min(rep, avail);
+                    if (!isStar && avail < rep)
+                    {
+                        throw new PhpRandomValueException("unpack(): Type " + code + ": not enough input values, need " + rep + " values, only " + avail + " left");
+                    }
+                    int endIdx = pos + take;
+                    if (code == 'A')
+                    {
+                        while (endIdx > pos && (data[endIdx - 1] == 0x20 || data[endIdx - 1] == 0x00 || data[endIdx - 1] == 0x09 || data[endIdx - 1] == 0x0A || data[endIdx - 1] == 0x0D || data[endIdx - 1] == 0x0B))
+                        {
+                            endIdx--;
+                        }
+                    }
+                    else if (code == 'Z')
+                    {
+                        int z = pos;
+                        while (z < endIdx && data[z] != 0) z++;
+                        endIdx = z;
+                    }
+                    byte[] slice = new byte[endIdx - pos];
+                    if (slice.Length > 0) Buffer.BlockCopy(data, pos, slice, 0, slice.Length);
+                    pos += take;
+                    object k = string.IsNullOrEmpty(label) ? (object)1L : (object)label;
+                    pairs.Add(k);
+                    pairs.Add(slice);
+                    continue;
+                }
+                if (code == 'h' || code == 'H')
+                {
+                    int availNib = (data.Length - pos) * 2;
+                    int nibs = isStar ? availNib : rep;
+                    if (!isStar && availNib < nibs)
+                    {
+                        throw new PhpRandomValueException("unpack(): Type " + code + ": not enough input values, need " + ((nibs + 1) / 2) + " values, only " + (data.Length - pos) + " left");
+                    }
+                    StringBuilder hs = new StringBuilder(nibs);
+                    const string hex = "0123456789abcdef";
+                    int done = 0;
+                    while (done < nibs && pos < data.Length)
+                    {
+                        byte b = data[pos++];
+                        if (code == 'h')
+                        {
+                            hs.Append(hex[b & 0x0F]);
+                            done++;
+                            if (done < nibs) { hs.Append(hex[(b >> 4) & 0x0F]); done++; }
+                        }
+                        else
+                        {
+                            hs.Append(hex[(b >> 4) & 0x0F]);
+                            done++;
+                            if (done < nibs) { hs.Append(hex[b & 0x0F]); done++; }
+                        }
+                    }
+                    object k = string.IsNullOrEmpty(label) ? (object)1L : (object)label;
+                    pairs.Add(k);
+                    pairs.Add(Encoding.ASCII.GetBytes(hs.ToString()));
+                    continue;
+                }
+                if (code == 'x')
+                {
+                    int n = isStar ? (data.Length - pos) : rep;
+                    if (pos + n > data.Length) throw new PhpRandomValueException("unpack(): Type x: not enough input");
+                    pos += n;
+                    continue;
+                }
+                if (code == 'X')
+                {
+                    int n = isStar ? pos : rep;
+                    if (n > pos) throw new PhpRandomValueException("unpack(): Type X: outside of string");
+                    pos -= n;
+                    continue;
+                }
+                if (code == '@')
+                {
+                    int target = isStar ? 0 : rep;
+                    if (target > data.Length) throw new PhpRandomValueException("unpack(): Type @: outside of string");
+                    pos = target;
+                    continue;
+                }
+
+                int elemSize = UnpackElemSize(code);
+                if (elemSize <= 0)
+                {
+                    throw new PhpRandomValueException("unpack(): Invalid format type " + code);
+                }
+                int maxItems = (data.Length - pos) / elemSize;
+                int count = isStar ? maxItems : rep;
+                if (!isStar && count > maxItems)
+                {
+                    throw new PhpRandomValueException("unpack(): Type " + code + ": not enough input values, need " + (count * elemSize) + " values, only " + (data.Length - pos) + " left");
+                }
+                bool multiKey = (hasRep && (isStar || rep != 1)) || string.IsNullOrEmpty(label);
+                for (int r = 0; r < count; r++)
+                {
+                    object val = UnpackOne(code, data, pos);
+                    pos += elemSize;
+                    object keyObj;
+                    if (string.IsNullOrEmpty(label))
+                    {
+                        keyObj = (long)(r + 1);
+                    }
+                    else if (multiKey)
+                    {
+                        keyObj = label + (r + 1).ToString(CultureInfo.InvariantCulture);
+                    }
+                    else
+                    {
+                        keyObj = label;
+                    }
+                    pairs.Add(keyObj);
+                    pairs.Add(val);
+                }
+            }
+            return pairs.ToArray();
+        }
+
+        private static int UnpackElemSize(char code)
+        {
+            switch (code)
+            {
+                case 'c': case 'C': return 1;
+                case 's': case 'S': case 'n': case 'v': return 2;
+                case 'i': case 'I': case 'l': case 'L': case 'N': case 'V': case 'f': case 'g': case 'G': return 4;
+                case 'q': case 'Q': case 'J': case 'P': case 'd': case 'e': case 'E': return 8;
+                default: return 0;
+            }
+        }
+
+        private static object UnpackOne(char code, byte[] d, int p)
+        {
+            switch (code)
+            {
+                case 'c': return (long)(sbyte)d[p];
+                case 'C': return (long)d[p];
+                case 's': return (long)(short)(d[p] | (d[p + 1] << 8));
+                case 'S':
+                case 'v': return (long)(ushort)(d[p] | (d[p + 1] << 8));
+                case 'n': return (long)(ushort)((d[p] << 8) | d[p + 1]);
+                case 'i':
+                case 'l': return (long)(int)(d[p] | (d[p + 1] << 8) | (d[p + 2] << 16) | (d[p + 3] << 24));
+                case 'I':
+                case 'L':
+                case 'V': return (long)(uint)(d[p] | (d[p + 1] << 8) | (d[p + 2] << 16) | (d[p + 3] << 24));
+                case 'N': return (long)(uint)((d[p] << 24) | (d[p + 1] << 16) | (d[p + 2] << 8) | d[p + 3]);
+                case 'q':
+                {
+                    ulong u = 0;
+                    for (int b = 0; b < 8; b++) u |= ((ulong)d[p + b]) << (b * 8);
+                    return unchecked((long)u);
+                }
+                case 'Q':
+                case 'P':
+                {
+                    ulong u = 0;
+                    for (int b = 0; b < 8; b++) u |= ((ulong)d[p + b]) << (b * 8);
+                    return unchecked((long)u);
+                }
+                case 'J':
+                {
+                    ulong u = 0;
+                    for (int b = 0; b < 8; b++) u = (u << 8) | d[p + b];
+                    return unchecked((long)u);
+                }
+                case 'f':
+                case 'g':
+                {
+                    return (double)BitConverter.ToSingle(d, p);
+                }
+                case 'G':
+                {
+                    byte[] tmp = new byte[] { d[p + 3], d[p + 2], d[p + 1], d[p] };
+                    return (double)BitConverter.ToSingle(tmp, 0);
+                }
+                case 'd':
+                case 'e':
+                {
+                    return BitConverter.ToDouble(d, p);
+                }
+                case 'E':
+                {
+                    byte[] tmp = new byte[8];
+                    for (int b = 0; b < 8; b++) tmp[b] = d[p + 7 - b];
+                    return BitConverter.ToDouble(tmp, 0);
+                }
+                default: return 0L;
+            }
+        }
+
         private static int HexVal(byte b)
         {
             if (b >= '0' && b <= '9') return b - '0';

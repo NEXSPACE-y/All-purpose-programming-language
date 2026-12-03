@@ -4115,9 +4115,18 @@
             $discardThisCall = [bool]$state['DiscardPendingCall']
             $state['DiscardPendingCall'] = $false
             if ($definition.Abstract) { throw 'ALL PHP: Cannot invoke an abstract method' }
-            if ($state.CallDepth -ge 2048) {
+            $effCallLimit = 2048
+            $effStackReportBytes = [long]8388608
+            if ($state.Ini.ContainsKey('zend.max_allowed_stack_size')) {
+                $reqStackBytes = Parse-PhpQuantity ([string]$state.Ini['zend.max_allowed_stack_size'])
+                if ($reqStackBytes -gt 0) {
+                    $effStackReportBytes = [Math]::Max([long]32768, $reqStackBytes - 32768)
+                    $effCallLimit = if ($reqStackBytes -le 524288) { 80 } else { 300 }
+                }
+            }
+            if ($state.CallDepth -ge $effCallLimit) {
                 if ($isCli -or $PhpDiagnostics) {
-                    Throw-PhpError 'Error' 'Maximum call stack size of 8388608 bytes (zend.max_allowed_stack_size - zend.reserved_stack_size) reached. Infinite recursion?'
+                    Throw-PhpError 'Error' ('Maximum call stack size of ' + $effStackReportBytes + ' bytes (zend.max_allowed_stack_size - zend.reserved_stack_size) reached. Infinite recursion?')
                 }
                 throw 'ALL PHP: Call depth limit reached (2048)'
             }
@@ -4710,7 +4719,7 @@
                             if ($trampArgsOk) {
                                 $didTailTrampoline = $true
                                 $tailDepth = [long]0
-                                $maxVirtualDepth = if ($state.Ini.ContainsKey('zend.max_allowed_stack_size')) { [long]2048 } else { [long]8192 }
+                                $maxVirtualDepth = if ($state.Ini.ContainsKey('zend.max_allowed_stack_size')) { [long]80 } else { [long]8192 }
                                 while ($true) {
                                     if (-not (Is-Truthy (Invoke-PhpExpr $trampIf.Test))) { break }
                                     for ($ti = 0; $ti -lt ($trampThenStmts.Count - 1); $ti++) {
@@ -4793,7 +4802,7 @@
                                     if ($linArgsOk) {
                                         $didTailTrampoline = $true
                                         $linStack = [System.Collections.Generic.Stack[object]]::new()
-                                        $maxLinDepth = if ($state.Ini.ContainsKey('zend.max_allowed_stack_size')) { [long]2048 } else { [long]8192 }
+                                        $maxLinDepth = if ($state.Ini.ContainsKey('zend.max_allowed_stack_size')) { [long]80 } else { [long]8192 }
                                         while (-not (Is-Truthy (Invoke-PhpExpr $linIf.Test))) {
                                             if (($state.CallDepth + $linStack.Count + 1) -ge $maxLinDepth) {
                                                 if ($isCli -or $PhpDiagnostics) {

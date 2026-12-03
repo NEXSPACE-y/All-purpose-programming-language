@@ -3913,14 +3913,38 @@ impl<'a> Vm<'a> {
                         | "readline_redisplay"
                         | "readline_on_new_line"
                 );
-                Ok(PhpVal::Bool(is_rl || self.functions.contains_key(&fn_low) || is_fast_vm_builtin(&fn_low)))
+                let is_mb = matches!(
+                    fn_low.as_str(),
+                    "mb_convert_encoding" | "mb_strlen" | "mb_substr" | "mb_strcut"
+                        | "mb_strpos" | "mb_strrpos" | "mb_stripos" | "mb_strripos"
+                        | "mb_strstr" | "mb_stristr" | "mb_strrchr" | "mb_strrichr"
+                        | "mb_substr_count" | "mb_str_split" | "mb_strwidth" | "mb_strimwidth"
+                        | "mb_str_pad" | "mb_trim" | "mb_ltrim" | "mb_rtrim"
+                        | "mb_ucfirst" | "mb_lcfirst" | "mb_ord" | "mb_chr" | "mb_scrub"
+                        | "mb_check_encoding" | "mb_convert_case" | "mb_strtoupper" | "mb_strtolower"
+                        | "mb_convert_kana" | "mb_convert_variables" | "mb_detect_encoding" | "mb_detect_order"
+                        | "mb_internal_encoding" | "mb_substitute_character" | "mb_language"
+                        | "mb_http_input" | "mb_http_output" | "mb_get_info" | "mb_list_encodings"
+                        | "mb_encoding_aliases" | "mb_preferred_mime_name"
+                        | "mb_encode_numericentity" | "mb_decode_numericentity"
+                        | "mb_encode_mimeheader" | "mb_decode_mimeheader"
+                        | "mb_parse_str" | "mb_output_handler" | "mb_send_mail"
+                        | "mb_regex_encoding" | "mb_regex_set_options"
+                        | "mb_ereg" | "mb_eregi" | "mb_ereg_match"
+                        | "mb_ereg_replace" | "mb_eregi_replace" | "mb_ereg_replace_callback" | "mb_split"
+                        | "mb_ereg_search" | "mb_ereg_search_init" | "mb_ereg_search_pos"
+                        | "mb_ereg_search_regs" | "mb_ereg_search_getpos" | "mb_ereg_search_setpos"
+                        | "mb_ereg_search_getregs"
+                );
+                let is_std_extra = matches!(fn_low.as_str(), "shuffle" | "unpack");
+                Ok(PhpVal::Bool(is_rl || is_mb || is_std_extra || self.functions.contains_key(&fn_low) || is_fast_vm_builtin(&fn_low)))
             }
             "extension_loaded" => {
                 let [n] = expect_1(args, "extension_loaded")?;
                 let ext = String::from_utf8_lossy(&n.to_bytes()?).to_ascii_lowercase();
                 let loaded = matches!(
                     ext.as_str(),
-                    "core" | "date" | "pcre" | "reflection" | "spl" | "standard" | "json" | "filter" | "hash" | "random" | "ctype" | "tokenizer" | "uri" | "calendar" | "bcmath" | "xmlwriter" | "iconv" | "libxml" | "xmlreader" | "xml" | "zlib" | "gmp" | "bz2" | "zip" | "simplexml" | "sqlite3" | "pdo" | "pdo_sqlite" | "session" | "readline"
+                    "core" | "date" | "pcre" | "reflection" | "spl" | "standard" | "json" | "filter" | "hash" | "random" | "ctype" | "tokenizer" | "uri" | "calendar" | "bcmath" | "xmlwriter" | "iconv" | "libxml" | "xmlreader" | "xml" | "zlib" | "gmp" | "bz2" | "zip" | "simplexml" | "sqlite3" | "pdo" | "pdo_sqlite" | "session" | "readline" | "mbstring"
                 );
                 Ok(PhpVal::Bool(loaded))
             }

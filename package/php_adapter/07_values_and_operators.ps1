@@ -1781,6 +1781,10 @@
         }
         function Ensure-PhpTraversalStorageReady($array) {
             $storage = $array.TraversalStorage
+            if ($null -eq $storage) {
+                $storage = New-PhpTraversalStorage
+                $array.TraversalStorage = $storage
+            }
             if ($array.Items.Count -gt 0 -and $storage.Entries.Count -eq 0) {
                 foreach ($k in $array.Items.Keys) {
                     $entry = [pscustomobject]@{Identity=[object]::new();Key=$k;Live=$true}
@@ -1805,12 +1809,13 @@
             }
         }
         function Copy-PhpTraversalStorage($source,$copy) {
+            if ($null -eq $source.TraversalStorage) { Ensure-PhpTraversalStorageReady $source }
             $storage=$source.TraversalStorage;$storage.Shared=$true
             $copy.TraversalStorage=$storage;Add-PhpTraversalMember $storage $copy
         }
         function Separate-PhpTraversalStorage($array) {
             $old=$array.TraversalStorage
-            if(-not$old.Shared){return}
+            if($null -eq $old -or -not$old.Shared){return}
             Ensure-PhpTraversalStorageReady $array
             $replacement=New-PhpTraversalStorage
             foreach($entry in $old.Entries){

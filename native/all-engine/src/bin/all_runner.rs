@@ -20,6 +20,7 @@ pub struct PhptCase {
     pub path: PathBuf,
     pub title: String,
     pub code: String,
+    pub code_raw: Vec<u8>,
     pub expect: Option<String>,
     pub expectf: Option<String>,
     pub expect_regex: Option<String>,
@@ -77,6 +78,7 @@ fn normalize_lexical_path(p: &Path) -> PathBuf {
 
 pub fn parse_phpt(path: &Path) -> Option<PhptCase> {
     let raw = fs::read(path).ok()?;
+    let raw_is_utf8 = std::str::from_utf8(&raw).is_ok();
     let text = decode_phpt_bytes(&raw).replace("\r\n", "\n");
     let mut current_sec = String::new();
     let mut sections: HashMap<String, String> = HashMap::new();
@@ -146,6 +148,20 @@ pub fn parse_phpt(path: &Path) -> Option<PhptCase> {
         }
     }
 
+    let fix_sec = |s: String| -> String {
+        if raw_is_utf8 {
+            s
+        } else {
+            let b: Vec<u8> = s.chars().map(|c| c as u8).collect();
+            decode_phpt_bytes(&b)
+        }
+    };
+    let code_raw: Vec<u8> = if raw_is_utf8 {
+        code.as_bytes().to_vec()
+    } else {
+        code.chars().map(|c| c as u8).collect()
+    };
+    let title = fix_sec(title);
     let read_external = |key: &str| -> Option<String> {
         let rel = sections.get(key)?.trim();
         if rel.is_empty() {
@@ -155,9 +171,9 @@ pub fn parse_phpt(path: &Path) -> Option<PhptCase> {
         let bytes = fs::read(&ext_path).ok()?;
         Some(decode_phpt_bytes(&bytes).replace("\r\n", "\n"))
     };
-    let expect = sections.get("EXPECT").cloned().or_else(|| read_external("EXPECT_EXTERNAL"));
-    let expectf = sections.get("EXPECTF").cloned().or_else(|| read_external("EXPECTF_EXTERNAL"));
-    let expect_regex = sections.get("EXPECTREGEX").cloned().or_else(|| read_external("EXPECTREGEX_EXTERNAL"));
+    let expect = sections.get("EXPECT").cloned().map(&fix_sec).or_else(|| read_external("EXPECT_EXTERNAL"));
+    let expectf = sections.get("EXPECTF").cloned().map(&fix_sec).or_else(|| read_external("EXPECTF_EXTERNAL"));
+    let expect_regex = sections.get("EXPECTREGEX").cloned().map(&fix_sec).or_else(|| read_external("EXPECTREGEX_EXTERNAL"));
     let has_conflicts = sections.contains_key("CONFLICTS")
         || path.parent().is_some_and(|p| p.join("open_basedir.inc").exists())
         || path
@@ -177,6 +193,7 @@ pub fn parse_phpt(path: &Path) -> Option<PhptCase> {
         path: path.to_path_buf(),
         title,
         code,
+        code_raw,
         expect,
         expectf,
         expect_regex,
@@ -1309,7 +1326,7 @@ function Parse-PhptEnv([string]$envText) {
     return $tbl
 }
 
-function Invoke-PhptSnippet([string]$code, [string]$sourcePath, $iniMap, [string[]]$scriptArgs, [string]$stdinText = '', $envMap = $null, [string]$captureStdio = '') {
+function Invoke-PhptSnippet([string]$code, [string]$sourcePath, $iniMap, [string[]]$scriptArgs, [string]$stdinText = '', $envMap = $null, [string]$captureStdio = '', [bool]$isRawSource = $false) {
     $mem = [System.IO.MemoryStream]::new()
     $swOut = [System.IO.StringWriter]::new([System.Globalization.CultureInfo]::InvariantCulture)
     $swErr = [System.IO.StringWriter]::new([System.Globalization.CultureInfo]::InvariantCulture)
@@ -1331,6 +1348,9 @@ function Invoke-PhptSnippet([string]$code, [string]$sourcePath, $iniMap, [string
         ErrorByteStream = $mem
         InitialIni = $iniMap
         ScriptArguments = $scriptArgs
+    }
+    if ($isRawSource) {
+        $ctx['SourceIsRawBytes'] = $true
     }
     if ($stdinText.Length -gt 0) {
         $ctx['StdinText'] = $stdinText
@@ -1434,17 +1454,24 @@ foreach ($c in @($cases)) {
     }
 
     $stdinText = if ($c.stdin_b64) { [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([string]$c.stdin_b64)) } else { '' }
-    $fileCode = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([string]$c.code_b64))
+    [byte[]]$rawCodeBytes = [Convert]::FromBase64String([string]$c.code_b64)
+    $isRawCode = $false
+    try {
+        $fileCode = [System.Text.UTF8Encoding]::new($false, $true).GetString($rawCodeBytes)
+    } catch {
+        $fileCode = [System.Text.Encoding]::GetEncoding(28591).GetString($rawCodeBytes)
+        $isRawCode = $true
+    }
     $createdTempPhp = $false
     if ($sourcePath.Length -gt 0 -and -not [System.IO.File]::Exists($sourcePath)) {
         try {
-            [System.IO.File]::WriteAllText($sourcePath, $fileCode, [System.Text.UTF8Encoding]::new($false))
+            [System.IO.File]::WriteAllBytes($sourcePath, $rawCodeBytes)
             $createdTempPhp = $true
         } catch {}
     }
     $capStdio = if ($c.capture_stdio) { [string]$c.capture_stdio } else { '' }
     try {
-        $runRes = Invoke-PhptSnippet $fileCode $sourcePath $iniMap $scriptArgs $stdinText $envMap $capStdio
+        $runRes = Invoke-PhptSnippet $fileCode $sourcePath $iniMap $scriptArgs $stdinText $envMap $capStdio $isRawCode
     } finally {
         if ($createdTempPhp) {
             try { [System.IO.File]::Delete($sourcePath) } catch {}
@@ -1520,7 +1547,7 @@ fn default_adapter_path() -> PathBuf {
 
 fn run_oracle_php(oracle: &Path, case: &PhptCase, tmp_dir: &Path, id: usize) -> Option<String> {
     let script_path = tmp_dir.join(format!("oracle_{}.php", id));
-    if fs::write(&script_path, case.code.as_bytes()).is_err() {
+    if fs::write(&script_path, &case.code_raw).is_err() {
         return None;
     }
     let mut cmd = Command::new(oracle);
@@ -1653,7 +1680,7 @@ fn run_worker_batch(
                 .as_deref()
                 .map(|s| base64_encode(s.as_bytes()))
                 .unwrap_or_default();
-            let code_b64 = base64_encode(case.code.as_bytes());
+            let code_b64 = base64_encode(&case.code_raw);
             let unsup_sec = case.unsupported_section.as_deref().unwrap_or("");
             let cap_stdio = case.capture_stdio.as_deref().unwrap_or("");
 
@@ -2175,16 +2202,45 @@ fn try_execute_phpt_native(idx: usize, case: &PhptCase) -> Option<WorkerCaseResu
         });
     }
 
-    let main_res = std::panic::catch_unwind(|| {
-        all_engine::php_vm::execute_php_script(
-            &case.code,
-            &source_path_str,
-            &ini,
-            &script_args,
-            &[],
-        )
-    })
-    .ok()?;
+    if std::str::from_utf8(&case.code_raw).is_ok() {
+        let main_res = std::panic::catch_unwind(|| {
+            all_engine::php_vm::execute_php_script(
+                &case.code,
+                &source_path_str,
+                &ini,
+                &script_args,
+                &[],
+            )
+        })
+        .ok()?;
+        if let all_engine::php_vm::PhpVmOutcome::Executed { output, .. } = main_res {
+            let out_str = String::from_utf8_lossy(&output).into_owned();
+            if match_phpt_output(&out_str, case) {
+                let run_clean_ok = match case.clean {
+                    Some(ref clean_code) if !clean_code.is_empty() => std::panic::catch_unwind(|| {
+                        all_engine::php_vm::execute_php_script(
+                            clean_code,
+                            &source_path_str,
+                            &ini,
+                            &script_args,
+                            &[],
+                        )
+                    })
+                    .is_ok_and(|r| matches!(r, all_engine::php_vm::PhpVmOutcome::Executed { .. })),
+                    _ => true,
+                };
+                if !run_clean_ok {
+                    return None;
+                }
+                return Some(WorkerCaseResult {
+                    index: idx,
+                    status: "executed".to_string(),
+                    output: out_str,
+                    error: String::new(),
+                });
+            }
+        }
+    }
 
     let run_clean_in_rust = || -> bool {
         let Some(ref clean_code) = case.clean else {
@@ -2205,24 +2261,9 @@ fn try_execute_phpt_native(idx: usize, case: &PhptCase) -> Option<WorkerCaseResu
         matches!(clean_res, Ok(all_engine::php_vm::PhpVmOutcome::Executed { .. }))
     };
 
-    if let all_engine::php_vm::PhpVmOutcome::Executed { output, .. } = main_res {
-        let out_str = String::from_utf8_lossy(&output).into_owned();
-        if match_phpt_output(&out_str, case) {
-            if !run_clean_in_rust() {
-                return None;
-            }
-            return Some(WorkerCaseResult {
-                index: idx,
-                status: "executed".to_string(),
-                output: out_str,
-                error: String::new(),
-            });
-        }
-    }
-
     let vm_res = std::panic::catch_unwind(|| {
         all_engine::vm::try_run_bytecode_vm(
-            case.code.as_bytes(),
+            &case.code_raw,
             &source_path_str,
             &ini,
             &script_args,
