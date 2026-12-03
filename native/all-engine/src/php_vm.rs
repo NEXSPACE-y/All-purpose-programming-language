@@ -3953,14 +3953,18 @@ impl<'a> Vm<'a> {
                     fn_low.as_str(),
                     "shmop_open" | "shmop_read" | "shmop_close" | "shmop_size" | "shmop_write" | "shmop_delete" | "ftok"
                 );
-                Ok(PhpVal::Bool(is_rl || is_mb || is_std_extra || is_exif || is_fileinfo || is_gettext || is_shmop || self.functions.contains_key(&fn_low) || is_fast_vm_builtin(&fn_low)))
+                let is_dba = matches!(
+                    fn_low.as_str(),
+                    "dba_open" | "dba_popen" | "dba_close" | "dba_exists" | "dba_fetch" | "dba_insert" | "dba_replace" | "dba_delete" | "dba_firstkey" | "dba_nextkey" | "dba_key_split" | "dba_handlers" | "dba_list" | "dba_optimize" | "dba_sync"
+                );
+                Ok(PhpVal::Bool(is_rl || is_mb || is_std_extra || is_exif || is_fileinfo || is_gettext || is_shmop || is_dba || self.functions.contains_key(&fn_low) || is_fast_vm_builtin(&fn_low)))
             }
             "extension_loaded" => {
                 let [n] = expect_1(args, "extension_loaded")?;
                 let ext = String::from_utf8_lossy(&n.to_bytes()?).to_ascii_lowercase();
                 let loaded = matches!(
                     ext.as_str(),
-                    "core" | "date" | "pcre" | "reflection" | "spl" | "standard" | "json" | "filter" | "hash" | "random" | "ctype" | "tokenizer" | "uri" | "calendar" | "bcmath" | "xmlwriter" | "iconv" | "libxml" | "xmlreader" | "xml" | "zlib" | "gmp" | "bz2" | "zip" | "simplexml" | "sqlite3" | "pdo" | "pdo_sqlite" | "session" | "readline" | "mbstring" | "exif" | "fileinfo" | "gettext" | "shmop"
+                    "core" | "date" | "pcre" | "reflection" | "spl" | "standard" | "json" | "filter" | "hash" | "random" | "ctype" | "tokenizer" | "uri" | "calendar" | "bcmath" | "xmlwriter" | "iconv" | "libxml" | "xmlreader" | "xml" | "zlib" | "gmp" | "bz2" | "zip" | "simplexml" | "sqlite3" | "pdo" | "pdo_sqlite" | "session" | "readline" | "mbstring" | "exif" | "fileinfo" | "gettext" | "shmop" | "dba"
                 );
                 Ok(PhpVal::Bool(loaded))
             }

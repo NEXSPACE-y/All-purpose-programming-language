@@ -2773,6 +2773,12 @@
                 default { return $null }
             }
         }
+        function Get-PhpDbaIniDefault([string]$iniName) {
+            switch -Exact -CaseSensitive ($iniName) {
+                'dba.default_handler' { return 'flatfile' }
+                default { return $null }
+            }
+        }
         function Convert-PhpExifEntry($ent) {
             switch -Exact -CaseSensitive ([string]$ent.Kind) {
                 'null' { return $null }
@@ -3194,6 +3200,205 @@
                 Throw-PhpError 'TypeError' ($caller + '(): Argument #1 ($shmop) must be of type Shmop, ' + (Get-PhpBuiltinTypeName $sv) + ' given')
             }
             return $sv
+        }
+        function Get-PhpDbaState {
+            if (-not $state.ContainsKey('Dba') -or $null -eq $state['Dba']) {
+                $state['Dba'] = @{
+                    OpenConns = [System.Collections.Generic.List[object]]::new()
+                    PersistentHandles = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                }
+            }
+            return $state['Dba']
+        }
+        function Assert-PhpDbaConnection($val, [string]$caller, [int]$argIdx = 1) {
+            $cv = $val; if (Is-PhpRefCell $cv) { $cv = $cv.Value }
+            $paramName = if ($argIdx -eq 2 -or $argIdx -eq 3 -or $argIdx -eq 1) { 'dba' } else { 'dba' }
+            if (-not (Is-PhpObject $cv) -or $cv.Class -cne 'Dba\Connection' -or -not $cv.PSObject.Properties['DbaMeta']) {
+                Throw-PhpError 'TypeError' ($caller + '(): Argument #' + $argIdx + ' ($' + $paramName + ') must be of type Dba\Connection, ' + (Get-PhpBuiltinTypeName $cv) + ' given')
+            }
+            if ([bool]$cv.DbaMeta.ConnClosed) {
+                Throw-PhpError 'Error' 'DBA connection has already been closed'
+            }
+            return $cv
+        }
+        function ConvertTo-PhpDbaKeyBytes($val, [string]$caller, [int]$argIdx = 1, [string]$paramName = 'key') {
+            $kv = $val; if (Is-PhpRefCell $kv) { $kv = $kv.Value }
+            if (Is-PhpArray $kv) {
+                if ($kv.Items.Count -ne 2) {
+                    Throw-PhpError 'Error' ($caller + '(): Argument #' + $argIdx + ' ($' + $paramName + ') must have exactly two elements: "key" and "name"')
+                }
+                $parts = [System.Collections.Generic.List[byte[]]]::new(2)
+                foreach ($rawItem in $kv.Items.Values) {
+                    $iv = $rawItem; if (Is-PhpRefCell $iv) { $iv = $iv.Value }
+                    $bItem = if ($null -eq $iv) { [byte[]]@() } else { (To-PhpBytes $iv).ToArray() }
+                    [void]$parts.Add($bItem)
+                }
+                $gB = $parts[0]
+                $nB = $parts[1]
+                if ($gB.Length -eq 0) {
+                    return (,$nB)
+                }
+                $out = [byte[]]::new($gB.Length + 2 + $nB.Length)
+                $out[0] = [byte][char]'['
+                [Array]::Copy($gB, 0, $out, 1, $gB.Length)
+                $out[1 + $gB.Length] = [byte][char]']'
+                if ($nB.Length -gt 0) { [Array]::Copy($nB, 0, $out, 2 + $gB.Length, $nB.Length) }
+                return (,$out)
+            }
+            return (,(ConvertTo-PhpBuiltinBytes $kv $caller $argIdx $paramName 'array|string').ToArray())
+        }
+        function Invoke-PhpDbaOpen($callArgs, [string]$caller, [bool]$isPersistent) {
+            if ($callArgs.Count -lt 2 -or $callArgs.Count -gt 6) {
+                Throw-PhpError 'ArgumentCountError' ($caller + '() expects between 2 and 6 arguments, ' + $callArgs.Count + ' given')
+            }
+            $pathArr = (ConvertTo-PhpBuiltinBytes $callArgs[0] $caller 1 'path').ToArray()
+            if ([Array]::IndexOf($pathArr, [byte]0) -ge 0) {
+                Throw-PhpError 'ValueError' ($caller + '(): Argument #1 ($path) must not contain any null bytes')
+            }
+            $pathRaw = [System.Text.Encoding]::UTF8.GetString($pathArr)
+            if ($pathRaw.Length -eq 0) {
+                Throw-PhpError 'ValueError' ($caller + '(): Argument #1 ($path) must not be empty')
+            }
+            $modeArr = (ConvertTo-PhpBuiltinBytes $callArgs[1] $caller 2 'mode').ToArray()
+            if ([Array]::IndexOf($modeArr, [byte]0) -ge 0) {
+                Throw-PhpError 'ValueError' ($caller + '(): Argument #2 ($mode) must not contain any null bytes')
+            }
+            $modeRaw = [System.Text.Encoding]::UTF8.GetString($modeArr)
+            if ($modeRaw.Length -eq 0) {
+                Throw-PhpError 'ValueError' ($caller + '(): Argument #2 ($mode) must not be empty')
+            }
+            $hasExplicitHandler = $false
+            $hRaw = $null
+            if ($callArgs.Count -ge 3) {
+                $hv = $callArgs[2]; if (Is-PhpRefCell $hv) { $hv = $hv.Value }
+                if ($null -ne $hv) {
+                    $hasExplicitHandler = $true
+                    $hArr = (ConvertTo-PhpBuiltinBytes $hv $caller 3 'handler').ToArray()
+                    if ([Array]::IndexOf($hArr, [byte]0) -ge 0) {
+                        Throw-PhpError 'ValueError' ($caller + '(): Argument #3 ($handler) must not contain any null bytes')
+                    }
+                    $hRaw = [System.Text.Encoding]::UTF8.GetString($hArr)
+                    if ($hRaw.Length -eq 0) {
+                        Throw-PhpError 'ValueError' ($caller + '(): Argument #3 ($handler) must not be empty')
+                    }
+                }
+            }
+            $mc0 = $modeRaw[0]
+            if ($mc0 -cnotin @([char]'r',[char]'w',[char]'c',[char]'n')) {
+                Throw-PhpError 'ValueError' ($caller + '(): Argument #2 ($mode) first character must be one of "r", "w", "c", or "n"')
+            }
+            $lockChar = [char]'d'
+            $testLock = $false
+            if ($modeRaw.Length -ge 2) {
+                $mc1 = $modeRaw[1]
+                if ($mc1 -cnotin @([char]'d',[char]'l',[char]'-',[char]'t')) {
+                    Throw-PhpError 'ValueError' ($caller + '(): Argument #2 ($mode) second character must be one of "d", "l", "-", or "t"')
+                }
+                if ($mc1 -ceq [char]'t') {
+                    $lockChar = [char]'d'
+                    $testLock = $true
+                } else {
+                    $lockChar = $mc1
+                }
+            }
+            if ($modeRaw.Length -ge 3) {
+                $mc2 = $modeRaw[2]
+                if ($mc2 -cne [char]'t' -or $modeRaw.Length -gt 3 -or $modeRaw[1] -ceq [char]'t') {
+                    Throw-PhpError 'ValueError' ($caller + '(): Argument #2 ($mode) third character must be "t"')
+                }
+                if ($modeRaw[1] -ceq [char]'-') {
+                    Throw-PhpError 'ValueError' ($caller + '(): Argument #2 ($mode) cannot combine mode "-" (no lock) and "t" (test lock)')
+                }
+                $testLock = $true
+            }
+            $perm = if ($callArgs.Count -ge 4) { ConvertTo-PhpBuiltinInteger $callArgs[3] $caller 4 'permission' } else { [long]420 }
+            $mapSize = if ($callArgs.Count -ge 5) { ConvertTo-PhpBuiltinInteger $callArgs[4] $caller 5 'map_size' } else { [long]0 }
+            if ($mapSize -lt 0) {
+                Throw-PhpError 'ValueError' ($caller + '(): Argument #5 ($map_size) must be greater than or equal to 0')
+            }
+            if ($callArgs.Count -ge 6) {
+                $fv = $callArgs[5]; if (Is-PhpRefCell $fv) { $fv = $fv.Value }
+                if ($null -ne $fv) {
+                    $flagsVal = ConvertTo-PhpBuiltinInteger $fv $caller 6 'flags'
+                    if ($flagsVal -lt 0) {
+                        Throw-PhpError 'ValueError' ($caller + '(): Argument #6 ($flags) must be greater than or equal to 0')
+                    }
+                }
+            }
+            $useHandler = $null
+            if ($hasExplicitHandler) {
+                $useHandler = $hRaw
+            } else {
+                $defH = if ($state.Ini.ContainsKey('dba.default_handler')) { [string]$state.Ini['dba.default_handler'] } else { Get-PhpDbaIniDefault 'dba.default_handler' }
+                if ([string]::IsNullOrEmpty($defH)) {
+                    Write-PhpDiagnostic 2 ($caller + '(): No default handler selected')
+                    return $false
+                }
+                $useHandler = $defH
+            }
+            if ($useHandler -cnotin @('cdb','cdb_make','inifile','flatfile')) {
+                Write-PhpDiagnostic 2 ($caller + '(): Handler "' + $useHandler + '" is not available')
+                return $false
+            }
+            if ($pathRaw -match '^(?i)(data:|php://|http://|https://|ftp://|compress\.|phar://)') {
+                Write-PhpDiagnostic 2 ($caller + '(): Driver initialization failed for handler: ' + $useHandler + ': Unable to determine path for locking')
+                return $false
+            }
+            if (-not (Test-PhpOpenBasedir $pathRaw $caller $true)) {
+                return $false
+            }
+            $resolved = Resolve-PhpFilesystemPath $pathRaw ($mc0 -cne [char]'r')
+            $dbaState = Get-PhpDbaState
+            if ($testLock -and [char]$lockChar -cne [char]'-') {
+                foreach ($oc in $dbaState.OpenConns) {
+                    if (-not [bool]$oc.DbaMeta.ConnClosed) {
+                        $oh = $oc.DbaMeta.Handle
+                        if ([string]$oh.FilePath -ceq $resolved -and [char]$oh.LockChar -cne [char]'-' -and (-not $oh.IsReadOnly -or $mc0 -cne [char]'r')) {
+                            Write-PhpDiagnostic 2 ($caller + '(): Unable to establish lock')
+                            return $false
+                        }
+                    }
+                }
+            }
+            $pKey = $null
+            $nativeHandle = $null
+            if ($isPersistent) {
+                $pKey = $useHandler + '|' + $resolved
+                $pEntry = $null
+                if ($dbaState.PersistentHandles.TryGetValue($pKey, [ref]$pEntry) -and $pEntry.RefCount -gt 0 -and -not $pEntry.Handle.Closed) {
+                    $pEntry.RefCount++
+                    $nativeHandle = $pEntry.Handle
+                }
+            }
+            if ($null -eq $nativeHandle) {
+                $failKind = $null
+                $failDetail = $null
+                $nativeHandle = [AllPhp.DbaCore.DbaOps]::Open($useHandler, $resolved, [char]$mc0, [char]$lockChar, $testLock, $isPersistent, [ref]$failKind, [ref]$failDetail)
+                if ($null -eq $nativeHandle) {
+                    if ($failKind -ceq 'stream') {
+                        Write-PhpDiagnostic 2 ($caller + '(' + $pathRaw + '): Failed to open stream: ' + $failDetail)
+                    } elseif ($failKind -ceq 'driver') {
+                        Write-PhpDiagnostic 2 ($caller + '(): Driver initialization failed for handler: ' + $useHandler + ': ' + $failDetail)
+                    } else {
+                        Write-PhpDiagnostic 2 ($caller + '(): ' + $failDetail)
+                    }
+                    return $false
+                }
+                if ($isPersistent) {
+                    $dbaState.PersistentHandles[$pKey] = [pscustomobject]@{ Key=$pKey; Handle=$nativeHandle; RefCount=1 }
+                }
+            }
+            Ensure-PhpPrelude
+            $connObj = Invoke-PhpExpr ([pscustomobject]@{ Kind = 'new'; Name = 'Dba\Connection'; Args = @() })
+            $meta = [pscustomobject]@{
+                Handle = $nativeHandle
+                GivenPath = $pathRaw
+                PersistKey = $pKey
+                ConnClosed = $false
+            }
+            Add-Member -InputObject $connObj -NotePropertyName 'DbaMeta' -NotePropertyValue $meta -Force
+            [void]$dbaState.OpenConns.Add($connObj)
+            return $connObj
         }
         function Read-PhpGettextStringArg($val, [string]$caller, [int]$pIdx, [string]$paramName, [bool]$checkEmpty) {
             $rawArr = (ConvertTo-PhpBuiltinBytes $val $caller $pIdx $paramName).ToArray()
@@ -5935,6 +6140,16 @@
                         $state.Ini[$iniName] = $newVal
                         return $previousEx
                     }
+                    $dbaIniDef = Get-PhpDbaIniDefault $iniName
+                    if ($null -ne $dbaIniDef) {
+                        $previousDba = if ($state.Ini.ContainsKey($iniName)) { $state.Ini[$iniName] } else { $dbaIniDef }
+                        if ($newVal -cne '' -and $newVal -cnotin @('cdb','cdb_make','inifile','flatfile')) {
+                            Write-PhpDiagnostic 2 ('ini_set(): No such handler: ' + $newVal)
+                            return $false
+                        }
+                        $state.Ini[$iniName] = $newVal
+                        return $previousDba
+                    }
                     $state.Ini[$iniName] = $newVal
                     if ($iniName -ceq 'error_reporting') { $state.ErrorReporting = To-PhpInt (To-Number $callArgs[1]) }
                     elseif ($iniName -ceq 'zlib.output_compression') {
@@ -5988,6 +6203,8 @@
                     if ($null -ne $mbDefGet) { return (To-PhpBytes $mbDefGet) }
                     $exifDefGet = Get-PhpExifIniDefault $iniName
                     if ($null -ne $exifDefGet) { return (To-PhpBytes $exifDefGet) }
+                    $dbaDefGet = Get-PhpDbaIniDefault $iniName
+                    if ($null -ne $dbaDefGet) { return (To-PhpBytes $dbaDefGet) }
                     return $false
                 }
                 'ini_restore' {
@@ -6217,14 +6434,14 @@
                 'extension_loaded' {
                     if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('extension_loaded() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
                     $extName = (Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'extension_loaded' 1 'extension')).ToLowerInvariant()
-                    return ($extName -in @('bcmath','bz2','calendar','core','ctype','date','exif','fileinfo','filter','gettext','gmp','hash','iconv','json','libxml','mbstring','pcre','pdo','pdo_sqlite','random','readline','reflection','session','shmop','simplexml','spl','sqlite3','standard','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib'))
+                    return ($extName -in @('bcmath','bz2','calendar','core','ctype','date','dba','exif','fileinfo','filter','gettext','gmp','hash','iconv','json','libxml','mbstring','pcre','pdo','pdo_sqlite','random','readline','reflection','session','shmop','simplexml','spl','sqlite3','standard','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib'))
                 }
                 'get_loaded_extensions' {
                     if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('get_loaded_extensions() expects at most 1 argument, ' + $callArgs.Count + ' given') }
                     $zendExt = if ($callArgs.Count -eq 1) { ConvertTo-PhpBuiltinBoolean $callArgs[0] 'get_loaded_extensions' 1 'zend_extensions' } else { $false }
                     $arr = New-PhpArray
                     if (-not $zendExt) {
-                        foreach ($en in @('Core','bcmath','bz2','calendar','ctype','date','exif','fileinfo','filter','gettext','gmp','hash','iconv','json','libxml','mbstring','pcre','PDO','pdo_sqlite','random','readline','Reflection','session','shmop','SimpleXML','SPL','sqlite3','standard','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib')) {
+                        foreach ($en in @('Core','bcmath','bz2','calendar','ctype','date','dba','exif','fileinfo','filter','gettext','gmp','hash','iconv','json','libxml','mbstring','pcre','PDO','pdo_sqlite','random','readline','Reflection','session','shmop','SimpleXML','SPL','sqlite3','standard','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib')) {
                             Set-PhpArrayItem $arr $null (To-PhpBytes $en) $true
                         }
                     }
@@ -6753,6 +6970,7 @@
                         'fileinfo' { @('finfo_open','finfo_close','finfo_set_flags','finfo_file','finfo_buffer','mime_content_type') }
                         'gettext' { @('textdomain','gettext','_','dgettext','dcgettext','bindtextdomain','ngettext','dngettext','dcngettext','bind_textdomain_codeset') }
                         'shmop' { @('shmop_open','shmop_read','shmop_close','shmop_size','shmop_write','shmop_delete') }
+                        'dba' { @('dba_open','dba_popen','dba_close','dba_exists','dba_fetch','dba_insert','dba_replace','dba_delete','dba_firstkey','dba_nextkey','dba_key_split','dba_handlers','dba_list','dba_optimize','dba_sync') }
                         default { $null }
                     }
                     if ($null -eq $modList) { return $false }
@@ -14978,7 +15196,7 @@
                         [void]$sbInfo.Append("phpinfo()`nPHP Version => 8.5.12`n`n")
                     }
                     if (($piFlags -band 8) -ne 0) {
-                        [void]$sbInfo.Append("SimpleXML`n`nSimpleXML support => enabled`nSchema support => enabled`n`nsqlite3`n`nSQLite3 support => enabled`nSQLite Library => " + [AllPhp.Sqlite3Runtime.Sqlite3Db]::LibVersion() + "`n`nPDO`n`nPDO support => enabled`nPDO drivers => sqlite`n`npdo_sqlite`n`nPDO Driver for SQLite 3.x => enabled`nSQLite Library => " + [AllPhp.Sqlite3Runtime.Sqlite3Db]::LibVersion() + "`n`nxml`n`nXML Support => active`nXML Namespace Support => active`nlibxml2 Version => 2.11.9`n`nzlib`n`nZLib Support => enabled`nStream Wrapper => compress.zlib://`nStream Filter => zlib.inflate, zlib.deflate`nCompiled Version => 1.3.2`nLinked Version => 1.3.2`n`ngmp`n`ngmp support => enabled`nGMP version => 6.0.0`nMPIR version => 3.0.0`n`nbz2`n`nBZip2 Support => Enabled`nStream Wrapper support => compress.bzip2://`nStream Filter support => bzip2.decompress, bzip2.compress`nBZip2 Version => 1.0.8`n`nzip`n`nZip => enabled`nZip version => 1.22.5`nLibzip version => 1.11.2`nBZIP2 compression => Yes`nAES encryption => Yes`n`nfileinfo`n`nfileinfo support => enabled`nlibmagic => 545`n`ngettext`n`nGetText Support => enabled`n`nshmop`n`nshmop support => enabled`n")
+                        [void]$sbInfo.Append("SimpleXML`n`nSimpleXML support => enabled`nSchema support => enabled`n`nsqlite3`n`nSQLite3 support => enabled`nSQLite Library => " + [AllPhp.Sqlite3Runtime.Sqlite3Db]::LibVersion() + "`n`nPDO`n`nPDO support => enabled`nPDO drivers => sqlite`n`npdo_sqlite`n`nPDO Driver for SQLite 3.x => enabled`nSQLite Library => " + [AllPhp.Sqlite3Runtime.Sqlite3Db]::LibVersion() + "`n`nxml`n`nXML Support => active`nXML Namespace Support => active`nlibxml2 Version => 2.11.9`n`nzlib`n`nZLib Support => enabled`nStream Wrapper => compress.zlib://`nStream Filter => zlib.inflate, zlib.deflate`nCompiled Version => 1.3.2`nLinked Version => 1.3.2`n`ngmp`n`ngmp support => enabled`nGMP version => 6.0.0`nMPIR version => 3.0.0`n`nbz2`n`nBZip2 Support => Enabled`nStream Wrapper support => compress.bzip2://`nStream Filter support => bzip2.decompress, bzip2.compress`nBZip2 Version => 1.0.8`n`nzip`n`nZip => enabled`nZip version => 1.22.5`nLibzip version => 1.11.2`nBZIP2 compression => Yes`nAES encryption => Yes`n`nfileinfo`n`nfileinfo support => enabled`nlibmagic => 545`n`ngettext`n`nGetText Support => enabled`n`nshmop`n`nshmop support => enabled`n`ndba`n`nDBA support => enabled`nSupported handlers => cdb cdb_make inifile flatfile `n")
                     }
                     Write-PhpBytes ([AllPhp.ByteValues.PhpBytes]::FromUtf8($sbInfo.ToString()))
                     return $true
@@ -19099,6 +19317,220 @@
                     [void](Assert-PhpShmopObject $callArgs[0] 'shmop_close')
                     Write-PhpDiagnostic 8192 'Function shmop_close() is deprecated since 8.0, as Shmop objects are freed automatically'
                     return $null
+                }
+                'dba_open' {
+                    return (Invoke-PhpDbaOpen $callArgs 'dba_open' $false)
+                }
+                'dba_popen' {
+                    return (Invoke-PhpDbaOpen $callArgs 'dba_popen' $true)
+                }
+                'dba_close' {
+                    if ($callArgs.Count -ne 1) {
+                        Throw-PhpError 'ArgumentCountError' ('dba_close() expects exactly 1 argument, ' + $callArgs.Count + ' given')
+                    }
+                    $connObj = Assert-PhpDbaConnection $callArgs[0] 'dba_close' 1
+                    $meta = $connObj.DbaMeta
+                    $meta.ConnClosed = $true
+                    $dbaState = Get-PhpDbaState
+                    [void]$dbaState.OpenConns.Remove($connObj)
+                    if ($null -ne $meta.PersistKey) {
+                        $pEntry = $null
+                        if ($dbaState.PersistentHandles.TryGetValue([string]$meta.PersistKey, [ref]$pEntry)) {
+                            $pEntry.RefCount--
+                            if ($pEntry.RefCount -le 0) {
+                                [void]$dbaState.PersistentHandles.Remove([string]$meta.PersistKey)
+                                [AllPhp.DbaCore.DbaOps]::Close($meta.Handle)
+                            }
+                        } else {
+                            [AllPhp.DbaCore.DbaOps]::Close($meta.Handle)
+                        }
+                    } else {
+                        [AllPhp.DbaCore.DbaOps]::Close($meta.Handle)
+                    }
+                    return $null
+                }
+                'dba_exists' {
+                    if ($callArgs.Count -ne 2) {
+                        Throw-PhpError 'ArgumentCountError' ('dba_exists() expects exactly 2 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    $connObj = Assert-PhpDbaConnection $callArgs[1] 'dba_exists' 2
+                    $kB = ConvertTo-PhpDbaKeyBytes $callArgs[0] 'dba_exists' 1 'key'
+                    if ($null -eq $kB) { $kB = [byte[]]@() } else { $kB = [byte[]]$kB }
+                    return ([AllPhp.DbaCore.DbaOps]::Exists($connObj.DbaMeta.Handle, $kB))
+                }
+                'dba_fetch' {
+                    if ($callArgs.Count -lt 2 -or $callArgs.Count -gt 3) {
+                        Throw-PhpError 'ArgumentCountError' ('dba_fetch() expects between 2 and 3 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    $a1 = $callArgs[1]; if (Is-PhpRefCell $a1) { $a1 = $a1.Value }
+                    $connObj = $null
+                    $skipVal = [long]0
+                    if ((Is-PhpObject $a1) -and $a1.Class -ceq 'Dba\Connection') {
+                        $connObj = Assert-PhpDbaConnection $a1 'dba_fetch' 2
+                        if ($callArgs.Count -ge 3) {
+                            $skipVal = ConvertTo-PhpBuiltinInteger $callArgs[2] 'dba_fetch' 3 'skip'
+                        }
+                    } elseif ($callArgs.Count -eq 3) {
+                        $a2 = $callArgs[2]; if (Is-PhpRefCell $a2) { $a2 = $a2.Value }
+                        if ((Is-PhpObject $a2) -and $a2.Class -ceq 'Dba\Connection') {
+                            Write-PhpDiagnostic 8192 'Calling dba_fetch() with $dba at the 3rd parameter is deprecated'
+                            $skipVal = ConvertTo-PhpBuiltinInteger $a1 'dba_fetch' 2 'skip'
+                            $connObj = Assert-PhpDbaConnection $a2 'dba_fetch' 3
+                        } else {
+                            $connObj = Assert-PhpDbaConnection $a1 'dba_fetch' 2
+                        }
+                    } else {
+                        $connObj = Assert-PhpDbaConnection $a1 'dba_fetch' 2
+                    }
+                    $kB = ConvertTo-PhpDbaKeyBytes $callArgs[0] 'dba_fetch' 1 'key'
+                    if ($null -eq $kB) { $kB = [byte[]]@() } else { $kB = [byte[]]$kB }
+                    if ($skipVal -lt -2147483648 -or $skipVal -gt 2147483647) {
+                        Throw-PhpError 'ValueError' 'dba_fetch(): Argument #3 ($skip) must be between -2147483648 and 2147483647'
+                    }
+                    $nh = $connObj.DbaMeta.Handle
+                    if ($nh.IsWriteOnly) {
+                        return $false
+                    }
+                    if ($nh.Handler -ceq 'cdb' -and $skipVal -lt 0) {
+                        Write-PhpDiagnostic 8 'dba_fetch(): Handler cdb accepts only skip values greater than or equal to zero, using skip=0'
+                        $skipVal = [long]0
+                    }
+                    $span = [AllPhp.DbaCore.DbaOps]::Fetch($nh, $kB, [int]$skipVal)
+                    if (-not $span.Found) { return $false }
+                    if ($null -eq $span.Data -or $span.Data.Length -eq 0) { return [AllPhp.ByteValues.PhpBytes]::Empty }
+                    return ([AllPhp.ByteValues.PhpBytes]::FromBytes([byte[]]$span.Data))
+                }
+                'dba_insert' {
+                    if ($callArgs.Count -ne 3) {
+                        Throw-PhpError 'ArgumentCountError' ('dba_insert() expects exactly 3 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    $connObj = Assert-PhpDbaConnection $callArgs[2] 'dba_insert' 3
+                    $kB = ConvertTo-PhpDbaKeyBytes $callArgs[0] 'dba_insert' 1 'key'
+                    if ($null -eq $kB) { $kB = [byte[]]@() } else { $kB = [byte[]]$kB }
+                    $vB = (ConvertTo-PhpBuiltinBytes $callArgs[1] 'dba_insert' 2 'value').ToArray()
+                    if ($null -eq $vB) { $vB = [byte[]]@() } else { $vB = [byte[]]$vB }
+                    $nh = $connObj.DbaMeta.Handle
+                    if ($nh.IsReadOnly) {
+                        Write-PhpDiagnostic 2 'dba_insert(): Cannot perform a modification on a readonly database'
+                        return $false
+                    }
+                    return ([AllPhp.DbaCore.DbaOps]::Insert($nh, $kB, $vB))
+                }
+                'dba_replace' {
+                    if ($callArgs.Count -ne 3) {
+                        Throw-PhpError 'ArgumentCountError' ('dba_replace() expects exactly 3 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    $connObj = Assert-PhpDbaConnection $callArgs[2] 'dba_replace' 3
+                    $kB = ConvertTo-PhpDbaKeyBytes $callArgs[0] 'dba_replace' 1 'key'
+                    if ($null -eq $kB) { $kB = [byte[]]@() } else { $kB = [byte[]]$kB }
+                    $vB = (ConvertTo-PhpBuiltinBytes $callArgs[1] 'dba_replace' 2 'value').ToArray()
+                    if ($null -eq $vB) { $vB = [byte[]]@() } else { $vB = [byte[]]$vB }
+                    $nh = $connObj.DbaMeta.Handle
+                    if ($nh.IsReadOnly) {
+                        Write-PhpDiagnostic 2 'dba_replace(): Cannot perform a modification on a readonly database'
+                        return $false
+                    }
+                    return ([AllPhp.DbaCore.DbaOps]::Replace($nh, $kB, $vB))
+                }
+                'dba_delete' {
+                    if ($callArgs.Count -ne 2) {
+                        Throw-PhpError 'ArgumentCountError' ('dba_delete() expects exactly 2 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    $connObj = Assert-PhpDbaConnection $callArgs[1] 'dba_delete' 2
+                    $kB = ConvertTo-PhpDbaKeyBytes $callArgs[0] 'dba_delete' 1 'key'
+                    if ($null -eq $kB) { $kB = [byte[]]@() } else { $kB = [byte[]]$kB }
+                    $nh = $connObj.DbaMeta.Handle
+                    if ($nh.IsReadOnly) {
+                        Write-PhpDiagnostic 2 'dba_delete(): Cannot perform a modification on a readonly database'
+                        return $false
+                    }
+                    return ([AllPhp.DbaCore.DbaOps]::Delete($nh, $kB))
+                }
+                'dba_firstkey' {
+                    if ($callArgs.Count -ne 1) {
+                        Throw-PhpError 'ArgumentCountError' ('dba_firstkey() expects exactly 1 argument, ' + $callArgs.Count + ' given')
+                    }
+                    $connObj = Assert-PhpDbaConnection $callArgs[0] 'dba_firstkey' 1
+                    $span = [AllPhp.DbaCore.DbaOps]::FirstKey($connObj.DbaMeta.Handle)
+                    if (-not $span.Found) { return $false }
+                    if ($null -eq $span.Data -or $span.Data.Length -eq 0) { return [AllPhp.ByteValues.PhpBytes]::Empty }
+                    return ([AllPhp.ByteValues.PhpBytes]::FromBytes([byte[]]$span.Data))
+                }
+                'dba_nextkey' {
+                    if ($callArgs.Count -ne 1) {
+                        Throw-PhpError 'ArgumentCountError' ('dba_nextkey() expects exactly 1 argument, ' + $callArgs.Count + ' given')
+                    }
+                    $connObj = Assert-PhpDbaConnection $callArgs[0] 'dba_nextkey' 1
+                    $span = [AllPhp.DbaCore.DbaOps]::NextKey($connObj.DbaMeta.Handle)
+                    if (-not $span.Found) { return $false }
+                    if ($null -eq $span.Data -or $span.Data.Length -eq 0) { return [AllPhp.ByteValues.PhpBytes]::Empty }
+                    return ([AllPhp.ByteValues.PhpBytes]::FromBytes([byte[]]$span.Data))
+                }
+                'dba_key_split' {
+                    if ($callArgs.Count -ne 1) {
+                        Throw-PhpError 'ArgumentCountError' ('dba_key_split() expects exactly 1 argument, ' + $callArgs.Count + ' given')
+                    }
+                    $kv = $callArgs[0]; if (Is-PhpRefCell $kv) { $kv = $kv.Value }
+                    if ($null -eq $kv -or ($kv -is [bool] -and -not $kv)) {
+                        Write-PhpDiagnostic 8192 'dba_key_split(): Passing false or null is deprecated since 8.4'
+                        return $false
+                    }
+                    $kb = (ConvertTo-PhpBuiltinBytes $kv 'dba_key_split' 1 'key').ToArray()
+                    $parts = [AllPhp.DbaCore.DbaOps]::KeySplit($kb)
+                    $arr = New-PhpArray
+                    foreach ($pt in $parts) {
+                        $bObj = if ($null -eq $pt -or $pt.Length -eq 0) { [AllPhp.ByteValues.PhpBytes]::Empty } else { [AllPhp.ByteValues.PhpBytes]::FromBytes([byte[]]$pt) }
+                        Set-PhpArrayItem $arr $null $bObj $true
+                    }
+                    return $arr
+                }
+                'dba_handlers' {
+                    if ($callArgs.Count -gt 1) {
+                        Throw-PhpError 'ArgumentCountError' ('dba_handlers() expects at most 1 argument, ' + $callArgs.Count + ' given')
+                    }
+                    $fullInfo = if ($callArgs.Count -eq 1) { ConvertTo-PhpBuiltinBoolean $callArgs[0] 'dba_handlers' 1 'full_info' } else { $false }
+                    $hList = @(
+                        @('cdb', '0.75, $Revision$'),
+                        @('cdb_make', '0.75, $Revision$'),
+                        @('inifile', '1.0, $Revision$'),
+                        @('flatfile', '1.0, $Revision$')
+                    )
+                    $arr = New-PhpArray
+                    foreach ($hp in $hList) {
+                        if ($fullInfo) {
+                            Set-PhpArrayItem $arr (To-PhpBytes $hp[0]) (To-PhpBytes $hp[1]) $false
+                        } else {
+                            Set-PhpArrayItem $arr $null (To-PhpBytes $hp[0]) $true
+                        }
+                    }
+                    return $arr
+                }
+                'dba_list' {
+                    if ($callArgs.Count -ne 0) {
+                        Throw-PhpError 'ArgumentCountError' ('dba_list() expects exactly 0 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    $dbaState = Get-PhpDbaState
+                    $arr = New-PhpArray
+                    foreach ($c in $dbaState.OpenConns) {
+                        if (-not [bool]$c.DbaMeta.ConnClosed) {
+                            Set-PhpArrayItem $arr ([long]$c.Id) (To-PhpBytes ([string]$c.DbaMeta.GivenPath)) $false
+                        }
+                    }
+                    return $arr
+                }
+                'dba_optimize' {
+                    if ($callArgs.Count -ne 1) {
+                        Throw-PhpError 'ArgumentCountError' ('dba_optimize() expects exactly 1 argument, ' + $callArgs.Count + ' given')
+                    }
+                    $connObj = Assert-PhpDbaConnection $callArgs[0] 'dba_optimize' 1
+                    return ([AllPhp.DbaCore.DbaOps]::Optimize($connObj.DbaMeta.Handle))
+                }
+                'dba_sync' {
+                    if ($callArgs.Count -ne 1) {
+                        Throw-PhpError 'ArgumentCountError' ('dba_sync() expects exactly 1 argument, ' + $callArgs.Count + ' given')
+                    }
+                    $connObj = Assert-PhpDbaConnection $callArgs[0] 'dba_sync' 1
+                    return ([AllPhp.DbaCore.DbaOps]::Sync($connObj.DbaMeta.Handle))
                 }
                 'readfile' {
                     Assert-PhpStringBuiltinArity 'readfile' $callArgs 1 3

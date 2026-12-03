@@ -2694,6 +2694,7 @@
                 'finfo_open','finfo_close','finfo_set_flags','finfo_file','finfo_buffer','mime_content_type',
                 'textdomain','gettext','_','dgettext','dcgettext','bindtextdomain','ngettext','dngettext','dcngettext','bind_textdomain_codeset',
                 'shmop_open','shmop_read','shmop_close','shmop_size','shmop_write','shmop_delete','ftok',
+                'dba_open','dba_popen','dba_close','dba_exists','dba_fetch','dba_insert','dba_replace','dba_delete','dba_firstkey','dba_nextkey','dba_key_split','dba_handlers','dba_list','dba_optimize','dba_sync',
                 'ctype_alnum','ctype_alpha','ctype_cntrl','ctype_digit','ctype_graph','ctype_lower','ctype_print','ctype_punct','ctype_space','ctype_upper','ctype_xdigit',
                 'token_get_all','token_name','__all_php_tokenize',
                 'bcadd','bcsub','bcmul','bcdiv','bcmod','bcdivmod','bcpowmod','bcpow','bcsqrt','bccomp','bcscale','bcfloor','bcceil','bcround',
