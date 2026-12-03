@@ -2762,6 +2762,183 @@
                 default { return $null }
             }
         }
+        function Get-PhpExifIniDefault([string]$iniName) {
+            switch -Exact -CaseSensitive ($iniName) {
+                'exif.encode_unicode' { return 'ISO-8859-15' }
+                'exif.decode_unicode_motorola' { return 'UCS-2BE' }
+                'exif.decode_unicode_intel' { return 'UCS-2LE' }
+                'exif.encode_jis' { return '' }
+                'exif.decode_jis_motorola' { return 'JIS' }
+                'exif.decode_jis_intel' { return 'JIS' }
+                default { return $null }
+            }
+        }
+        function Convert-PhpExifEntry($ent) {
+            switch -Exact -CaseSensitive ([string]$ent.Kind) {
+                'null' { return $null }
+                'int' { return [long]$ent.IntVal }
+                'float' { return [double]$ent.FloatVal }
+                'bytes' {
+                    $eb = [byte[]]$ent.BytesVal
+                    if ($null -eq $eb -or $eb.Length -eq 0) { return [AllPhp.ByteValues.PhpBytes]::Empty }
+                    return ([AllPhp.ByteValues.PhpBytes]::FromBytes($eb))
+                }
+                'array' {
+                    $arr = New-PhpArray
+                    foreach ($item in $ent.ArrayItems) {
+                        Set-PhpArrayItem $arr ([long]$item.Key) (Convert-PhpExifEntry $item) $false
+                    }
+                    return $arr
+                }
+                default { return [AllPhp.ByteValues.PhpBytes]::Empty }
+            }
+        }
+        function Get-PhpExifIniEffective([string]$iniName) {
+            if ($state.Ini.ContainsKey($iniName)) { return [string]$state.Ini[$iniName] }
+            $d = Get-PhpExifIniDefault $iniName
+            if ($null -ne $d) { return $d }
+            return ''
+        }
+        function Convert-PhpExifMbBytes([byte[]]$rawBytes, [string]$toEnc, [string]$fromEnc) {
+            if ($null -eq $rawBytes -or $rawBytes.Length -eq 0) { return (,[byte[]]@()) }
+            try {
+                $toC = [AllPhp.MbstringCore.MbOps]::ResolveCanonicalEncoding($toEnc)
+                $fromC = [AllPhp.MbstringCore.MbOps]::ResolveCanonicalEncoding($fromEnc)
+                if ($null -eq $toC -or $null -eq $fromC) { return (,$rawBytes) }
+                $r = [AllPhp.MbstringCore.MbOps]::ConvertEncoding($rawBytes, $toC, $fromC, 3, 0x3F)
+                if ($r.Ok -and $null -ne $r.Bytes) {
+                    $b = [byte[]]$r.Bytes
+                    $end = $b.Length
+                    while ($end -gt 0 -and $b[$end - 1] -eq 0) { $end-- }
+                    if ($end -lt $b.Length) {
+                        $trimmed = [byte[]]::new($end)
+                        if ($end -gt 0) { [Array]::Copy($b, 0, $trimmed, 0, $end) }
+                        return (,$trimmed)
+                    }
+                    return (,$b)
+                }
+            } catch {}
+            return (,$rawBytes)
+        }
+        function Read-PhpExifInput($arg0, [string]$caller, [string]$paramName, [bool]$allowStream) {
+            $v = $arg0; if (Is-PhpRefCell $v) { $v = $v.Value }
+            if ($allowStream -and $null -ne $v -and ($v -is [pscustomobject]) -and (($v.PSObject.Properties['IsPhpResource'] -and [bool]$v.IsPhpResource) -or ($v.PSObject.Properties['PhpType'] -and $v.PhpType -ceq 'resource'))) {
+                if ($v.PSObject.Properties['IsClosed'] -and [bool]$v.IsClosed) {
+                    Throw-PhpError 'TypeError' ($caller + '(): supplied resource is not a valid stream resource')
+                }
+                $bufList = [System.Collections.Generic.List[byte]]::new()
+                if ($v.PSObject.Properties['StreamKind'] -and $v.StreamKind -ceq 'user' -and $v.PSObject.Properties['WrapperObject'] -and $null -ne $v.WrapperObject) {
+                    $wObj = $v.WrapperObject
+                    $hasTell = ($null -ne (Find-OptionalPhpMethod $wObj.Class 'stream_tell') -or $null -ne (Find-OptionalPhpMethod $wObj.Class '__call'))
+                    $hasSeek = ($null -ne (Find-OptionalPhpMethod $wObj.Class 'stream_seek') -or $null -ne (Find-OptionalPhpMethod $wObj.Class '__call'))
+                    $hasEof = ($null -ne (Find-OptionalPhpMethod $wObj.Class 'stream_eof') -or $null -ne (Find-OptionalPhpMethod $wObj.Class '__call'))
+                    $hasRead = ($null -ne (Find-OptionalPhpMethod $wObj.Class 'stream_read') -or $null -ne (Find-OptionalPhpMethod $wObj.Class '__call'))
+                    $savedPos = [long]0
+                    if ($hasTell) {
+                        try { $savedPos = [long](Invoke-PhpMethod $wObj 'stream_tell' @()) } catch { $savedPos = [long]0 }
+                    }
+                    $seekOk = $false
+                    try {
+                        if ($hasSeek) {
+                            try { $seekOk = [bool](Is-Truthy (Invoke-PhpMethod $wObj 'stream_seek' @([long]0, [long]0))) } catch { $seekOk = $false }
+                        }
+                        if ($hasRead) {
+                            $readUnit = [long]8192
+                            for ($iter = 0; $iter -lt 65536; $iter++) {
+                                $chunk = Invoke-PhpMethod $wObj 'stream_read' @($readUnit)
+                                if ($null -eq $chunk -or ($chunk -is [bool] -and -not $chunk)) { break }
+                                $cb = (To-PhpBytes $chunk).ToArray()
+                                if ($cb.Length -eq 0) { break }
+                                foreach ($bb in $cb) { [void]$bufList.Add($bb) }
+                                if ($hasEof) {
+                                    $isEofNow = $false
+                                    try { $isEofNow = [bool](Is-Truthy (Invoke-PhpMethod $wObj 'stream_eof' @())) } catch { $isEofNow = $true }
+                                    if ($isEofNow) { break }
+                                }
+                            }
+                        }
+                    } finally {
+                        if ($seekOk -and $hasSeek) {
+                            try { [void](Invoke-PhpMethod $wObj 'stream_seek' @($savedPos, [long]0)) } catch {}
+                        }
+                    }
+                } else {
+                    $savedPos = [long]0
+                    try { $savedPos = [long](Invoke-PhpFunction 'ftell' @($v)) } catch { $savedPos = [long]0 }
+                    $seekOk = $false
+                    try {
+                        try { $seekRes = Invoke-PhpFunction 'fseek' @($v, [long]0, [long]0); $seekOk = ([long]$seekRes -eq 0) } catch { $seekOk = $false }
+                        for ($iter = 0; $iter -lt 65536; $iter++) {
+                            $chunk = Invoke-PhpFunction 'fread' @($v, [long]8192)
+                            if ($chunk -is [bool] -and -not $chunk) { break }
+                            $cb = (To-PhpBytes $chunk).ToArray()
+                            if ($cb.Length -eq 0) { break }
+                            foreach ($bb in $cb) { [void]$bufList.Add($bb) }
+                            $isEofNow = $false
+                            try { $isEofNow = [bool](Invoke-PhpFunction 'feof' @($v)) } catch { $isEofNow = $true }
+                            if ($isEofNow) { break }
+                        }
+                    } finally {
+                        if ($seekOk) { try { [void](Invoke-PhpFunction 'fseek' @($v, $savedPos, [long]0)) } catch {} }
+                    }
+                }
+                $sPath = if ($v.PSObject.Properties['StreamPath']) { [string]$v.StreamPath } else { '' }
+                $fName = if (-not [string]::IsNullOrEmpty($sPath) -and -not ($sPath -cmatch '^(?:php|data):')) { [IO.Path]::GetFileName($sPath) } else { '' }
+                $fTime = [long]0
+                if (-not [string]::IsNullOrEmpty($sPath) -and [IO.File]::Exists($sPath)) {
+                    $fi = [IO.FileInfo]::new($sPath)
+                    $fTime = [long][Math]::Floor(($fi.LastWriteTimeUtc - [DateTime]::new(1970,1,1,0,0,0,[DateTimeKind]::Utc)).TotalSeconds)
+                }
+                $allB = $bufList.ToArray()
+                return [pscustomobject]@{ Ok=$true; Bytes=$allB; FileName=$fName; FileDateTime=$fTime; FileSize=[long]$allB.Length }
+            }
+            $fileText = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $arg0 $caller 1 $paramName)
+            if ([string]::IsNullOrEmpty($fileText)) {
+                Throw-PhpError 'ValueError' ($caller + '(): Argument #1 ($' + $paramName + ') must not be empty')
+            }
+            if ($fileText.IndexOf([char]0) -ge 0) {
+                Throw-PhpError 'ValueError' ($caller + '(): Argument #1 ($' + $paramName + ') must not contain any null bytes')
+            }
+            if ($fileText -cmatch '^([A-Za-z][A-Za-z0-9+.-]*)://|^data:') {
+                $stW = Invoke-PhpFunction 'fopen' @((To-PhpBytes $fileText), (To-PhpBytes 'rb'))
+                if ($stW -is [bool] -and -not $stW) {
+                    return [pscustomobject]@{ Ok=$false }
+                }
+                $bufW = [System.Collections.Generic.List[byte]]::new()
+                try {
+                    for ($iter = 0; $iter -lt 65536; $iter++) {
+                        $chunk = Invoke-PhpFunction 'fread' @($stW, [long]8192)
+                        if ($chunk -is [bool] -and -not $chunk) { break }
+                        $cb = (To-PhpBytes $chunk).ToArray()
+                        if ($cb.Length -eq 0) { break }
+                        foreach ($bb in $cb) { [void]$bufW.Add($bb) }
+                        if ([bool](Invoke-PhpFunction 'feof' @($stW))) { break }
+                    }
+                } finally {
+                    try { [void](Invoke-PhpFunction 'fclose' @($stW)) } catch {}
+                }
+                $allW = $bufW.ToArray()
+                $wName = if ($fileText -cmatch '^data:') { '' } else { [IO.Path]::GetFileName(($fileText -replace '^[A-Za-z][A-Za-z0-9+.-]*://', '')) }
+                return [pscustomobject]@{ Ok=$true; Bytes=$allW; FileName=$wName; FileDateTime=[long]0; FileSize=[long]$allW.Length }
+            }
+            if (-not (Test-PhpOpenBasedir $fileText $caller $true)) {
+                Write-PhpDiagnostic 2 ($caller + '(' + $fileText + '): Failed to open stream: Operation not permitted')
+                return [pscustomobject]@{ Ok=$false }
+            }
+            $resolved = Resolve-PhpFilesystemPath $fileText $false
+            if (-not [IO.File]::Exists($resolved)) {
+                if ($caller -ceq 'exif_imagetype') {
+                    Write-PhpDiagnostic 2 ('exif_imagetype(' + $fileText + '): Failed to open stream: No such file or directory')
+                } else {
+                    Write-PhpDiagnostic 2 ($caller + '(): Unable to open file')
+                }
+                return [pscustomobject]@{ Ok=$false }
+            }
+            $fi = [IO.FileInfo]::new($resolved)
+            $bytes = [IO.File]::ReadAllBytes($resolved)
+            $dt = [long][Math]::Floor(($fi.LastWriteTimeUtc - [DateTime]::new(1970,1,1,0,0,0,[DateTimeKind]::Utc)).TotalSeconds)
+            return [pscustomobject]@{ Ok=$true; Bytes=$bytes; FileName=[IO.Path]::GetFileName($resolved); FileDateTime=$dt; FileSize=[long]$bytes.Length }
+        }
         function Get-PhpMbstringState {
             if (-not $state.ContainsKey('Mbstring') -or $null -eq $state['Mbstring']) {
                 $initIntEnc = 'UTF-8'
@@ -5435,6 +5612,12 @@
                             return $previous
                         }
                     }
+                    $exifIniDef = Get-PhpExifIniDefault $iniName
+                    if ($null -ne $exifIniDef) {
+                        $previousEx = if ($state.Ini.ContainsKey($iniName)) { $state.Ini[$iniName] } else { $exifIniDef }
+                        $state.Ini[$iniName] = $newVal
+                        return $previousEx
+                    }
                     $state.Ini[$iniName] = $newVal
                     if ($iniName -ceq 'error_reporting') { $state.ErrorReporting = To-PhpInt (To-Number $callArgs[1]) }
                     elseif ($iniName -ceq 'zlib.output_compression') {
@@ -5486,6 +5669,8 @@
                     if ($null -ne $sessDefGet) { return (To-PhpBytes $sessDefGet) }
                     $mbDefGet = Get-PhpMbstringIniDefault $iniName
                     if ($null -ne $mbDefGet) { return (To-PhpBytes $mbDefGet) }
+                    $exifDefGet = Get-PhpExifIniDefault $iniName
+                    if ($null -ne $exifDefGet) { return (To-PhpBytes $exifDefGet) }
                     return $false
                 }
                 'ini_restore' {
@@ -5715,14 +5900,14 @@
                 'extension_loaded' {
                     if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('extension_loaded() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
                     $extName = (Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'extension_loaded' 1 'extension')).ToLowerInvariant()
-                    return ($extName -in @('bcmath','bz2','calendar','core','ctype','date','filter','gmp','hash','iconv','json','libxml','mbstring','pcre','pdo','pdo_sqlite','random','readline','reflection','session','simplexml','spl','sqlite3','standard','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib'))
+                    return ($extName -in @('bcmath','bz2','calendar','core','ctype','date','exif','filter','gmp','hash','iconv','json','libxml','mbstring','pcre','pdo','pdo_sqlite','random','readline','reflection','session','simplexml','spl','sqlite3','standard','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib'))
                 }
                 'get_loaded_extensions' {
                     if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('get_loaded_extensions() expects at most 1 argument, ' + $callArgs.Count + ' given') }
                     $zendExt = if ($callArgs.Count -eq 1) { ConvertTo-PhpBuiltinBoolean $callArgs[0] 'get_loaded_extensions' 1 'zend_extensions' } else { $false }
                     $arr = New-PhpArray
                     if (-not $zendExt) {
-                        foreach ($en in @('Core','bcmath','bz2','calendar','ctype','date','filter','gmp','hash','iconv','json','libxml','mbstring','pcre','PDO','pdo_sqlite','random','readline','Reflection','session','SimpleXML','SPL','sqlite3','standard','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib')) {
+                        foreach ($en in @('Core','bcmath','bz2','calendar','ctype','date','exif','filter','gmp','hash','iconv','json','libxml','mbstring','pcre','PDO','pdo_sqlite','random','readline','Reflection','session','SimpleXML','SPL','sqlite3','standard','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib')) {
                             Set-PhpArrayItem $arr $null (To-PhpBytes $en) $true
                         }
                     }
@@ -6247,6 +6432,7 @@
                         'session' { @('session_name','session_module_name','session_save_path','session_id','session_create_id','session_regenerate_id','session_decode','session_encode','session_destroy','session_unset','session_gc','session_get_cookie_params','session_set_cookie_params','session_write_close','session_commit','session_abort','session_reset','session_status','session_register_shutdown','session_set_save_handler','session_cache_limiter','session_cache_expire','session_start') }
                         'readline' { @('readline','readline_info','readline_add_history','readline_clear_history','readline_list_history','readline_read_history','readline_write_history','readline_completion_function','readline_callback_handler_install','readline_callback_read_char','readline_callback_handler_remove','readline_redisplay','readline_on_new_line') }
                         'mbstring' { @('mb_convert_encoding','mb_strlen','mb_substr','mb_strcut','mb_strpos','mb_strrpos','mb_stripos','mb_strripos','mb_strstr','mb_stristr','mb_strrchr','mb_strrichr','mb_substr_count','mb_str_split','mb_strwidth','mb_strimwidth','mb_str_pad','mb_trim','mb_ltrim','mb_rtrim','mb_ucfirst','mb_lcfirst','mb_ord','mb_chr','mb_scrub','mb_check_encoding','mb_convert_case','mb_strtoupper','mb_strtolower','mb_convert_kana','mb_convert_variables','mb_detect_encoding','mb_detect_order','mb_internal_encoding','mb_substitute_character','mb_language','mb_http_input','mb_http_output','mb_get_info','mb_list_encodings','mb_encoding_aliases','mb_preferred_mime_name','mb_encode_numericentity','mb_decode_numericentity','mb_encode_mimeheader','mb_decode_mimeheader','mb_parse_str','mb_output_handler','mb_send_mail','mb_regex_encoding','mb_regex_set_options','mb_ereg','mb_eregi','mb_ereg_match','mb_ereg_replace','mb_eregi_replace','mb_ereg_replace_callback','mb_split','mb_ereg_search','mb_ereg_search_init','mb_ereg_search_pos','mb_ereg_search_regs','mb_ereg_search_getpos','mb_ereg_search_setpos','mb_ereg_search_getregs') }
+                        'exif' { @('exif_read_data','exif_thumbnail','exif_tagname','exif_imagetype') }
                         default { $null }
                     }
                     if ($null -eq $modList) { return $false }
@@ -16885,6 +17071,33 @@
                     Set-PhpArrayItem $res 'mon_grouping' (New-PhpArray) $false
                     return $res
                 }
+                'popen' {
+                    Assert-PhpStringBuiltinArity 'popen' $callArgs 2 2
+                    $popCmd = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'popen' 1 'command')
+                    $popMode = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'popen' 2 'mode')
+                    if ($popMode -cnotin @('r','rb','w','wb')) {
+                        Throw-PhpError 'ValueError' 'popen(): Argument #2 ($mode) must be one of "r", "rb", "w", or "wb"'
+                    }
+                    return (Register-PhpOpenResource ([pscustomobject]@{
+                        PhpType='object'; Id=[long]0; ResourceId=(New-PhpResourceId); Class='stream'
+                        Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                        StreamKind='pipe'; StreamPath=''; StreamMode=$popMode; IsPhpResource=$true
+                        StreamPos=[long]0; StreamDataBytes=[byte[]]@(); IsClosed=$false
+                    }))
+                }
+                'pclose' {
+                    Assert-PhpStringBuiltinArity 'pclose' $callArgs 1 1
+                    $stRes = $callArgs[0]; if (Is-PhpRefCell $stRes) { $stRes = $stRes.Value }
+                    if ($stRes -is [pscustomobject] -and ($stRes.PSObject.Properties['IsPhpResource'] -and [bool]$stRes.IsPhpResource)) {
+                        if ($stRes.PSObject.Properties['IsClosed'] -and [bool]$stRes.IsClosed) {
+                            Throw-PhpError 'TypeError' 'pclose(): supplied resource is not a valid stream resource'
+                        }
+                        $stRes | Add-Member -NotePropertyName IsClosed -NotePropertyValue $true -Force
+                    } else {
+                        Throw-PhpError 'TypeError' ('pclose(): Argument #1 ($handle) must be of type resource, ' + (Get-PhpBuiltinTypeName $stRes) + ' given')
+                    }
+                    return [long]0
+                }
                 'fopen' {
                     Assert-PhpStringBuiltinArity 'fopen' $callArgs 2 4
                     $fileText = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'fopen' 1 'filename')
@@ -17990,6 +18203,217 @@
                         return $false
                     }
                     return $false
+                }
+                'exif_tagname' {
+                    if ($callArgs.Count -ne 1) {
+                        Throw-PhpError 'ArgumentCountError' ('exif_tagname() expects exactly 1 argument, ' + $callArgs.Count + ' given')
+                    }
+                    $idxTag = ConvertTo-PhpBuiltinInteger $callArgs[0] 'exif_tagname' 1 'index'
+                    $tName = [AllPhp.ExifCore.ExifOps]::GetTagName([int]$idxTag)
+                    if ($null -eq $tName) { return $false }
+                    return (To-PhpBytes $tName)
+                }
+                'exif_imagetype' {
+                    if ($callArgs.Count -ne 1) {
+                        Throw-PhpError 'ArgumentCountError' ('exif_imagetype() expects exactly 1 argument, ' + $callArgs.Count + ' given')
+                    }
+                    $inp = Read-PhpExifInput $callArgs[0] 'exif_imagetype' 'filename' $false
+                    if (-not $inp.Ok) { return $false }
+                    $tCode = [AllPhp.ExifCore.ExifOps]::DetectImageType([byte[]]$inp.Bytes)
+                    if ($tCode -le 0) { return $false }
+                    return [long]$tCode
+                }
+                'exif_read_data' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 4) {
+                        Throw-PhpError 'ArgumentCountError' ('exif_read_data() expects between 1 and 4 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    $inp = Read-PhpExifInput $callArgs[0] 'exif_read_data' 'file' $true
+                    if (-not $inp.Ok) { return $false }
+                    $reqSec = if ($callArgs.Count -ge 2 -and $null -ne $callArgs[1]) { Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'exif_read_data' 2 'required_sections') } else { '' }
+                    $asArr = if ($callArgs.Count -ge 3 -and $null -ne $callArgs[2]) { ConvertTo-PhpBuiltinBoolean $callArgs[2] 'exif_read_data' 3 'as_arrays' } else { $false }
+                    $readTh = if ($callArgs.Count -ge 4 -and $null -ne $callArgs[3]) { ConvertTo-PhpBuiltinBoolean $callArgs[3] 'exif_read_data' 4 'read_thumbnail' } else { $false }
+                    $curMem = if ($state.ContainsKey('MemoryBytes')) { [long]$state['MemoryBytes'] } else { [long]0 }
+                    $limMem = if ($state.ContainsKey('MemoryLimitBytes')) { [long]$state['MemoryLimitBytes'] } else { [long]-1 }
+                    $exRes = [AllPhp.ExifCore.ExifOps]::ReadExif([byte[]]$inp.Bytes, [string]$inp.FileName, [long]$inp.FileDateTime, [long]$inp.FileSize, [string]$reqSec, [bool]$asArr, [bool]$readTh, $false, $limMem, $curMem)
+                    foreach ($diag in $exRes.Diagnostics) {
+                        Write-PhpDiagnostic ([int]$diag.Level) ([string]$diag.Message)
+                    }
+                    if ($exRes.OomTriggered) {
+                        $needAlloc = [long]$exRes.OomBytes
+                        if ($limMem -ge 0 -and ($curMem + $needAlloc) -le $limMem) {
+                            $needAlloc = $limMem - $curMem + 1
+                        }
+                        Add-PhpMemoryAllocation $needAlloc
+                    }
+                    if (-not $exRes.Ok) { return $false }
+
+                    # Build section filter
+                    $secFilter = $null
+                    if (-not [string]::IsNullOrWhiteSpace($reqSec) -and $reqSec -cne '0') {
+                        $tokens = @($reqSec.Split(',') | ForEach-Object { $_.Trim().ToUpperInvariant() } | Where-Object { $_ -ne '' })
+                        if ($tokens.Count -gt 0 -and -not ($tokens -contains 'ANY_TAG') -and -not ($tokens -contains 'ALL')) {
+                            $secFilter = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+                            [void]$secFilter.Add('FILE')
+                            if (-not ($tokens -contains 'NONE')) {
+                                foreach ($tk in $tokens) {
+                                    [void]$secFilter.Add($tk)
+                                    if ($tk -ceq 'EXIF') {
+                                        [void]$secFilter.Add('IFD0')
+                                        [void]$secFilter.Add('GPS')
+                                        [void]$secFilter.Add('INTEROP')
+                                        [void]$secFilter.Add('WINXP')
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    # Prepare UserComment decoded bytes
+                    $ucDecodedBytes = $null
+                    $ucEncLabel = $null
+                    if ($exRes.HasUserComment) {
+                        $ucType = [string]$exRes.UserCommentEncType
+                        $ucRaw = [byte[]]$exRes.UserCommentRaw
+                        $ucEncLabel = $ucType
+                        if ($ucType -ceq 'UNICODE') {
+                            $decUni = if ($exRes.ByteOrderMotorola) { Get-PhpExifIniEffective 'exif.decode_unicode_motorola' } else { Get-PhpExifIniEffective 'exif.decode_unicode_intel' }
+                            $encUni = Get-PhpExifIniEffective 'exif.encode_unicode'
+                            $ucDecodedBytes = Convert-PhpExifMbBytes $ucRaw $encUni $decUni
+                        } elseif ($ucType -ceq 'JIS') {
+                            $decJis = if ($exRes.ByteOrderMotorola) { Get-PhpExifIniEffective 'exif.decode_jis_motorola' } else { Get-PhpExifIniEffective 'exif.decode_jis_intel' }
+                            $encJis = Get-PhpExifIniEffective 'exif.encode_jis'
+                            if ([string]::IsNullOrEmpty($encJis)) { $encJis = (Get-PhpMbstringState).InternalEncoding }
+                            $ucDecodedBytes = Convert-PhpExifMbBytes $ucRaw $encJis $decJis
+                        } else {
+                            $ucDecodedBytes = $ucRaw
+                        }
+                    }
+
+                    # Prepare WINXP decoded entries
+                    $winXpPairs = [System.Collections.Generic.List[object]]::new()
+                    if ($exRes.WinXpRawList.Count -gt 0) {
+                        $decWin = if ($exRes.ByteOrderMotorola) { Get-PhpExifIniEffective 'exif.decode_unicode_motorola' } else { Get-PhpExifIniEffective 'exif.decode_unicode_intel' }
+                        $encWin = Get-PhpExifIniEffective 'exif.encode_unicode'
+                        foreach ($wx in $exRes.WinXpRawList) {
+                            $wBytes = Convert-PhpExifMbBytes ([byte[]]$wx.RawBytes) $encWin $decWin
+                            [void]$winXpPairs.Add([pscustomobject]@{ Name=[string]$wx.Name; Bytes=$wBytes })
+                        }
+                    }
+
+                    $outArr = New-PhpArray
+                    foreach ($sec in $exRes.Sections) {
+                        if ($null -ne $secFilter -and -not $secFilter.Contains([string]$sec.Name)) { continue }
+                        if ($sec.Name -ceq 'COMPUTED') {
+                            $compArr = New-PhpArray
+                            $ucInserted = $false
+                            $ucPhpBytes = if ($null -eq $ucDecodedBytes -or ([byte[]]$ucDecodedBytes).Length -eq 0) { [AllPhp.ByteValues.PhpBytes]::Empty } else { [AllPhp.ByteValues.PhpBytes]::FromBytes([byte[]]$ucDecodedBytes) }
+                            foreach ($ent in $sec.Entries) {
+                                if (-not $ucInserted -and $exRes.HasUserComment -and ($ent.Key -cmatch '^Copyright|^Thumbnail\.')) {
+                                    Set-PhpArrayItem $compArr 'UserComment' $ucPhpBytes $false
+                                    Set-PhpArrayItem $compArr 'UserCommentEncoding' (To-PhpBytes $ucEncLabel) $false
+                                    $ucInserted = $true
+                                }
+                                Set-PhpArrayItem $compArr ([string]$ent.Key) (Convert-PhpExifEntry $ent) $false
+                            }
+                            if (-not $ucInserted -and $exRes.HasUserComment) {
+                                Set-PhpArrayItem $compArr 'UserComment' $ucPhpBytes $false
+                                Set-PhpArrayItem $compArr 'UserCommentEncoding' (To-PhpBytes $ucEncLabel) $false
+                            }
+                            if ($readTh -and $exRes.HasThumbnail) {
+                                Set-PhpArrayItem $compArr 'Thumbnail.FileType' ([long]$exRes.ThumbType) $false
+                                Set-PhpArrayItem $compArr 'Thumbnail.MimeType' (To-PhpBytes ([string]$exRes.ThumbMimeType)) $false
+                            }
+                            Set-PhpArrayItem $outArr 'COMPUTED' $compArr $false
+                            continue
+                        }
+                        if ($asArr) {
+                            $subArr = New-PhpArray
+                            foreach ($ent in $sec.Entries) {
+                                if ($sec.Name -ceq 'COMMENT') {
+                                    Set-PhpArrayItem $subArr ([long]$ent.Key) (Convert-PhpExifEntry $ent) $false
+                                } else {
+                                    Set-PhpArrayItem $subArr ([string]$ent.Key) (Convert-PhpExifEntry $ent) $false
+                                }
+                            }
+                            if ($sec.Name -ceq 'THUMBNAIL' -and $readTh -and $exRes.HasThumbnail) {
+                                Set-PhpArrayItem $subArr 'THUMBNAIL' ([AllPhp.ByteValues.PhpBytes]::FromBytes([byte[]]$exRes.ThumbnailBytes)) $false
+                            }
+                            Set-PhpArrayItem $outArr ([string]$sec.Name) $subArr $false
+                        } else {
+                            if ($sec.Name -ceq 'THUMBNAIL' -or $sec.Name -ceq 'COMMENT') {
+                                $subArr = New-PhpArray
+                                foreach ($ent in $sec.Entries) {
+                                    if ($sec.Name -ceq 'COMMENT') {
+                                        Set-PhpArrayItem $subArr ([long]$ent.Key) (Convert-PhpExifEntry $ent) $false
+                                    } else {
+                                        Set-PhpArrayItem $subArr ([string]$ent.Key) (Convert-PhpExifEntry $ent) $false
+                                    }
+                                }
+                                if ($sec.Name -ceq 'THUMBNAIL' -and $readTh -and $exRes.HasThumbnail) {
+                                    Set-PhpArrayItem $subArr 'THUMBNAIL' ([AllPhp.ByteValues.PhpBytes]::FromBytes([byte[]]$exRes.ThumbnailBytes)) $false
+                                }
+                                Set-PhpArrayItem $outArr ([string]$sec.Name) $subArr $false
+                            } else {
+                                foreach ($ent in $sec.Entries) {
+                                    Set-PhpArrayItem $outArr ([string]$ent.Key) (Convert-PhpExifEntry $ent) $false
+                                }
+                            }
+                        }
+                    }
+                    if ($winXpPairs.Count -gt 0 -and ($null -eq $secFilter -or $secFilter.Contains('WINXP'))) {
+                        if ($asArr) {
+                            $winXpArr = New-PhpArray
+                            foreach ($wxp in $winXpPairs) {
+                                $wb = [byte[]]$wxp.Bytes
+                                $wbVal = if ($null -eq $wb -or $wb.Length -eq 0) { [AllPhp.ByteValues.PhpBytes]::Empty } else { [AllPhp.ByteValues.PhpBytes]::FromBytes($wb) }
+                                Set-PhpArrayItem $winXpArr ([string]$wxp.Name) $wbVal $false
+                            }
+                            Set-PhpArrayItem $outArr 'WINXP' $winXpArr $false
+                        } else {
+                            foreach ($wxp in $winXpPairs) {
+                                $wb = [byte[]]$wxp.Bytes
+                                $wbVal = if ($null -eq $wb -or $wb.Length -eq 0) { [AllPhp.ByteValues.PhpBytes]::Empty } else { [AllPhp.ByteValues.PhpBytes]::FromBytes($wb) }
+                                Set-PhpArrayItem $outArr ([string]$wxp.Name) $wbVal $false
+                            }
+                        }
+                    }
+                    return $outArr
+                }
+                'exif_thumbnail' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 4) {
+                        Throw-PhpError 'ArgumentCountError' ('exif_thumbnail() expects between 1 and 4 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    $wCell = $null; $hCell = $null; $tCell = $null
+                    for ($ri = 1; $ri -lt $callArgs.Count; $ri++) {
+                        $argR = $callArgs[$ri]
+                        $cRef = if (Is-PhpRefCell $argR) { $argR } elseif ($null -ne $argR -and $argR.PSObject.Properties['PhpType'] -and $argR.PhpType -ceq 'refargument') { $argR.Cell } else { $null }
+                        if ($ri -eq 1) { $wCell = $cRef }
+                        elseif ($ri -eq 2) { $hCell = $cRef }
+                        elseif ($ri -eq 3) { $tCell = $cRef }
+                    }
+                    if ($null -ne $wCell) { $wCell.Value = [long]0 }
+                    if ($null -ne $hCell) { $hCell.Value = [long]0 }
+                    if ($null -ne $tCell) { $tCell.Value = [long]0 }
+                    $inp = Read-PhpExifInput $callArgs[0] 'exif_thumbnail' 'file' $true
+                    if (-not $inp.Ok) { return $false }
+                    $curMem = if ($state.ContainsKey('MemoryBytes')) { [long]$state['MemoryBytes'] } else { [long]0 }
+                    $limMem = if ($state.ContainsKey('MemoryLimitBytes')) { [long]$state['MemoryLimitBytes'] } else { [long]-1 }
+                    $exRes = [AllPhp.ExifCore.ExifOps]::ReadExif([byte[]]$inp.Bytes, [string]$inp.FileName, [long]$inp.FileDateTime, [long]$inp.FileSize, '', $false, $true, $true, $limMem, $curMem)
+                    foreach ($diag in $exRes.Diagnostics) {
+                        Write-PhpDiagnostic ([int]$diag.Level) ([string]$diag.Message)
+                    }
+                    if ($exRes.OomTriggered) {
+                        $needAlloc = [long]$exRes.OomBytes
+                        if ($limMem -ge 0 -and ($curMem + $needAlloc) -le $limMem) {
+                            $needAlloc = $limMem - $curMem + 1
+                        }
+                        Add-PhpMemoryAllocation $needAlloc
+                    }
+                    if (-not $exRes.Ok -or -not $exRes.HasThumbnail) { return $false }
+                    if ($null -ne $wCell) { $wCell.Value = [long]$exRes.ThumbWidth }
+                    if ($null -ne $hCell) { $hCell.Value = [long]$exRes.ThumbHeight }
+                    if ($null -ne $tCell) { $tCell.Value = [long]$exRes.ThumbType }
+                    return ([AllPhp.ByteValues.PhpBytes]::FromBytes([byte[]]$exRes.ThumbnailBytes))
                 }
                 'readfile' {
                     Assert-PhpStringBuiltinArity 'readfile' $callArgs 1 3

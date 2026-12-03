@@ -2596,6 +2596,28 @@
             $cachedConstants['MB_CASE_TITLE_SIMPLE'] = [long]6
             $cachedConstants['MB_CASE_FOLD_SIMPLE'] = [long]7
             $cachedConstants['MB_ONIGURUMA_VERSION'] = '6.9.9'
+            $cachedConstants['EXIF_USE_MBSTRING'] = [long]1
+            $cachedConstants['IMAGETYPE_GIF'] = [long]1
+            $cachedConstants['IMAGETYPE_JPEG'] = [long]2
+            $cachedConstants['IMAGETYPE_PNG'] = [long]3
+            $cachedConstants['IMAGETYPE_SWF'] = [long]4
+            $cachedConstants['IMAGETYPE_PSD'] = [long]5
+            $cachedConstants['IMAGETYPE_BMP'] = [long]6
+            $cachedConstants['IMAGETYPE_TIFF_II'] = [long]7
+            $cachedConstants['IMAGETYPE_TIFF_MM'] = [long]8
+            $cachedConstants['IMAGETYPE_JPC'] = [long]9
+            $cachedConstants['IMAGETYPE_JPEG2000'] = [long]9
+            $cachedConstants['IMAGETYPE_JP2'] = [long]10
+            $cachedConstants['IMAGETYPE_JPX'] = [long]11
+            $cachedConstants['IMAGETYPE_JB2'] = [long]12
+            $cachedConstants['IMAGETYPE_SWC'] = [long]13
+            $cachedConstants['IMAGETYPE_IFF'] = [long]14
+            $cachedConstants['IMAGETYPE_WBMP'] = [long]15
+            $cachedConstants['IMAGETYPE_XBM'] = [long]16
+            $cachedConstants['IMAGETYPE_ICO'] = [long]17
+            $cachedConstants['IMAGETYPE_WEBP'] = [long]18
+            $cachedConstants['IMAGETYPE_AVIF'] = [long]19
+            $cachedConstants['IMAGETYPE_HEIF'] = [long]20
             $script:ALLPhpConstantsCacheV11 = $cachedConstants
         }
         $phpConstants = $script:ALLPhpConstantsCacheV11
@@ -2655,6 +2677,7 @@
                 'html_entity_decode','header_register_callback','stream_context_create','stream_filter_append','sleep','usleep','proc_open','proc_get_status','proc_terminate','proc_close','dl','fsockopen',
                 'base_convert','putenv','strip_tags','similar_text','feof','fgets','ftell','rewind','fflush','flock','fstat','ftruncate','fpassthru','stream_copy_to_stream','stream_filter_remove','stream_set_chunk_size','get_resource_type','get_resource_id','get_resources','stream_get_meta_data',
                 'get_extension_funcs','sscanf','stream_filter_register','stream_bucket_make_writeable','stream_bucket_append','stream_bucket_new','readfile','getimagesize',
+                'exif_read_data','exif_thumbnail','exif_imagetype','exif_tagname','popen','pclose',
                 'ctype_alnum','ctype_alpha','ctype_cntrl','ctype_digit','ctype_graph','ctype_lower','ctype_print','ctype_punct','ctype_space','ctype_upper','ctype_xdigit',
                 'token_get_all','token_name','__all_php_tokenize',
                 'bcadd','bcsub','bcmul','bcdiv','bcmod','bcdivmod','bcpowmod','bcpow','bcsqrt','bccomp','bcscale','bcfloor','bcceil','bcround',
