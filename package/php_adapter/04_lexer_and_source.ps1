@@ -2618,6 +2618,18 @@
             $cachedConstants['IMAGETYPE_WEBP'] = [long]18
             $cachedConstants['IMAGETYPE_AVIF'] = [long]19
             $cachedConstants['IMAGETYPE_HEIF'] = [long]20
+            $cachedConstants['FILEINFO_NONE'] = [long]0
+            $cachedConstants['FILEINFO_SYMLINK'] = [long]2
+            $cachedConstants['FILEINFO_COMPRESS'] = [long]4
+            $cachedConstants['FILEINFO_DEVICES'] = [long]8
+            $cachedConstants['FILEINFO_MIME_TYPE'] = [long]16
+            $cachedConstants['FILEINFO_CONTINUE'] = [long]32
+            $cachedConstants['FILEINFO_PRESERVE_ATIME'] = [long]128
+            $cachedConstants['FILEINFO_RAW'] = [long]256
+            $cachedConstants['FILEINFO_MIME_ENCODING'] = [long]1024
+            $cachedConstants['FILEINFO_MIME'] = [long]1040
+            $cachedConstants['FILEINFO_APPLE'] = [long]2048
+            $cachedConstants['FILEINFO_EXTENSION'] = [long]16777216
             $script:ALLPhpConstantsCacheV11 = $cachedConstants
         }
         $phpConstants = $script:ALLPhpConstantsCacheV11
@@ -2678,6 +2690,7 @@
                 'base_convert','putenv','strip_tags','similar_text','feof','fgets','ftell','rewind','fflush','flock','fstat','ftruncate','fpassthru','stream_copy_to_stream','stream_filter_remove','stream_set_chunk_size','get_resource_type','get_resource_id','get_resources','stream_get_meta_data',
                 'get_extension_funcs','sscanf','stream_filter_register','stream_bucket_make_writeable','stream_bucket_append','stream_bucket_new','readfile','getimagesize',
                 'exif_read_data','exif_thumbnail','exif_imagetype','exif_tagname','popen','pclose',
+                'finfo_open','finfo_close','finfo_set_flags','finfo_file','finfo_buffer','mime_content_type',
                 'ctype_alnum','ctype_alpha','ctype_cntrl','ctype_digit','ctype_graph','ctype_lower','ctype_print','ctype_punct','ctype_space','ctype_upper','ctype_xdigit',
                 'token_get_all','token_name','__all_php_tokenize',
                 'bcadd','bcsub','bcmul','bcdiv','bcmod','bcdivmod','bcpowmod','bcpow','bcsqrt','bccomp','bcscale','bcfloor','bcceil','bcround',

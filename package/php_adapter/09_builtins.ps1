@@ -2939,6 +2939,237 @@
             $dt = [long][Math]::Floor(($fi.LastWriteTimeUtc - [DateTime]::new(1970,1,1,0,0,0,[DateTimeKind]::Utc)).TotalSeconds)
             return [pscustomobject]@{ Ok=$true; Bytes=$bytes; FileName=[IO.Path]::GetFileName($resolved); FileDateTime=$dt; FileSize=[long]$bytes.Length }
         }
+        function Test-PhpFinfoContextArg($ctxVal, [string]$caller) {
+            if ($null -eq $ctxVal) { return }
+            $cv = $ctxVal; if (Is-PhpRefCell $cv) { $cv = $cv.Value }
+            if ($null -eq $cv) { return }
+            $isValidCtx = ($cv -is [pscustomobject]) -and ($cv.PSObject.Properties['IsPhpResource'] -and [bool]$cv.IsPhpResource) -and ($cv.PSObject.Properties['Class'] -and $cv.Class -ceq 'stream-context') -and (-not ($cv.PSObject.Properties['IsClosed'] -and [bool]$cv.IsClosed))
+            if (-not $isValidCtx) {
+                Throw-PhpError 'TypeError' ($caller + '(): supplied resource is not a valid Stream-Context resource')
+            }
+        }
+        function Convert-PhpFinfoPathArg($val, [string]$caller, [int]$pIdx, [string]$paramName, [bool]$throwOnEmpty) {
+            $rawArr = (ConvertTo-PhpBuiltinBytes $val $caller $pIdx $paramName).ToArray()
+            if ($rawArr.Length -eq 0) {
+                if ($throwOnEmpty) { Throw-PhpError 'ValueError' ($caller + '(): Argument #' + $pIdx + ' ($' + $paramName + ') must not be empty') }
+                return ''
+            }
+            if ([Array]::IndexOf($rawArr, [byte]0) -ge 0) {
+                Throw-PhpError 'ValueError' ($caller + '(): Argument #' + $pIdx + ' ($' + $paramName + ') must not contain any null bytes')
+            }
+            return ([System.Text.Encoding]::UTF8.GetString($rawArr))
+        }
+        function Resolve-PhpFinfoInput($arg0, [string]$caller, [bool]$allowResource) {
+            $v = $arg0; if (Is-PhpRefCell $v) { $v = $v.Value }
+            if ($allowResource -and $null -ne $v -and ($v -is [pscustomobject]) -and (($v.PSObject.Properties['IsPhpResource'] -and [bool]$v.IsPhpResource) -or ($v.PSObject.Properties['PhpType'] -and $v.PhpType -ceq 'resource'))) {
+                if ($v.PSObject.Properties['IsClosed'] -and [bool]$v.IsClosed) {
+                    Throw-PhpError 'TypeError' ($caller + '(): supplied resource is not a valid stream resource')
+                }
+                $savedPos = [long]0
+                try { $savedPos = [long](Invoke-PhpFunction 'ftell' @($v)) } catch { $savedPos = [long]0 }
+                $bufList = [System.Collections.Generic.List[byte]]::new()
+                $seekOk = $false
+                try {
+                    try { $seekRes = Invoke-PhpFunction 'fseek' @($v, [long]0, [long]0); $seekOk = ([long]$seekRes -eq 0) } catch { $seekOk = $false }
+                    for ($iter = 0; $iter -lt 65536; $iter++) {
+                        $chunk = Invoke-PhpFunction 'fread' @($v, [long]8192)
+                        if ($chunk -is [bool] -and -not $chunk) { break }
+                        $cb = (To-PhpBytes $chunk).ToArray()
+                        if ($cb.Length -eq 0) { break }
+                        foreach ($bb in $cb) { [void]$bufList.Add($bb) }
+                        if ([bool](Invoke-PhpFunction 'feof' @($v))) { break }
+                    }
+                } finally {
+                    if ($seekOk) { try { [void](Invoke-PhpFunction 'fseek' @($v, $savedPos, [long]0)) } catch {} }
+                }
+                return [pscustomobject]@{ Ok=$true; IsDirectory=$false; Bytes=($bufList.ToArray()) }
+            }
+            $fileText = $null
+            if ($allowResource) {
+                if (-not (Is-PhpStringValue $v)) {
+                    $tName = if ($null -eq $v) { 'null' } elseif (Is-PhpArray $v) { 'array' } elseif (Is-PhpObject $v) { [string]$v.Class } else { Get-PhpBuiltinTypeName $v }
+                    Throw-PhpError 'TypeError' ($caller + '(): Argument #1 ($filename) must be of type resource|string, ' + $tName + ' given')
+                }
+                $fileText = Convert-PhpFinfoPathArg $v $caller 1 'filename' $true
+            } else {
+                $fileText = Convert-PhpFinfoPathArg $arg0 $caller 2 'filename' $true
+            }
+            if ($fileText -cmatch '^zip://') {
+                $archRaw = ''; $entryName = ''
+                if (-not (Strip-PhpZipWrapperPrefix $fileText ([ref]$archRaw) ([ref]$entryName))) {
+                    Write-PhpDiagnostic 2 ($caller + '(' + $fileText + '): Failed to open stream: operation failed')
+                    return [pscustomobject]@{ Ok=$false }
+                }
+                if ($entryName.EndsWith('/')) {
+                    $resolvedArch = Resolve-PhpFilesystemPath $archRaw $false
+                    if ([IO.File]::Exists($resolvedArch)) {
+                        $za = [AllPhp.ZipRuntime.PhpZipArchive]::new()
+                        $rc = $za.Open($resolvedArch, [AllPhp.ZipRuntime.ZipConstants]::RDONLY)
+                        if ($rc -eq 0) {
+                            $idxDir = $za.LocateName($entryName, 0)
+                            [void]$za.Close($null, $null)
+                            if ($idxDir -ge 0) {
+                                return [pscustomobject]@{ Ok=$true; IsDirectory=$true; Bytes=([byte[]]@()) }
+                            }
+                        }
+                    }
+                    Write-PhpDiagnostic 2 ($caller + '(' + $fileText + '): Failed to open stream: operation failed')
+                    return [pscustomobject]@{ Ok=$false }
+                }
+            }
+            if ($fileText -cmatch '^([A-Za-z][A-Za-z0-9+.-]*)://|^data:') {
+                $stW = Invoke-PhpFunction 'fopen' @((To-PhpBytes $fileText), (To-PhpBytes 'rb'))
+                if ($stW -is [bool] -and -not $stW) {
+                    return [pscustomobject]@{ Ok=$false }
+                }
+                $bufW = [System.Collections.Generic.List[byte]]::new()
+                try {
+                    for ($iter = 0; $iter -lt 65536; $iter++) {
+                        $chunk = Invoke-PhpFunction 'fread' @($stW, [long]8192)
+                        if ($chunk -is [bool] -and -not $chunk) { break }
+                        $cb = (To-PhpBytes $chunk).ToArray()
+                        if ($cb.Length -eq 0) { break }
+                        foreach ($bb in $cb) { [void]$bufW.Add($bb) }
+                        if ([bool](Invoke-PhpFunction 'feof' @($stW))) { break }
+                    }
+                } finally {
+                    try { [void](Invoke-PhpFunction 'fclose' @($stW)) } catch {}
+                }
+                return [pscustomobject]@{ Ok=$true; IsDirectory=$false; Bytes=($bufW.ToArray()) }
+            }
+            if (-not (Test-PhpOpenBasedir $fileText $caller $true)) {
+                Write-PhpDiagnostic 2 ($caller + '(' + $fileText + '): Failed to open stream: Operation not permitted')
+                return [pscustomobject]@{ Ok=$false }
+            }
+            $resolved = Resolve-PhpFilesystemPath $fileText $false
+            if ([IO.Directory]::Exists($resolved)) {
+                return [pscustomobject]@{ Ok=$true; IsDirectory=$true; Bytes=([byte[]]@()) }
+            }
+            if (-not [IO.File]::Exists($resolved)) {
+                Write-PhpDiagnostic 2 ($caller + '(' + $fileText + '): Failed to open stream: No such file or directory')
+                return [pscustomobject]@{ Ok=$false }
+            }
+            $bytes = [IO.File]::ReadAllBytes($resolved)
+            return [pscustomobject]@{ Ok=$true; IsDirectory=$false; Bytes=$bytes }
+        }
+        function Invoke-PhpFinfoInit([long]$flags, $magicDbArg, [bool]$isCtor) {
+            $caller = if ($isCtor) { 'finfo::__construct' } else { 'finfo_open' }
+            $magicPath = ''
+            if ($null -ne $magicDbArg) {
+                $mv = $magicDbArg; if (Is-PhpRefCell $mv) { $mv = $mv.Value }
+                if ($null -ne $mv) {
+                    $magicPath = Convert-PhpFinfoPathArg $mv $caller 2 'magic_database' $false
+                }
+            }
+            if ([string]::IsNullOrEmpty($magicPath)) {
+                return [pscustomobject]@{ Ok=$true; Flags=$flags; MagicPath='' }
+            }
+            $maxPathLen = if ($script:ALLPhpConstantsCacheV11 -and $script:ALLPhpConstantsCacheV11.ContainsKey('PHP_MAXPATHLEN')) { [int]$script:ALLPhpConstantsCacheV11['PHP_MAXPATHLEN'] } else { 2048 }
+            if ($magicPath.Length -ge $maxPathLen) {
+                $hasOpenBasedir = ($state.Ini.ContainsKey('open_basedir') -and -not [string]::IsNullOrEmpty([string]$state.Ini['open_basedir']))
+                $msgTooLong = $caller + '(): File name is longer than the maximum allowed path length on this platform (' + ($maxPathLen - 1) + '): ' + $magicPath
+                if ($isCtor) {
+                    if ($hasOpenBasedir) { Throw-PhpError 'Exception' $msgTooLong }
+                    Throw-PhpError 'Exception' 'Constructor failed'
+                } else {
+                    if ($hasOpenBasedir) { Write-PhpDiagnostic 2 $msgTooLong }
+                    return [pscustomobject]@{ Ok=$false }
+                }
+            }
+            if (-not (Test-PhpOpenBasedir $magicPath $caller $true)) {
+                if ($isCtor) { Throw-PhpError 'Exception' ($caller + '(' + $magicPath + '): Failed to open stream: Operation not permitted') }
+                Write-PhpDiagnostic 2 ($caller + '(' + $magicPath + '): Failed to open stream: Operation not permitted')
+                return [pscustomobject]@{ Ok=$false }
+            }
+            $resolved = Resolve-PhpFilesystemPath $magicPath $false
+            $loadRes = [AllPhp.FileinfoCore.FileinfoOps]::LoadMagicDatabase($resolved, [long]$flags)
+            if (-not $loadRes.Ok) {
+                if ($loadRes.FileNotFound) {
+                    if ($isCtor) {
+                        Throw-PhpError 'Exception' ($caller + '(' + $resolved + '): Failed to open stream: No such file or directory')
+                    }
+                    Write-PhpDiagnostic 2 ($caller + '(' + $resolved + '): Failed to open stream: No such file or directory')
+                    Write-PhpDiagnostic 2 ($caller + '(' + $resolved + '): Failed to open stream: No such file or directory')
+                    Write-PhpDiagnostic 2 ($caller + '(): Failed to load magic database at "' + $resolved + '"')
+                    return [pscustomobject]@{ Ok=$false }
+                }
+                foreach ($w in $loadRes.Warnings) {
+                    Write-PhpDiagnostic 2 ($caller + '(): ' + [string]$w)
+                }
+                if ($isCtor) { Throw-PhpError 'Exception' 'Constructor failed' }
+                return [pscustomobject]@{ Ok=$false }
+            }
+            foreach ($w in $loadRes.Warnings) {
+                Write-PhpDiagnostic 2 ($caller + '(): ' + [string]$w)
+            }
+            return [pscustomobject]@{ Ok=$true; Flags=$flags; MagicPath=$resolved }
+        }
+        function Assert-PhpFinfoInitialized($obj, [string]$caller) {
+            if ($null -eq $obj -or -not ($obj.PSObject.Properties['FinfoInitialized'] -and [bool]$obj.FinfoInitialized)) {
+                Throw-PhpError 'Error' 'Invalid finfo object'
+            }
+        }
+        function Invoke-PhpFinfoDetect([byte[]]$bytes, [long]$flags, [bool]$isDir) {
+            $curMem = if ($state.ContainsKey('MemoryBytes')) { [long]$state['MemoryBytes'] } else { [long]0 }
+            $limMem = if ($state.ContainsKey('MemoryLimitBytes')) { [long]$state['MemoryLimitBytes'] } else { [long]-1 }
+            $detRes = [AllPhp.FileinfoCore.FileinfoOps]::DetectBytes($bytes, [long]$flags, $isDir, $limMem, $curMem)
+            foreach ($w in $detRes.Warnings) {
+                Write-PhpDiagnostic 2 ([string]$w)
+            }
+            if ($detRes.OomTriggered) {
+                $needAlloc = [long]$detRes.OomBytes
+                if ($limMem -ge 0 -and ($curMem + $needAlloc) -le $limMem) {
+                    $needAlloc = $limMem - $curMem + 1
+                }
+                Add-PhpMemoryAllocation $needAlloc
+            }
+            if (-not $detRes.Ok) { return $false }
+            return (To-PhpBytes ([string]$detRes.Result))
+        }
+        function Invoke-PhpFinfoOp([string]$op, $self, [object[]]$opArgs) {
+            if ($null -eq $opArgs) { $opArgs = @() }
+            switch -Exact -CaseSensitive ($op) {
+                'finfo::__construct' {
+                    $nPassed = if ($opArgs.Length -ge 3) { [int]$opArgs[2] } else { 0 }
+                    if ($nPassed -gt 2) {
+                        Throw-PhpError 'ArgumentCountError' ('finfo::__construct() expects at most 2 arguments, ' + $nPassed + ' given')
+                    }
+                    $fl = if ($opArgs.Length -ge 1 -and $null -ne $opArgs[0]) { [long]$opArgs[0] } else { [long]0 }
+                    $mdb = if ($opArgs.Length -ge 2) { $opArgs[1] } else { $null }
+                    $initR = Invoke-PhpFinfoInit $fl $mdb $true
+                    $self | Add-Member -NotePropertyName FinfoInitialized -NotePropertyValue $true -Force
+                    $self | Add-Member -NotePropertyName FinfoFlags -NotePropertyValue ([long]$initR.Flags) -Force
+                    $self | Add-Member -NotePropertyName FinfoMagic -NotePropertyValue ([string]$initR.MagicPath) -Force
+                    return $null
+                }
+                'finfo::set_flags' {
+                    Assert-PhpFinfoInitialized $self 'finfo::set_flags'
+                    $fl = if ($opArgs.Length -ge 1 -and $null -ne $opArgs[0]) { [long]$opArgs[0] } else { [long]0 }
+                    $self | Add-Member -NotePropertyName FinfoFlags -NotePropertyValue $fl -Force
+                    return $true
+                }
+                'finfo::file' {
+                    Assert-PhpFinfoInitialized $self 'finfo::file'
+                    $nPassed = if ($opArgs.Length -ge 4) { [int]$opArgs[3] } else { 1 }
+                    if ($nPassed -ge 3) { Test-PhpFinfoContextArg $opArgs[2] 'finfo::file' }
+                    $useFlags = if ($nPassed -ge 2 -and [long]$opArgs[1] -ne 0) { [long]$opArgs[1] } else { [long]$self.FinfoFlags }
+                    $inp = Resolve-PhpFinfoInput $opArgs[0] 'finfo::file' $false
+                    if (-not $inp.Ok) { return $false }
+                    return (Invoke-PhpFinfoDetect ([byte[]]$inp.Bytes) $useFlags ([bool]$inp.IsDirectory))
+                }
+                'finfo::buffer' {
+                    Assert-PhpFinfoInitialized $self 'finfo::buffer'
+                    $nPassed = if ($opArgs.Length -ge 4) { [int]$opArgs[3] } else { 1 }
+                    if ($nPassed -ge 3) {
+                        Write-PhpDiagnostic 8192 'finfo::buffer(): The $context parameter has no effect for finfo_buffer()'
+                    }
+                    $useFlags = if ($nPassed -ge 2 -and [long]$opArgs[1] -ne 0) { [long]$opArgs[1] } else { [long]$self.FinfoFlags }
+                    $bufB = (ConvertTo-PhpBuiltinBytes $opArgs[0] 'finfo::buffer' 1 'string').ToArray()
+                    return (Invoke-PhpFinfoDetect $bufB $useFlags $false)
+                }
+            }
+            return $null
+        }
         function Get-PhpMbstringState {
             if (-not $state.ContainsKey('Mbstring') -or $null -eq $state['Mbstring']) {
                 $initIntEnc = 'UTF-8'
@@ -5900,14 +6131,14 @@
                 'extension_loaded' {
                     if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('extension_loaded() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
                     $extName = (Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'extension_loaded' 1 'extension')).ToLowerInvariant()
-                    return ($extName -in @('bcmath','bz2','calendar','core','ctype','date','exif','filter','gmp','hash','iconv','json','libxml','mbstring','pcre','pdo','pdo_sqlite','random','readline','reflection','session','simplexml','spl','sqlite3','standard','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib'))
+                    return ($extName -in @('bcmath','bz2','calendar','core','ctype','date','exif','fileinfo','filter','gmp','hash','iconv','json','libxml','mbstring','pcre','pdo','pdo_sqlite','random','readline','reflection','session','simplexml','spl','sqlite3','standard','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib'))
                 }
                 'get_loaded_extensions' {
                     if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('get_loaded_extensions() expects at most 1 argument, ' + $callArgs.Count + ' given') }
                     $zendExt = if ($callArgs.Count -eq 1) { ConvertTo-PhpBuiltinBoolean $callArgs[0] 'get_loaded_extensions' 1 'zend_extensions' } else { $false }
                     $arr = New-PhpArray
                     if (-not $zendExt) {
-                        foreach ($en in @('Core','bcmath','bz2','calendar','ctype','date','exif','filter','gmp','hash','iconv','json','libxml','mbstring','pcre','PDO','pdo_sqlite','random','readline','Reflection','session','SimpleXML','SPL','sqlite3','standard','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib')) {
+                        foreach ($en in @('Core','bcmath','bz2','calendar','ctype','date','exif','fileinfo','filter','gmp','hash','iconv','json','libxml','mbstring','pcre','PDO','pdo_sqlite','random','readline','Reflection','session','SimpleXML','SPL','sqlite3','standard','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib')) {
                             Set-PhpArrayItem $arr $null (To-PhpBytes $en) $true
                         }
                     }
@@ -6433,6 +6664,7 @@
                         'readline' { @('readline','readline_info','readline_add_history','readline_clear_history','readline_list_history','readline_read_history','readline_write_history','readline_completion_function','readline_callback_handler_install','readline_callback_read_char','readline_callback_handler_remove','readline_redisplay','readline_on_new_line') }
                         'mbstring' { @('mb_convert_encoding','mb_strlen','mb_substr','mb_strcut','mb_strpos','mb_strrpos','mb_stripos','mb_strripos','mb_strstr','mb_stristr','mb_strrchr','mb_strrichr','mb_substr_count','mb_str_split','mb_strwidth','mb_strimwidth','mb_str_pad','mb_trim','mb_ltrim','mb_rtrim','mb_ucfirst','mb_lcfirst','mb_ord','mb_chr','mb_scrub','mb_check_encoding','mb_convert_case','mb_strtoupper','mb_strtolower','mb_convert_kana','mb_convert_variables','mb_detect_encoding','mb_detect_order','mb_internal_encoding','mb_substitute_character','mb_language','mb_http_input','mb_http_output','mb_get_info','mb_list_encodings','mb_encoding_aliases','mb_preferred_mime_name','mb_encode_numericentity','mb_decode_numericentity','mb_encode_mimeheader','mb_decode_mimeheader','mb_parse_str','mb_output_handler','mb_send_mail','mb_regex_encoding','mb_regex_set_options','mb_ereg','mb_eregi','mb_ereg_match','mb_ereg_replace','mb_eregi_replace','mb_ereg_replace_callback','mb_split','mb_ereg_search','mb_ereg_search_init','mb_ereg_search_pos','mb_ereg_search_regs','mb_ereg_search_getpos','mb_ereg_search_setpos','mb_ereg_search_getregs') }
                         'exif' { @('exif_read_data','exif_thumbnail','exif_tagname','exif_imagetype') }
+                        'fileinfo' { @('finfo_open','finfo_close','finfo_set_flags','finfo_file','finfo_buffer','mime_content_type') }
                         default { $null }
                     }
                     if ($null -eq $modList) { return $false }
@@ -14658,7 +14890,7 @@
                         [void]$sbInfo.Append("phpinfo()`nPHP Version => 8.5.12`n`n")
                     }
                     if (($piFlags -band 8) -ne 0) {
-                        [void]$sbInfo.Append("SimpleXML`n`nSimpleXML support => enabled`nSchema support => enabled`n`nsqlite3`n`nSQLite3 support => enabled`nSQLite Library => " + [AllPhp.Sqlite3Runtime.Sqlite3Db]::LibVersion() + "`n`nPDO`n`nPDO support => enabled`nPDO drivers => sqlite`n`npdo_sqlite`n`nPDO Driver for SQLite 3.x => enabled`nSQLite Library => " + [AllPhp.Sqlite3Runtime.Sqlite3Db]::LibVersion() + "`n`nxml`n`nXML Support => active`nXML Namespace Support => active`nlibxml2 Version => 2.11.9`n`nzlib`n`nZLib Support => enabled`nStream Wrapper => compress.zlib://`nStream Filter => zlib.inflate, zlib.deflate`nCompiled Version => 1.3.2`nLinked Version => 1.3.2`n`ngmp`n`ngmp support => enabled`nGMP version => 6.0.0`nMPIR version => 3.0.0`n`nbz2`n`nBZip2 Support => Enabled`nStream Wrapper support => compress.bzip2://`nStream Filter support => bzip2.decompress, bzip2.compress`nBZip2 Version => 1.0.8`n`nzip`n`nZip => enabled`nZip version => 1.22.5`nLibzip version => 1.11.2`nBZIP2 compression => Yes`nAES encryption => Yes`n")
+                        [void]$sbInfo.Append("SimpleXML`n`nSimpleXML support => enabled`nSchema support => enabled`n`nsqlite3`n`nSQLite3 support => enabled`nSQLite Library => " + [AllPhp.Sqlite3Runtime.Sqlite3Db]::LibVersion() + "`n`nPDO`n`nPDO support => enabled`nPDO drivers => sqlite`n`npdo_sqlite`n`nPDO Driver for SQLite 3.x => enabled`nSQLite Library => " + [AllPhp.Sqlite3Runtime.Sqlite3Db]::LibVersion() + "`n`nxml`n`nXML Support => active`nXML Namespace Support => active`nlibxml2 Version => 2.11.9`n`nzlib`n`nZLib Support => enabled`nStream Wrapper => compress.zlib://`nStream Filter => zlib.inflate, zlib.deflate`nCompiled Version => 1.3.2`nLinked Version => 1.3.2`n`ngmp`n`ngmp support => enabled`nGMP version => 6.0.0`nMPIR version => 3.0.0`n`nbz2`n`nBZip2 Support => Enabled`nStream Wrapper support => compress.bzip2://`nStream Filter support => bzip2.decompress, bzip2.compress`nBZip2 Version => 1.0.8`n`nzip`n`nZip => enabled`nZip version => 1.22.5`nLibzip version => 1.11.2`nBZIP2 compression => Yes`nAES encryption => Yes`n`nfileinfo`n`nfileinfo support => enabled`nlibmagic => 545`n")
                     }
                     Write-PhpBytes ([AllPhp.ByteValues.PhpBytes]::FromUtf8($sbInfo.ToString()))
                     return $true
@@ -18414,6 +18646,84 @@
                     if ($null -ne $hCell) { $hCell.Value = [long]$exRes.ThumbHeight }
                     if ($null -ne $tCell) { $tCell.Value = [long]$exRes.ThumbType }
                     return ([AllPhp.ByteValues.PhpBytes]::FromBytes([byte[]]$exRes.ThumbnailBytes))
+                }
+                'finfo_open' {
+                    if ($callArgs.Count -gt 2) {
+                        Throw-PhpError 'ArgumentCountError' ('finfo_open() expects at most 2 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    $flagsArg = if ($callArgs.Count -ge 1 -and $null -ne $callArgs[0]) { ConvertTo-PhpBuiltinInteger $callArgs[0] 'finfo_open' 1 'flags' } else { [long]0 }
+                    $mdbArg = if ($callArgs.Count -ge 2) { $callArgs[1] } else { $null }
+                    $initR = Invoke-PhpFinfoInit $flagsArg $mdbArg $false
+                    if (-not $initR.Ok) { return $false }
+                    Ensure-PhpPrelude
+                    $fInst = Invoke-PhpExpr ([pscustomobject]@{ Kind = 'new'; Name = 'finfo'; Args = @() })
+                    $fInst | Add-Member -NotePropertyName FinfoInitialized -NotePropertyValue $true -Force
+                    $fInst | Add-Member -NotePropertyName FinfoFlags -NotePropertyValue ([long]$initR.Flags) -Force
+                    $fInst | Add-Member -NotePropertyName FinfoMagic -NotePropertyValue ([string]$initR.MagicPath) -Force
+                    return $fInst
+                }
+                'finfo_close' {
+                    if ($callArgs.Count -ne 1) {
+                        Throw-PhpError 'ArgumentCountError' ('finfo_close() expects exactly 1 argument, ' + $callArgs.Count + ' given')
+                    }
+                    Write-PhpDiagnostic 8192 'Function finfo_close() is deprecated since 8.5, as finfo objects are freed automatically'
+                    $fObj = $callArgs[0]; if (Is-PhpRefCell $fObj) { $fObj = $fObj.Value }
+                    if (-not (Is-PhpObject $fObj) -or $fObj.Class -cne 'finfo') {
+                        $tName = if ($null -eq $fObj) { 'null' } elseif ($fObj -is [pscustomobject] -and $fObj.PSObject.Properties['IsPhpResource'] -and [bool]$fObj.IsPhpResource) { 'resource' } elseif (Is-PhpObject $fObj) { [string]$fObj.Class } else { Get-PhpBuiltinTypeName $fObj }
+                        Throw-PhpError 'TypeError' ('finfo_close(): Argument #1 ($finfo) must be of type finfo, ' + $tName + ' given')
+                    }
+                    Assert-PhpFinfoInitialized $fObj 'finfo_close'
+                    return $true
+                }
+                'finfo_set_flags' {
+                    if ($callArgs.Count -ne 2) {
+                        Throw-PhpError 'ArgumentCountError' ('finfo_set_flags() expects exactly 2 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    $fObj = $callArgs[0]; if (Is-PhpRefCell $fObj) { $fObj = $fObj.Value }
+                    if (-not (Is-PhpObject $fObj) -or $fObj.Class -cne 'finfo') {
+                        Throw-PhpError 'TypeError' ('finfo_set_flags(): Argument #1 ($finfo) must be of type finfo, ' + (Get-PhpBuiltinTypeName $fObj) + ' given')
+                    }
+                    $newFl = ConvertTo-PhpBuiltinInteger $callArgs[1] 'finfo_set_flags' 2 'flags'
+                    return (Invoke-PhpFinfoOp 'finfo::set_flags' $fObj @($newFl))
+                }
+                'finfo_file' {
+                    if ($callArgs.Count -lt 2 -or $callArgs.Count -gt 4) {
+                        Throw-PhpError 'ArgumentCountError' ('finfo_file() expects between 2 and 4 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    $fObj = $callArgs[0]; if (Is-PhpRefCell $fObj) { $fObj = $fObj.Value }
+                    if (-not (Is-PhpObject $fObj) -or $fObj.Class -cne 'finfo') {
+                        Throw-PhpError 'TypeError' ('finfo_file(): Argument #1 ($finfo) must be of type finfo, ' + (Get-PhpBuiltinTypeName $fObj) + ' given')
+                    }
+                    Assert-PhpFinfoInitialized $fObj 'finfo_file'
+                    if ($callArgs.Count -ge 4) { Test-PhpFinfoContextArg $callArgs[3] 'finfo_file' }
+                    $useFlags = if ($callArgs.Count -ge 3 -and [long]$callArgs[2] -ne 0) { ConvertTo-PhpBuiltinInteger $callArgs[2] 'finfo_file' 3 'flags' } else { [long]$fObj.FinfoFlags }
+                    $inp = Resolve-PhpFinfoInput $callArgs[1] 'finfo_file' $false
+                    if (-not $inp.Ok) { return $false }
+                    return (Invoke-PhpFinfoDetect ([byte[]]$inp.Bytes) $useFlags ([bool]$inp.IsDirectory))
+                }
+                'finfo_buffer' {
+                    if ($callArgs.Count -lt 2 -or $callArgs.Count -gt 4) {
+                        Throw-PhpError 'ArgumentCountError' ('finfo_buffer() expects between 2 and 4 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    $fObj = $callArgs[0]; if (Is-PhpRefCell $fObj) { $fObj = $fObj.Value }
+                    if (-not (Is-PhpObject $fObj) -or $fObj.Class -cne 'finfo') {
+                        Throw-PhpError 'TypeError' ('finfo_buffer(): Argument #1 ($finfo) must be of type finfo, ' + (Get-PhpBuiltinTypeName $fObj) + ' given')
+                    }
+                    Assert-PhpFinfoInitialized $fObj 'finfo_buffer'
+                    if ($callArgs.Count -ge 4) {
+                        Write-PhpDiagnostic 8192 'finfo_buffer(): The $context parameter has no effect for finfo_buffer()'
+                    }
+                    $useFlags = if ($callArgs.Count -ge 3 -and [long]$callArgs[2] -ne 0) { ConvertTo-PhpBuiltinInteger $callArgs[2] 'finfo_buffer' 3 'flags' } else { [long]$fObj.FinfoFlags }
+                    $bufB = (ConvertTo-PhpBuiltinBytes $callArgs[1] 'finfo_buffer' 2 'string').ToArray()
+                    return (Invoke-PhpFinfoDetect $bufB $useFlags $false)
+                }
+                'mime_content_type' {
+                    if ($callArgs.Count -ne 1) {
+                        Throw-PhpError 'ArgumentCountError' ('mime_content_type() expects exactly 1 argument, ' + $callArgs.Count + ' given')
+                    }
+                    $inp = Resolve-PhpFinfoInput $callArgs[0] 'mime_content_type' $true
+                    if (-not $inp.Ok) { return $false }
+                    return (Invoke-PhpFinfoDetect ([byte[]]$inp.Bytes) ([long]16) ([bool]$inp.IsDirectory))
                 }
                 'readfile' {
                     Assert-PhpStringBuiltinArity 'readfile' $callArgs 1 3

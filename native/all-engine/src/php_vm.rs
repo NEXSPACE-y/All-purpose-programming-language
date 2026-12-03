@@ -3941,14 +3941,18 @@ impl<'a> Vm<'a> {
                     fn_low.as_str(),
                     "exif_read_data" | "exif_thumbnail" | "exif_imagetype" | "exif_tagname"
                 );
-                Ok(PhpVal::Bool(is_rl || is_mb || is_std_extra || is_exif || self.functions.contains_key(&fn_low) || is_fast_vm_builtin(&fn_low)))
+                let is_fileinfo = matches!(
+                    fn_low.as_str(),
+                    "finfo_open" | "finfo_close" | "finfo_set_flags" | "finfo_file" | "finfo_buffer" | "mime_content_type"
+                );
+                Ok(PhpVal::Bool(is_rl || is_mb || is_std_extra || is_exif || is_fileinfo || self.functions.contains_key(&fn_low) || is_fast_vm_builtin(&fn_low)))
             }
             "extension_loaded" => {
                 let [n] = expect_1(args, "extension_loaded")?;
                 let ext = String::from_utf8_lossy(&n.to_bytes()?).to_ascii_lowercase();
                 let loaded = matches!(
                     ext.as_str(),
-                    "core" | "date" | "pcre" | "reflection" | "spl" | "standard" | "json" | "filter" | "hash" | "random" | "ctype" | "tokenizer" | "uri" | "calendar" | "bcmath" | "xmlwriter" | "iconv" | "libxml" | "xmlreader" | "xml" | "zlib" | "gmp" | "bz2" | "zip" | "simplexml" | "sqlite3" | "pdo" | "pdo_sqlite" | "session" | "readline" | "mbstring" | "exif"
+                    "core" | "date" | "pcre" | "reflection" | "spl" | "standard" | "json" | "filter" | "hash" | "random" | "ctype" | "tokenizer" | "uri" | "calendar" | "bcmath" | "xmlwriter" | "iconv" | "libxml" | "xmlreader" | "xml" | "zlib" | "gmp" | "bz2" | "zip" | "simplexml" | "sqlite3" | "pdo" | "pdo_sqlite" | "session" | "readline" | "mbstring" | "exif" | "fileinfo"
                 );
                 Ok(PhpVal::Bool(loaded))
             }

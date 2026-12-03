@@ -37,7 +37,7 @@ fn main() -> ExitCode {
         }
         if arg == "-m" {
             let modules = [
-                "bcmath", "calendar", "Core", "ctype", "date", "dom", "exif", "filter", "hash",
+                "bcmath", "calendar", "Core", "ctype", "date", "dom", "exif", "fileinfo", "filter", "hash",
                 "iconv", "json", "libxml", "mbstring", "pcre", "PDO", "pdo_sqlite", "Phar",
                 "random", "Reflection", "session", "SimpleXML", "SPL", "sqlite3", "standard",
                 "tokenizer", "uri", "xml", "xmlreader", "xmlwriter", "zlib",
