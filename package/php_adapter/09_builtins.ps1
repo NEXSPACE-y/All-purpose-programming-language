@@ -3789,6 +3789,58 @@
             }
             return [pscustomobject]@{ Obj=$v; Doc=(Ensure-PhpTidyDoc $v) }
         }
+        function New-PhpEnchantBrokerObject($brokerState) {
+            $obj = [pscustomobject]@{
+                PhpType='object'
+                Id=(New-PhpObjectId)
+                Class='EnchantBroker'
+                Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+            }
+            $obj | Add-Member -NotePropertyName PhpEnchantBroker -NotePropertyValue $brokerState -Force
+            return $obj
+        }
+        function New-PhpEnchantDictObject($dictState) {
+            $obj = [pscustomobject]@{
+                PhpType='object'
+                Id=(New-PhpObjectId)
+                Class='EnchantDictionary'
+                Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+            }
+            $obj | Add-Member -NotePropertyName PhpEnchantDict -NotePropertyValue $dictState -Force
+            return $obj
+        }
+        function Resolve-PhpEnchantBrokerArg($arg, [string]$caller, [int]$pIdx = 1, [string]$paramName = 'broker') {
+            $v = $arg
+            if (Is-PhpRefCell $v) { $v = $v.Value }
+            if ($null -eq $v -or -not (Is-PhpObject $v) -or -not (Test-PhpNameEqual ([string]$v.Class) 'EnchantBroker')) {
+                Throw-PhpError 'TypeError' ($caller + '(): Argument #' + $pIdx + ' ($' + $paramName + ') must be of type EnchantBroker, ' + (Get-PhpBuiltinTypeName $v) + ' given')
+            }
+            if (-not $v.PSObject.Properties['PhpEnchantBroker'] -or $null -eq $v.PhpEnchantBroker -or [bool]$v.PhpEnchantBroker.Freed) {
+                Throw-PhpError 'ValueError' 'Invalid or uninitialized EnchantBroker object'
+            }
+            return $v.PhpEnchantBroker
+        }
+        function Resolve-PhpEnchantDictArg($arg, [string]$caller, [int]$pIdx = 1, [string]$paramName = 'dictionary') {
+            $v = $arg
+            if (Is-PhpRefCell $v) { $v = $v.Value }
+            if ($null -eq $v -or -not (Is-PhpObject $v) -or -not (Test-PhpNameEqual ([string]$v.Class) 'EnchantDictionary')) {
+                Throw-PhpError 'TypeError' ($caller + '(): Argument #' + $pIdx + ' ($' + $paramName + ') must be of type EnchantDictionary, ' + (Get-PhpBuiltinTypeName $v) + ' given')
+            }
+            if (-not $v.PSObject.Properties['PhpEnchantDict'] -or $null -eq $v.PhpEnchantDict -or [bool]$v.PhpEnchantDict.Freed) {
+                Throw-PhpError 'ValueError' 'Invalid or uninitialized EnchantDictionary object'
+            }
+            return $v.PhpEnchantDict
+        }
+        function Assert-PhpEnchantNoNullByte([string]$s, [string]$caller, [int]$pIdx, [string]$paramName) {
+            if ($s.IndexOf([char]0) -ge 0) {
+                Throw-PhpError 'ValueError' ($caller + '(): Argument #' + $pIdx + ' ($' + $paramName + ') must not contain any null bytes')
+            }
+        }
+        function Assert-PhpEnchantNonEmpty([string]$s, [string]$caller, [int]$pIdx, [string]$paramName) {
+            if ($s.Length -eq 0) {
+                Throw-PhpError 'ValueError' ($caller + '(): Argument #' + $pIdx + ' ($' + $paramName + ') must not be empty')
+            }
+        }
         function Apply-PhpTidyConfig($doc, $cfgVal, [string]$caller, [int]$argPos, [bool]$throwOnOb) {
             $doc.Config = [AllPhp.TidyCore.TidyEngine]::CreateDefaultConfig()
             if ($state.Ini.ContainsKey('tidy.default_config')) {
@@ -6566,6 +6618,9 @@
                             if (($constName -ceq 'FILTER_SANITIZE_STRING' -or $constName -ceq 'FILTER_SANITIZE_STRIPPED') -and ($isCli -or $PhpDiagnostics)) {
                                 Write-PhpDiagnostic 8192 ('Constant ' + $constName + ' is deprecated since 8.1, use htmlspecialchars() instead')
                             }
+                            if (($constName -ceq 'ENCHANT_MYSPELL' -or $constName -ceq 'ENCHANT_ISPELL') -and ($isCli -or $PhpDiagnostics)) {
+                                Write-PhpDiagnostic 8192 ('Constant ' + $constName + ' is deprecated since 8.0, as enchant_broker_get_dict_path() and enchant_broker_set_dict_path() are deprecated')
+                            }
                             return (ConvertTo-PhpOwnedValue $phpConstants[$constName])
                         }
                         Throw-PhpError 'Error' ('Undefined constant "' + $constName + '"')
@@ -7109,14 +7164,14 @@
                 'extension_loaded' {
                     if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('extension_loaded() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
                     $extName = (Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'extension_loaded' 1 'extension')).ToLowerInvariant()
-                    return ($extName -in @('bcmath','bz2','calendar','core','ctype','date','dba','exif','fileinfo','filter','gettext','gmp','hash','iconv','json','libxml','mbstring','pcre','pdo','pdo_sqlite','posix','random','readline','reflection','session','shmop','simplexml','sockets','spl','sqlite3','standard','sysvmsg','sysvsem','sysvshm','tidy','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib'))
+                    return ($extName -in @('bcmath','bz2','calendar','core','ctype','date','dba','enchant','exif','fileinfo','filter','gettext','gmp','hash','iconv','json','libxml','mbstring','pcre','pdo','pdo_sqlite','posix','random','readline','reflection','session','shmop','simplexml','sockets','spl','sqlite3','standard','sysvmsg','sysvsem','sysvshm','tidy','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib'))
                 }
                 'get_loaded_extensions' {
                     if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('get_loaded_extensions() expects at most 1 argument, ' + $callArgs.Count + ' given') }
                     $zendExt = if ($callArgs.Count -eq 1) { ConvertTo-PhpBuiltinBoolean $callArgs[0] 'get_loaded_extensions' 1 'zend_extensions' } else { $false }
                     $arr = New-PhpArray
                     if (-not $zendExt) {
-                        foreach ($en in @('Core','bcmath','bz2','calendar','ctype','date','dba','exif','fileinfo','filter','gettext','gmp','hash','iconv','json','libxml','mbstring','pcre','PDO','pdo_sqlite','posix','random','readline','Reflection','session','shmop','SimpleXML','sockets','SPL','sqlite3','standard','sysvmsg','sysvsem','sysvshm','tidy','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib')) {
+                        foreach ($en in @('Core','bcmath','bz2','calendar','ctype','date','dba','enchant','exif','fileinfo','filter','gettext','gmp','hash','iconv','json','libxml','mbstring','pcre','PDO','pdo_sqlite','posix','random','readline','Reflection','session','shmop','SimpleXML','sockets','SPL','sqlite3','standard','sysvmsg','sysvsem','sysvshm','tidy','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib')) {
                             Set-PhpArrayItem $arr $null (To-PhpBytes $en) $true
                         }
                     }
@@ -7667,6 +7722,7 @@
                         'posix' { @('posix_access','posix_ctermid','posix_eaccess','posix_errno','posix_fpathconf','posix_get_last_error','posix_getcwd','posix_getegid','posix_geteuid','posix_getgid','posix_getgrgid','posix_getgrnam','posix_getgroups','posix_getlogin','posix_getpgid','posix_getpgrp','posix_getpid','posix_getppid','posix_getpwnam','posix_getpwuid','posix_getrlimit','posix_getsid','posix_getuid','posix_initgroups','posix_isatty','posix_kill','posix_mkfifo','posix_mknod','posix_pathconf','posix_setegid','posix_seteuid','posix_setgid','posix_setpgid','posix_setrlimit','posix_setsid','posix_setuid','posix_strerror','posix_sysconf','posix_times','posix_ttyname','posix_uname') }
                         'sockets' { @('socket_select','socket_create_listen','socket_accept','socket_set_nonblock','socket_set_block','socket_listen','socket_close','socket_write','socket_read','socket_getsockname','socket_getpeername','socket_create','socket_connect','socket_strerror','socket_bind','socket_recv','socket_send','socket_recvfrom','socket_sendto','socket_get_option','socket_getopt','socket_set_option','socket_setopt','socket_create_pair','socket_shutdown','socket_last_error','socket_clear_error','socket_import_stream','socket_export_stream','socket_sendmsg','socket_recvmsg','socket_cmsg_space','socket_addrinfo_lookup','socket_addrinfo_connect','socket_addrinfo_bind','socket_addrinfo_explain','socket_wsaprotocol_info_export','socket_wsaprotocol_info_import','socket_wsaprotocol_info_release') }
                         'tidy' { @('tidy_parse_string','tidy_get_error_buffer','tidy_get_output','tidy_parse_file','tidy_clean_repair','tidy_repair_string','tidy_repair_file','tidy_diagnose','tidy_get_release','tidy_get_opt_doc','tidy_get_config','tidy_get_status','tidy_get_html_ver','tidy_is_xhtml','tidy_is_xml','tidy_error_count','tidy_warning_count','tidy_access_count','tidy_config_count','tidy_getopt','tidy_get_root','tidy_get_html','tidy_get_head','tidy_get_body') }
+                        'enchant' { @('enchant_broker_init','enchant_broker_free','enchant_broker_get_error','enchant_broker_set_dict_path','enchant_broker_get_dict_path','enchant_broker_list_dicts','enchant_broker_request_dict','enchant_broker_request_pwl_dict','enchant_broker_free_dict','enchant_broker_dict_exists','enchant_broker_set_ordering','enchant_broker_describe','enchant_dict_quick_check','enchant_dict_check','enchant_dict_suggest','enchant_dict_add','enchant_dict_remove','enchant_dict_add_to_personal','enchant_dict_add_to_session','enchant_dict_remove_from_session','enchant_dict_is_added','enchant_dict_is_in_session','enchant_dict_store_replacement','enchant_dict_get_error','enchant_dict_describe') }
                         default { $null }
                     }
                     if ($null -eq $modList) { return $false }
@@ -22306,6 +22362,241 @@
                     [AllPhp.TidyCore.TidyEngine]::ParseDocument($doc, $rawText, $true)
                     return (To-PhpBytes $doc.Output)
                 }
+                'enchant_broker_init' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('enchant_broker_init() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    return (New-PhpEnchantBrokerObject ([AllPhp.EnchantCore.EnchantBrokerState]::new()))
+                }
+                'enchant_broker_free' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('enchant_broker_free() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    Write-PhpDiagnostic 8192 'Function enchant_broker_free() is deprecated since 8.0, as EnchantBroker objects are freed automatically'
+                    $bState = Resolve-PhpEnchantBrokerArg $callArgs[0] 'enchant_broker_free' 1 'broker'
+                    $bState.Freed = $true
+                    return $true
+                }
+                'enchant_broker_get_error' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('enchant_broker_get_error() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $bState = Resolve-PhpEnchantBrokerArg $callArgs[0] 'enchant_broker_get_error' 1 'broker'
+                    if ($null -eq $bState.LastError) { return $false }
+                    return (To-PhpBytes $bState.LastError)
+                }
+                'enchant_broker_set_dict_path' {
+                    if ($callArgs.Count -ne 3) { Throw-PhpError 'ArgumentCountError' ('enchant_broker_set_dict_path() expects exactly 3 arguments, ' + $callArgs.Count + ' given') }
+                    Write-PhpDiagnostic 8192 'Function enchant_broker_set_dict_path() is deprecated since 8.0'
+                    $bState = Resolve-PhpEnchantBrokerArg $callArgs[0] 'enchant_broker_set_dict_path' 1 'broker'
+                    $dType = ConvertTo-PhpBuiltinInteger $callArgs[1] 'enchant_broker_set_dict_path' 2 'type'
+                    $dPath = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[2] 'enchant_broker_set_dict_path' 3 'path')
+                    Assert-PhpEnchantNoNullByte $dPath 'enchant_broker_set_dict_path' 3 'path'
+                    $bState.DictPaths[[int]$dType] = $dPath
+                    return $null
+                }
+                'enchant_broker_get_dict_path' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ('enchant_broker_get_dict_path() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    Write-PhpDiagnostic 8192 'Function enchant_broker_get_dict_path() is deprecated since 8.0'
+                    $bState = Resolve-PhpEnchantBrokerArg $callArgs[0] 'enchant_broker_get_dict_path' 1 'broker'
+                    [void](ConvertTo-PhpBuiltinInteger $callArgs[1] 'enchant_broker_get_dict_path' 2 'type')
+                    return $null
+                }
+                'enchant_broker_list_dicts' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('enchant_broker_list_dicts() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $bState = Resolve-PhpEnchantBrokerArg $callArgs[0] 'enchant_broker_list_dicts' 1 'broker'
+                    $resArr = New-PhpArray
+                    foreach ($di in $bState.ListDicts()) {
+                        $item = New-PhpArray
+                        Set-PhpArrayItem $item (To-PhpBytes 'lang_tag') (To-PhpBytes $di.LangTag) $false
+                        Set-PhpArrayItem $item (To-PhpBytes 'provider_name') (To-PhpBytes $di.ProviderName) $false
+                        Set-PhpArrayItem $item (To-PhpBytes 'provider_desc') (To-PhpBytes $di.ProviderDesc) $false
+                        Set-PhpArrayItem $item (To-PhpBytes 'provider_file') (To-PhpBytes $di.ProviderFile) $false
+                        Set-PhpArrayItem $resArr $null $item $true
+                    }
+                    return $resArr
+                }
+                'enchant_broker_request_dict' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ('enchant_broker_request_dict() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $bState = Resolve-PhpEnchantBrokerArg $callArgs[0] 'enchant_broker_request_dict' 1 'broker'
+                    $eTag = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'enchant_broker_request_dict' 2 'tag')
+                    Assert-PhpEnchantNoNullByte $eTag 'enchant_broker_request_dict' 2 'tag'
+                    Assert-PhpEnchantNonEmpty $eTag 'enchant_broker_request_dict' 2 'tag'
+                    $dState = $bState.RequestDict($eTag)
+                    if ($null -eq $dState) { return $false }
+                    return (New-PhpEnchantDictObject $dState)
+                }
+                'enchant_broker_request_pwl_dict' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ('enchant_broker_request_pwl_dict() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $bState = Resolve-PhpEnchantBrokerArg $callArgs[0] 'enchant_broker_request_pwl_dict' 1 'broker'
+                    $pwlDisp = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'enchant_broker_request_pwl_dict' 2 'filename')
+                    Assert-PhpEnchantNoNullByte $pwlDisp 'enchant_broker_request_pwl_dict' 2 'filename'
+                    if ([string]::IsNullOrEmpty($pwlDisp)) {
+                        $bState.LastError = "Couldn't open PWL file"
+                        return $false
+                    }
+                    if (-not (Test-PhpOpenBasedir $pwlDisp 'enchant_broker_request_pwl_dict' $true)) {
+                        $bState.LastError = "Couldn't open PWL file"
+                        return $false
+                    }
+                    $pwlRes = Resolve-PhpFilesystemPath $pwlDisp $false
+                    $dState = $bState.RequestPwlDict($pwlDisp, $pwlRes)
+                    if ($null -eq $dState) { return $false }
+                    return (New-PhpEnchantDictObject $dState)
+                }
+                'enchant_broker_free_dict' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('enchant_broker_free_dict() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    Write-PhpDiagnostic 8192 'Function enchant_broker_free_dict() is deprecated since 8.0, as EnchantDictionary objects are freed automatically'
+                    $dState = Resolve-PhpEnchantDictArg $callArgs[0] 'enchant_broker_free_dict' 1 'dictionary'
+                    $dState.Freed = $true
+                    return $true
+                }
+                'enchant_broker_dict_exists' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ('enchant_broker_dict_exists() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $bState = Resolve-PhpEnchantBrokerArg $callArgs[0] 'enchant_broker_dict_exists' 1 'broker'
+                    $eTag = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'enchant_broker_dict_exists' 2 'tag')
+                    Assert-PhpEnchantNoNullByte $eTag 'enchant_broker_dict_exists' 2 'tag'
+                    Assert-PhpEnchantNonEmpty $eTag 'enchant_broker_dict_exists' 2 'tag'
+                    return ([bool]$bState.DictExists($eTag))
+                }
+                'enchant_broker_set_ordering' {
+                    if ($callArgs.Count -ne 3) { Throw-PhpError 'ArgumentCountError' ('enchant_broker_set_ordering() expects exactly 3 arguments, ' + $callArgs.Count + ' given') }
+                    $bState = Resolve-PhpEnchantBrokerArg $callArgs[0] 'enchant_broker_set_ordering' 1 'broker'
+                    $eTag = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'enchant_broker_set_ordering' 2 'tag')
+                    $eOrd = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[2] 'enchant_broker_set_ordering' 3 'ordering')
+                    Assert-PhpEnchantNoNullByte $eTag 'enchant_broker_set_ordering' 2 'tag'
+                    Assert-PhpEnchantNonEmpty $eTag 'enchant_broker_set_ordering' 2 'tag'
+                    Assert-PhpEnchantNoNullByte $eOrd 'enchant_broker_set_ordering' 3 'ordering'
+                    Assert-PhpEnchantNonEmpty $eOrd 'enchant_broker_set_ordering' 3 'ordering'
+                    $bState.Orderings[$eTag] = $eOrd
+                    return $true
+                }
+                'enchant_broker_describe' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('enchant_broker_describe() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $bState = Resolve-PhpEnchantBrokerArg $callArgs[0] 'enchant_broker_describe' 1 'broker'
+                    $resArr = New-PhpArray
+                    foreach ($pr in $bState.ListProviders()) {
+                        $item = New-PhpArray
+                        Set-PhpArrayItem $item (To-PhpBytes 'name') (To-PhpBytes $pr.Name) $false
+                        Set-PhpArrayItem $item (To-PhpBytes 'desc') (To-PhpBytes $pr.Desc) $false
+                        Set-PhpArrayItem $item (To-PhpBytes 'file') (To-PhpBytes $pr.File) $false
+                        Set-PhpArrayItem $resArr $null $item $true
+                    }
+                    return $resArr
+                }
+                'enchant_dict_quick_check' {
+                    if ($callArgs.Count -lt 2 -or $callArgs.Count -gt 3) { Throw-PhpError 'ArgumentCountError' ('enchant_dict_quick_check() expects between 2 and 3 arguments, ' + $callArgs.Count + ' given') }
+                    $dState = Resolve-PhpEnchantDictArg $callArgs[0] 'enchant_dict_quick_check' 1 'dictionary'
+                    $eWord = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'enchant_dict_quick_check' 2 'word')
+                    Assert-PhpEnchantNoNullByte $eWord 'enchant_dict_quick_check' 2 'word'
+                    $isOk = [bool]$dState.Check($eWord)
+                    if ($callArgs.Count -ge 3) {
+                        $sugsArr = New-PhpArray
+                        if (-not $isOk) {
+                            foreach ($sg in $dState.Suggest($eWord)) {
+                                Set-PhpArrayItem $sugsArr $null (To-PhpBytes $sg) $true
+                            }
+                        }
+                        if (Is-PhpRefCell $callArgs[2]) {
+                            $callArgs[2].Value = $sugsArr
+                        }
+                    }
+                    return $isOk
+                }
+                'enchant_dict_check' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ('enchant_dict_check() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $dState = Resolve-PhpEnchantDictArg $callArgs[0] 'enchant_dict_check' 1 'dictionary'
+                    $eWord = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'enchant_dict_check' 2 'word')
+                    Assert-PhpEnchantNoNullByte $eWord 'enchant_dict_check' 2 'word'
+                    return ([bool]$dState.Check($eWord))
+                }
+                'enchant_dict_suggest' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ('enchant_dict_suggest() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $dState = Resolve-PhpEnchantDictArg $callArgs[0] 'enchant_dict_suggest' 1 'dictionary'
+                    $eWord = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'enchant_dict_suggest' 2 'word')
+                    Assert-PhpEnchantNoNullByte $eWord 'enchant_dict_suggest' 2 'word'
+                    $sugsArr = New-PhpArray
+                    foreach ($sg in $dState.Suggest($eWord)) {
+                        Set-PhpArrayItem $sugsArr $null (To-PhpBytes $sg) $true
+                    }
+                    return $sugsArr
+                }
+                'enchant_dict_add' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ('enchant_dict_add() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $dState = Resolve-PhpEnchantDictArg $callArgs[0] 'enchant_dict_add' 1 'dictionary'
+                    $eWord = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'enchant_dict_add' 2 'word')
+                    Assert-PhpEnchantNoNullByte $eWord 'enchant_dict_add' 2 'word'
+                    $dState.Add($eWord)
+                    return $null
+                }
+                'enchant_dict_remove' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ('enchant_dict_remove() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $dState = Resolve-PhpEnchantDictArg $callArgs[0] 'enchant_dict_remove' 1 'dictionary'
+                    $eWord = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'enchant_dict_remove' 2 'word')
+                    Assert-PhpEnchantNoNullByte $eWord 'enchant_dict_remove' 2 'word'
+                    $dState.Remove($eWord)
+                    return $null
+                }
+                'enchant_dict_add_to_personal' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ('enchant_dict_add_to_personal() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    Write-PhpDiagnostic 8192 'Function enchant_dict_add_to_personal() is deprecated since 8.0, use enchant_dict_add() instead'
+                    $dState = Resolve-PhpEnchantDictArg $callArgs[0] 'enchant_dict_add_to_personal' 1 'dictionary'
+                    $eWord = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'enchant_dict_add_to_personal' 2 'word')
+                    Assert-PhpEnchantNoNullByte $eWord 'enchant_dict_add_to_personal' 2 'word'
+                    $dState.Add($eWord)
+                    return $null
+                }
+                'enchant_dict_add_to_session' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ('enchant_dict_add_to_session() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $dState = Resolve-PhpEnchantDictArg $callArgs[0] 'enchant_dict_add_to_session' 1 'dictionary'
+                    $eWord = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'enchant_dict_add_to_session' 2 'word')
+                    Assert-PhpEnchantNoNullByte $eWord 'enchant_dict_add_to_session' 2 'word'
+                    $dState.AddToSession($eWord)
+                    return $null
+                }
+                'enchant_dict_remove_from_session' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ('enchant_dict_remove_from_session() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $dState = Resolve-PhpEnchantDictArg $callArgs[0] 'enchant_dict_remove_from_session' 1 'dictionary'
+                    $eWord = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'enchant_dict_remove_from_session' 2 'word')
+                    Assert-PhpEnchantNoNullByte $eWord 'enchant_dict_remove_from_session' 2 'word'
+                    $dState.RemoveFromSession($eWord)
+                    return $null
+                }
+                'enchant_dict_is_added' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ('enchant_dict_is_added() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $dState = Resolve-PhpEnchantDictArg $callArgs[0] 'enchant_dict_is_added' 1 'dictionary'
+                    $eWord = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'enchant_dict_is_added' 2 'word')
+                    Assert-PhpEnchantNoNullByte $eWord 'enchant_dict_is_added' 2 'word'
+                    return ([bool]$dState.IsAdded($eWord))
+                }
+                'enchant_dict_is_in_session' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ('enchant_dict_is_in_session() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    Write-PhpDiagnostic 8192 'Function enchant_dict_is_in_session() is deprecated since 8.0, use enchant_dict_is_added() instead'
+                    $dState = Resolve-PhpEnchantDictArg $callArgs[0] 'enchant_dict_is_in_session' 1 'dictionary'
+                    $eWord = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'enchant_dict_is_in_session' 2 'word')
+                    Assert-PhpEnchantNoNullByte $eWord 'enchant_dict_is_in_session' 2 'word'
+                    return ([bool]$dState.IsAdded($eWord))
+                }
+                'enchant_dict_store_replacement' {
+                    if ($callArgs.Count -ne 3) { Throw-PhpError 'ArgumentCountError' ('enchant_dict_store_replacement() expects exactly 3 arguments, ' + $callArgs.Count + ' given') }
+                    $dState = Resolve-PhpEnchantDictArg $callArgs[0] 'enchant_dict_store_replacement' 1 'dictionary'
+                    $eMis = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'enchant_dict_store_replacement' 2 'misspelled')
+                    $eCor = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[2] 'enchant_dict_store_replacement' 3 'correct')
+                    Assert-PhpEnchantNoNullByte $eMis 'enchant_dict_store_replacement' 2 'misspelled'
+                    Assert-PhpEnchantNoNullByte $eCor 'enchant_dict_store_replacement' 3 'correct'
+                    $dState.StoreReplacement($eMis, $eCor)
+                    return $null
+                }
+                'enchant_dict_get_error' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('enchant_dict_get_error() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $dState = Resolve-PhpEnchantDictArg $callArgs[0] 'enchant_dict_get_error' 1 'dictionary'
+                    if ($null -eq $dState.LastError) { return $false }
+                    return (To-PhpBytes $dState.LastError)
+                }
+                'enchant_dict_describe' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('enchant_dict_describe() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $dState = Resolve-PhpEnchantDictArg $callArgs[0] 'enchant_dict_describe' 1 'dictionary'
+                    $resArr = New-PhpArray
+                    Set-PhpArrayItem $resArr (To-PhpBytes 'lang') (To-PhpBytes $dState.Lang) $false
+                    Set-PhpArrayItem $resArr (To-PhpBytes 'name') (To-PhpBytes $dState.Name) $false
+                    Set-PhpArrayItem $resArr (To-PhpBytes 'desc') (To-PhpBytes $dState.Desc) $false
+                    Set-PhpArrayItem $resArr (To-PhpBytes 'file') (To-PhpBytes $dState.File) $false
+                    return $resArr
+                }
                 'readfile' {
                     Assert-PhpStringBuiltinArity 'readfile' $callArgs 1 3
                     $fileText = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'readfile' 1 'filename')
@@ -23101,7 +23392,7 @@
                         return $verVal
                     }
                     $extNm = (Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'phpversion' 1 'extension')).ToLowerInvariant()
-                    if ($extNm -in @('core','standard','date','pcre','spl','reflection','mbstring','json','ctype','hash','session','pdo','pdo_sqlite','sqlite3','readline','zlib','gmp','bcmath','tokenizer','xml','dom','libxml','simplexml','iconv','exif','filter','openssl','curl','random','posix','sockets','tidy')) {
+                    if ($extNm -in @('core','standard','date','pcre','spl','reflection','mbstring','json','ctype','hash','session','pdo','pdo_sqlite','sqlite3','readline','zlib','gmp','bcmath','tokenizer','xml','dom','libxml','simplexml','iconv','exif','filter','openssl','curl','random','posix','sockets','tidy','enchant')) {
                         return $verVal
                     }
                     return $false

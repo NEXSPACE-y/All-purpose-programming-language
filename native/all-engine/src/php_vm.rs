@@ -3976,14 +3976,18 @@ impl<'a> Vm<'a> {
                     fn_low.as_str(),
                     "tidy_parse_string" | "tidy_get_error_buffer" | "tidy_get_output" | "tidy_parse_file" | "tidy_clean_repair" | "tidy_repair_string" | "tidy_repair_file" | "tidy_diagnose" | "tidy_get_release" | "tidy_get_opt_doc" | "tidy_get_config" | "tidy_get_status" | "tidy_get_html_ver" | "tidy_is_xhtml" | "tidy_is_xml" | "tidy_error_count" | "tidy_warning_count" | "tidy_access_count" | "tidy_config_count" | "tidy_getopt" | "tidy_get_root" | "tidy_get_html" | "tidy_get_head" | "tidy_get_body" | "ob_tidyhandler"
                 );
-                Ok(PhpVal::Bool(is_rl || is_mb || is_std_extra || is_exif || is_fileinfo || is_gettext || is_shmop || is_dba || is_sysv || is_posix || is_sockets || is_tidy || self.functions.contains_key(&fn_low) || is_fast_vm_builtin(&fn_low)))
+                let is_enchant = matches!(
+                    fn_low.as_str(),
+                    "enchant_broker_init" | "enchant_broker_free" | "enchant_broker_get_error" | "enchant_broker_set_dict_path" | "enchant_broker_get_dict_path" | "enchant_broker_list_dicts" | "enchant_broker_request_dict" | "enchant_broker_request_pwl_dict" | "enchant_broker_free_dict" | "enchant_broker_dict_exists" | "enchant_broker_set_ordering" | "enchant_broker_describe" | "enchant_dict_quick_check" | "enchant_dict_check" | "enchant_dict_suggest" | "enchant_dict_add" | "enchant_dict_remove" | "enchant_dict_add_to_personal" | "enchant_dict_add_to_session" | "enchant_dict_remove_from_session" | "enchant_dict_is_added" | "enchant_dict_is_in_session" | "enchant_dict_store_replacement" | "enchant_dict_get_error" | "enchant_dict_describe"
+                );
+                Ok(PhpVal::Bool(is_rl || is_mb || is_std_extra || is_exif || is_fileinfo || is_gettext || is_shmop || is_dba || is_sysv || is_posix || is_sockets || is_tidy || is_enchant || self.functions.contains_key(&fn_low) || is_fast_vm_builtin(&fn_low)))
             }
             "extension_loaded" => {
                 let [n] = expect_1(args, "extension_loaded")?;
                 let ext = String::from_utf8_lossy(&n.to_bytes()?).to_ascii_lowercase();
                 let loaded = matches!(
                     ext.as_str(),
-                    "core" | "date" | "pcre" | "reflection" | "spl" | "standard" | "json" | "filter" | "hash" | "random" | "ctype" | "tokenizer" | "uri" | "calendar" | "bcmath" | "xmlwriter" | "iconv" | "libxml" | "xmlreader" | "xml" | "zlib" | "gmp" | "bz2" | "zip" | "simplexml" | "sqlite3" | "pdo" | "pdo_sqlite" | "session" | "readline" | "mbstring" | "exif" | "fileinfo" | "gettext" | "shmop" | "dba" | "sysvmsg" | "sysvsem" | "sysvshm" | "posix" | "sockets" | "tidy"
+                    "core" | "date" | "pcre" | "reflection" | "spl" | "standard" | "json" | "filter" | "hash" | "random" | "ctype" | "tokenizer" | "uri" | "calendar" | "bcmath" | "xmlwriter" | "iconv" | "libxml" | "xmlreader" | "xml" | "zlib" | "gmp" | "bz2" | "zip" | "simplexml" | "sqlite3" | "pdo" | "pdo_sqlite" | "session" | "readline" | "mbstring" | "exif" | "fileinfo" | "gettext" | "shmop" | "dba" | "sysvmsg" | "sysvsem" | "sysvshm" | "posix" | "sockets" | "tidy" | "enchant"
                 );
                 Ok(PhpVal::Bool(loaded))
             }

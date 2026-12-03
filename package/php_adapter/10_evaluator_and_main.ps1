@@ -2229,6 +2229,9 @@
                             if (($constantName -ceq 'FILTER_SANITIZE_STRING' -or $constantName -ceq 'FILTER_SANITIZE_STRIPPED') -and ($isCli -or $PhpDiagnostics)) {
                                 Write-PhpDiagnostic 8192 ('Constant ' + $constantName + ' is deprecated since 8.1, use htmlspecialchars() instead')
                             }
+                            if (($constantName -ceq 'ENCHANT_MYSPELL' -or $constantName -ceq 'ENCHANT_ISPELL') -and ($isCli -or $PhpDiagnostics)) {
+                                Write-PhpDiagnostic 8192 ('Constant ' + $constantName + ' is deprecated since 8.0, as enchant_broker_get_dict_path() and enchant_broker_set_dict_path() are deprecated')
+                            }
                             return (ConvertTo-PhpOwnedValue $phpConstants[$constantName])
                         }
                         if ($isCli -or $PhpDiagnostics) {
