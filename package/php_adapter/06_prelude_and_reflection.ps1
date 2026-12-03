@@ -893,6 +893,119 @@ final class AddressInfo {
         throw new Exception('Unserialization of \'' . static::class . '\' is not allowed');
     }
 }
+class tidy {
+    public ?string $errorBuffer = null;
+    public ?string $value = null;
+    public function __construct(?string $filename = null, array|string|null $config = null, ?string $encoding = null, bool $useIncludePath = false) {
+        __all_internal_dispatch('tidy::__construct', $this, $filename, $config, $encoding, $useIncludePath);
+    }
+    public function getOpt(string $option) {
+        return __all_internal_dispatch('tidy::getOpt', $this, $option);
+    }
+    public function cleanRepair() {
+        return __all_internal_dispatch('tidy::cleanRepair', $this);
+    }
+    public function parseFile(string $filename, array|string|null $config = null, ?string $encoding = null, bool $useIncludePath = false) {
+        return __all_internal_dispatch('tidy::parseFile', $this, $filename, $config, $encoding, $useIncludePath);
+    }
+    public function parseString(string $string, array|string|null $config = null, ?string $encoding = null) {
+        return __all_internal_dispatch('tidy::parseString', $this, $string, $config, $encoding);
+    }
+    public function repairString(string $string, array|string|null $config = null, ?string $encoding = null) {
+        return __all_internal_dispatch('tidy::repairString', $this, $string, $config, $encoding);
+    }
+    public function repairFile(string $filename, array|string|null $config = null, ?string $encoding = null, bool $useIncludePath = false) {
+        return __all_internal_dispatch('tidy::repairFile', $this, $filename, $config, $encoding, $useIncludePath);
+    }
+    public function diagnose() {
+        return __all_internal_dispatch('tidy::diagnose', $this);
+    }
+    public function getRelease() {
+        return __all_internal_dispatch('tidy::getRelease', $this);
+    }
+    public function getConfig() {
+        return __all_internal_dispatch('tidy::getConfig', $this);
+    }
+    public function getStatus() {
+        return __all_internal_dispatch('tidy::getStatus', $this);
+    }
+    public function getHtmlVer() {
+        return __all_internal_dispatch('tidy::getHtmlVer', $this);
+    }
+    public function getOptDoc(string $option) {
+        return __all_internal_dispatch('tidy::getOptDoc', $this, $option);
+    }
+    public function isXhtml() {
+        return __all_internal_dispatch('tidy::isXhtml', $this);
+    }
+    public function isXml() {
+        return __all_internal_dispatch('tidy::isXml', $this);
+    }
+    public function root() {
+        return __all_internal_dispatch('tidy::root', $this);
+    }
+    public function head() {
+        return __all_internal_dispatch('tidy::head', $this);
+    }
+    public function html() {
+        return __all_internal_dispatch('tidy::html', $this);
+    }
+    public function body() {
+        return __all_internal_dispatch('tidy::body', $this);
+    }
+    public function __toString(): string {
+        return __all_internal_dispatch('tidy::__toString', $this);
+    }
+}
+final class tidyNode {
+    public readonly string $value;
+    public readonly string $name;
+    public readonly int $type;
+    public readonly int $line;
+    public readonly int $column;
+    public readonly bool $proprietary;
+    public readonly ?int $id;
+    public readonly ?array $attribute;
+    public readonly ?array $child;
+    private function __construct() {
+    }
+    public function hasChildren(): bool {
+        return __all_internal_dispatch('tidyNode::hasChildren', $this);
+    }
+    public function hasSiblings(): bool {
+        return __all_internal_dispatch('tidyNode::hasSiblings', $this);
+    }
+    public function isComment(): bool {
+        return __all_internal_dispatch('tidyNode::isComment', $this);
+    }
+    public function isHtml(): bool {
+        return __all_internal_dispatch('tidyNode::isHtml', $this);
+    }
+    public function isText(): bool {
+        return __all_internal_dispatch('tidyNode::isText', $this);
+    }
+    public function isJste(): bool {
+        return __all_internal_dispatch('tidyNode::isJste', $this);
+    }
+    public function isAsp(): bool {
+        return __all_internal_dispatch('tidyNode::isAsp', $this);
+    }
+    public function isPhp(): bool {
+        return __all_internal_dispatch('tidyNode::isPhp', $this);
+    }
+    public function getParent(): ?tidyNode {
+        return __all_internal_dispatch('tidyNode::getParent', $this);
+    }
+    public function getPreviousSibling(): ?tidyNode {
+        return __all_internal_dispatch('tidyNode::getPreviousSibling', $this);
+    }
+    public function getNextSibling(): ?tidyNode {
+        return __all_internal_dispatch('tidyNode::getNextSibling', $this);
+    }
+    public function __toString(): string {
+        return __all_internal_dispatch('tidyNode::__toString', $this);
+    }
+}
 class XMLReader {
     public const int NONE = 0;
     public const int ELEMENT = 1;
@@ -2559,7 +2672,7 @@ class SessionHandler implements SessionHandlerInterface, SessionIdInterface {
                 'DomainException','InvalidArgumentException','LengthException','OutOfRangeException',
                 'OutOfBoundsException','OverflowException','RangeException','UnderflowException',
                 'UnexpectedValueException','JsonException','TypeError','ArgumentCountError','ValueError',
-                'ArithmeticError','DivisionByZeroError','AssertionError','UnhandledMatchError','Traversable','Iterator','EmptyIterator','OuterIterator','RecursiveIterator','IteratorAggregate','Countable','JsonSerializable','ArrayAccess','Serializable','__PHP_Incomplete_Class','Attribute','AllowDynamicProperties','Deprecated','NoDiscard','Override','DelayedTargetValidation','ReturnTypeWillChange','SensitiveParameter','SensitiveParameterValue','WeakReference','WeakMap','WeakMapIterator','MultipleIterator','Random\Engine','Random\CryptoSafeEngine','Random\RandomError','Random\BrokenRandomEngineError','Random\RandomException','Random\Engine\Mt19937','Random\Engine\PcgOneseq128XslRr64','Random\Engine\Xoshiro256StarStar','Random\Engine\Secure','Random\IntervalBoundary','Random\Randomizer','Filter\FilterException','Filter\FilterFailedException','FilterException','FilterFailedException','Generator','ClosedGeneratorException','Fiber','FiberError','ReflectionException','ReflectionType','ReflectionNamedType','ReflectionUnionType','ReflectionIntersectionType','ReflectionAttribute','ReflectionParameter','ReflectionProperty','ReflectionFunction','ReflectionMethod','ReflectionClass','ReflectionObject','ReflectionConstant','ReflectionClassConstant','UnitEnum','BackedEnum','PropertyHookType','RoundingMode','ReflectionEnum','ReflectionEnumUnitCase','ReflectionEnumBackedCase','SplObjectStorage','ArrayIterator','ArrayObject','IteratorIterator','InfiniteIterator','LimitIterator','SplFileInfo','RecursiveDirectoryIterator','FilterIterator','CallbackFilterIterator','RegexIterator','RecursiveArrayIterator','RecursiveIteratorIterator','SplDoublyLinkedList','SplStack','SplFixedArray','SplObserver','SplSubject','ReflectionReference','php_user_filter','Closure','DateTimeInterface','DateInterval','DateTimeZone','DateTime','DateTimeImmutable','Uri\UriComparisonMode','Uri\UriError','Uri\UriException','Uri\InvalidUriException','Uri\Rfc3986\Uri','Uri\WhatWg\UrlValidationErrorType','Uri\WhatWg\UrlValidationError','Uri\WhatWg\InvalidUrlException','Uri\WhatWg\Url','Directory','PhpToken','HashContext','BcMath\Number','BcMath','Number','XMLWriter','XmlWriter','XMLReader','XmlReader','XMLParser','XmlParser','DeflateContext','InflateContext','LibXMLError','libxml_get_errors','libxml_get_last_error','xml_parser_create','xml_parser_create_ns','deflate_init','inflate_init','xmlwriter_open_uri','xmlwriter_open_memory','GMP','gmp_init','gmp_import','gmp_export','gmp_intval','gmp_strval','gmp_add','gmp_sub','gmp_mul','gmp_div','gmp_div_q','gmp_div_r','gmp_div_qr','gmp_mod','gmp_divexact','gmp_pow','gmp_powm','gmp_sqrt','gmp_sqrtrem','gmp_root','gmp_rootrem','gmp_gcd','gmp_gcdext','gmp_lcm','gmp_invert','gmp_random_bits','gmp_random_range','ZipArchive','zip_open','SimpleXMLElement','SimpleXMLIterator','simplexml_load_string','simplexml_load_file','simplexml_import_dom','SQLite3','SQLite3Stmt','SQLite3Result','SQLite3Exception','PDO','PDOStatement','PDOException','PDORow','Pdo\Sqlite','PDO\Sqlite','Sqlite','pdo_drivers','SessionHandler','SessionHandlerInterface','SessionIdInterface','SessionUpdateTimestampHandlerInterface','session_set_save_handler','session_start','session_module_name','finfo','Finfo','finfo_open','finfo_close','finfo_set_flags','finfo_file','finfo_buffer','Shmop','shmop_open','Dba\Connection','Dba','dba_open','dba_popen','dba_handlers','dba_list','SysvSemaphore','SysvMessageQueue','SysvSharedMemory','sem_get','msg_get_queue','shm_attach','Socket','AddressInfo','socket_create','socket_create_listen','socket_create_pair','socket_addrinfo_lookup','socket_import_stream','socket_wsaprotocol_info_import','dir','yield')) {
+                'ArithmeticError','DivisionByZeroError','AssertionError','UnhandledMatchError','Traversable','Iterator','EmptyIterator','OuterIterator','RecursiveIterator','IteratorAggregate','Countable','JsonSerializable','ArrayAccess','Serializable','__PHP_Incomplete_Class','Attribute','AllowDynamicProperties','Deprecated','NoDiscard','Override','DelayedTargetValidation','ReturnTypeWillChange','SensitiveParameter','SensitiveParameterValue','WeakReference','WeakMap','WeakMapIterator','MultipleIterator','Random\Engine','Random\CryptoSafeEngine','Random\RandomError','Random\BrokenRandomEngineError','Random\RandomException','Random\Engine\Mt19937','Random\Engine\PcgOneseq128XslRr64','Random\Engine\Xoshiro256StarStar','Random\Engine\Secure','Random\IntervalBoundary','Random\Randomizer','Filter\FilterException','Filter\FilterFailedException','FilterException','FilterFailedException','Generator','ClosedGeneratorException','Fiber','FiberError','ReflectionException','ReflectionType','ReflectionNamedType','ReflectionUnionType','ReflectionIntersectionType','ReflectionAttribute','ReflectionParameter','ReflectionProperty','ReflectionFunction','ReflectionMethod','ReflectionClass','ReflectionObject','ReflectionConstant','ReflectionClassConstant','UnitEnum','BackedEnum','PropertyHookType','RoundingMode','ReflectionEnum','ReflectionEnumUnitCase','ReflectionEnumBackedCase','SplObjectStorage','ArrayIterator','ArrayObject','IteratorIterator','InfiniteIterator','LimitIterator','SplFileInfo','RecursiveDirectoryIterator','FilterIterator','CallbackFilterIterator','RegexIterator','RecursiveArrayIterator','RecursiveIteratorIterator','SplDoublyLinkedList','SplStack','SplFixedArray','SplObserver','SplSubject','ReflectionReference','php_user_filter','Closure','DateTimeInterface','DateInterval','DateTimeZone','DateTime','DateTimeImmutable','Uri\UriComparisonMode','Uri\UriError','Uri\UriException','Uri\InvalidUriException','Uri\Rfc3986\Uri','Uri\WhatWg\UrlValidationErrorType','Uri\WhatWg\UrlValidationError','Uri\WhatWg\InvalidUrlException','Uri\WhatWg\Url','Directory','PhpToken','HashContext','BcMath\Number','BcMath','Number','XMLWriter','XmlWriter','XMLReader','XmlReader','XMLParser','XmlParser','DeflateContext','InflateContext','LibXMLError','libxml_get_errors','libxml_get_last_error','xml_parser_create','xml_parser_create_ns','deflate_init','inflate_init','xmlwriter_open_uri','xmlwriter_open_memory','GMP','gmp_init','gmp_import','gmp_export','gmp_intval','gmp_strval','gmp_add','gmp_sub','gmp_mul','gmp_div','gmp_div_q','gmp_div_r','gmp_div_qr','gmp_mod','gmp_divexact','gmp_pow','gmp_powm','gmp_sqrt','gmp_sqrtrem','gmp_root','gmp_rootrem','gmp_gcd','gmp_gcdext','gmp_lcm','gmp_invert','gmp_random_bits','gmp_random_range','ZipArchive','zip_open','SimpleXMLElement','SimpleXMLIterator','simplexml_load_string','simplexml_load_file','simplexml_import_dom','SQLite3','SQLite3Stmt','SQLite3Result','SQLite3Exception','PDO','PDOStatement','PDOException','PDORow','Pdo\Sqlite','PDO\Sqlite','Sqlite','pdo_drivers','SessionHandler','SessionHandlerInterface','SessionIdInterface','SessionUpdateTimestampHandlerInterface','session_set_save_handler','session_start','session_module_name','finfo','Finfo','finfo_open','finfo_close','finfo_set_flags','finfo_file','finfo_buffer','Shmop','shmop_open','Dba\Connection','Dba','dba_open','dba_popen','dba_handlers','dba_list','SysvSemaphore','SysvMessageQueue','SysvSharedMemory','sem_get','msg_get_queue','shm_attach','Socket','AddressInfo','socket_create','socket_create_listen','socket_create_pair','socket_addrinfo_lookup','socket_import_stream','socket_wsaprotocol_info_import','tidy','Tidy','tidyNode','tidy_parse_string','tidy_parse_file','tidy_repair_string','tidy_repair_file','tidy_get_release','ob_tidyhandler','dir','yield')) {
                 [void]$triggers.Add($word)
             }
             $script:ALLPhpPreludeTriggersV19 = $triggers
@@ -14043,6 +14156,10 @@ class SessionHandler implements SessionHandlerInterface, SessionIdInterface {
                 { $_ -in @('finfo::__construct','finfo::file','finfo::buffer','finfo::set_flags') } {
                     $mArgs = if ($evalArgs.Count -gt 2) { $evalArgs.GetRange(2, $evalArgs.Count - 2).ToArray() } else { @() }
                     return (Invoke-PhpFinfoOp $op $self $mArgs)
+                }
+                { $_ -like 'tidy::*' -or $_ -like 'tidyNode::*' } {
+                    $mArgs = if ($evalArgs.Count -gt 2) { $evalArgs.GetRange(2, $evalArgs.Count - 2).ToArray() } else { @() }
+                    return (Invoke-PhpTidyDispatch $op $self $mArgs)
                 }
                 'BcMath\Number::__construct' {
                     if ($self.Props.ContainsKey('value') -and -not $self.UnsetProps.Contains('value')) {

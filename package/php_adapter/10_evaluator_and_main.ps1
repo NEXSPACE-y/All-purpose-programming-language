@@ -7949,6 +7949,18 @@
                     })
                 }
             }
+            if ($state.Ini.ContainsKey('tidy.clean_output')) {
+                $tCleanIni = ([string]$state.Ini['tidy.clean_output']).Trim().ToLowerInvariant()
+                if ($tCleanIni -in @('1','on','true','yes')) {
+                    $ohCbTidy = To-PhpBytes 'ob_tidyhandler'
+                    $ohIdxTidy = [long]$state.OutputBuffers.Count
+                    [void]$state.OutputBuffers.Add([pscustomobject]@{
+                        Builder=[AllPhp.ByteValues.PhpByteBuilder]::new(); Callback=$ohCbTidy
+                        Name='ob_tidyhandler'; HandlerType=[long]1; HandlerIndex=$ohIdxTidy
+                        ChunkSize=[long]0; BufferSize=[long]16384; Flags=[long]112; Started=$false; Disabled=$false
+                    })
+                }
+            }
             Invoke-PhpStatementList $statements
             if ($null -ne $state -and $state.ContainsKey('PendingOomBytes') -and [long]$state['PendingOomBytes'] -gt 0) {
                 Test-PhpPendingOom

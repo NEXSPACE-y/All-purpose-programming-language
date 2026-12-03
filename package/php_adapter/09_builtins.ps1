@@ -3675,6 +3675,406 @@
                 default { return ('#' + $opt) }
             }
         }
+        function New-PhpTidyObject {
+            $props = [System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+            $props['errorBuffer'] = $null
+            $props['value'] = $null
+            $obj = [pscustomobject]@{
+                PhpType='object'
+                Id=(New-PhpObjectId)
+                Class='tidy'
+                Props=$props
+            }
+            [void](Ensure-PhpTidyDoc $obj)
+            return $obj
+        }
+        function Ensure-PhpTidyDoc($tidyObj) {
+            if ($null -eq $tidyObj -or -not (Is-PhpObject $tidyObj)) { return $null }
+            if ($tidyObj.PSObject.Properties['PhpTidyDoc'] -and $null -ne $tidyObj.PhpTidyDoc) {
+                return $tidyObj.PhpTidyDoc
+            }
+            $doc = [AllPhp.TidyCore.TidyDoc]::new()
+            $tidyObj | Add-Member -NotePropertyName PhpTidyDoc -NotePropertyValue $doc -Force
+            if (-not $tidyObj.PSObject.Properties['PhpTidyRawInput']) {
+                $tidyObj | Add-Member -NotePropertyName PhpTidyRawInput -NotePropertyValue '' -Force
+            }
+            return $doc
+        }
+        function ConvertTo-PhpTidyInputText([byte[]]$bytes, [string]$enc) {
+            if ($null -eq $bytes -or $bytes.Length -eq 0) { return '' }
+            $low = if ($null -ne $enc) { $enc.Trim().ToLowerInvariant() } else { '' }
+            if ($low -in @('latin1','latin0','win1252','raw')) {
+                return [System.Text.Encoding]::GetEncoding(28591).GetString($bytes)
+            }
+            return [System.Text.Encoding]::UTF8.GetString($bytes)
+        }
+        function ConvertTo-PhpTidyOutputBytes([string]$text, $doc) {
+            if ([string]::IsNullOrEmpty($text)) { return [AllPhp.ByteValues.PhpBytes]::Empty }
+            $enc = ''
+            if ($null -ne $doc -and $doc.Config.ContainsKey('output-encoding')) {
+                $enc = [string]$doc.Config['output-encoding']
+            } elseif ($null -ne $doc -and $doc.Config.ContainsKey('char-encoding')) {
+                $enc = [string]$doc.Config['char-encoding']
+            }
+            $low = $enc.Trim().ToLowerInvariant()
+            if ($low -in @('latin1','latin0','win1252','raw')) {
+                return ([AllPhp.ByteValues.PhpBytes]::FromBytes([System.Text.Encoding]::GetEncoding(28591).GetBytes($text)))
+            }
+            return (To-PhpBytes $text)
+        }
+        function Sync-PhpTidyObjProps($tidyObj, $doc) {
+            if ($null -eq $tidyObj -or $null -eq $doc) { return }
+            $tidyObj.Props['errorBuffer'] = if ($null -ne $doc.ErrorBuffer) { To-PhpBytes $doc.ErrorBuffer } else { $null }
+            $tidyObj.Props['value'] = if ($doc.Initialized) { ConvertTo-PhpTidyOutputBytes $doc.Output $doc } else { $null }
+        }
+        function Resolve-PhpTidyUtf8Path($val, [string]$caller, [int]$pIdx, [string]$paramName) {
+            $b = (ConvertTo-PhpBuiltinBytes $val $caller $pIdx $paramName).ToArray()
+            if ([Array]::IndexOf($b, [byte]0) -ge 0) {
+                Throw-PhpError 'ValueError' ($caller + '(): Argument #' + $pIdx + ' ($' + $paramName + ') must not contain any null bytes')
+            }
+            return [System.Text.Encoding]::UTF8.GetString($b)
+        }
+        function New-PhpTidyNodeObject($nodeData) {
+            if ($null -eq $nodeData) { return $null }
+            $obj = [pscustomobject]@{
+                PhpType='object'
+                Id=(New-PhpObjectId)
+                Class='tidyNode'
+                Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+            }
+            $obj.Props['value'] = To-PhpBytes ([string]$nodeData.Value)
+            $obj.Props['name'] = To-PhpBytes ([string]$nodeData.Name)
+            $obj.Props['type'] = [long]$nodeData.Type
+            $obj.Props['line'] = [long]$nodeData.Line
+            $obj.Props['column'] = [long]$nodeData.Column
+            $obj.Props['proprietary'] = [bool]$nodeData.Proprietary
+            $obj.Props['id'] = if ($nodeData.TagId -ge 0) { [long]$nodeData.TagId } else { $null }
+            if ($null -ne $nodeData.Attributes -and $nodeData.Attributes.Count -gt 0) {
+                $attrArr = New-PhpArray
+                foreach ($kv in $nodeData.Attributes) {
+                    Set-PhpArrayItem $attrArr (To-PhpBytes ([string]$kv.Key)) (To-PhpBytes ([string]$kv.Value)) $false
+                }
+                $obj.Props['attribute'] = $attrArr
+            } else {
+                $obj.Props['attribute'] = $null
+            }
+            if ($null -ne $nodeData.Children -and $nodeData.Children.Count -gt 0) {
+                $childArr = New-PhpArray
+                foreach ($ch in $nodeData.Children) {
+                    Set-PhpArrayItem $childArr $null (New-PhpTidyNodeObject $ch) $true
+                }
+                $obj.Props['child'] = $childArr
+            } else {
+                $obj.Props['child'] = $null
+            }
+            $obj | Add-Member -NotePropertyName PhpTidyNodeData -NotePropertyValue $nodeData -Force
+            $obj | Add-Member -NotePropertyName PhpTidyNodeGen -NotePropertyValue ([int]$nodeData.Generation) -Force
+            $obj | Add-Member -NotePropertyName PhpTidyOwnerDoc -NotePropertyValue $nodeData.Owner -Force
+            return $obj
+        }
+        function Assert-PhpTidyNodeValid($nodeObj) {
+            if ($null -eq $nodeObj -or -not ($nodeObj.PSObject.Properties['PhpTidyNodeData']) -or $null -eq $nodeObj.PhpTidyNodeData) {
+                Throw-PhpError 'Error' 'tidyNode object is not initialized'
+            }
+            if ($null -eq $nodeObj.PhpTidyOwnerDoc -or $nodeObj.PhpTidyOwnerDoc.Generation -ne [int]$nodeObj.PhpTidyNodeGen) {
+                Throw-PhpError 'Error' 'tidyNode object is no longer valid after its document was reparsed'
+            }
+            return $nodeObj.PhpTidyNodeData
+        }
+        function Resolve-PhpTidyDocArg($arg, [string]$caller, [int]$pIdx = 1, [string]$paramName = 'tidy') {
+            $v = $arg
+            if (Is-PhpRefCell $v) { $v = $v.Value }
+            if ($null -eq $v -or -not (Is-PhpObject $v) -or -not (Test-PhpInstanceOf ([string]$v.Class) 'tidy')) {
+                Throw-PhpError 'TypeError' ($caller + '(): Argument #' + $pIdx + ' ($' + $paramName + ') must be of type tidy, ' + (Get-PhpBuiltinTypeName $v) + ' given')
+            }
+            return [pscustomobject]@{ Obj=$v; Doc=(Ensure-PhpTidyDoc $v) }
+        }
+        function Apply-PhpTidyConfig($doc, $cfgVal, [string]$caller, [int]$argPos, [bool]$throwOnOb) {
+            $doc.Config = [AllPhp.TidyCore.TidyEngine]::CreateDefaultConfig()
+            if ($state.Ini.ContainsKey('tidy.default_config')) {
+                $defCfg = ([string]$state.Ini['tidy.default_config']).Trim()
+                if (-not [string]::IsNullOrEmpty($defCfg)) {
+                    $defCfgDisp = $defCfg
+                    if ($defCfg.Contains('{PWD}')) {
+                        $scrDir = if (-not [string]::IsNullOrEmpty([string]$state.ScriptName)) { [System.IO.Path]::GetDirectoryName([string]$state.ScriptName) } else { Get-PhpCwd }
+                        $defCfgDisp = $defCfg.Replace('{PWD}', $scrDir)
+                    }
+                    $defRes = Resolve-PhpFilesystemPath $defCfgDisp $false
+                    [bool]$hadErr = $false
+                    [void][AllPhp.TidyCore.TidyEngine]::LoadConfigFile($defRes, $doc.Config, [ref]$hadErr)
+                    if ($hadErr) {
+                        Write-PhpDiagnostic 8 ('main(): There were errors while parsing the Tidy configuration file "' + $defCfgDisp + '"')
+                    }
+                }
+            }
+            if ($null -eq $cfgVal) { return $true }
+            if (Is-PhpRefCell $cfgVal) { $cfgVal = $cfgVal.Value }
+            if ($null -eq $cfgVal) { return $true }
+            if (Is-PhpArray $cfgVal) {
+                foreach ($k in @($cfgVal.Items.Keys)) {
+                    if ($k.IsInteger) {
+                        Throw-PhpError 'TypeError' ($caller + '(): Argument #' + $argPos + ' ($config) must be of type array with keys as string')
+                    }
+                    $optName = Get-PhpKeyHostText $k
+                    $rawV = $cfgVal.Items[$k]; if (Is-PhpRefCell $rawV) { $rawV = $rawV.Value }
+                    $vStr = ''
+                    if ($rawV -is [bool]) {
+                        $vStr = if ($rawV) { '1' } else { '0' }
+                    } elseif ($rawV -is [double]) {
+                        if ([double]::IsNaN($rawV) -or [double]::IsInfinity($rawV)) {
+                            $iv = Convert-PhpCast $rawV 'int'
+                            $vStr = $iv.ToString([Globalization.CultureInfo]::InvariantCulture)
+                        } else {
+                            $vStr = $rawV.ToString([Globalization.CultureInfo]::InvariantCulture)
+                        }
+                    } elseif ($rawV -is [long] -or $rawV -is [int]) {
+                        $vStr = $rawV.ToString([Globalization.CultureInfo]::InvariantCulture)
+                    } elseif ($null -eq $rawV) {
+                        $vStr = ''
+                    } else {
+                        $vStr = [System.Text.Encoding]::UTF8.GetString((To-PhpBytes $rawV).ToArray())
+                    }
+                    if ($optName -ieq 'custom-tags') {
+                        [double]$dblTry = 0.0
+                        if ([double]::TryParse($vStr, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$dblTry)) {
+                            if ($dblTry -ge 2147483648.0 -or $dblTry -lt -2147483648.0 -or $dblTry -eq 0.0) { $vStr = '0' }
+                            else { $vStr = ([int]$dblTry).ToString([Globalization.CultureInfo]::InvariantCulture) }
+                        }
+                    }
+                    [bool]$ok = $false; [object]$parsed = $null
+                    $errMsg = [AllPhp.TidyCore.TidyEngine]::NormalizeBoolEnumError($optName, $vStr, [ref]$ok, [ref]$parsed)
+                    if (-not $ok) {
+                        if ($errMsg.StartsWith('TYPE:')) {
+                            Throw-PhpError 'TypeError' ($caller + '(): Argument #' + $argPos + ' ($config) ' + $errMsg.Substring(5))
+                        } else {
+                            Throw-PhpError 'ValueError' ($caller + '(): Argument #' + $argPos + ' ($config) ' + $errMsg)
+                        }
+                    }
+                    $doc.Config[$optName] = $parsed
+                }
+                return $true
+            }
+            $cfgPath = [System.Text.Encoding]::UTF8.GetString((To-PhpBytes $cfgVal).ToArray())
+            $resCfgPath = if (-not [string]::IsNullOrEmpty($cfgPath)) { Resolve-PhpFilesystemPath $cfgPath $false } else { '' }
+            if (-not [string]::IsNullOrEmpty($cfgPath)) {
+                if (-not (Test-PhpOpenBasedir $resCfgPath $caller (-not $throwOnOb) $cfgPath)) {
+                    if ($throwOnOb) {
+                        $obDisp = if ($state.ContainsKey('OpenBasedirDisplay')) { [string]$state['OpenBasedirDisplay'] } else { '' }
+                        Throw-PhpError 'Exception' ($caller + '(): open_basedir restriction in effect. File(' + $cfgPath + ') is not within the allowed path(s): (' + $obDisp + ')')
+                    }
+                    return $false
+                }
+            }
+            [bool]$hadErr2 = $false
+            if (-not [AllPhp.TidyCore.TidyEngine]::LoadConfigFile($resCfgPath, $doc.Config, [ref]$hadErr2)) {
+                Write-PhpDiagnostic 2 ($caller + '(): Could not load the Tidy configuration file "' + $cfgPath + '"')
+            } elseif ($hadErr2) {
+                Write-PhpDiagnostic 8 ($caller + '(): There were errors while parsing the Tidy configuration file "' + $cfgPath + '"')
+            }
+            return $true
+        }
+        function Invoke-PhpTidyValidateEncoding([string]$encStr, [string]$caller) {
+            if (-not [string]::IsNullOrEmpty($encStr) -and -not [AllPhp.TidyCore.TidyEngine]::IsValidEncoding($encStr)) {
+                Write-PhpDiagnostic 2 ($caller + '(): Could not set encoding "' + $encStr + '"')
+            }
+        }
+        function Invoke-PhpTidyDispatch([string]$op, $selfObj, $mArgs) {
+            if ($op -like 'tidyNode::*') {
+                $nd = Assert-PhpTidyNodeValid $selfObj
+                switch ($op) {
+                    'tidyNode::hasChildren' { return ($null -ne $nd.Children -and $nd.Children.Count -gt 0) }
+                    'tidyNode::hasSiblings' {
+                        $p = $nd.Parent
+                        if ($null -eq $p -or $null -eq $p.Children) { return $false }
+                        return ($p.Children.Count -gt 1)
+                    }
+                    'tidyNode::isComment' { return ($nd.Type -eq 2) }
+                    'tidyNode::isHtml' { return ($nd.Type -eq 5 -or $nd.Type -eq 6 -or $nd.Type -eq 7) }
+                    'tidyNode::isText' { return ($nd.Type -eq 4) }
+                    'tidyNode::isJste' { return ($nd.Type -eq 11) }
+                    'tidyNode::isAsp' { return ($nd.Type -eq 10) }
+                    'tidyNode::isPhp' { return ($nd.Type -eq 12) }
+                    'tidyNode::getParent' { return (New-PhpTidyNodeObject $nd.Parent) }
+                    'tidyNode::getPreviousSibling' {
+                        $p = $nd.Parent
+                        if ($null -eq $p -or $null -eq $p.Children -or $nd.SiblingIndex -le 0) { return $null }
+                        return (New-PhpTidyNodeObject $p.Children[$nd.SiblingIndex - 1])
+                    }
+                    'tidyNode::getNextSibling' {
+                        $p = $nd.Parent
+                        if ($null -eq $p -or $null -eq $p.Children -or ($nd.SiblingIndex + 1) -ge $p.Children.Count) { return $null }
+                        return (New-PhpTidyNodeObject $p.Children[$nd.SiblingIndex + 1])
+                    }
+                    'tidyNode::__toString' { return (To-PhpBytes ([string]$nd.Value)) }
+                }
+            }
+            $doc = Ensure-PhpTidyDoc $selfObj
+            $mName = $op.Substring(6)
+            $callerDisp = 'tidy::' + $mName
+            switch ($op) {
+                'tidy::__construct' {
+                    $fn = if ($mArgs.Count -ge 1 -and $null -ne $mArgs[0]) { Resolve-PhpTidyUtf8Path $mArgs[0] $callerDisp 1 'filename' } else { $null }
+                    $cfg = if ($mArgs.Count -ge 2) { $mArgs[1] } else { $null }
+                    $enc = if ($mArgs.Count -ge 3 -and $null -ne $mArgs[2]) { Get-PhpHostText (ConvertTo-PhpBuiltinBytes $mArgs[2] $callerDisp 3 'encoding') } else { $null }
+                    [void](Apply-PhpTidyConfig $doc $cfg $callerDisp 2 $true)
+                    if ($null -ne $enc) { Invoke-PhpTidyValidateEncoding $enc $callerDisp }
+                    if ($null -ne $fn) {
+                        if ($fn.Length -eq 0) { Throw-PhpError 'ValueError' 'Path must not be empty' }
+                        $resFn = Resolve-PhpFilesystemPath $fn $false
+                        if (-not (Test-PhpOpenBasedir $resFn $callerDisp $false $fn)) {
+                            $obDisp = if ($state.ContainsKey('OpenBasedirDisplay')) { [string]$state['OpenBasedirDisplay'] } else { '' }
+                            Throw-PhpError 'Exception' ($callerDisp + '(): open_basedir restriction in effect. File(' + $fn + ') is not within the allowed path(s): (' + $obDisp + ')')
+                        }
+                        if (-not [System.IO.File]::Exists($resFn)) {
+                            Throw-PhpError 'Exception' ('Cannot load "' + $fn + '" into memory')
+                        }
+                        $fi = [System.IO.FileInfo]::new($resFn)
+                        if ($fi.Length -ge 4294967295) { Throw-PhpError 'ValueError' 'File content is too long' }
+                        $rawContent = [System.IO.File]::ReadAllText($resFn, [System.Text.Encoding]::UTF8)
+                        $selfObj.PhpTidyRawInput = $rawContent
+                        [AllPhp.TidyCore.TidyEngine]::ParseDocument($doc, $rawContent, $false)
+                        Sync-PhpTidyObjProps $selfObj $doc
+                    }
+                    return $null
+                }
+                'tidy::parseString' {
+                    $strB = (ConvertTo-PhpBuiltinBytes $mArgs[0] $callerDisp 1 'string').ToArray()
+                    $cfg = if ($mArgs.Count -ge 2) { $mArgs[1] } else { $null }
+                    $enc = if ($mArgs.Count -ge 3 -and $null -ne $mArgs[2]) { Get-PhpHostText (ConvertTo-PhpBuiltinBytes $mArgs[2] $callerDisp 3 'encoding') } else { $null }
+                    $cfgOk = Apply-PhpTidyConfig $doc $cfg $callerDisp 2 $false
+                    if (-not $cfgOk) { return $false }
+                    if ($null -ne $enc) {
+                        Invoke-PhpTidyValidateEncoding $enc $callerDisp
+                        if ([AllPhp.TidyCore.TidyEngine]::IsValidEncoding($enc)) { $doc.Config['output-encoding'] = $enc }
+                    }
+                    $effEnc = if ($null -ne $enc) { $enc } elseif ($doc.Config.ContainsKey('input-encoding')) { [string]$doc.Config['input-encoding'] } else { '' }
+                    $rawText = ConvertTo-PhpTidyInputText $strB $effEnc
+                    $selfObj.PhpTidyRawInput = $rawText
+                    [AllPhp.TidyCore.TidyEngine]::ParseDocument($doc, $rawText, $false)
+                    Sync-PhpTidyObjProps $selfObj $doc
+                    return $true
+                }
+                'tidy::parseFile' {
+                    $fn = Resolve-PhpTidyUtf8Path $mArgs[0] $callerDisp 1 'filename'
+                    $cfg = if ($mArgs.Count -ge 2) { $mArgs[1] } else { $null }
+                    $enc = if ($mArgs.Count -ge 3 -and $null -ne $mArgs[2]) { Get-PhpHostText (ConvertTo-PhpBuiltinBytes $mArgs[2] $callerDisp 3 'encoding') } else { $null }
+                    if ($fn.Length -eq 0) { Throw-PhpError 'ValueError' 'Path must not be empty' }
+                    $cfgOk = Apply-PhpTidyConfig $doc $cfg $callerDisp 2 $false
+                    if (-not $cfgOk) { return $false }
+                    if ($null -ne $enc) {
+                        Invoke-PhpTidyValidateEncoding $enc $callerDisp
+                        if ([AllPhp.TidyCore.TidyEngine]::IsValidEncoding($enc)) { $doc.Config['output-encoding'] = $enc }
+                    }
+                    $resFn = Resolve-PhpFilesystemPath $fn $false
+                    if (-not (Test-PhpOpenBasedir $resFn $callerDisp $true $fn)) { return $false }
+                    if (-not [System.IO.File]::Exists($resFn)) {
+                        Write-PhpDiagnostic 2 ($callerDisp + '(): Cannot load "' + $fn + '" into memory')
+                        return $false
+                    }
+                    $fi = [System.IO.FileInfo]::new($resFn)
+                    if ($fi.Length -ge 4294967295) { Throw-PhpError 'ValueError' 'File content is too long' }
+                    $rawBytes = [System.IO.File]::ReadAllBytes($resFn)
+                    $effEnc = if ($null -ne $enc) { $enc } elseif ($doc.Config.ContainsKey('input-encoding')) { [string]$doc.Config['input-encoding'] } else { '' }
+                    $rawContent = ConvertTo-PhpTidyInputText $rawBytes $effEnc
+                    $selfObj.PhpTidyRawInput = $rawContent
+                    [AllPhp.TidyCore.TidyEngine]::ParseDocument($doc, $rawContent, $false)
+                    Sync-PhpTidyObjProps $selfObj $doc
+                    return $true
+                }
+                'tidy::repairString' {
+                    $strB = (ConvertTo-PhpBuiltinBytes $mArgs[0] $callerDisp 1 'string').ToArray()
+                    $cfg = if ($mArgs.Count -ge 2) { $mArgs[1] } else { $null }
+                    $enc = if ($mArgs.Count -ge 3 -and $null -ne $mArgs[2]) { Get-PhpHostText (ConvertTo-PhpBuiltinBytes $mArgs[2] $callerDisp 3 'encoding') } else { $null }
+                    $cfgOk = Apply-PhpTidyConfig $doc $cfg $callerDisp 2 $false
+                    if (-not $cfgOk) { return $false }
+                    if ($null -ne $enc) {
+                        Invoke-PhpTidyValidateEncoding $enc $callerDisp
+                        if ([AllPhp.TidyCore.TidyEngine]::IsValidEncoding($enc)) { $doc.Config['output-encoding'] = $enc }
+                    }
+                    $effEnc = if ($null -ne $enc) { $enc } elseif ($doc.Config.ContainsKey('input-encoding')) { [string]$doc.Config['input-encoding'] } else { '' }
+                    $rawText = ConvertTo-PhpTidyInputText $strB $effEnc
+                    $selfObj.PhpTidyRawInput = $rawText
+                    [AllPhp.TidyCore.TidyEngine]::ParseDocument($doc, $rawText, $true)
+                    Sync-PhpTidyObjProps $selfObj $doc
+                    return (ConvertTo-PhpTidyOutputBytes $doc.Output $doc)
+                }
+                'tidy::repairFile' {
+                    $fn = Resolve-PhpTidyUtf8Path $mArgs[0] $callerDisp 1 'filename'
+                    $cfg = if ($mArgs.Count -ge 2) { $mArgs[1] } else { $null }
+                    $enc = if ($mArgs.Count -ge 3 -and $null -ne $mArgs[2]) { Get-PhpHostText (ConvertTo-PhpBuiltinBytes $mArgs[2] $callerDisp 3 'encoding') } else { $null }
+                    if ($fn.Length -eq 0) { Throw-PhpError 'ValueError' 'Path must not be empty' }
+                    $resFn = Resolve-PhpFilesystemPath $fn $false
+                    if (-not (Test-PhpOpenBasedir $resFn $callerDisp $true $fn)) { return $false }
+                    if (-not [System.IO.File]::Exists($resFn)) {
+                        return $false
+                    }
+                    $fi = [System.IO.FileInfo]::new($resFn)
+                    if ($fi.Length -ge 4294967295) { Throw-PhpError 'ValueError' 'File content is too long' }
+                    $cfgOk = Apply-PhpTidyConfig $doc $cfg $callerDisp 2 $false
+                    if (-not $cfgOk) { return $false }
+                    if ($null -ne $enc) {
+                        Invoke-PhpTidyValidateEncoding $enc $callerDisp
+                        if ([AllPhp.TidyCore.TidyEngine]::IsValidEncoding($enc)) { $doc.Config['output-encoding'] = $enc }
+                    }
+                    $rawBytes = [System.IO.File]::ReadAllBytes($resFn)
+                    $effEnc = if ($null -ne $enc) { $enc } elseif ($doc.Config.ContainsKey('input-encoding')) { [string]$doc.Config['input-encoding'] } else { '' }
+                    $rawContent = ConvertTo-PhpTidyInputText $rawBytes $effEnc
+                    $selfObj.PhpTidyRawInput = $rawContent
+                    [AllPhp.TidyCore.TidyEngine]::ParseDocument($doc, $rawContent, $true)
+                    Sync-PhpTidyObjProps $selfObj $doc
+                    return (ConvertTo-PhpTidyOutputBytes $doc.Output $doc)
+                }
+                'tidy::cleanRepair' {
+                    if (-not $doc.Initialized) { return $false }
+                    [AllPhp.TidyCore.TidyEngine]::ParseDocument($doc, $selfObj.PhpTidyRawInput, $true)
+                    Sync-PhpTidyObjProps $selfObj $doc
+                    return $true
+                }
+                'tidy::diagnose' {
+                    if (-not $doc.Initialized) { return $false }
+                    [AllPhp.TidyCore.TidyEngine]::Diagnose($doc)
+                    Sync-PhpTidyObjProps $selfObj $doc
+                    return $true
+                }
+                'tidy::getRelease' { return (To-PhpBytes ([AllPhp.TidyCore.TidyEngine]::GetRelease())) }
+                'tidy::getConfig' {
+                    $resArr = New-PhpArray
+                    foreach ($kv in $doc.Config.GetEnumerator()) {
+                        $val = $kv.Value
+                        $phpVal = if ($val -is [bool]) { [bool]$val } elseif ($val -is [int] -or $val -is [long]) { [long]$val } else { To-PhpBytes ([string]$val) }
+                        Set-PhpArrayItem $resArr (To-PhpBytes $kv.Key) $phpVal $false
+                    }
+                    return $resArr
+                }
+                'tidy::getOpt' {
+                    $optName = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $mArgs[0] $callerDisp 1 'option')
+                    if (-not [AllPhp.TidyCore.TidyEngine]::IsValidOption($optName)) {
+                        Throw-PhpError 'ValueError' ($callerDisp + '(): Argument #1 ($option) is an invalid configuration option, "' + $optName + '" given')
+                    }
+                    $val = $doc.Config[$optName]
+                    if ($val -is [bool]) { return [bool]$val }
+                    if ($val -is [int] -or $val -is [long]) { return [long]$val }
+                    return (To-PhpBytes ([string]$val))
+                }
+                'tidy::getOptDoc' {
+                    $optName = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $mArgs[0] $callerDisp 1 'option')
+                    $def = [AllPhp.TidyCore.TidyEngine]::GetOptionDef($optName)
+                    if ($null -eq $def) {
+                        Throw-PhpError 'ValueError' ($callerDisp + '(): Argument #1 ($option) is an invalid configuration option, "' + $optName + '" given')
+                    }
+                    return (To-PhpBytes $def.Doc)
+                }
+                'tidy::getStatus' { return [long]$(if ($doc.ErrorCount -gt 0) { 2 } elseif ($doc.WarningCount -gt 0) { 1 } else { 0 }) }
+                'tidy::getHtmlVer' { if (-not $doc.Initialized) { Throw-PhpError 'Error' 'tidy object is not initialized' }; return [long]$doc.HtmlVer }
+                'tidy::isXhtml' { if (-not $doc.Initialized) { Throw-PhpError 'Error' 'tidy object is not initialized' }; return [bool]$doc.IsXhtml }
+                'tidy::isXml' { if (-not $doc.Initialized) { Throw-PhpError 'Error' 'tidy object is not initialized' }; return [bool]$doc.IsXml }
+                'tidy::root' { return (New-PhpTidyNodeObject $doc.Root) }
+                'tidy::html' { return (New-PhpTidyNodeObject $doc.HtmlNode) }
+                'tidy::head' { return (New-PhpTidyNodeObject $doc.HeadNode) }
+                'tidy::body' { return (New-PhpTidyNodeObject $doc.BodyNode) }
+                'tidy::__toString' { if (-not $doc.Initialized) { return [AllPhp.ByteValues.PhpBytes]::Empty }; return (ConvertTo-PhpTidyOutputBytes $doc.Output $doc) }
+            }
+        }
         function Read-PhpGettextStringArg($val, [string]$caller, [int]$pIdx, [string]$paramName, [bool]$checkEmpty) {
             $rawArr = (ConvertTo-PhpBuiltinBytes $val $caller $pIdx $paramName).ToArray()
             if ($rawArr.Length -gt 4096) {
@@ -6709,14 +7109,14 @@
                 'extension_loaded' {
                     if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('extension_loaded() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
                     $extName = (Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'extension_loaded' 1 'extension')).ToLowerInvariant()
-                    return ($extName -in @('bcmath','bz2','calendar','core','ctype','date','dba','exif','fileinfo','filter','gettext','gmp','hash','iconv','json','libxml','mbstring','pcre','pdo','pdo_sqlite','posix','random','readline','reflection','session','shmop','simplexml','sockets','spl','sqlite3','standard','sysvmsg','sysvsem','sysvshm','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib'))
+                    return ($extName -in @('bcmath','bz2','calendar','core','ctype','date','dba','exif','fileinfo','filter','gettext','gmp','hash','iconv','json','libxml','mbstring','pcre','pdo','pdo_sqlite','posix','random','readline','reflection','session','shmop','simplexml','sockets','spl','sqlite3','standard','sysvmsg','sysvsem','sysvshm','tidy','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib'))
                 }
                 'get_loaded_extensions' {
                     if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('get_loaded_extensions() expects at most 1 argument, ' + $callArgs.Count + ' given') }
                     $zendExt = if ($callArgs.Count -eq 1) { ConvertTo-PhpBuiltinBoolean $callArgs[0] 'get_loaded_extensions' 1 'zend_extensions' } else { $false }
                     $arr = New-PhpArray
                     if (-not $zendExt) {
-                        foreach ($en in @('Core','bcmath','bz2','calendar','ctype','date','dba','exif','fileinfo','filter','gettext','gmp','hash','iconv','json','libxml','mbstring','pcre','PDO','pdo_sqlite','posix','random','readline','Reflection','session','shmop','SimpleXML','sockets','SPL','sqlite3','standard','sysvmsg','sysvsem','sysvshm','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib')) {
+                        foreach ($en in @('Core','bcmath','bz2','calendar','ctype','date','dba','exif','fileinfo','filter','gettext','gmp','hash','iconv','json','libxml','mbstring','pcre','PDO','pdo_sqlite','posix','random','readline','Reflection','session','shmop','SimpleXML','sockets','SPL','sqlite3','standard','sysvmsg','sysvsem','sysvshm','tidy','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib')) {
                             Set-PhpArrayItem $arr $null (To-PhpBytes $en) $true
                         }
                     }
@@ -7266,6 +7666,7 @@
                         'sysvshm' { @('shm_attach','shm_detach','shm_has_var','shm_put_var','shm_get_var','shm_remove_var','shm_remove') }
                         'posix' { @('posix_access','posix_ctermid','posix_eaccess','posix_errno','posix_fpathconf','posix_get_last_error','posix_getcwd','posix_getegid','posix_geteuid','posix_getgid','posix_getgrgid','posix_getgrnam','posix_getgroups','posix_getlogin','posix_getpgid','posix_getpgrp','posix_getpid','posix_getppid','posix_getpwnam','posix_getpwuid','posix_getrlimit','posix_getsid','posix_getuid','posix_initgroups','posix_isatty','posix_kill','posix_mkfifo','posix_mknod','posix_pathconf','posix_setegid','posix_seteuid','posix_setgid','posix_setpgid','posix_setrlimit','posix_setsid','posix_setuid','posix_strerror','posix_sysconf','posix_times','posix_ttyname','posix_uname') }
                         'sockets' { @('socket_select','socket_create_listen','socket_accept','socket_set_nonblock','socket_set_block','socket_listen','socket_close','socket_write','socket_read','socket_getsockname','socket_getpeername','socket_create','socket_connect','socket_strerror','socket_bind','socket_recv','socket_send','socket_recvfrom','socket_sendto','socket_get_option','socket_getopt','socket_set_option','socket_setopt','socket_create_pair','socket_shutdown','socket_last_error','socket_clear_error','socket_import_stream','socket_export_stream','socket_sendmsg','socket_recvmsg','socket_cmsg_space','socket_addrinfo_lookup','socket_addrinfo_connect','socket_addrinfo_bind','socket_addrinfo_explain','socket_wsaprotocol_info_export','socket_wsaprotocol_info_import','socket_wsaprotocol_info_release') }
+                        'tidy' { @('tidy_parse_string','tidy_get_error_buffer','tidy_get_output','tidy_parse_file','tidy_clean_repair','tidy_repair_string','tidy_repair_file','tidy_diagnose','tidy_get_release','tidy_get_opt_doc','tidy_get_config','tidy_get_status','tidy_get_html_ver','tidy_is_xhtml','tidy_is_xml','tidy_error_count','tidy_warning_count','tidy_access_count','tidy_config_count','tidy_getopt','tidy_get_root','tidy_get_html','tidy_get_head','tidy_get_body') }
                         default { $null }
                     }
                     if ($null -eq $modList) { return $false }
@@ -21694,6 +22095,217 @@
                     $infoId = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'socket_wsaprotocol_info_release' 1 'info_id')
                     return ([bool][AllPhp.SocketsCore.SocketOps]::WsaRelease($infoId))
                 }
+                'tidy_parse_string' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 3) { Throw-PhpError 'ArgumentCountError' ('tidy_parse_string() expects between 1 and 3 arguments, ' + $callArgs.Count + ' given') }
+                    $tObj = New-PhpTidyObject
+                    $doc = Ensure-PhpTidyDoc $tObj
+                    $strB = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'tidy_parse_string' 1 'string').ToArray()
+                    $cfg = if ($callArgs.Count -ge 2) { $callArgs[1] } else { $null }
+                    $enc = if ($callArgs.Count -ge 3 -and $null -ne $callArgs[2]) { Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[2] 'tidy_parse_string' 3 'encoding') } else { $null }
+                    if (-not (Apply-PhpTidyConfig $doc $cfg 'tidy_parse_string' 2 $false)) { return $false }
+                    if ($null -ne $enc) {
+                        Invoke-PhpTidyValidateEncoding $enc 'tidy_parse_string'
+                        if ([AllPhp.TidyCore.TidyEngine]::IsValidEncoding($enc)) { $doc.Config['output-encoding'] = $enc }
+                    }
+                    $effEnc = if ($null -ne $enc) { $enc } elseif ($doc.Config.ContainsKey('input-encoding')) { [string]$doc.Config['input-encoding'] } else { '' }
+                    $rawText = ConvertTo-PhpTidyInputText $strB $effEnc
+                    $tObj.PhpTidyRawInput = $rawText
+                    [AllPhp.TidyCore.TidyEngine]::ParseDocument($doc, $rawText, $false)
+                    Sync-PhpTidyObjProps $tObj $doc
+                    return $tObj
+                }
+                'tidy_parse_file' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 4) { Throw-PhpError 'ArgumentCountError' ('tidy_parse_file() expects between 1 and 4 arguments, ' + $callArgs.Count + ' given') }
+                    $fn = Resolve-PhpTidyUtf8Path $callArgs[0] 'tidy_parse_file' 1 'filename'
+                    if ($fn.Length -eq 0) { Throw-PhpError 'ValueError' 'Path must not be empty' }
+                    $tObj = New-PhpTidyObject
+                    $doc = Ensure-PhpTidyDoc $tObj
+                    $cfg = if ($callArgs.Count -ge 2) { $callArgs[1] } else { $null }
+                    $enc = if ($callArgs.Count -ge 3 -and $null -ne $callArgs[2]) { Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[2] 'tidy_parse_file' 3 'encoding') } else { $null }
+                    if (-not (Apply-PhpTidyConfig $doc $cfg 'tidy_parse_file' 2 $false)) { return $false }
+                    if ($null -ne $enc) {
+                        Invoke-PhpTidyValidateEncoding $enc 'tidy_parse_file'
+                        if ([AllPhp.TidyCore.TidyEngine]::IsValidEncoding($enc)) { $doc.Config['output-encoding'] = $enc }
+                    }
+                    $resFn = Resolve-PhpFilesystemPath $fn $false
+                    if (-not (Test-PhpOpenBasedir $resFn 'tidy_parse_file' $true $fn)) { return $false }
+                    if (-not [System.IO.File]::Exists($resFn)) {
+                        Write-PhpDiagnostic 2 ('tidy_parse_file(): Cannot load "' + $fn + '" into memory')
+                        return $false
+                    }
+                    $fi = [System.IO.FileInfo]::new($resFn)
+                    if ($fi.Length -ge 4294967295) { Throw-PhpError 'ValueError' 'File content is too long' }
+                    $rawBytes = [System.IO.File]::ReadAllBytes($resFn)
+                    $effEnc = if ($null -ne $enc) { $enc } elseif ($doc.Config.ContainsKey('input-encoding')) { [string]$doc.Config['input-encoding'] } else { '' }
+                    $rawContent = ConvertTo-PhpTidyInputText $rawBytes $effEnc
+                    $tObj.PhpTidyRawInput = $rawContent
+                    [AllPhp.TidyCore.TidyEngine]::ParseDocument($doc, $rawContent, $false)
+                    Sync-PhpTidyObjProps $tObj $doc
+                    return $tObj
+                }
+                'tidy_repair_string' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 4) { Throw-PhpError 'ArgumentCountError' ('tidy_repair_string() expects between 1 and 4 arguments, ' + $callArgs.Count + ' given') }
+                    $tObj = New-PhpTidyObject
+                    $doc = Ensure-PhpTidyDoc $tObj
+                    $strB = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'tidy_repair_string' 1 'string').ToArray()
+                    $cfg = if ($callArgs.Count -ge 2) { $callArgs[1] } else { $null }
+                    $enc = if ($callArgs.Count -ge 3 -and $null -ne $callArgs[2]) { Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[2] 'tidy_repair_string' 3 'encoding') } else { $null }
+                    if (-not (Apply-PhpTidyConfig $doc $cfg 'tidy_repair_string' 2 $false)) { return $false }
+                    if ($null -ne $enc) {
+                        Invoke-PhpTidyValidateEncoding $enc 'tidy_repair_string'
+                        if ([AllPhp.TidyCore.TidyEngine]::IsValidEncoding($enc)) { $doc.Config['output-encoding'] = $enc }
+                    }
+                    $effEnc = if ($null -ne $enc) { $enc } elseif ($doc.Config.ContainsKey('input-encoding')) { [string]$doc.Config['input-encoding'] } else { '' }
+                    $rawText = ConvertTo-PhpTidyInputText $strB $effEnc
+                    [AllPhp.TidyCore.TidyEngine]::ParseDocument($doc, $rawText, $true)
+                    return (ConvertTo-PhpTidyOutputBytes $doc.Output $doc)
+                }
+                'tidy_repair_file' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 4) { Throw-PhpError 'ArgumentCountError' ('tidy_repair_file() expects between 1 and 4 arguments, ' + $callArgs.Count + ' given') }
+                    $fn = Resolve-PhpTidyUtf8Path $callArgs[0] 'tidy_repair_file' 1 'filename'
+                    if ($fn.Length -eq 0) { Throw-PhpError 'ValueError' 'Path must not be empty' }
+                    $tObj = New-PhpTidyObject
+                    $doc = Ensure-PhpTidyDoc $tObj
+                    $cfg = if ($callArgs.Count -ge 2) { $callArgs[1] } else { $null }
+                    $enc = if ($callArgs.Count -ge 3 -and $null -ne $callArgs[2]) { Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[2] 'tidy_repair_file' 3 'encoding') } else { $null }
+                    $resFn = Resolve-PhpFilesystemPath $fn $false
+                    if (-not (Test-PhpOpenBasedir $resFn 'tidy_repair_file' $true $fn)) { return $false }
+                    if (-not [System.IO.File]::Exists($resFn)) {
+                        return $false
+                    }
+                    $fi = [System.IO.FileInfo]::new($resFn)
+                    if ($fi.Length -ge 4294967295) { Throw-PhpError 'ValueError' 'tidy_repair_file(): Argument #1 ($filename) File content is too long' }
+                    if (-not (Apply-PhpTidyConfig $doc $cfg 'tidy_repair_file' 2 $false)) { return $false }
+                    if ($null -ne $enc) {
+                        Invoke-PhpTidyValidateEncoding $enc 'tidy_repair_file'
+                        if ([AllPhp.TidyCore.TidyEngine]::IsValidEncoding($enc)) { $doc.Config['output-encoding'] = $enc }
+                    }
+                    $rawBytes = [System.IO.File]::ReadAllBytes($resFn)
+                    $effEnc = if ($null -ne $enc) { $enc } elseif ($doc.Config.ContainsKey('input-encoding')) { [string]$doc.Config['input-encoding'] } else { '' }
+                    $rawContent = ConvertTo-PhpTidyInputText $rawBytes $effEnc
+                    [AllPhp.TidyCore.TidyEngine]::ParseDocument($doc, $rawContent, $true)
+                    return (ConvertTo-PhpTidyOutputBytes $doc.Output $doc)
+                }
+                'tidy_clean_repair' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('tidy_clean_repair() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $td = Resolve-PhpTidyDocArg $callArgs[0] 'tidy_clean_repair' 1 'tidy'
+                    return (Invoke-PhpTidyDispatch 'tidy::cleanRepair' $td.Obj @())
+                }
+                'tidy_diagnose' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('tidy_diagnose() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $td = Resolve-PhpTidyDocArg $callArgs[0] 'tidy_diagnose' 1 'tidy'
+                    return (Invoke-PhpTidyDispatch 'tidy::diagnose' $td.Obj @())
+                }
+                'tidy_get_output' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('tidy_get_output() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $td = Resolve-PhpTidyDocArg $callArgs[0] 'tidy_get_output' 1 'tidy'
+                    return (Invoke-PhpTidyDispatch 'tidy::__toString' $td.Obj @())
+                }
+                'tidy_get_error_buffer' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('tidy_get_error_buffer() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $td = Resolve-PhpTidyDocArg $callArgs[0] 'tidy_get_error_buffer' 1 'tidy'
+                    if ($null -eq $td.Doc.ErrorBuffer) { return $false }
+                    return (To-PhpBytes $td.Doc.ErrorBuffer)
+                }
+                'tidy_get_release' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('tidy_get_release() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    return (To-PhpBytes ([AllPhp.TidyCore.TidyEngine]::GetRelease()))
+                }
+                'tidy_get_opt_doc' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ('tidy_get_opt_doc() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $td = Resolve-PhpTidyDocArg $callArgs[0] 'tidy_get_opt_doc' 1 'tidy'
+                    $optName = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'tidy_get_opt_doc' 2 'option')
+                    $def = [AllPhp.TidyCore.TidyEngine]::GetOptionDef($optName)
+                    if ($null -eq $def) {
+                        Throw-PhpError 'ValueError' ('tidy_get_opt_doc(): Argument #2 ($option) is an invalid configuration option, "' + $optName + '" given')
+                    }
+                    return (To-PhpBytes $def.Doc)
+                }
+                'tidy_getopt' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ('tidy_getopt() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $td = Resolve-PhpTidyDocArg $callArgs[0] 'tidy_getopt' 1 'tidy'
+                    $optName = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'tidy_getopt' 2 'option')
+                    if (-not [AllPhp.TidyCore.TidyEngine]::IsValidOption($optName)) {
+                        Throw-PhpError 'ValueError' ('tidy_getopt(): Argument #2 ($option) is an invalid configuration option, "' + $optName + '" given')
+                    }
+                    $val = $td.Doc.Config[$optName]
+                    if ($val -is [bool]) { return [bool]$val }
+                    if ($val -is [int] -or $val -is [long]) { return [long]$val }
+                    return (To-PhpBytes ([string]$val))
+                }
+                'tidy_get_config' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('tidy_get_config() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $td = Resolve-PhpTidyDocArg $callArgs[0] 'tidy_get_config' 1 'tidy'
+                    return (Invoke-PhpTidyDispatch 'tidy::getConfig' $td.Obj @())
+                }
+                'tidy_get_status' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('tidy_get_status() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $td = Resolve-PhpTidyDocArg $callArgs[0] 'tidy_get_status' 1 'tidy'
+                    return (Invoke-PhpTidyDispatch 'tidy::getStatus' $td.Obj @())
+                }
+                'tidy_get_html_ver' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('tidy_get_html_ver() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $td = Resolve-PhpTidyDocArg $callArgs[0] 'tidy_get_html_ver' 1 'tidy'
+                    return (Invoke-PhpTidyDispatch 'tidy::getHtmlVer' $td.Obj @())
+                }
+                'tidy_is_xhtml' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('tidy_is_xhtml() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $td = Resolve-PhpTidyDocArg $callArgs[0] 'tidy_is_xhtml' 1 'tidy'
+                    return (Invoke-PhpTidyDispatch 'tidy::isXhtml' $td.Obj @())
+                }
+                'tidy_is_xml' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('tidy_is_xml() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $td = Resolve-PhpTidyDocArg $callArgs[0] 'tidy_is_xml' 1 'tidy'
+                    return (Invoke-PhpTidyDispatch 'tidy::isXml' $td.Obj @())
+                }
+                'tidy_error_count' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('tidy_error_count() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $td = Resolve-PhpTidyDocArg $callArgs[0] 'tidy_error_count' 1 'tidy'
+                    return [long]$td.Doc.ErrorCount
+                }
+                'tidy_warning_count' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('tidy_warning_count() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $td = Resolve-PhpTidyDocArg $callArgs[0] 'tidy_warning_count' 1 'tidy'
+                    return [long]$td.Doc.WarningCount
+                }
+                'tidy_access_count' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('tidy_access_count() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $td = Resolve-PhpTidyDocArg $callArgs[0] 'tidy_access_count' 1 'tidy'
+                    return [long]$td.Doc.AccessCount
+                }
+                'tidy_config_count' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('tidy_config_count() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $td = Resolve-PhpTidyDocArg $callArgs[0] 'tidy_config_count' 1 'tidy'
+                    return [long]$td.Doc.ConfigCount
+                }
+                'tidy_get_root' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('tidy_get_root() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $td = Resolve-PhpTidyDocArg $callArgs[0] 'tidy_get_root' 1 'tidy'
+                    return (Invoke-PhpTidyDispatch 'tidy::root' $td.Obj @())
+                }
+                'tidy_get_html' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('tidy_get_html() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $td = Resolve-PhpTidyDocArg $callArgs[0] 'tidy_get_html' 1 'tidy'
+                    return (Invoke-PhpTidyDispatch 'tidy::html' $td.Obj @())
+                }
+                'tidy_get_head' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('tidy_get_head() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $td = Resolve-PhpTidyDocArg $callArgs[0] 'tidy_get_head' 1 'tidy'
+                    return (Invoke-PhpTidyDispatch 'tidy::head' $td.Obj @())
+                }
+                'tidy_get_body' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('tidy_get_body() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $td = Resolve-PhpTidyDocArg $callArgs[0] 'tidy_get_body' 1 'tidy'
+                    return (Invoke-PhpTidyDispatch 'tidy::body' $td.Obj @())
+                }
+                'ob_tidyhandler' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 2) { Throw-PhpError 'ArgumentCountError' ('ob_tidyhandler() expects between 1 and 2 arguments, ' + $callArgs.Count + ' given') }
+                    $inBytes = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'ob_tidyhandler' 1 'input').ToArray()
+                    $rawText = [System.Text.Encoding]::UTF8.GetString($inBytes)
+                    $doc = [AllPhp.TidyCore.TidyDoc]::new()
+                    [AllPhp.TidyCore.TidyEngine]::ParseDocument($doc, $rawText, $true)
+                    return (To-PhpBytes $doc.Output)
+                }
                 'readfile' {
                     Assert-PhpStringBuiltinArity 'readfile' $callArgs 1 3
                     $fileText = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'readfile' 1 'filename')
@@ -22489,7 +23101,7 @@
                         return $verVal
                     }
                     $extNm = (Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'phpversion' 1 'extension')).ToLowerInvariant()
-                    if ($extNm -in @('core','standard','date','pcre','spl','reflection','mbstring','json','ctype','hash','session','pdo','pdo_sqlite','sqlite3','readline','zlib','gmp','bcmath','tokenizer','xml','dom','libxml','simplexml','iconv','exif','filter','openssl','curl','random','posix','sockets')) {
+                    if ($extNm -in @('core','standard','date','pcre','spl','reflection','mbstring','json','ctype','hash','session','pdo','pdo_sqlite','sqlite3','readline','zlib','gmp','bcmath','tokenizer','xml','dom','libxml','simplexml','iconv','exif','filter','openssl','curl','random','posix','sockets','tidy')) {
                         return $verVal
                     }
                     return $false

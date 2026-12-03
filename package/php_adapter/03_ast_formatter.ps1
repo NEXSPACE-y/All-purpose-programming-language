@@ -1664,6 +1664,31 @@
                 'stream_socket_server' { @((New-PhpBuiltinSigParam 'address' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'error_code' $true $false $true $true $null), (New-PhpBuiltinSigParam 'error_message' $true $false $true $true $null), (New-PhpBuiltinSigParam 'flags' $true $false $false $true ([long]12) 'int'), (New-PhpBuiltinSigParam 'context' $true $false $false $true $null)) }
                 'stream_socket_pair' { @((New-PhpBuiltinSigParam 'domain' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'type' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'protocol' $false $false $false $true $null 'int')) }
                 'stream_socket_client' { @((New-PhpBuiltinSigParam 'address' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'error_code' $true $false $true $true $null), (New-PhpBuiltinSigParam 'error_message' $true $false $true $true $null), (New-PhpBuiltinSigParam 'timeout' $true $false $false $true $null '?float'), (New-PhpBuiltinSigParam 'flags' $true $false $false $true ([long]4) 'int'), (New-PhpBuiltinSigParam 'context' $true $false $false $true $null)) }
+                'tidy_parse_string' { @((New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'config' $true $false $false $true $null 'array|string|null'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string')) }
+                'tidy_get_error_buffer' { @((New-PhpBuiltinSigParam 'tidy' $false $false $false $true $null 'tidy')) }
+                'tidy_get_output' { @((New-PhpBuiltinSigParam 'tidy' $false $false $false $true $null 'tidy')) }
+                'tidy_parse_file' { @((New-PhpBuiltinSigParam 'filename' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'config' $true $false $false $true $null 'array|string|null'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string'), (New-PhpBuiltinSigParam 'use_include_path' $true $false $false $true $false 'bool')) }
+                'tidy_clean_repair' { @((New-PhpBuiltinSigParam 'tidy' $false $false $false $true $null 'tidy')) }
+                'tidy_repair_string' { @((New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'config' $true $false $false $true $null 'array|string|null'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string')) }
+                'tidy_repair_file' { @((New-PhpBuiltinSigParam 'filename' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'config' $true $false $false $true $null 'array|string|null'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string'), (New-PhpBuiltinSigParam 'use_include_path' $true $false $false $true $false 'bool')) }
+                'tidy_diagnose' { @((New-PhpBuiltinSigParam 'tidy' $false $false $false $true $null 'tidy')) }
+                'tidy_get_release' { @() }
+                'tidy_get_opt_doc' { @((New-PhpBuiltinSigParam 'tidy' $false $false $false $true $null 'tidy'), (New-PhpBuiltinSigParam 'option' $false $false $false $true $null 'string')) }
+                'tidy_get_config' { @((New-PhpBuiltinSigParam 'tidy' $false $false $false $true $null 'tidy')) }
+                'tidy_get_status' { @((New-PhpBuiltinSigParam 'tidy' $false $false $false $true $null 'tidy')) }
+                'tidy_get_html_ver' { @((New-PhpBuiltinSigParam 'tidy' $false $false $false $true $null 'tidy')) }
+                'tidy_is_xhtml' { @((New-PhpBuiltinSigParam 'tidy' $false $false $false $true $null 'tidy')) }
+                'tidy_is_xml' { @((New-PhpBuiltinSigParam 'tidy' $false $false $false $true $null 'tidy')) }
+                'tidy_error_count' { @((New-PhpBuiltinSigParam 'tidy' $false $false $false $true $null 'tidy')) }
+                'tidy_warning_count' { @((New-PhpBuiltinSigParam 'tidy' $false $false $false $true $null 'tidy')) }
+                'tidy_access_count' { @((New-PhpBuiltinSigParam 'tidy' $false $false $false $true $null 'tidy')) }
+                'tidy_config_count' { @((New-PhpBuiltinSigParam 'tidy' $false $false $false $true $null 'tidy')) }
+                'tidy_getopt' { @((New-PhpBuiltinSigParam 'tidy' $false $false $false $true $null 'tidy'), (New-PhpBuiltinSigParam 'option' $false $false $false $true $null 'string')) }
+                'tidy_get_root' { @((New-PhpBuiltinSigParam 'tidy' $false $false $false $true $null 'tidy')) }
+                'tidy_get_html' { @((New-PhpBuiltinSigParam 'tidy' $false $false $false $true $null 'tidy')) }
+                'tidy_get_head' { @((New-PhpBuiltinSigParam 'tidy' $false $false $false $true $null 'tidy')) }
+                'tidy_get_body' { @((New-PhpBuiltinSigParam 'tidy' $false $false $false $true $null 'tidy')) }
+                'ob_tidyhandler' { @((New-PhpBuiltinSigParam 'input' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'mode' $true $false $false $true ([long]0) 'int')) }
                 'hash' { @((New-PhpBuiltinSigParam 'algo' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'binary' $true $false $false $true $false 'bool'), (New-PhpBuiltinSigParam 'options' $true $false $false $true (New-PhpArray) 'array')) }
                 'hash_file' { @((New-PhpBuiltinSigParam 'algo' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'filename' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'binary' $true $false $false $true $false 'bool'), (New-PhpBuiltinSigParam 'options' $true $false $false $true (New-PhpArray) 'array')) }
                 'hash_hmac' { @((New-PhpBuiltinSigParam 'algo' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'key' $false $false $false $true $null 'string' $sensAttr), (New-PhpBuiltinSigParam 'binary' $true $false $false $true $false 'bool')) }

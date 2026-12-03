@@ -3972,14 +3972,18 @@ impl<'a> Vm<'a> {
                     fn_low.as_str(),
                     "socket_select" | "socket_create_listen" | "socket_accept" | "socket_set_nonblock" | "socket_set_block" | "socket_listen" | "socket_close" | "socket_write" | "socket_read" | "socket_getsockname" | "socket_getpeername" | "socket_create" | "socket_connect" | "socket_strerror" | "socket_bind" | "socket_recv" | "socket_send" | "socket_recvfrom" | "socket_sendto" | "socket_get_option" | "socket_getopt" | "socket_set_option" | "socket_setopt" | "socket_create_pair" | "socket_shutdown" | "socket_last_error" | "socket_clear_error" | "socket_import_stream" | "socket_export_stream" | "socket_sendmsg" | "socket_recvmsg" | "socket_cmsg_space" | "socket_addrinfo_lookup" | "socket_addrinfo_connect" | "socket_addrinfo_bind" | "socket_addrinfo_explain" | "socket_wsaprotocol_info_export" | "socket_wsaprotocol_info_import" | "socket_wsaprotocol_info_release"
                 );
-                Ok(PhpVal::Bool(is_rl || is_mb || is_std_extra || is_exif || is_fileinfo || is_gettext || is_shmop || is_dba || is_sysv || is_posix || is_sockets || self.functions.contains_key(&fn_low) || is_fast_vm_builtin(&fn_low)))
+                let is_tidy = matches!(
+                    fn_low.as_str(),
+                    "tidy_parse_string" | "tidy_get_error_buffer" | "tidy_get_output" | "tidy_parse_file" | "tidy_clean_repair" | "tidy_repair_string" | "tidy_repair_file" | "tidy_diagnose" | "tidy_get_release" | "tidy_get_opt_doc" | "tidy_get_config" | "tidy_get_status" | "tidy_get_html_ver" | "tidy_is_xhtml" | "tidy_is_xml" | "tidy_error_count" | "tidy_warning_count" | "tidy_access_count" | "tidy_config_count" | "tidy_getopt" | "tidy_get_root" | "tidy_get_html" | "tidy_get_head" | "tidy_get_body" | "ob_tidyhandler"
+                );
+                Ok(PhpVal::Bool(is_rl || is_mb || is_std_extra || is_exif || is_fileinfo || is_gettext || is_shmop || is_dba || is_sysv || is_posix || is_sockets || is_tidy || self.functions.contains_key(&fn_low) || is_fast_vm_builtin(&fn_low)))
             }
             "extension_loaded" => {
                 let [n] = expect_1(args, "extension_loaded")?;
                 let ext = String::from_utf8_lossy(&n.to_bytes()?).to_ascii_lowercase();
                 let loaded = matches!(
                     ext.as_str(),
-                    "core" | "date" | "pcre" | "reflection" | "spl" | "standard" | "json" | "filter" | "hash" | "random" | "ctype" | "tokenizer" | "uri" | "calendar" | "bcmath" | "xmlwriter" | "iconv" | "libxml" | "xmlreader" | "xml" | "zlib" | "gmp" | "bz2" | "zip" | "simplexml" | "sqlite3" | "pdo" | "pdo_sqlite" | "session" | "readline" | "mbstring" | "exif" | "fileinfo" | "gettext" | "shmop" | "dba" | "sysvmsg" | "sysvsem" | "sysvshm" | "posix" | "sockets"
+                    "core" | "date" | "pcre" | "reflection" | "spl" | "standard" | "json" | "filter" | "hash" | "random" | "ctype" | "tokenizer" | "uri" | "calendar" | "bcmath" | "xmlwriter" | "iconv" | "libxml" | "xmlreader" | "xml" | "zlib" | "gmp" | "bz2" | "zip" | "simplexml" | "sqlite3" | "pdo" | "pdo_sqlite" | "session" | "readline" | "mbstring" | "exif" | "fileinfo" | "gettext" | "shmop" | "dba" | "sysvmsg" | "sysvsem" | "sysvshm" | "posix" | "sockets" | "tidy"
                 );
                 Ok(PhpVal::Bool(loaded))
             }

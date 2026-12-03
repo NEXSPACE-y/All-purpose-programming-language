@@ -4275,6 +4275,13 @@
                             $sxTxt = (Get-PhpSxeState $value).GetDirectText()
                             return (Convert-PhpCast (To-PhpBytes $sxTxt) 'int')
                         }
+                        if ((Is-PhpObject $value) -and (Test-PhpNameEqual ([string]$value.Class) 'tidyNode')) {
+                            if ($value.PSObject.Properties['PhpTidyNodeData'] -and $null -ne $value.PhpTidyNodeData) {
+                                $tNum = ConvertFrom-PhpNumericString (To-PhpBytes ([string]$value.PhpTidyNodeData.Value)) $true
+                                if ($null -ne $tNum) { return (To-PhpInt $tNum) }
+                            }
+                            return [long]0
+                        }
                         if ($isCli -or $PhpDiagnostics) {
                             $castCls = if (Is-PhpObject $value) { Format-PhpClassDisplayName ([string]$value.Class) } else { 'Closure' }
                             Write-PhpDiagnostic 2 ('Object of class ' + $castCls + ' could not be converted to int')
@@ -4308,6 +4315,13 @@
                         if (Test-PhpSxeObject $value) {
                             $sxTxt = (Get-PhpSxeState $value).GetDirectText()
                             return (Convert-PhpCast (To-PhpBytes $sxTxt) 'float')
+                        }
+                        if ((Is-PhpObject $value) -and (Test-PhpNameEqual ([string]$value.Class) 'tidyNode')) {
+                            if ($value.PSObject.Properties['PhpTidyNodeData'] -and $null -ne $value.PhpTidyNodeData) {
+                                $tNum = ConvertFrom-PhpNumericString (To-PhpBytes ([string]$value.PhpTidyNodeData.Value)) $true
+                                if ($null -ne $tNum) { return [double]$tNum }
+                            }
+                            return [double]0
                         }
                         if ($isCli -or $PhpDiagnostics) {
                             $castCls = if (Is-PhpObject $value) { Format-PhpClassDisplayName ([string]$value.Class) } else { 'Closure' }
