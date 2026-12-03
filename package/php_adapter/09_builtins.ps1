@@ -3180,6 +3180,21 @@
             }
             return $state['Gettext']
         }
+        function Get-PhpShmopState {
+            if (-not $state.ContainsKey('Shmop') -or $null -eq $state['Shmop']) {
+                $state['Shmop'] = @{
+                    Segments = [System.Collections.Generic.Dictionary[long,object]]::new()
+                }
+            }
+            return $state['Shmop']
+        }
+        function Assert-PhpShmopObject($val, [string]$caller) {
+            $sv = $val; if (Is-PhpRefCell $sv) { $sv = $sv.Value }
+            if (-not (Is-PhpObject $sv) -or $sv.Class -cne 'Shmop' -or -not $sv.PSObject.Properties['ShmopSeg']) {
+                Throw-PhpError 'TypeError' ($caller + '(): Argument #1 ($shmop) must be of type Shmop, ' + (Get-PhpBuiltinTypeName $sv) + ' given')
+            }
+            return $sv
+        }
         function Read-PhpGettextStringArg($val, [string]$caller, [int]$pIdx, [string]$paramName, [bool]$checkEmpty) {
             $rawArr = (ConvertTo-PhpBuiltinBytes $val $caller $pIdx $paramName).ToArray()
             if ($rawArr.Length -gt 4096) {
@@ -6202,14 +6217,14 @@
                 'extension_loaded' {
                     if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('extension_loaded() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
                     $extName = (Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'extension_loaded' 1 'extension')).ToLowerInvariant()
-                    return ($extName -in @('bcmath','bz2','calendar','core','ctype','date','exif','fileinfo','filter','gettext','gmp','hash','iconv','json','libxml','mbstring','pcre','pdo','pdo_sqlite','random','readline','reflection','session','simplexml','spl','sqlite3','standard','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib'))
+                    return ($extName -in @('bcmath','bz2','calendar','core','ctype','date','exif','fileinfo','filter','gettext','gmp','hash','iconv','json','libxml','mbstring','pcre','pdo','pdo_sqlite','random','readline','reflection','session','shmop','simplexml','spl','sqlite3','standard','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib'))
                 }
                 'get_loaded_extensions' {
                     if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('get_loaded_extensions() expects at most 1 argument, ' + $callArgs.Count + ' given') }
                     $zendExt = if ($callArgs.Count -eq 1) { ConvertTo-PhpBuiltinBoolean $callArgs[0] 'get_loaded_extensions' 1 'zend_extensions' } else { $false }
                     $arr = New-PhpArray
                     if (-not $zendExt) {
-                        foreach ($en in @('Core','bcmath','bz2','calendar','ctype','date','exif','fileinfo','filter','gettext','gmp','hash','iconv','json','libxml','mbstring','pcre','PDO','pdo_sqlite','random','readline','Reflection','session','SimpleXML','SPL','sqlite3','standard','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib')) {
+                        foreach ($en in @('Core','bcmath','bz2','calendar','ctype','date','exif','fileinfo','filter','gettext','gmp','hash','iconv','json','libxml','mbstring','pcre','PDO','pdo_sqlite','random','readline','Reflection','session','shmop','SimpleXML','SPL','sqlite3','standard','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib')) {
                             Set-PhpArrayItem $arr $null (To-PhpBytes $en) $true
                         }
                     }
@@ -6737,6 +6752,7 @@
                         'exif' { @('exif_read_data','exif_thumbnail','exif_tagname','exif_imagetype') }
                         'fileinfo' { @('finfo_open','finfo_close','finfo_set_flags','finfo_file','finfo_buffer','mime_content_type') }
                         'gettext' { @('textdomain','gettext','_','dgettext','dcgettext','bindtextdomain','ngettext','dngettext','dcngettext','bind_textdomain_codeset') }
+                        'shmop' { @('shmop_open','shmop_read','shmop_close','shmop_size','shmop_write','shmop_delete') }
                         default { $null }
                     }
                     if ($null -eq $modList) { return $false }
@@ -14962,7 +14978,7 @@
                         [void]$sbInfo.Append("phpinfo()`nPHP Version => 8.5.12`n`n")
                     }
                     if (($piFlags -band 8) -ne 0) {
-                        [void]$sbInfo.Append("SimpleXML`n`nSimpleXML support => enabled`nSchema support => enabled`n`nsqlite3`n`nSQLite3 support => enabled`nSQLite Library => " + [AllPhp.Sqlite3Runtime.Sqlite3Db]::LibVersion() + "`n`nPDO`n`nPDO support => enabled`nPDO drivers => sqlite`n`npdo_sqlite`n`nPDO Driver for SQLite 3.x => enabled`nSQLite Library => " + [AllPhp.Sqlite3Runtime.Sqlite3Db]::LibVersion() + "`n`nxml`n`nXML Support => active`nXML Namespace Support => active`nlibxml2 Version => 2.11.9`n`nzlib`n`nZLib Support => enabled`nStream Wrapper => compress.zlib://`nStream Filter => zlib.inflate, zlib.deflate`nCompiled Version => 1.3.2`nLinked Version => 1.3.2`n`ngmp`n`ngmp support => enabled`nGMP version => 6.0.0`nMPIR version => 3.0.0`n`nbz2`n`nBZip2 Support => Enabled`nStream Wrapper support => compress.bzip2://`nStream Filter support => bzip2.decompress, bzip2.compress`nBZip2 Version => 1.0.8`n`nzip`n`nZip => enabled`nZip version => 1.22.5`nLibzip version => 1.11.2`nBZIP2 compression => Yes`nAES encryption => Yes`n`nfileinfo`n`nfileinfo support => enabled`nlibmagic => 545`n`ngettext`n`nGetText Support => enabled`n")
+                        [void]$sbInfo.Append("SimpleXML`n`nSimpleXML support => enabled`nSchema support => enabled`n`nsqlite3`n`nSQLite3 support => enabled`nSQLite Library => " + [AllPhp.Sqlite3Runtime.Sqlite3Db]::LibVersion() + "`n`nPDO`n`nPDO support => enabled`nPDO drivers => sqlite`n`npdo_sqlite`n`nPDO Driver for SQLite 3.x => enabled`nSQLite Library => " + [AllPhp.Sqlite3Runtime.Sqlite3Db]::LibVersion() + "`n`nxml`n`nXML Support => active`nXML Namespace Support => active`nlibxml2 Version => 2.11.9`n`nzlib`n`nZLib Support => enabled`nStream Wrapper => compress.zlib://`nStream Filter => zlib.inflate, zlib.deflate`nCompiled Version => 1.3.2`nLinked Version => 1.3.2`n`ngmp`n`ngmp support => enabled`nGMP version => 6.0.0`nMPIR version => 3.0.0`n`nbz2`n`nBZip2 Support => Enabled`nStream Wrapper support => compress.bzip2://`nStream Filter support => bzip2.decompress, bzip2.compress`nBZip2 Version => 1.0.8`n`nzip`n`nZip => enabled`nZip version => 1.22.5`nLibzip version => 1.11.2`nBZIP2 compression => Yes`nAES encryption => Yes`n`nfileinfo`n`nfileinfo support => enabled`nlibmagic => 545`n`ngettext`n`nGetText Support => enabled`n`nshmop`n`nshmop support => enabled`n")
                     }
                     Write-PhpBytes ([AllPhp.ByteValues.PhpBytes]::FromUtf8($sbInfo.ToString()))
                     return $true
@@ -18922,6 +18938,167 @@
                     $csArg = Read-PhpGettextStringArg $csVal 'bind_textdomain_codeset' 2 'codeset' $false
                     $gt.Codesets[$d.Text] = $csArg.Text
                     return ([AllPhp.ByteValues.PhpBytes]::FromBytes([byte[]]$csArg.Bytes))
+                }
+                'ftok' {
+                    if ($callArgs.Count -ne 2) {
+                        Throw-PhpError 'ArgumentCountError' ('ftok() expects exactly 2 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    $fnBytes = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'ftok' 1 'filename').ToArray()
+                    if ([Array]::IndexOf($fnBytes, [byte]0) -ge 0) {
+                        Throw-PhpError 'ValueError' 'ftok(): Argument #1 ($filename) must not contain any null bytes'
+                    }
+                    $fnRaw = [System.Text.Encoding]::UTF8.GetString($fnBytes)
+                    $projBytes = (ConvertTo-PhpBuiltinBytes $callArgs[1] 'ftok' 2 'project_id').ToArray()
+                    if ($projBytes.Length -ne 1) {
+                        Throw-PhpError 'ValueError' 'ftok(): Argument #2 ($project_id) must have a length of 1'
+                    }
+                    $resolvedPath = Resolve-PhpFilesystemPath $fnRaw $false
+                    if ([string]::IsNullOrEmpty($resolvedPath) -or (-not [IO.File]::Exists($resolvedPath) -and -not [IO.Directory]::Exists($resolvedPath))) {
+                        Write-PhpDiagnostic 2 ("ftok(): stat failed for " + $fnRaw)
+                        return ([long]-1)
+                    }
+                    $fullNorm = [IO.Path]::GetFullPath($resolvedPath)
+                    $seedBytes = [System.Text.Encoding]::UTF8.GetBytes($fullNorm + '|' + [string][int]$projBytes[0])
+                    $sha = [System.Security.Cryptography.SHA256]::Create()
+                    try {
+                        $digest = $sha.ComputeHash($seedBytes)
+                    } finally {
+                        $sha.Dispose()
+                    }
+                    $k32 = (([uint32]$digest[0]) -bor (([uint32]$digest[1]) -shl 8) -bor (([uint32]$digest[2]) -shl 16) -bor (([uint32]($digest[3] -band 0x7f)) -shl 24))
+                    if ($k32 -eq 0) { $k32 = 1 }
+                    return ([long]$k32)
+                }
+                'shmop_open' {
+                    if ($callArgs.Count -ne 4) {
+                        Throw-PhpError 'ArgumentCountError' ('shmop_open() expects exactly 4 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    $sKey = ConvertTo-PhpBuiltinInteger $callArgs[0] 'shmop_open' 1 'key'
+                    $sMode = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'shmop_open' 2 'mode')
+                    $sPerms = ConvertTo-PhpBuiltinInteger $callArgs[2] 'shmop_open' 3 'permissions'
+                    $sSize = ConvertTo-PhpBuiltinInteger $callArgs[3] 'shmop_open' 4 'size'
+                    if ($sMode -cnotin @('a','c','w','n')) {
+                        Throw-PhpError 'ValueError' 'shmop_open(): Argument #2 ($mode) must be a valid access mode'
+                    }
+                    if (($sMode -ceq 'c' -or $sMode -ceq 'n') -and $sSize -le 0) {
+                        Throw-PhpError 'ValueError' 'shmop_open(): Argument #4 ($size) must be greater than 0 for the "c" and "n" access modes'
+                    }
+                    $shmState = Get-PhpShmopState
+                    $seg = $null
+                    if ($sKey -eq 0) {
+                        if ($sMode -ceq 'a' -or $sMode -ceq 'w') {
+                            Write-PhpDiagnostic 2 'shmop_open(): Unable to attach or create shared memory segment "No such file or directory"'
+                            return $false
+                        }
+                        $seg = [pscustomobject]@{
+                            Key = [long]0
+                            Data = [byte[]]::new([int]$sSize)
+                            Size = [long]$sSize
+                            Perms = $sPerms
+                            Deleted = $false
+                        }
+                    } else {
+                        $existing = $null
+                        [void]$shmState.Segments.TryGetValue($sKey, [ref]$existing)
+                        if ($null -ne $existing) {
+                            if ($existing.Deleted) {
+                                Write-PhpDiagnostic 2 'shmop_open(): Unable to attach or create shared memory segment "Invalid argument"'
+                                return $false
+                            }
+                            if ($sMode -ceq 'n') {
+                                Write-PhpDiagnostic 2 'shmop_open(): Unable to attach or create shared memory segment "File exists"'
+                                return $false
+                            }
+                            if ($sMode -ceq 'c' -and $sSize -gt $existing.Size) {
+                                Write-PhpDiagnostic 2 'shmop_open(): Unable to attach or create shared memory segment "Invalid argument"'
+                                return $false
+                            }
+                            $seg = $existing
+                        } else {
+                            if ($sMode -ceq 'a' -or $sMode -ceq 'w') {
+                                Write-PhpDiagnostic 2 'shmop_open(): Unable to attach or create shared memory segment "No such file or directory"'
+                                return $false
+                            }
+                            $seg = [pscustomobject]@{
+                                Key = $sKey
+                                Data = [byte[]]::new([int]$sSize)
+                                Size = [long]$sSize
+                                Perms = $sPerms
+                                Deleted = $false
+                            }
+                            $shmState.Segments[$sKey] = $seg
+                        }
+                    }
+                    Ensure-PhpPrelude
+                    $shmObj = Invoke-PhpExpr ([pscustomobject]@{ Kind = 'new'; Name = 'Shmop'; Args = @() })
+                    Add-Member -InputObject $shmObj -NotePropertyName 'ShmopSeg' -NotePropertyValue $seg -Force
+                    Add-Member -InputObject $shmObj -NotePropertyName 'ShmopReadOnly' -NotePropertyValue ($sMode -ceq 'a') -Force
+                    return $shmObj
+                }
+                'shmop_size' {
+                    if ($callArgs.Count -ne 1) {
+                        Throw-PhpError 'ArgumentCountError' ('shmop_size() expects exactly 1 argument, ' + $callArgs.Count + ' given')
+                    }
+                    $shmObj = Assert-PhpShmopObject $callArgs[0] 'shmop_size'
+                    return ([long]$shmObj.ShmopSeg.Size)
+                }
+                'shmop_read' {
+                    if ($callArgs.Count -ne 3) {
+                        Throw-PhpError 'ArgumentCountError' ('shmop_read() expects exactly 3 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    $shmObj = Assert-PhpShmopObject $callArgs[0] 'shmop_read'
+                    $rOff = ConvertTo-PhpBuiltinInteger $callArgs[1] 'shmop_read' 2 'offset'
+                    $rSize = ConvertTo-PhpBuiltinInteger $callArgs[2] 'shmop_read' 3 'size'
+                    $segSize = [long]$shmObj.ShmopSeg.Size
+                    if ($rOff -lt 0 -or $rOff -gt $segSize) {
+                        Throw-PhpError 'ValueError' 'shmop_read(): Argument #2 ($offset) must be between 0 and the segment size'
+                    }
+                    if ($rSize -lt 0 -or ($rOff + $rSize) -gt $segSize) {
+                        Throw-PhpError 'ValueError' 'shmop_read(): Argument #3 ($size) is out of range'
+                    }
+                    if ($rSize -eq 0) {
+                        return [AllPhp.ByteValues.PhpBytes]::Empty
+                    }
+                    $outArr = [byte[]]::new([int]$rSize)
+                    [Array]::Copy($shmObj.ShmopSeg.Data, [int]$rOff, $outArr, 0, [int]$rSize)
+                    return ([AllPhp.ByteValues.PhpBytes]::FromBytes($outArr))
+                }
+                'shmop_write' {
+                    if ($callArgs.Count -ne 3) {
+                        Throw-PhpError 'ArgumentCountError' ('shmop_write() expects exactly 3 arguments, ' + $callArgs.Count + ' given')
+                    }
+                    $shmObj = Assert-PhpShmopObject $callArgs[0] 'shmop_write'
+                    $wBytes = (ConvertTo-PhpBuiltinBytes $callArgs[1] 'shmop_write' 2 'data').ToArray()
+                    $wOff = ConvertTo-PhpBuiltinInteger $callArgs[2] 'shmop_write' 3 'offset'
+                    if ([bool]$shmObj.ShmopReadOnly) {
+                        Throw-PhpError 'Error' 'Read-only segment cannot be written'
+                    }
+                    $segSize = [long]$shmObj.ShmopSeg.Size
+                    if ($wOff -lt 0 -or $wOff -ge $segSize) {
+                        Throw-PhpError 'ValueError' 'shmop_write(): Argument #3 ($offset) is out of range'
+                    }
+                    $avail = $segSize - $wOff
+                    $toWrite = if ([long]$wBytes.Length -lt $avail) { [int]$wBytes.Length } else { [int]$avail }
+                    if ($toWrite -gt 0) {
+                        [Array]::Copy($wBytes, 0, $shmObj.ShmopSeg.Data, [int]$wOff, $toWrite)
+                    }
+                    return ([long]$toWrite)
+                }
+                'shmop_delete' {
+                    if ($callArgs.Count -ne 1) {
+                        Throw-PhpError 'ArgumentCountError' ('shmop_delete() expects exactly 1 argument, ' + $callArgs.Count + ' given')
+                    }
+                    $shmObj = Assert-PhpShmopObject $callArgs[0] 'shmop_delete'
+                    $shmObj.ShmopSeg.Deleted = $true
+                    return $true
+                }
+                'shmop_close' {
+                    if ($callArgs.Count -ne 1) {
+                        Throw-PhpError 'ArgumentCountError' ('shmop_close() expects exactly 1 argument, ' + $callArgs.Count + ' given')
+                    }
+                    [void](Assert-PhpShmopObject $callArgs[0] 'shmop_close')
+                    Write-PhpDiagnostic 8192 'Function shmop_close() is deprecated since 8.0, as Shmop objects are freed automatically'
+                    return $null
                 }
                 'readfile' {
                     Assert-PhpStringBuiltinArity 'readfile' $callArgs 1 3

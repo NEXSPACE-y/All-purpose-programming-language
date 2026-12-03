@@ -39,7 +39,7 @@ fn main() -> ExitCode {
             let modules = [
                 "bcmath", "calendar", "Core", "ctype", "date", "dom", "exif", "fileinfo", "filter", "gettext", "hash",
                 "iconv", "json", "libxml", "mbstring", "pcre", "PDO", "pdo_sqlite", "Phar",
-                "random", "Reflection", "session", "SimpleXML", "SPL", "sqlite3", "standard",
+                "random", "Reflection", "session", "shmop", "SimpleXML", "SPL", "sqlite3", "standard",
                 "tokenizer", "uri", "xml", "xmlreader", "xmlwriter", "zlib",
             ];
             println!("[PHP Modules]");
