@@ -3018,6 +3018,96 @@
             $cachedConstants['ENCHANT_MYSPELL'] = [long]1
             $cachedConstants['ENCHANT_ISPELL'] = [long]2
             $cachedConstants['LIBENCHANT_VERSION'] = To-PhpBytes '2.8.21'
+            # ext/gd constants (89 constants)
+            $cachedConstants['IMG_AVIF'] = [long]256
+            $cachedConstants['IMG_GIF'] = [long]1
+            $cachedConstants['IMG_JPG'] = [long]2
+            $cachedConstants['IMG_JPEG'] = [long]2
+            $cachedConstants['IMG_PNG'] = [long]4
+            $cachedConstants['IMG_WBMP'] = [long]8
+            $cachedConstants['IMG_XPM'] = [long]16
+            $cachedConstants['IMG_WEBP'] = [long]32
+            $cachedConstants['IMG_BMP'] = [long]64
+            $cachedConstants['IMG_TGA'] = [long]128
+            $cachedConstants['IMG_WEBP_LOSSLESS'] = [long]101
+            $cachedConstants['IMG_COLOR_TILED'] = [long]-5
+            $cachedConstants['IMG_COLOR_STYLED'] = [long]-2
+            $cachedConstants['IMG_COLOR_BRUSHED'] = [long]-3
+            $cachedConstants['IMG_COLOR_STYLEDBRUSHED'] = [long]-4
+            $cachedConstants['IMG_COLOR_TRANSPARENT'] = [long]-6
+            $cachedConstants['IMG_ARC_ROUNDED'] = [long]0
+            $cachedConstants['IMG_ARC_PIE'] = [long]0
+            $cachedConstants['IMG_ARC_CHORD'] = [long]1
+            $cachedConstants['IMG_ARC_NOFILL'] = [long]2
+            $cachedConstants['IMG_ARC_EDGED'] = [long]4
+            $cachedConstants['IMG_GD2_RAW'] = [long]1
+            $cachedConstants['IMG_GD2_COMPRESSED'] = [long]2
+            $cachedConstants['IMG_FLIP_HORIZONTAL'] = [long]1
+            $cachedConstants['IMG_FLIP_VERTICAL'] = [long]2
+            $cachedConstants['IMG_FLIP_BOTH'] = [long]3
+            $cachedConstants['IMG_EFFECT_REPLACE'] = [long]0
+            $cachedConstants['IMG_EFFECT_ALPHABLEND'] = [long]1
+            $cachedConstants['IMG_EFFECT_NORMAL'] = [long]2
+            $cachedConstants['IMG_EFFECT_OVERLAY'] = [long]3
+            $cachedConstants['IMG_EFFECT_MULTIPLY'] = [long]4
+            $cachedConstants['IMG_CROP_DEFAULT'] = [long]0
+            $cachedConstants['IMG_CROP_TRANSPARENT'] = [long]1
+            $cachedConstants['IMG_CROP_BLACK'] = [long]2
+            $cachedConstants['IMG_CROP_WHITE'] = [long]3
+            $cachedConstants['IMG_CROP_SIDES'] = [long]4
+            $cachedConstants['IMG_CROP_THRESHOLD'] = [long]5
+            $cachedConstants['IMG_BELL'] = [long]1
+            $cachedConstants['IMG_BESSEL'] = [long]2
+            $cachedConstants['IMG_BILINEAR_FIXED'] = [long]3
+            $cachedConstants['IMG_BICUBIC'] = [long]4
+            $cachedConstants['IMG_BICUBIC_FIXED'] = [long]5
+            $cachedConstants['IMG_BLACKMAN'] = [long]6
+            $cachedConstants['IMG_BOX'] = [long]7
+            $cachedConstants['IMG_BSPLINE'] = [long]8
+            $cachedConstants['IMG_CATMULLROM'] = [long]9
+            $cachedConstants['IMG_GAUSSIAN'] = [long]10
+            $cachedConstants['IMG_GENERALIZED_CUBIC'] = [long]11
+            $cachedConstants['IMG_HERMITE'] = [long]12
+            $cachedConstants['IMG_HAMMING'] = [long]13
+            $cachedConstants['IMG_HANNING'] = [long]14
+            $cachedConstants['IMG_MITCHELL'] = [long]15
+            $cachedConstants['IMG_POWER'] = [long]17
+            $cachedConstants['IMG_QUADRATIC'] = [long]18
+            $cachedConstants['IMG_SINC'] = [long]19
+            $cachedConstants['IMG_NEAREST_NEIGHBOUR'] = [long]16
+            $cachedConstants['IMG_WEIGHTED4'] = [long]21
+            $cachedConstants['IMG_TRIANGLE'] = [long]20
+            $cachedConstants['IMG_AFFINE_TRANSLATE'] = [long]0
+            $cachedConstants['IMG_AFFINE_SCALE'] = [long]1
+            $cachedConstants['IMG_AFFINE_ROTATE'] = [long]2
+            $cachedConstants['IMG_AFFINE_SHEAR_HORIZONTAL'] = [long]3
+            $cachedConstants['IMG_AFFINE_SHEAR_VERTICAL'] = [long]4
+            $cachedConstants['GD_BUNDLED'] = [long]1
+            $cachedConstants['IMG_FILTER_NEGATE'] = [long]0
+            $cachedConstants['IMG_FILTER_GRAYSCALE'] = [long]1
+            $cachedConstants['IMG_FILTER_BRIGHTNESS'] = [long]2
+            $cachedConstants['IMG_FILTER_CONTRAST'] = [long]3
+            $cachedConstants['IMG_FILTER_COLORIZE'] = [long]4
+            $cachedConstants['IMG_FILTER_EDGEDETECT'] = [long]5
+            $cachedConstants['IMG_FILTER_GAUSSIAN_BLUR'] = [long]7
+            $cachedConstants['IMG_FILTER_SELECTIVE_BLUR'] = [long]8
+            $cachedConstants['IMG_FILTER_EMBOSS'] = [long]6
+            $cachedConstants['IMG_FILTER_MEAN_REMOVAL'] = [long]9
+            $cachedConstants['IMG_FILTER_SMOOTH'] = [long]10
+            $cachedConstants['IMG_FILTER_PIXELATE'] = [long]11
+            $cachedConstants['IMG_FILTER_SCATTER'] = [long]12
+            $cachedConstants['GD_VERSION'] = To-PhpBytes '2.0.35'
+            $cachedConstants['GD_MAJOR_VERSION'] = [long]2
+            $cachedConstants['GD_MINOR_VERSION'] = [long]0
+            $cachedConstants['GD_RELEASE_VERSION'] = [long]35
+            $cachedConstants['GD_EXTRA_VERSION'] = To-PhpBytes ''
+            $cachedConstants['PNG_NO_FILTER'] = [long]0
+            $cachedConstants['PNG_FILTER_NONE'] = [long]8
+            $cachedConstants['PNG_FILTER_SUB'] = [long]16
+            $cachedConstants['PNG_FILTER_UP'] = [long]32
+            $cachedConstants['PNG_FILTER_AVG'] = [long]64
+            $cachedConstants['PNG_FILTER_PAETH'] = [long]128
+            $cachedConstants['PNG_ALL_FILTERS'] = [long]248
             $script:ALLPhpConstantsCacheV11 = $cachedConstants
         }
         $phpConstants = $script:ALLPhpConstantsCacheV11
@@ -3048,7 +3138,7 @@
                 'rand','mt_rand','random_int','random_bytes','srand','mt_srand','lcg_value','mt_getrandmax','getrandmax','array_rand','shuffle','pack','unpack',
                 'filter_has_var','filter_input','filter_var','filter_input_array','filter_var_array','filter_list','filter_id',
                 'md5','md5_file','sha1','crc32','hash','hash_file','hash_hmac','hash_hmac_file','hash_init','hash_update','hash_update_stream','hash_update_file','hash_final','hash_copy','hash_algos','hash_hmac_algos','hash_pbkdf2','hash_equals','hash_hkdf','levenshtein','soundex','str_rot13','str_shuffle',
-                'sprintf','printf','vsprintf','vprintf','fprintf','number_format','ord','chr','hex2bin','dechex','nl2br',
+                'sprintf','printf','vsprintf','vprintf','fprintf','number_format','ord','chr','hex2bin','dechex','decbin','nl2br',
                 'urlencode','urldecode','rawurlencode','rawurldecode','parse_str','htmlspecialchars','htmlentities','htmlspecialchars_decode',
                 'ucfirst','lcfirst','ucwords','strrev','str_pad','str_split','stripos','strrpos','strripos','str_ireplace','strtok','strrchr','uniqid','usleep',
                 'ltrim','rtrim','chop','substr_count','substr_replace','strcmp','strcasecmp','strncmp','strncasecmp','strnatcmp','strnatcasecmp','chunk_split','wordwrap','quotemeta','addslashes','addcslashes','stripslashes',
@@ -3073,7 +3163,7 @@
                 'class_exists','interface_exists','trait_exists','enum_exists','class_alias','class_implements','class_parents','method_exists','property_exists',
                 'is_a','is_subclass_of','get_parent_class','get_class_methods','get_class_vars','get_object_vars','get_mangled_object_vars','spl_object_id','spl_object_hash',
                 'spl_autoload_register','spl_autoload_unregister','spl_autoload_functions','spl_autoload_call','spl_autoload','spl_autoload_extensions',
-                'basename','fwrite','is_resource','escapeshellarg','exec','shell_exec','strtr','var_export','serialize','unserialize','func_num_args','func_get_args','func_get_arg','version_compare',
+                'basename','fwrite','fputs','is_resource','escapeshellarg','exec','shell_exec','strtr','var_export','serialize','unserialize','func_num_args','func_get_args','func_get_arg','version_compare',
                 'html_entity_decode','header_register_callback','stream_context_create','stream_filter_append','sleep','usleep','proc_open','proc_get_status','proc_terminate','proc_close','dl','fsockopen',
                 'base_convert','putenv','strip_tags','similar_text','feof','fgets','ftell','rewind','fflush','flock','fstat','ftruncate','fpassthru','stream_copy_to_stream','stream_filter_remove','stream_set_chunk_size','get_resource_type','get_resource_id','get_resources','stream_get_meta_data',
                 'get_extension_funcs','sscanf','stream_filter_register','stream_bucket_make_writeable','stream_bucket_append','stream_bucket_new','readfile','getimagesize',
@@ -3091,6 +3181,7 @@
                 'stream_set_blocking','stream_socket_server','stream_socket_pair','stream_socket_client',
                 'tidy_parse_string','tidy_get_error_buffer','tidy_get_output','tidy_parse_file','tidy_clean_repair','tidy_repair_string','tidy_repair_file','tidy_diagnose','tidy_get_release','tidy_get_opt_doc','tidy_get_config','tidy_get_status','tidy_get_html_ver','tidy_is_xhtml','tidy_is_xml','tidy_error_count','tidy_warning_count','tidy_access_count','tidy_config_count','tidy_getopt','tidy_get_root','tidy_get_html','tidy_get_head','tidy_get_body','ob_tidyhandler',
                 'enchant_broker_init','enchant_broker_free','enchant_broker_get_error','enchant_broker_set_dict_path','enchant_broker_get_dict_path','enchant_broker_list_dicts','enchant_broker_request_dict','enchant_broker_request_pwl_dict','enchant_broker_free_dict','enchant_broker_dict_exists','enchant_broker_set_ordering','enchant_broker_describe','enchant_dict_quick_check','enchant_dict_check','enchant_dict_suggest','enchant_dict_add','enchant_dict_remove','enchant_dict_add_to_personal','enchant_dict_add_to_session','enchant_dict_remove_from_session','enchant_dict_is_added','enchant_dict_is_in_session','enchant_dict_store_replacement','enchant_dict_get_error','enchant_dict_describe',
+                'gd_info','imageloadfont','imagesetstyle','imagecreatetruecolor','imageistruecolor','imagetruecolortopalette','imagepalettetotruecolor','imagecolormatch','imagesetthickness','imagefilledellipse','imagefilledarc','imagealphablending','imagesavealpha','imagelayereffect','imagecolorallocatealpha','imagecolorresolvealpha','imagecolorclosestalpha','imagecolorexactalpha','imagecopyresampled','imagegrabwindow','imagegrabscreen','imagerotate','imagesettile','imagesetbrush','imagecreate','imagetypes','imagecreatefromstring','imagecreatefromgif','imagecreatefromjpeg','imagecreatefrompng','imagecreatefromxbm','imagecreatefromxpm','imagecreatefromwbmp','imagecreatefromgd','imagecreatefromgd2','imagecreatefromgd2part','imagecreatefrombmp','imagecreatefromtga','imagexbm','imagegif','imagepng','imagejpeg','imagewbmp','imagegd','imagegd2','imagebmp','imagedestroy','imagecolorallocate','imagepalettecopy','imagecolorat','imagecolorclosest','imagecolorclosesthwb','imagecolordeallocate','imagecolorresolve','imagecolorexact','imagecolorset','imagecolorsforindex','imagegammacorrect','imagesetpixel','imageline','imagedashedline','imagerectangle','imagefilledrectangle','imagearc','imageellipse','imagefilltoborder','imagefill','imagecolorstotal','imagecolortransparent','imageinterlace','imagepolygon','imageopenpolygon','imagefilledpolygon','imagefontwidth','imagefontheight','imagechar','imagecharup','imagestring','imagestringup','imagecopy','imagecopymerge','imagecopymergegray','imagecopyresized','imagesx','imagesy','imagesetclip','imagegetclip','imageftbbox','imagefttext','imagettfbbox','imagettftext','imagefilter','imageconvolution','imageflip','imageantialias','imagecrop','imagecropauto','imagescale','imageaffine','imageaffinematrixget','imageaffinematrixconcat','imagegetinterpolation','imagesetinterpolation','imageresolution','getimagesizefromstring',
                 'ctype_alnum','ctype_alpha','ctype_cntrl','ctype_digit','ctype_graph','ctype_lower','ctype_print','ctype_punct','ctype_space','ctype_upper','ctype_xdigit',
                 'token_get_all','token_name','__all_php_tokenize',
                 'bcadd','bcsub','bcmul','bcdiv','bcmod','bcdivmod','bcpowmod','bcpow','bcsqrt','bccomp','bcscale','bcfloor','bcceil','bcround',

@@ -3314,7 +3314,7 @@ impl BytecodeVm {
                 let ename = String::from_utf8_lossy(&eb).to_ascii_lowercase();
                 let loaded = matches!(
                     ename.as_str(),
-                    "core" | "date" | "pcre" | "reflection" | "spl" | "standard" | "json" | "filter" | "hash" | "random" | "ctype" | "tokenizer" | "uri" | "calendar" | "bcmath" | "xmlwriter" | "iconv" | "libxml" | "xmlreader" | "xml" | "zlib" | "gmp" | "bz2" | "zip" | "simplexml" | "sqlite3" | "pdo" | "pdo_sqlite" | "session" | "readline" | "mbstring" | "exif" | "fileinfo" | "gettext" | "shmop" | "dba" | "sysvmsg" | "sysvsem" | "sysvshm" | "posix" | "sockets" | "tidy" | "enchant"
+                    "core" | "date" | "pcre" | "reflection" | "spl" | "standard" | "json" | "filter" | "hash" | "random" | "ctype" | "tokenizer" | "uri" | "calendar" | "bcmath" | "xmlwriter" | "iconv" | "libxml" | "xmlreader" | "xml" | "zlib" | "gmp" | "bz2" | "zip" | "simplexml" | "sqlite3" | "pdo" | "pdo_sqlite" | "session" | "readline" | "mbstring" | "exif" | "fileinfo" | "gettext" | "shmop" | "dba" | "sysvmsg" | "sysvsem" | "sysvshm" | "posix" | "sockets" | "tidy" | "enchant" | "gd"
                 );
                 self.push_plain(Val::Bool(loaded));
                 StepSignal::Continue

@@ -5785,7 +5785,11 @@
                 if($state.SourceUnitArtifacts.ContainsKey($unit)) {
                     $artifacts=$state.SourceUnitArtifacts[$unit]
                     foreach($name in @('Tokens','TokenLines','NamespaceFallbacks','TokenDocs','InlineHtml','DocStrings','LiteralWarnings','StrictDirectivePrefix','CompiledStrictTypes','ParsingInternalPrelude')){$state[$name]=$artifacts.$name}
-                    $state['NamespaceLeadingSlash']=if($artifacts.PSObject.Properties['NamespaceLeadingSlash'] -and $null -ne $artifacts.NamespaceLeadingSlash){$artifacts.NamespaceLeadingSlash}else{[System.Collections.Generic.HashSet[int]]::new()}
+                    if($artifacts.PSObject.Properties['NamespaceLeadingSlash'] -and $null -ne $artifacts.NamespaceLeadingSlash){
+                        $state['NamespaceLeadingSlash']=$artifacts.NamespaceLeadingSlash
+                    } else {
+                        $state['NamespaceLeadingSlash']=[System.Collections.Generic.HashSet[int]]::new()
+                    }
                     $state['SourceIsRawBytes']=if($artifacts.PSObject.Properties['SourceIsRawBytes']){[bool]$artifacts.SourceIsRawBytes}else{$false}
                     if($artifacts.PSObject.Properties['SourceInternalEncoding'] -and $null -ne $artifacts.SourceInternalEncoding){$state['SourceInternalEncoding']=$artifacts.SourceInternalEncoding}
                     $state.Pos=$artifacts.Position

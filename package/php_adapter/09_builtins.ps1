@@ -1862,7 +1862,7 @@
                 if ($v.Class -ceq 'SensitiveParameterValue') {
                     Throw-PhpError 'Exception' "Serialization of 'SensitiveParameterValue' is not allowed"
                 }
-                if ($v.Class -in @('Fiber','WeakReference','WeakMap','WeakMapIterator','Generator','Random\Engine\Secure','ReflectionClass','ReflectionObject','ReflectionMethod','ReflectionFunction','ReflectionProperty','ReflectionParameter','ReflectionNamedType','ReflectionUnionType','ReflectionIntersectionType','ReflectionClassConstant','ReflectionConstant','ReflectionAttribute','XMLParser','DeflateContext','InflateContext')) {
+                if ($v.Class -in @('Fiber','WeakReference','WeakMap','WeakMapIterator','Generator','Random\Engine\Secure','ReflectionClass','ReflectionObject','ReflectionMethod','ReflectionFunction','ReflectionProperty','ReflectionParameter','ReflectionNamedType','ReflectionUnionType','ReflectionIntersectionType','ReflectionClassConstant','ReflectionConstant','ReflectionAttribute','XMLParser','DeflateContext','InflateContext','GdImage','GdFont')) {
                     Throw-PhpError 'Exception' ("Serialization of '" + $v.Class + "' is not allowed")
                 }
                 if ($v.Class -like '*@anonymous*') {
@@ -2297,7 +2297,7 @@
                     $payloadBytes = & $uSliceBytes $pStart $pLen
                     $script:unserPos = $pStart + $pLen + 1
                     if ($phpPreludeTriggers.Contains($cName)) { Ensure-PhpPrelude }
-                    if ($cName -in @('WeakReference','WeakMap','WeakMapIterator','Closure','Generator','XMLParser','DeflateContext','InflateContext')) {
+                    if ($cName -in @('WeakReference','WeakMap','WeakMapIterator','Closure','Generator','XMLParser','DeflateContext','InflateContext','GdImage','GdFont')) {
                         Throw-PhpError 'Exception' ("Unserialization of '" + $cName + "' is not allowed")
                     }
                     if (-not $state.Classes.ContainsKey($cName)) {
@@ -2418,7 +2418,7 @@
                     }
                     $script:unserPos = $colon2 + 2
                     if ($phpPreludeTriggers.Contains($cName)) { Ensure-PhpPrelude }
-                    if ($cName -in @('WeakReference','WeakMap','WeakMapIterator','Closure','Generator','XMLParser','DeflateContext','InflateContext')) {
+                    if ($cName -in @('WeakReference','WeakMap','WeakMapIterator','Closure','Generator','XMLParser','DeflateContext','InflateContext','GdImage','GdFont')) {
                         Throw-PhpError 'Exception' ("Unserialization of '" + $cName + "' is not allowed")
                     }
                     if ($cName -ine 'stdClass' -and $cName -notin @('Uri\Rfc3986\Uri','Uri\WhatWg\Url') -and -not $state.Classes.ContainsKey($cName)) {
@@ -3840,6 +3840,1351 @@
             if ($s.Length -eq 0) {
                 Throw-PhpError 'ValueError' ($caller + '(): Argument #' + $pIdx + ' ($' + $paramName + ') must not be empty')
             }
+        }
+        function New-PhpGdImageObject($gdImg) {
+            $obj = [pscustomobject]@{
+                PhpType='object'
+                Id=(New-PhpObjectId)
+                Class='GdImage'
+                Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+            }
+            $obj | Add-Member -NotePropertyName PhpGdImage -NotePropertyValue $gdImg -Force
+            return $obj
+        }
+        function New-PhpGdFontObject($gdFont) {
+            $obj = [pscustomobject]@{
+                PhpType='object'
+                Id=(New-PhpObjectId)
+                Class='GdFont'
+                Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+            }
+            $obj | Add-Member -NotePropertyName PhpGdFont -NotePropertyValue $gdFont -Force
+            return $obj
+        }
+        function Resolve-PhpGdImageArg($arg, [string]$caller, [int]$pIdx = 1, [string]$paramName = 'image') {
+            $v = $arg
+            if (Is-PhpRefCell $v) { $v = $v.Value }
+            if ($null -eq $v -or -not (Is-PhpObject $v) -or -not (Test-PhpNameEqual ([string]$v.Class) 'GdImage') -or -not $v.PSObject.Properties['PhpGdImage'] -or $null -eq $v.PhpGdImage) {
+                Throw-PhpError 'TypeError' ($caller + '(): Argument #' + $pIdx + ' ($' + $paramName + ') must be of type GdImage, ' + (Get-PhpBuiltinTypeName $v) + ' given')
+            }
+            return $v.PhpGdImage
+        }
+        function Resolve-PhpGdFontArg($arg, [string]$caller, [int]$pIdx = 1, [string]$paramName = 'font') {
+            $v = $arg
+            if (Is-PhpRefCell $v) { $v = $v.Value }
+            if ($null -ne $v -and (Is-PhpObject $v) -and (Test-PhpNameEqual ([string]$v.Class) 'GdFont') -and $v.PSObject.Properties['PhpGdFont'] -and $null -ne $v.PhpGdFont) {
+                return $v.PhpGdFont
+            }
+            if ($v -is [long] -or $v -is [int] -or $v -is [bool] -or $v -is [double] -or $v -is [AllPhp.ByteValues.PhpBytes] -or $v -is [string]) {
+                $fid = [int](ConvertTo-PhpBuiltinInteger $v $caller $pIdx $paramName)
+                if ($fid -lt 1) { $fid = 1 } elseif ($fid -gt 5) { $fid = 5 }
+                return ([AllPhp.GdCore.GdFontData]::FromBuiltin($fid))
+            }
+            Throw-PhpError 'TypeError' ($caller + '(): Argument #' + $pIdx + ' ($' + $paramName + ') must be of type GdFont|int, ' + (Get-PhpBuiltinTypeName $v) + ' given')
+        }
+        function Get-PhpGdInt64Arg($val, [string]$caller, [int]$pIdx, [string]$paramName, [bool]$allowSigned = $false) {
+            return [long](ConvertTo-PhpBuiltinInteger $val $caller $pIdx $paramName $allowSigned)
+        }
+        function Clamp-PhpGdInt32([long]$v) {
+            if ($v -gt [int]::MaxValue) { return [int]::MaxValue }
+            if ($v -lt [int]::MinValue) { return [int]::MinValue }
+            return [int]$v
+        }
+        function Sync-PhpGdAllocSetup {
+            [AllPhp.GdCore.GdCodec]::LastRequestedBytes = [long]0
+            [AllPhp.GdCore.GdCodec]::LastFontErrorKind = $null
+            [AllPhp.GdCore.GdCodec]::LastDecodeWarning = $null
+            if ($null -ne $state -and $state.ContainsKey('MemoryLimitBytes') -and [long]$state.MemoryLimitBytes -gt 0) {
+                $used = if ($state.ContainsKey('MemoryBytes')) { [long]$state.MemoryBytes } else { [long]0 }
+                $rem = [long]$state.MemoryLimitBytes - $used
+                if ($rem -lt 1) { $rem = [long]1 }
+                [AllPhp.GdCore.GdCodec]::MaxAllocBytes = $rem
+            } else {
+                [AllPhp.GdCore.GdCodec]::MaxAllocBytes = [long]0
+            }
+        }
+        function Test-PhpGdAllocFailure {
+            $req = [AllPhp.GdCore.GdCodec]::LastRequestedBytes
+            if ($req -gt 0) {
+                [AllPhp.GdCore.GdCodec]::LastRequestedBytes = [long]0
+                Add-PhpMemoryAllocation $req
+            }
+        }
+        function Emit-PhpGdDecodeWarning([string]$caller) {
+            $w = [AllPhp.GdCore.GdCodec]::LastDecodeWarning
+            if ([string]::IsNullOrEmpty($w)) { return }
+            [AllPhp.GdCore.GdCodec]::LastDecodeWarning = $null
+            if ($w -ceq 'INT_MAX') {
+                Write-PhpDiagnostic 2 ($caller + "(): Product of memory allocation multiplication would exceed INT_MAX, failing operation gracefully`n")
+            } elseif ($w -ceq 'GD2_EOF') {
+                Write-PhpDiagnostic 2 ($caller + "(): gd2: EOF while reading`n")
+            } elseif ($w -ceq 'INVALID_XBM') {
+                Write-PhpDiagnostic 2 ($caller + '(): Invalid XBM')
+            } elseif ($w -ceq 'PNG_TRUNCATED') {
+                Write-PhpDiagnostic 2 ($caller + '(): gd-png:  fatal libpng error: Read Error: truncated data')
+                Write-PhpDiagnostic 2 ($caller + '(): gd-png error: setjmp returns error condition')
+            } elseif ($w -ceq 'JPEG_NO_IMAGE') {
+                Write-PhpDiagnostic 2 ($caller + '(): gd-jpeg: JPEG library reports unrecoverable error: JPEG datastream contains no image')
+            }
+        }
+        function Test-PhpGdOutputFileArg($fileArg, [string]$caller, [string]$paramName = 'file') {
+            $v = $fileArg
+            if (Is-PhpRefCell $v) { $v = $v.Value }
+            if ($null -eq $v) { return }
+            if ($v -is [pscustomobject] -and (($v.PSObject.Properties['IsPhpResource'] -and [bool]$v.IsPhpResource) -or ($v.PSObject.Properties['PhpType'] -and $v.PhpType -ceq 'resource'))) { return }
+            $outPathText = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $v $caller 2 $paramName)
+            if ($outPathText.IndexOf([char]0) -ge 0) {
+                if ($caller -in @('imagegd','imagegd2','imagexbm')) {
+                    Throw-PhpError 'ValueError' ($caller + '(): Argument #2 ($' + $paramName + ') must not contain any null bytes')
+                }
+                Throw-PhpError 'TypeError' ($caller + '(): Argument #2 ($' + $paramName + ') must not contain null bytes')
+            }
+            if ([string]::IsNullOrEmpty($outPathText)) {
+                Throw-PhpError 'ValueError' ($caller + '(): Argument #2 ($' + $paramName + ') must not be empty')
+            }
+        }
+        function Read-PhpGdFileBytes($arg, [string]$caller, [string]$paramName = 'filename') {
+            $fnText = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $arg $caller 1 $paramName)
+            if ($fnText.IndexOf([char]0) -ge 0) {
+                Throw-PhpError 'ValueError' ($caller + '(): Argument #1 ($' + $paramName + ') must not contain any null bytes')
+            }
+            if ([string]::IsNullOrEmpty($fnText)) {
+                Throw-PhpError 'ValueError' ($caller + '(): Argument #1 ($' + $paramName + ') must not be empty')
+            }
+            if ($fnText -cmatch '(?i)^php://filter/(.+?)/resource=(.+)$') {
+                $fltSpec = $Matches[1]
+                $resTarget = $Matches[2]
+                $rawInner = Read-PhpGdFileBytes (To-PhpBytes $resTarget) $caller $paramName
+                if ($null -eq $rawInner) { return $null }
+                if ($fltSpec -match '(?i)convert\.base64-encode') {
+                    return ,[byte[]][System.Text.Encoding]::ASCII.GetBytes([Convert]::ToBase64String($rawInner))
+                }
+                if ($fltSpec -match '(?i)convert\.base64-decode') {
+                    try { return ,[byte[]][Convert]::FromBase64String([System.Text.Encoding]::ASCII.GetString($rawInner)) } catch { return ,[byte[]]@() }
+                }
+                return ,[byte[]]$rawInner
+            }
+            if ($fnText -cmatch '^([A-Za-z][A-Za-z0-9+.-]*)://' -and $state.ContainsKey('StreamWrappers') -and $state['StreamWrappers'].ContainsKey($Matches[1])) {
+                $swCls = [string]$state['StreamWrappers'][$Matches[1]]
+                $wObj = Invoke-PhpExpr ([pscustomobject]@{ Kind='new'; Name=$swCls; Args=@() })
+                if ($null -ne (Find-OptionalPhpMethod $swCls 'stream_open')) {
+                    $openedRef = [pscustomobject]@{ PhpType='refargument'; Cell=[pscustomobject]@{ PhpType='refcell'; Value=$null } }
+                    $okOpen = Invoke-PhpMethod $wObj 'stream_open' @((To-PhpBytes $fnText), (To-PhpBytes 'rb'), [long]0, $openedRef)
+                    if (-not (Is-Truthy $okOpen)) {
+                        Write-PhpDiagnostic 2 ($caller + '(' + $fnText + '): Failed to open stream: "' + $swCls + '::stream_open" call failed')
+                        return $null
+                    }
+                }
+                $ms = [System.IO.MemoryStream]::new()
+                try {
+                    $hasEof = ($null -ne (Find-OptionalPhpMethod $swCls 'stream_eof'))
+                    $guard = 0
+                    while ($guard -lt 1048576) {
+                        $guard++
+                        if ($hasEof -and (Is-Truthy (Invoke-PhpMethod $wObj 'stream_eof' @()))) { break }
+                        $chunkVal = Invoke-PhpMethod $wObj 'stream_read' @([long]8192)
+                        $chunkBytes = (To-PhpBytes $chunkVal).ToArray()
+                        if ($chunkBytes.Length -eq 0) { break }
+                        $ms.Write($chunkBytes, 0, $chunkBytes.Length)
+                    }
+                    if ($null -ne (Find-OptionalPhpMethod $swCls 'stream_close')) {
+                        [void](Invoke-PhpMethod $wObj 'stream_close' @())
+                    }
+                    return ,[byte[]]$ms.ToArray()
+                } finally {
+                    $ms.Dispose()
+                }
+            }
+            if (-not (Test-PhpOpenBasedir $fnText $caller $true)) {
+                Write-PhpDiagnostic 2 ($caller + '(' + $fnText + '): Failed to open stream: Operation not permitted')
+                return $null
+            }
+            $resolved = Resolve-PhpFilesystemPath $fnText $false
+            if (-not [System.IO.File]::Exists($resolved)) {
+                Write-PhpDiagnostic 2 ($caller + '(' + $fnText + '): Failed to open stream: No such file or directory')
+                return $null
+            }
+            try {
+                return ,[byte[]][System.IO.File]::ReadAllBytes($resolved)
+            } catch {
+                Write-PhpDiagnostic 2 ($caller + '(' + $fnText + '): Failed to open stream: ' + $_.Exception.Message)
+                return $null
+            }
+        }
+        function Write-PhpGdOutput([byte[]]$dataBytes, $fileArg, [string]$caller, [string]$paramName = 'file') {
+            if ($null -eq $dataBytes) { return $false }
+            $v = $fileArg
+            if (Is-PhpRefCell $v) { $v = $v.Value }
+            if ($null -eq $v) {
+                Write-PhpBytes ([AllPhp.ByteValues.PhpBytes]::FromBytes($dataBytes))
+                return $true
+            }
+            if ($v -is [pscustomobject] -and (($v.PSObject.Properties['IsPhpResource'] -and [bool]$v.IsPhpResource) -or ($v.PSObject.Properties['PhpType'] -and $v.PhpType -ceq 'resource'))) {
+                if ($v.PSObject.Properties['IsClosed'] -and [bool]$v.IsClosed) {
+                    Write-PhpDiagnostic 2 ($caller + '(): supplied resource is not a valid stream resource')
+                    return $false
+                }
+                $filtered = Invoke-PhpStreamFilterChain $v $dataBytes $false 2
+                if ($v.PSObject.Properties['StreamKind'] -and $v.StreamKind -ceq 'memory') {
+                    $curPos = if ($v.PSObject.Properties['StreamPos']) { [long]$v.StreamPos } else { [long]0 }
+                    $oldBuf = if ($v.PSObject.Properties['StreamDataBytes'] -and $null -ne $v.StreamDataBytes) { [byte[]]$v.StreamDataBytes } else { [byte[]]@() }
+                    $needLen = [int]($curPos + $filtered.Length)
+                    $newBuf = if ($oldBuf.Length -ge $needLen) { $oldBuf } else { $nb = [byte[]]::new($needLen); if ($oldBuf.Length -gt 0) { [Array]::Copy($oldBuf, 0, $nb, 0, $oldBuf.Length) }; $nb }
+                    if ($filtered.Length -gt 0) { [Array]::Copy($filtered, 0, $newBuf, [int]$curPos, $filtered.Length) }
+                    if ($v.PSObject.Properties['StreamDataBytes']) { $v.StreamDataBytes = $newBuf } else { $v | Add-Member -NotePropertyName StreamDataBytes -NotePropertyValue $newBuf -Force }
+                    $newPos = $curPos + $filtered.Length
+                    if ($v.PSObject.Properties['StreamPos']) { $v.StreamPos = $newPos } else { $v | Add-Member -NotePropertyName StreamPos -NotePropertyValue $newPos -Force }
+                    return $true
+                }
+                $sPath = if ($v.PSObject.Properties['StreamPath']) { [string]$v.StreamPath } else { '' }
+                if (-not [string]::IsNullOrEmpty($sPath) -and -not ($sPath -cmatch '^data:')) {
+                    $curPos = if ($v.PSObject.Properties['StreamPos']) { [long]$v.StreamPos } else { [long]0 }
+                    $fs = [System.IO.File]::Open($sPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::Write, [System.IO.FileShare]::ReadWrite)
+                    try {
+                        [void]$fs.Seek($curPos, [System.IO.SeekOrigin]::Begin)
+                        $fs.Write($filtered, 0, $filtered.Length)
+                        $newPos = $curPos + $filtered.Length
+                        if ($v.PSObject.Properties['StreamPos']) { $v.StreamPos = $newPos } else { $v | Add-Member -NotePropertyName StreamPos -NotePropertyValue $newPos -Force }
+                        return $true
+                    } finally {
+                        $fs.Dispose()
+                    }
+                }
+                return $false
+            }
+            $outPathText = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $v $caller 2 $paramName)
+            if ($outPathText.IndexOf([char]0) -ge 0) {
+                Throw-PhpError 'TypeError' ($caller + '(): Argument #2 ($' + $paramName + ') must not contain null bytes')
+            }
+            if ([string]::IsNullOrEmpty($outPathText)) {
+                Throw-PhpError 'ValueError' ($caller + '(): Argument #2 ($' + $paramName + ') must not be empty')
+            }
+            if ($outPathText -cmatch '^([A-Za-z][A-Za-z0-9+.-]*)://' -and $state.ContainsKey('StreamWrappers') -and $state['StreamWrappers'].ContainsKey($Matches[1])) {
+                $swCls = [string]$state['StreamWrappers'][$Matches[1]]
+                $wObj = Invoke-PhpExpr ([pscustomobject]@{ Kind='new'; Name=$swCls; Args=@() })
+                if ($null -ne (Find-OptionalPhpMethod $swCls 'stream_open')) {
+                    $openedRef = [pscustomobject]@{ PhpType='refargument'; Cell=[pscustomobject]@{ PhpType='refcell'; Value=$null } }
+                    $okOpen = Invoke-PhpMethod $wObj 'stream_open' @((To-PhpBytes $outPathText), (To-PhpBytes 'wb'), [long]0, $openedRef)
+                    if (-not (Is-Truthy $okOpen)) {
+                        Write-PhpDiagnostic 2 ($caller + '(' + $outPathText + '): Failed to open stream: "' + $swCls + '::stream_open" call failed')
+                        return $false
+                    }
+                }
+                if ($null -ne (Find-OptionalPhpMethod $swCls 'stream_write')) {
+                    $chunkSz = 8192
+                    for ($off = 0; $off -lt $dataBytes.Length; $off += $chunkSz) {
+                        $cnt = [Math]::Min($chunkSz, $dataBytes.Length - $off)
+                        $slice = [byte[]]::new($cnt)
+                        [Array]::Copy($dataBytes, $off, $slice, 0, $cnt)
+                        [void](Invoke-PhpMethod $wObj 'stream_write' @(([AllPhp.ByteValues.PhpBytes]::FromBytes($slice))))
+                    }
+                }
+                if ($null -ne (Find-OptionalPhpMethod $swCls 'stream_close')) {
+                    [void](Invoke-PhpMethod $wObj 'stream_close' @())
+                }
+                return $true
+            }
+            if (-not (Test-PhpOpenBasedir $outPathText $caller $true)) {
+                Write-PhpDiagnostic 2 ($caller + '(' + $outPathText + '): Failed to open stream: Operation not permitted')
+                return $false
+            }
+            $resolvedOut = Resolve-PhpFilesystemPath $outPathText $false
+            try {
+                [System.IO.File]::WriteAllBytes($resolvedOut, $dataBytes)
+                return $true
+            } catch {
+                Write-PhpDiagnostic 2 ($caller + '(' + $outPathText + '): Failed to open stream: ' + $_.Exception.Message)
+                return $false
+            }
+        }
+        function New-PhpGdSizeResult($szInfo, $imageInfoArg) {
+            if ($null -eq $szInfo) { return $false }
+            $res = New-PhpArray
+            Set-PhpArrayItem $res ([long]0) ([long]$szInfo.Width) $false
+            Set-PhpArrayItem $res ([long]1) ([long]$szInfo.Height) $false
+            Set-PhpArrayItem $res ([long]2) ([long]$szInfo.ImageType) $false
+            Set-PhpArrayItem $res ([long]3) (To-PhpBytes ('width="' + $szInfo.Width + '" height="' + $szInfo.Height + '"')) $false
+            Set-PhpArrayItem $res (To-PhpBytes 'bits') ([long]$szInfo.Bits) $false
+            if ($szInfo.Channels -gt 0) {
+                Set-PhpArrayItem $res (To-PhpBytes 'channels') ([long]$szInfo.Channels) $false
+            }
+            Set-PhpArrayItem $res (To-PhpBytes 'mime') (To-PhpBytes $szInfo.Mime) $false
+            return $res
+        }
+        function ConvertTo-PhpGdFloat($val, [string]$caller, [int]$pIdx, [string]$paramName) {
+            $v = $val
+            if (Is-PhpRefCell $v) { $v = $v.Value }
+            if ($v -is [double]) { return [double]$v }
+            if ($v -is [long]) { return [double]$v }
+            if ($v -is [bool]) { return $(if ($v) { [double]1.0 } else { [double]0.0 }) }
+            if ($null -eq $v) {
+                Write-PhpDiagnostic 8192 ($caller + '(): Passing null to parameter #' + $pIdx + ' ($' + $paramName + ') of type float is deprecated')
+                return [double]0.0
+            }
+            if (Is-PhpStringValue $v) {
+                $num = ConvertFrom-PhpNumericString $v $false
+                if ($null -ne $num) { return [double]$num }
+            }
+            Throw-PhpError 'TypeError' ($caller + '(): Argument #' + $pIdx + ' ($' + $paramName + ') must be of type float, ' + (Get-PhpBuiltinTypeName $v) + ' given')
+        }
+        function Invoke-PhpGdBuiltin([string]$gdFn, $callArgs) {
+            switch ($gdFn) {
+                'gd_info' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('gd_info() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    $info = New-PhpArray
+                    Set-PhpArrayItem $info (To-PhpBytes 'GD Version') (To-PhpBytes 'bundled (2.1.0 compatible)') $false
+                    Set-PhpArrayItem $info (To-PhpBytes 'FreeType Support') $true $false
+                    Set-PhpArrayItem $info (To-PhpBytes 'FreeType Linkage') (To-PhpBytes 'with freetype') $false
+                    Set-PhpArrayItem $info (To-PhpBytes 'GIF Read Support') $true $false
+                    Set-PhpArrayItem $info (To-PhpBytes 'GIF Create Support') $true $false
+                    Set-PhpArrayItem $info (To-PhpBytes 'JPEG Support') $true $false
+                    Set-PhpArrayItem $info (To-PhpBytes 'PNG Support') $true $false
+                    Set-PhpArrayItem $info (To-PhpBytes 'WBMP Support') $true $false
+                    Set-PhpArrayItem $info (To-PhpBytes 'XPM Support') $true $false
+                    Set-PhpArrayItem $info (To-PhpBytes 'XBM Support') $true $false
+                    Set-PhpArrayItem $info (To-PhpBytes 'WebP Support') $false $false
+                    Set-PhpArrayItem $info (To-PhpBytes 'BMP Support') $true $false
+                    Set-PhpArrayItem $info (To-PhpBytes 'AVIF Support') $false $false
+                    Set-PhpArrayItem $info (To-PhpBytes 'TGA Read Support') $true $false
+                    Set-PhpArrayItem $info (To-PhpBytes 'JIS-mapped Japanese Font Support') $false $false
+                    return $info
+                }
+                'imagetypes' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('imagetypes() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    # IMG_GIF(1) | IMG_JPG(2) | IMG_PNG(4) | IMG_WBMP(8) | IMG_XPM(16) | IMG_BMP(64) | IMG_TGA(128) = 223
+                    return [long]223
+                }
+                { $_ -in @('imagecreate','imagecreatetruecolor') } {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ($gdFn + '() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $wL = Get-PhpGdInt64Arg $callArgs[0] $gdFn 1 'width'
+                    $hL = Get-PhpGdInt64Arg $callArgs[1] $gdFn 2 'height'
+                    if ($wL -le 0) { Throw-PhpError 'ValueError' ($gdFn + '(): Argument #1 ($width) must be greater than 0') }
+                    if ($hL -le 0) { Throw-PhpError 'ValueError' ($gdFn + '(): Argument #2 ($height) must be greater than 0') }
+                    Sync-PhpGdAllocSetup
+                    $im = if ($wL -gt [int]::MaxValue -or $hL -gt [int]::MaxValue) {
+                        [AllPhp.GdCore.GdCodec]::LastRequestedBytes = [long]($wL * $hL * $(if ($gdFn -ceq 'imagecreatetruecolor') { 4 } else { 1 }))
+                        $null
+                    } elseif ($gdFn -ceq 'imagecreatetruecolor') {
+                        [AllPhp.GdCore.GdImageData]::CreateTrueColor([int]$wL, [int]$hL)
+                    } else {
+                        [AllPhp.GdCore.GdImageData]::CreatePalette([int]$wL, [int]$hL)
+                    }
+                    Test-PhpGdAllocFailure
+                    if ($null -eq $im) {
+                        Write-PhpDiagnostic 2 ($gdFn + '(): Invalid image dimensions')
+                        return $false
+                    }
+                    return (New-PhpGdImageObject $im)
+                }
+                'imagedestroy' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('imagedestroy() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    [void](Resolve-PhpGdImageArg $callArgs[0] 'imagedestroy' 1 'image')
+                    Write-PhpDiagnostic 8192 'Function imagedestroy() is deprecated since 8.5, as it has no effect since PHP 8.0'
+                    return $true
+                }
+                'imageistruecolor' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('imageistruecolor() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $im = Resolve-PhpGdImageArg $callArgs[0] 'imageistruecolor' 1 'image'
+                    return ([bool]$im.IsTrueColor)
+                }
+                'imagesx' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('imagesx() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $im = Resolve-PhpGdImageArg $callArgs[0] 'imagesx' 1 'image'
+                    return [long]$im.Width
+                }
+                'imagesy' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('imagesy() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $im = Resolve-PhpGdImageArg $callArgs[0] 'imagesy' 1 'image'
+                    return [long]$im.Height
+                }
+                'imageloadfont' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('imageloadfont() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $bytes = Read-PhpGdFileBytes $callArgs[0] 'imageloadfont' 'filename'
+                    if ($null -eq $bytes) { return $false }
+                    if ($bytes.Length -lt 16) {
+                        Write-PhpDiagnostic 2 'imageloadfont(): End of file while reading header'
+                        return $false
+                    }
+                    $fd = [AllPhp.GdCore.GdFontData]::LoadFromBytes($bytes)
+                    if ($null -eq $fd) {
+                        $errKind = [AllPhp.GdCore.GdCodec]::LastFontErrorKind
+                        if ($errKind -ceq 'EOF_HEADER') {
+                            Write-PhpDiagnostic 2 'imageloadfont(): End of file while reading header'
+                        } elseif ($errKind -ceq 'INT_MAX') {
+                            Write-PhpDiagnostic 2 "imageloadfont(): Product of memory allocation multiplication would exceed INT_MAX, failing operation gracefully`n"
+                            Write-PhpDiagnostic 2 'imageloadfont(): Error reading font, invalid font header'
+                        } else {
+                            Write-PhpDiagnostic 2 'imageloadfont(): Error reading font, invalid font header'
+                        }
+                        return $false
+                    }
+                    return (New-PhpGdFontObject $fd)
+                }
+                'imagefontwidth' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('imagefontwidth() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $fd = Resolve-PhpGdFontArg $callArgs[0] 'imagefontwidth' 1 'font'
+                    return [long]$fd.Width
+                }
+                'imagefontheight' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('imagefontheight() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $fd = Resolve-PhpGdFontArg $callArgs[0] 'imagefontheight' 1 'font'
+                    return [long]$fd.Height
+                }
+                { $_ -in @('imagegrabwindow','imagegrabscreen') } {
+                    return $false
+                }
+                'imagesetclip' {
+                    if ($callArgs.Count -ne 5) { Throw-PhpError 'ArgumentCountError' ('imagesetclip() expects exactly 5 arguments, ' + $callArgs.Count + ' given') }
+                    $im = Resolve-PhpGdImageArg $callArgs[0] 'imagesetclip' 1 'image'
+                    $x1 = Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[1] 'imagesetclip' 2 'x1' $true)
+                    $y1 = Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[2] 'imagesetclip' 3 'y1' $true)
+                    $x2 = Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[3] 'imagesetclip' 4 'x2' $true)
+                    $y2 = Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[4] 'imagesetclip' 5 'y2' $true)
+                    $im.SetClip($x1, $y1, $x2, $y2)
+                    return $true
+                }
+                'imagegetclip' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('imagegetclip() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $im = Resolve-PhpGdImageArg $callArgs[0] 'imagegetclip' 1 'image'
+                    $arr = New-PhpArray
+                    Set-PhpArrayItem $arr $null ([long]$im.ClipX1) $true
+                    Set-PhpArrayItem $arr $null ([long]$im.ClipY1) $true
+                    Set-PhpArrayItem $arr $null ([long]$im.ClipX2) $true
+                    Set-PhpArrayItem $arr $null ([long]$im.ClipY2) $true
+                    return $arr
+                }
+                'imageresolution' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 3) { Throw-PhpError 'ArgumentCountError' ('imageresolution() expects between 1 and 3 arguments, ' + $callArgs.Count + ' given') }
+                    $im = Resolve-PhpGdImageArg $callArgs[0] 'imageresolution' 1 'image'
+                    if ($callArgs.Count -eq 1 -or ($callArgs.Count -ge 2 -and $null -eq $callArgs[1] -and ($callArgs.Count -lt 3 -or $null -eq $callArgs[2]))) {
+                        $arr = New-PhpArray
+                        Set-PhpArrayItem $arr $null ([long]$im.DpiX) $true
+                        Set-PhpArrayItem $arr $null ([long]$im.DpiY) $true
+                        return $arr
+                    }
+                    if ($callArgs.Count -ge 2 -and $null -ne $callArgs[1]) {
+                        $rxL = Get-PhpGdInt64Arg $callArgs[1] 'imageresolution' 2 'resolution_x' $true
+                        if ($rxL -lt 0 -or $rxL -gt 2147483647) { Throw-PhpError 'ValueError' 'imageresolution(): Argument #2 ($resolution_x) must be between 0 and 2147483647' }
+                        if ($rxL -gt 0) {
+                            $rx = [int]$rxL
+                            $im.DpiX = $rx
+                            if ($callArgs.Count -lt 3 -or $null -eq $callArgs[2]) { $im.DpiY = $rx }
+                        }
+                    }
+                    if ($callArgs.Count -ge 3 -and $null -ne $callArgs[2]) {
+                        $ryL = Get-PhpGdInt64Arg $callArgs[2] 'imageresolution' 3 'resolution_y' $true
+                        if ($ryL -lt 0 -or $ryL -gt 2147483647) { Throw-PhpError 'ValueError' 'imageresolution(): Argument #3 ($resolution_y) must be between 0 and 2147483647' }
+                        if ($ryL -gt 0) { $im.DpiY = [int]$ryL }
+                    }
+                    return $true
+                }
+                'imageantialias' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ('imageantialias() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $im = Resolve-PhpGdImageArg $callArgs[0] 'imageantialias' 1 'image'
+                    $im.AntiAlias = ConvertTo-PhpBuiltinBoolean $callArgs[1] 'imageantialias' 2 'enable'
+                    return $true
+                }
+                'imagecreatefromstring' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('imagecreatefromstring() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $raw = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'imagecreatefromstring' 1 'data').ToArray()
+                    Sync-PhpGdAllocSetup
+                    [AllPhp.GdCore.GdCodec]::MaxAllocBytes = [long]0
+                    $im = [AllPhp.GdCore.GdCodec]::DecodeAuto($raw)
+                    [AllPhp.GdCore.GdCodec]::LastRequestedBytes = [long]0
+                    if ($null -eq $im) {
+                        $detFmt = $null
+                        if ($raw.Length -ge 8 -and $raw[0] -eq 137 -and $raw[1] -eq 80 -and $raw[2] -eq 78 -and $raw[3] -eq 71) { $detFmt = 'PNG' }
+                        elseif ($raw.Length -ge 3 -and $raw[0] -eq 71 -and $raw[1] -eq 73 -and $raw[2] -eq 70) { $detFmt = 'GIF' }
+                        elseif ($raw.Length -ge 2 -and $raw[0] -eq 66 -and $raw[1] -eq 77) { $detFmt = 'BMP' }
+                        elseif ($raw.Length -ge 2 -and $raw[0] -eq 0xFF -and $raw[1] -eq 0xD8) { $detFmt = 'JPEG' }
+                        elseif ($raw.Length -ge 4 -and $raw[0] -eq 103 -and $raw[1] -eq 100 -and $raw[2] -eq 50 -and $raw[3] -eq 0) { $detFmt = 'GD2' }
+                        if ($null -ne $detFmt) {
+                            Write-PhpDiagnostic 2 ('imagecreatefromstring(): Passed data is not in "' + $detFmt + '" format')
+                            Write-PhpDiagnostic 2 "imagecreatefromstring(): Couldn't create GD Image Stream out of Data"
+                        } else {
+                            Write-PhpDiagnostic 2 'imagecreatefromstring(): Data is not in a recognized format'
+                        }
+                        return $false
+                    }
+                    return (New-PhpGdImageObject $im)
+                }
+                { $_ -in @('imagecreatefrompng','imagecreatefromjpeg','imagecreatefromgif','imagecreatefrombmp','imagecreatefromwbmp','imagecreatefromxbm','imagecreatefromxpm','imagecreatefromgd','imagecreatefromgd2','imagecreatefromtga') } {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ($gdFn + '() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $bytes = Read-PhpGdFileBytes $callArgs[0] $gdFn 'filename'
+                    if ($null -eq $bytes) { return $false }
+                    Sync-PhpGdAllocSetup
+                    $im = switch ($gdFn) {
+                        'imagecreatefrompng'  { [AllPhp.GdCore.GdCodec]::DecodePng($bytes) }
+                        'imagecreatefromjpeg' { [AllPhp.GdCore.GdCodec]::DecodeJpeg($bytes) }
+                        'imagecreatefromgif'  { [AllPhp.GdCore.GdCodec]::DecodeGif($bytes) }
+                        'imagecreatefrombmp'  { [AllPhp.GdCore.GdCodec]::DecodeBmp($bytes) }
+                        'imagecreatefromwbmp' { [AllPhp.GdCore.GdCodec]::DecodeWbmp($bytes) }
+                        'imagecreatefromxbm'  { [AllPhp.GdCore.GdCodec]::DecodeXbm($bytes) }
+                        'imagecreatefromxpm'  { [AllPhp.GdCore.GdCodec]::DecodeXpm($bytes) }
+                        'imagecreatefromgd'   { [AllPhp.GdCore.GdCodec]::DecodeGd($bytes) }
+                        'imagecreatefromgd2'  { [AllPhp.GdCore.GdCodec]::DecodeGd2($bytes, $false, 0, 0, 0, 0) }
+                        'imagecreatefromtga'  { [AllPhp.GdCore.GdCodec]::DecodeTga($bytes) }
+                    }
+                    Test-PhpGdAllocFailure
+                    if ($null -eq $im) {
+                        Emit-PhpGdDecodeWarning $gdFn
+                        $fmtLabel = switch ($gdFn) {
+                            'imagecreatefrompng'  { 'PNG' }
+                            'imagecreatefromjpeg' { 'JPEG' }
+                            'imagecreatefromgif'  { 'GIF' }
+                            'imagecreatefrombmp'  { 'BMP' }
+                            'imagecreatefromwbmp' { 'WBMP' }
+                            'imagecreatefromxbm'  { 'XBM' }
+                            'imagecreatefromxpm'  { 'XPM' }
+                            'imagecreatefromgd'   { 'GD' }
+                            'imagecreatefromgd2'  { 'GD2' }
+                            'imagecreatefromtga'  { 'TGA' }
+                        }
+                        $dispName = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] $gdFn 1 'filename')
+                        Write-PhpDiagnostic 2 ($gdFn + '(): "' + $dispName + '" is not a valid ' + $fmtLabel + ' file')
+                        return $false
+                    }
+                    return (New-PhpGdImageObject $im)
+                }
+                'imagecreatefromgd2part' {
+                    if ($callArgs.Count -ne 5) { Throw-PhpError 'ArgumentCountError' ('imagecreatefromgd2part() expects exactly 5 arguments, ' + $callArgs.Count + ' given') }
+                    $bytes = Read-PhpGdFileBytes $callArgs[0] 'imagecreatefromgd2part' 'filename'
+                    if ($null -eq $bytes) { return $false }
+                    $px = Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[1] 'imagecreatefromgd2part' 2 'x' $true)
+                    $py = Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[2] 'imagecreatefromgd2part' 3 'y' $true)
+                    $pwL = Get-PhpGdInt64Arg $callArgs[3] 'imagecreatefromgd2part' 4 'width' $true
+                    $phL = Get-PhpGdInt64Arg $callArgs[4] 'imagecreatefromgd2part' 5 'height' $true
+                    if ($pwL -lt 1) { Throw-PhpError 'ValueError' 'imagecreatefromgd2part(): Argument #4 ($width) must be greater than or equal to 1' }
+                    if ($phL -lt 1) { Throw-PhpError 'ValueError' 'imagecreatefromgd2part(): Argument #5 ($height) must be greater than or equal to 1' }
+                    $pw = Clamp-PhpGdInt32 $pwL
+                    $ph = Clamp-PhpGdInt32 $phL
+                    Sync-PhpGdAllocSetup
+                    $im = [AllPhp.GdCore.GdCodec]::DecodeGd2($bytes, $true, $px, $py, $pw, $ph)
+                    Test-PhpGdAllocFailure
+                    if ($null -eq $im) {
+                        Emit-PhpGdDecodeWarning 'imagecreatefromgd2part'
+                        $dispName = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'imagecreatefromgd2part' 1 'filename')
+                        Write-PhpDiagnostic 2 ('imagecreatefromgd2part(): "' + $dispName + '" is not a valid GD2 file')
+                        return $false
+                    }
+                    return (New-PhpGdImageObject $im)
+                }
+                'imagepng' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 4) { Throw-PhpError 'ArgumentCountError' ('imagepng() expects between 1 and 4 arguments, ' + $callArgs.Count + ' given') }
+                    $im = Resolve-PhpGdImageArg $callArgs[0] 'imagepng' 1 'image'
+                    $fArg = if ($callArgs.Count -ge 2) { $callArgs[1] } else { $null }
+                    Test-PhpGdOutputFileArg $fArg 'imagepng' 'file'
+                    $qualL = if ($callArgs.Count -ge 3) { Get-PhpGdInt64Arg $callArgs[2] 'imagepng' 3 'quality' $true } else { [long]-1 }
+                    if ($qualL -lt -1 -or $qualL -gt 9) { Throw-PhpError 'ValueError' 'imagepng(): Argument #3 ($quality) must be between -1 and 9' }
+                    $qual = [int]$qualL
+                    $filt = if ($callArgs.Count -ge 4) { Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[3] 'imagepng' 4 'filters' $true) } else { -1 }
+                    if (-not $im.IsTrueColor -and $im.PaletteCount -eq 0) {
+                        Write-PhpDiagnostic 2 'imagepng(): gd-png error: no colors in palette'
+                        return $false
+                    }
+                    $bytes = [AllPhp.GdCore.GdCodec]::EncodePng($im, $qual, $filt)
+                    return (Write-PhpGdOutput $bytes $fArg 'imagepng' 'file')
+                }
+                'imagejpeg' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 3) { Throw-PhpError 'ArgumentCountError' ('imagejpeg() expects between 1 and 3 arguments, ' + $callArgs.Count + ' given') }
+                    $im = Resolve-PhpGdImageArg $callArgs[0] 'imagejpeg' 1 'image'
+                    $fArg = if ($callArgs.Count -ge 2) { $callArgs[1] } else { $null }
+                    Test-PhpGdOutputFileArg $fArg 'imagejpeg' 'file'
+                    $qualL = if ($callArgs.Count -ge 3) { Get-PhpGdInt64Arg $callArgs[2] 'imagejpeg' 3 'quality' $true } else { [long]-1 }
+                    if ($qualL -lt -1 -or $qualL -gt 100) { Throw-PhpError 'ValueError' 'imagejpeg(): Argument #3 ($quality) must be at between -1 and 100' }
+                    $bytes = [AllPhp.GdCore.GdCodec]::EncodeJpeg($im, [int]$qualL)
+                    return (Write-PhpGdOutput $bytes $fArg 'imagejpeg' 'file')
+                }
+                'imagegif' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 2) { Throw-PhpError 'ArgumentCountError' ('imagegif() expects between 1 and 2 arguments, ' + $callArgs.Count + ' given') }
+                    $im = Resolve-PhpGdImageArg $callArgs[0] 'imagegif' 1 'image'
+                    $fArg = if ($callArgs.Count -ge 2) { $callArgs[1] } else { $null }
+                    Test-PhpGdOutputFileArg $fArg 'imagegif' 'file'
+                    $bytes = [AllPhp.GdCore.GdCodec]::EncodeGif($im)
+                    return (Write-PhpGdOutput $bytes $fArg 'imagegif' 'file')
+                }
+                'imagebmp' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 3) { Throw-PhpError 'ArgumentCountError' ('imagebmp() expects between 1 and 3 arguments, ' + $callArgs.Count + ' given') }
+                    $im = Resolve-PhpGdImageArg $callArgs[0] 'imagebmp' 1 'image'
+                    $fArg = if ($callArgs.Count -ge 2) { $callArgs[1] } else { $null }
+                    Test-PhpGdOutputFileArg $fArg 'imagebmp' 'file'
+                    $comp = if ($callArgs.Count -ge 3) { ConvertTo-PhpBuiltinBoolean $callArgs[2] 'imagebmp' 3 'compressed' } else { $true }
+                    $bytes = [AllPhp.GdCore.GdCodec]::EncodeBmp($im, $comp)
+                    return (Write-PhpGdOutput $bytes $fArg 'imagebmp' 'file')
+                }
+                'imagewbmp' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 3) { Throw-PhpError 'ArgumentCountError' ('imagewbmp() expects between 1 and 3 arguments, ' + $callArgs.Count + ' given') }
+                    $im = Resolve-PhpGdImageArg $callArgs[0] 'imagewbmp' 1 'image'
+                    $fArg = if ($callArgs.Count -ge 2) { $callArgs[1] } else { $null }
+                    Test-PhpGdOutputFileArg $fArg 'imagewbmp' 'file'
+                    $fg = if ($callArgs.Count -ge 3 -and $null -ne $callArgs[2]) { Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[2] 'imagewbmp' 3 'foreground_color' $true) } else { $im.ColorClosest(0, 0, 0) }
+                    $bytes = [AllPhp.GdCore.GdCodec]::EncodeWbmp($im, $fg)
+                    return (Write-PhpGdOutput $bytes $fArg 'imagewbmp' 'file')
+                }
+                'imagexbm' {
+                    if ($callArgs.Count -lt 2 -or $callArgs.Count -gt 3) { Throw-PhpError 'ArgumentCountError' ('imagexbm() expects between 2 and 3 arguments, ' + $callArgs.Count + ' given') }
+                    $im = Resolve-PhpGdImageArg $callArgs[0] 'imagexbm' 1 'image'
+                    $fArg = $callArgs[1]
+                    Test-PhpGdOutputFileArg $fArg 'imagexbm' 'filename'
+                    $fg = if ($callArgs.Count -ge 3 -and $null -ne $callArgs[2]) { Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[2] 'imagexbm' 3 'foreground_color' $true) } else { $im.ColorClosest(0, 0, 0) }
+                    $sym = if ($null -ne $fArg -and (Is-PhpStringValue $fArg)) { [System.IO.Path]::GetFileNameWithoutExtension((Get-PhpHostText (To-PhpBytes $fArg))) } else { 'image' }
+                    $bytes = [AllPhp.GdCore.GdCodec]::EncodeXbm($im, $sym, $fg)
+                    return (Write-PhpGdOutput $bytes $fArg 'imagexbm' 'filename')
+                }
+                'imagegd' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 2) { Throw-PhpError 'ArgumentCountError' ('imagegd() expects between 1 and 2 arguments, ' + $callArgs.Count + ' given') }
+                    $im = Resolve-PhpGdImageArg $callArgs[0] 'imagegd' 1 'image'
+                    $fArg = if ($callArgs.Count -ge 2) { $callArgs[1] } else { $null }
+                    Test-PhpGdOutputFileArg $fArg 'imagegd' 'file'
+                    $bytes = [AllPhp.GdCore.GdCodec]::EncodeGd($im)
+                    return (Write-PhpGdOutput $bytes $fArg 'imagegd' 'file')
+                }
+                'imagegd2' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 4) { Throw-PhpError 'ArgumentCountError' ('imagegd2() expects between 1 and 4 arguments, ' + $callArgs.Count + ' given') }
+                    $im = Resolve-PhpGdImageArg $callArgs[0] 'imagegd2' 1 'image'
+                    $fArg = if ($callArgs.Count -ge 2) { $callArgs[1] } else { $null }
+                    Test-PhpGdOutputFileArg $fArg 'imagegd2' 'file'
+                    $csz = if ($callArgs.Count -ge 3) { Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[2] 'imagegd2' 3 'chunk_size' $true) } else { 128 }
+                    $mode = if ($callArgs.Count -ge 4) { Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[3] 'imagegd2' 4 'mode' $true) } else { 1 }
+                    if ($csz -le 0) { $csz = 128 }
+                    $bytes = [AllPhp.GdCore.GdCodec]::EncodeGd2($im, $csz, $mode)
+                    return (Write-PhpGdOutput $bytes $fArg 'imagegd2' 'file')
+                }
+                { $_ -in @('imagecolorallocate','imagecolorclosest','imagecolorclosesthwb','imagecolorexact','imagecolorresolve') } {
+                    if ($callArgs.Count -ne 4) { Throw-PhpError 'ArgumentCountError' ($gdFn + '() expects exactly 4 arguments, ' + $callArgs.Count + ' given') }
+                    $im = Resolve-PhpGdImageArg $callArgs[0] $gdFn 1 'image'
+                    $rL = Get-PhpGdInt64Arg $callArgs[1] $gdFn 2 'red' $true
+                    $gL = Get-PhpGdInt64Arg $callArgs[2] $gdFn 3 'green' $true
+                    $bL = Get-PhpGdInt64Arg $callArgs[3] $gdFn 4 'blue' $true
+                    if ($gdFn -ceq 'imagecolorallocate') {
+                        if ($rL -lt 0 -or $rL -gt 255) { Throw-PhpError 'ValueError' 'imagecolorallocate(): Argument #2 ($red) must be between 0 and 255 (inclusive)' }
+                        if ($gL -lt 0 -or $gL -gt 255) { Throw-PhpError 'ValueError' 'imagecolorallocate(): Argument #3 ($green) must be between 0 and 255 (inclusive)' }
+                        if ($bL -lt 0 -or $bL -gt 255) { Throw-PhpError 'ValueError' 'imagecolorallocate(): Argument #4 ($blue) must be between 0 and 255 (inclusive)' }
+                    }
+                    $r = Clamp-PhpGdInt32 $rL
+                    $g = Clamp-PhpGdInt32 $gL
+                    $b = Clamp-PhpGdInt32 $bL
+                    $val = switch ($gdFn) {
+                        'imagecolorallocate'   { $im.ColorAllocate($r, $g, $b) }
+                        'imagecolorclosest'    { $im.ColorClosest($r, $g, $b) }
+                        'imagecolorclosesthwb' { $im.ColorClosestHwb($r, $g, $b) }
+                        'imagecolorexact'      { $im.ColorExact($r, $g, $b) }
+                        'imagecolorresolve'    { $im.ColorResolve($r, $g, $b) }
+                    }
+                    if ($gdFn -ceq 'imagecolorallocate' -and $val -lt 0) { return $false }
+                    return [long]$val
+                }
+                { $_ -in @('imagecolorallocatealpha','imagecolorclosestalpha','imagecolorexactalpha','imagecolorresolvealpha') } {
+                    if ($callArgs.Count -ne 5) { Throw-PhpError 'ArgumentCountError' ($gdFn + '() expects exactly 5 arguments, ' + $callArgs.Count + ' given') }
+                    $im = Resolve-PhpGdImageArg $callArgs[0] $gdFn 1 'image'
+                    $rL = Get-PhpGdInt64Arg $callArgs[1] $gdFn 2 'red' $true
+                    $gL = Get-PhpGdInt64Arg $callArgs[2] $gdFn 3 'green' $true
+                    $bL = Get-PhpGdInt64Arg $callArgs[3] $gdFn 4 'blue' $true
+                    $aL = Get-PhpGdInt64Arg $callArgs[4] $gdFn 5 'alpha' $true
+                    if ($gdFn -ceq 'imagecolorallocatealpha') {
+                        if ($rL -lt 0 -or $rL -gt 255) { Throw-PhpError 'ValueError' 'imagecolorallocatealpha(): Argument #2 ($red) must be between 0 and 255 (inclusive)' }
+                        if ($gL -lt 0 -or $gL -gt 255) { Throw-PhpError 'ValueError' 'imagecolorallocatealpha(): Argument #3 ($green) must be between 0 and 255 (inclusive)' }
+                        if ($bL -lt 0 -or $bL -gt 255) { Throw-PhpError 'ValueError' 'imagecolorallocatealpha(): Argument #4 ($blue) must be between 0 and 255 (inclusive)' }
+                        if ($aL -lt 0 -or $aL -gt 127) { Throw-PhpError 'ValueError' 'imagecolorallocatealpha(): Argument #5 ($alpha) must be between 0 and 127 (inclusive)' }
+                    }
+                    $r = Clamp-PhpGdInt32 $rL
+                    $g = Clamp-PhpGdInt32 $gL
+                    $b = Clamp-PhpGdInt32 $bL
+                    $a = Clamp-PhpGdInt32 $aL
+                    $val = switch ($gdFn) {
+                        'imagecolorallocatealpha' { $im.ColorAllocateAlpha($r, $g, $b, $a) }
+                        'imagecolorclosestalpha'  { $im.ColorClosestAlpha($r, $g, $b, $a) }
+                        'imagecolorexactalpha'    { $im.ColorExactAlpha($r, $g, $b, $a) }
+                        'imagecolorresolvealpha'  { $im.ColorResolveAlpha($r, $g, $b, $a) }
+                    }
+                    if ($gdFn -ceq 'imagecolorallocatealpha' -and $val -lt 0) { return $false }
+                    return [long]$val
+                }
+                'imagecolordeallocate' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ('imagecolordeallocate() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $im = Resolve-PhpGdImageArg $callArgs[0] 'imagecolordeallocate' 1 'image'
+                    $cL = Get-PhpGdInt64Arg $callArgs[1] 'imagecolordeallocate' 2 'color' $true
+                    if (-not $im.IsTrueColor) {
+                        if ($im.PaletteCount -eq 0) {
+                            Throw-PhpError 'ValueError' 'imagecolordeallocate(): Color index out of range'
+                        }
+                        if ($cL -lt 0 -or $cL -ge $im.PaletteCount) {
+                            Throw-PhpError 'ValueError' ('imagecolordeallocate(): Argument #2 ($color) must be between 0 and ' + $im.PaletteCount)
+                        }
+                    }
+                    $im.ColorDeallocate([int]$cL)
+                    return $true
+                }
+                'imagecolorset' {
+                    if ($callArgs.Count -lt 5 -or $callArgs.Count -gt 6) { Throw-PhpError 'ArgumentCountError' ('imagecolorset() expects between 5 and 6 arguments, ' + $callArgs.Count + ' given') }
+                    $im = Resolve-PhpGdImageArg $callArgs[0] 'imagecolorset' 1 'image'
+                    $ciL = Get-PhpGdInt64Arg $callArgs[1] 'imagecolorset' 2 'color' $true
+                    $rL = Get-PhpGdInt64Arg $callArgs[2] 'imagecolorset' 3 'red' $true
+                    $gL = Get-PhpGdInt64Arg $callArgs[3] 'imagecolorset' 4 'green' $true
+                    $bL = Get-PhpGdInt64Arg $callArgs[4] 'imagecolorset' 5 'blue' $true
+                    $aL = if ($callArgs.Count -ge 6) { Get-PhpGdInt64Arg $callArgs[5] 'imagecolorset' 6 'alpha' $true } else { [long]0 }
+                    if ($rL -lt 0 -or $rL -gt 255) { Throw-PhpError 'ValueError' 'imagecolorset(): Argument #3 ($red) must be between 0 and 255 (inclusive)' }
+                    if ($gL -lt 0 -or $gL -gt 255) { Throw-PhpError 'ValueError' 'imagecolorset(): Argument #4 ($green) must be between 0 and 255 (inclusive)' }
+                    if ($bL -lt 0 -or $bL -gt 255) { Throw-PhpError 'ValueError' 'imagecolorset(): Argument #5 ($blue) must be between 0 and 255 (inclusive)' }
+                    if ($aL -lt 0 -or $aL -gt 127) { Throw-PhpError 'ValueError' 'imagecolorset(): Argument #6 ($alpha) must be between 0 and 127 (inclusive)' }
+                    $ci = Clamp-PhpGdInt32 $ciL
+                    if (-not $im.ColorSet($ci, [int]$rL, [int]$gL, [int]$bL, [int]$aL)) { return $false }
+                    return $null
+                }
+                'imagecolorsforindex' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ('imagecolorsforindex() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $im = Resolve-PhpGdImageArg $callArgs[0] 'imagecolorsforindex' 1 'image'
+                    $ci = [int](ConvertTo-PhpBuiltinInteger $callArgs[1] 'imagecolorsforindex' 2 'color')
+                    $arr = New-PhpArray
+                    if ($im.IsTrueColor) {
+                        Set-PhpArrayItem $arr (To-PhpBytes 'red') ([long](($ci -shr 16) -band 0xFF)) $false
+                        Set-PhpArrayItem $arr (To-PhpBytes 'green') ([long](($ci -shr 8) -band 0xFF)) $false
+                        Set-PhpArrayItem $arr (To-PhpBytes 'blue') ([long]($ci -band 0xFF)) $false
+                        Set-PhpArrayItem $arr (To-PhpBytes 'alpha') ([long](($ci -shr 24) -band 0x7F)) $false
+                        return $arr
+                    }
+                    if ($ci -lt 0 -or $ci -ge $im.PaletteCount -or $im.PalOpen[$ci]) {
+                        Throw-PhpError 'ValueError' 'imagecolorsforindex(): Argument #2 ($color) is out of range'
+                    }
+                    Set-PhpArrayItem $arr (To-PhpBytes 'red') ([long]$im.PalR[$ci]) $false
+                    Set-PhpArrayItem $arr (To-PhpBytes 'green') ([long]$im.PalG[$ci]) $false
+                    Set-PhpArrayItem $arr (To-PhpBytes 'blue') ([long]$im.PalB[$ci]) $false
+                    Set-PhpArrayItem $arr (To-PhpBytes 'alpha') ([long]$im.PalA[$ci]) $false
+                    return $arr
+                }
+                'imagecolorat' {
+                    if ($callArgs.Count -ne 3) { Throw-PhpError 'ArgumentCountError' ('imagecolorat() expects exactly 3 arguments, ' + $callArgs.Count + ' given') }
+                    $im = Resolve-PhpGdImageArg $callArgs[0] 'imagecolorat' 1 'image'
+                    $px = [int](ConvertTo-PhpBuiltinInteger $callArgs[1] 'imagecolorat' 2 'x')
+                    $py = [int](ConvertTo-PhpBuiltinInteger $callArgs[2] 'imagecolorat' 3 'y')
+                    if (-not $im.InBounds($px, $py)) {
+                        Write-PhpDiagnostic 8 ('imagecolorat(): ' + $px + ',' + $py + ' is out of bounds')
+                        return $false
+                    }
+                    return [long]$im.GetRawPixel($px, $py)
+                }
+                'imagecolorstotal' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('imagecolorstotal() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $im = Resolve-PhpGdImageArg $callArgs[0] 'imagecolorstotal' 1 'image'
+                    if ($im.IsTrueColor) { return [long]0 }
+                    return [long]$im.PaletteCount
+                }
+                'imagecolortransparent' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 2) { Throw-PhpError 'ArgumentCountError' ('imagecolortransparent() expects between 1 and 2 arguments, ' + $callArgs.Count + ' given') }
+                    $im = Resolve-PhpGdImageArg $callArgs[0] 'imagecolortransparent' 1 'image'
+                    if ($callArgs.Count -ge 2 -and $null -ne $callArgs[1]) {
+                        $c = [int](ConvertTo-PhpBuiltinInteger $callArgs[1] 'imagecolortransparent' 2 'color' $true)
+                        return [long]$im.ColorTransparent($c)
+                    }
+                    return [long]$im.Transparent
+                }
+                'imagepalettecopy' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ('imagepalettecopy() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $dst = Resolve-PhpGdImageArg $callArgs[0] 'imagepalettecopy' 1 'dst'
+                    $src = Resolve-PhpGdImageArg $callArgs[1] 'imagepalettecopy' 2 'src'
+                    $dst.PaletteCopy($src)
+                    return $null
+                }
+                'imagepalettetotruecolor' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('imagepalettetotruecolor() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $im = Resolve-PhpGdImageArg $callArgs[0] 'imagepalettetotruecolor' 1 'image'
+                    if (-not $im.IsTrueColor) {
+                        Add-PhpMemoryAllocation ([long]$im.Width * [long]$im.Height * [long]4)
+                    }
+                    return ([bool]$im.PaletteToTrueColor())
+                }
+                'imagetruecolortopalette' {
+                    if ($callArgs.Count -ne 3) { Throw-PhpError 'ArgumentCountError' ('imagetruecolortopalette() expects exactly 3 arguments, ' + $callArgs.Count + ' given') }
+                    $im = Resolve-PhpGdImageArg $callArgs[0] 'imagetruecolortopalette' 1 'image'
+                    $dither = ConvertTo-PhpBuiltinBoolean $callArgs[1] 'imagetruecolortopalette' 2 'dither'
+                    $nColsL = Get-PhpGdInt64Arg $callArgs[2] 'imagetruecolortopalette' 3 'num_colors'
+                    if ($nColsL -le 0 -or $nColsL -ge 2147483647) { Throw-PhpError 'ValueError' 'imagetruecolortopalette(): Argument #3 ($num_colors) must be greater than 0 and less than 2147483647' }
+                    $nCols = if ($nColsL -gt 256) { 256 } else { [int]$nColsL }
+                    return ([bool]$im.TrueColorToPalette($dither, $nCols))
+                }
+                'imagecolormatch' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ('imagecolormatch() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $im1 = Resolve-PhpGdImageArg $callArgs[0] 'imagecolormatch' 1 'image1'
+                    $im2 = Resolve-PhpGdImageArg $callArgs[1] 'imagecolormatch' 2 'image2'
+                    if (-not $im1.IsTrueColor) { Throw-PhpError 'ValueError' 'imagecolormatch(): Argument #1 ($image1) must be TrueColor' }
+                    if ($im2.IsTrueColor) { Throw-PhpError 'ValueError' 'imagecolormatch(): Argument #2 ($image2) must be Palette' }
+                    if ($im1.Width -ne $im2.Width -or $im1.Height -ne $im2.Height) { Throw-PhpError 'ValueError' 'imagecolormatch(): Argument #2 ($image2) must be the same size as argument #1 ($im1)' }
+                    if ($im2.PaletteCount -eq 0) { Throw-PhpError 'ValueError' 'imagecolormatch(): Argument #2 ($image2) must have at least one color' }
+                    return $true
+                }
+                'imagealphablending' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ('imagealphablending() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $im = Resolve-PhpGdImageArg $callArgs[0] 'imagealphablending' 1 'image'
+                    $im.AlphaBlending = ConvertTo-PhpBuiltinBoolean $callArgs[1] 'imagealphablending' 2 'enable'
+                    return $true
+                }
+                'imagesavealpha' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ('imagesavealpha() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $im = Resolve-PhpGdImageArg $callArgs[0] 'imagesavealpha' 1 'image'
+                    $im.SaveAlpha = ConvertTo-PhpBuiltinBoolean $callArgs[1] 'imagesavealpha' 2 'enable'
+                    return $true
+                }
+                'imagelayereffect' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ('imagelayereffect() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $im = Resolve-PhpGdImageArg $callArgs[0] 'imagelayereffect' 1 'image'
+                    $im.LayerEffect = [int](ConvertTo-PhpBuiltinInteger $callArgs[1] 'imagelayereffect' 2 'effect')
+                    return $true
+                }
+                'imageinterlace' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 2) { Throw-PhpError 'ArgumentCountError' ('imageinterlace() expects between 1 and 2 arguments, ' + $callArgs.Count + ' given') }
+                    $im = Resolve-PhpGdImageArg $callArgs[0] 'imageinterlace' 1 'image'
+                    if ($callArgs.Count -ge 2 -and $null -ne $callArgs[1]) {
+                        $im.Interlace = ConvertTo-PhpBuiltinBoolean $callArgs[1] 'imageinterlace' 2 'enable'
+                    }
+                    return ([bool]$im.Interlace)
+                }
+                'imagesetthickness' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ('imagesetthickness() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $im = Resolve-PhpGdImageArg $callArgs[0] 'imagesetthickness' 1 'image'
+                    $th = Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[1] 'imagesetthickness' 2 'thickness' $true)
+                    if ($th -lt 1) { $th = 1 }
+                    $im.Thickness = $th
+                    return $true
+                }
+                'imagesetstyle' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ('imagesetstyle() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $im = Resolve-PhpGdImageArg $callArgs[0] 'imagesetstyle' 1 'image'
+                    $stArr = Assert-PhpBuiltinArrayArg $callArgs[1] 'imagesetstyle' 2 'style'
+                    if ($stArr.Items.Count -eq 0) { Throw-PhpError 'ValueError' 'imagesetstyle(): Argument #2 ($style) must not be empty' }
+                    $stList = [System.Collections.Generic.List[int]]::new()
+                    foreach ($k in @($stArr.Items.Keys)) {
+                        [void]$stList.Add((Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $stArr.Items[$k] 'imagesetstyle' 2 'style' $true)))
+                    }
+                    $im.Style = $stList.ToArray()
+                    $im.StylePos = 0
+                    return $true
+                }
+                'imagesettile' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ('imagesettile() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $im = Resolve-PhpGdImageArg $callArgs[0] 'imagesettile' 1 'image'
+                    $tile = Resolve-PhpGdImageArg $callArgs[1] 'imagesettile' 2 'tile'
+                    $im.Tile = $tile
+                    return $true
+                }
+                'imagesetbrush' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ('imagesetbrush() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $im = Resolve-PhpGdImageArg $callArgs[0] 'imagesetbrush' 1 'image'
+                    $brush = Resolve-PhpGdImageArg $callArgs[1] 'imagesetbrush' 2 'brush'
+                    $im.Brush = $brush
+                    return $true
+                }
+                'imagegetinterpolation' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('imagegetinterpolation() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $im = Resolve-PhpGdImageArg $callArgs[0] 'imagegetinterpolation' 1 'image'
+                    return [long]$im.Interpolation
+                }
+                'imagesetinterpolation' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 2) { Throw-PhpError 'ArgumentCountError' ('imagesetinterpolation() expects between 1 and 2 arguments, ' + $callArgs.Count + ' given') }
+                    $im = Resolve-PhpGdImageArg $callArgs[0] 'imagesetinterpolation' 1 'image'
+                    $m = if ($callArgs.Count -ge 2) { [int](ConvertTo-PhpBuiltinInteger $callArgs[1] 'imagesetinterpolation' 2 'method') } else { 3 }
+                    if ($m -lt 0 -or $m -gt 21) { return $false }
+                    $im.Interpolation = $m
+                    return $true
+                }
+                'imagesetpixel' {
+                    if ($callArgs.Count -ne 4) { Throw-PhpError 'ArgumentCountError' ('imagesetpixel() expects exactly 4 arguments, ' + $callArgs.Count + ' given') }
+                    $im = Resolve-PhpGdImageArg $callArgs[0] 'imagesetpixel' 1 'image'
+                    $px = Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[1] 'imagesetpixel' 2 'x' $true)
+                    $py = Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[2] 'imagesetpixel' 3 'y' $true)
+                    $col = Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[3] 'imagesetpixel' 4 'color' $true)
+                    $im.SetPixel($px, $py, $col)
+                    return $true
+                }
+                { $_ -in @('imageline','imagedashedline','imagerectangle','imagefilledrectangle') } {
+                    if ($callArgs.Count -ne 6) { Throw-PhpError 'ArgumentCountError' ($gdFn + '() expects exactly 6 arguments, ' + $callArgs.Count + ' given') }
+                    $im = Resolve-PhpGdImageArg $callArgs[0] $gdFn 1 'image'
+                    $x1 = Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[1] $gdFn 2 'x1' $true)
+                    $y1 = Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[2] $gdFn 3 'y1' $true)
+                    $x2 = Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[3] $gdFn 4 'x2' $true)
+                    $y2 = Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[4] $gdFn 5 'y2' $true)
+                    $col = Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[5] $gdFn 6 'color' $true)
+                    switch ($gdFn) {
+                        'imageline'            { $im.DrawLine($x1, $y1, $x2, $y2, $col) }
+                        'imagedashedline'      { $im.DrawDashedLine($x1, $y1, $x2, $y2, $col) }
+                        'imagerectangle'       { $im.DrawRectangle($x1, $y1, $x2, $y2, $col) }
+                        'imagefilledrectangle' { $im.FilledRectangle($x1, $y1, $x2, $y2, $col) }
+                    }
+                    return $true
+                }
+                { $_ -in @('imagearc','imagefilledarc') } {
+                    $minA = if ($gdFn -ceq 'imagefilledarc') { 9 } else { 8 }
+                    if ($callArgs.Count -ne $minA) { Throw-PhpError 'ArgumentCountError' ($gdFn + '() expects exactly ' + $minA + ' arguments, ' + $callArgs.Count + ' given') }
+                    $im = Resolve-PhpGdImageArg $callArgs[0] $gdFn 1 'image'
+                    $cx = Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[1] $gdFn 2 'center_x' $true)
+                    $cy = Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[2] $gdFn 3 'center_y' $true)
+                    $wL = Get-PhpGdInt64Arg $callArgs[3] $gdFn 4 'width' $true
+                    $hL = Get-PhpGdInt64Arg $callArgs[4] $gdFn 5 'height' $true
+                    $w = Clamp-PhpGdInt32 $wL
+                    $h = Clamp-PhpGdInt32 $hL
+                    $sa = Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[5] $gdFn 6 'start_angle' $true)
+                    $ea = Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[6] $gdFn 7 'end_angle' $true)
+                    $col = Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[7] $gdFn 8 'color' $true)
+                    $st = if ($gdFn -ceq 'imagefilledarc') { Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[8] $gdFn 9 'style' $true) } else { 0 }
+                    $im.DrawArc($cx, $cy, $w, $h, $sa, $ea, $col, $st, ($gdFn -ceq 'imagefilledarc'))
+                    return $true
+                }
+                { $_ -in @('imageellipse','imagefilledellipse') } {
+                    if ($callArgs.Count -ne 6) { Throw-PhpError 'ArgumentCountError' ($gdFn + '() expects exactly 6 arguments, ' + $callArgs.Count + ' given') }
+                    $im = Resolve-PhpGdImageArg $callArgs[0] $gdFn 1 'image'
+                    $cx = Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[1] $gdFn 2 'center_x' $true)
+                    $cy = Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[2] $gdFn 3 'center_y' $true)
+                    $wL = Get-PhpGdInt64Arg $callArgs[3] $gdFn 4 'width' $true
+                    $hL = Get-PhpGdInt64Arg $callArgs[4] $gdFn 5 'height' $true
+                    if ($wL -lt 0 -or $wL -gt 2147483647) { Throw-PhpError 'ValueError' ($gdFn + '(): Argument #4 ($width) must be between 0 and 2147483647') }
+                    if ($hL -lt 0 -or $hL -gt 2147483647) { Throw-PhpError 'ValueError' ($gdFn + '(): Argument #5 ($height) must be between 0 and 2147483647') }
+                    $w = [int]$wL
+                    $h = [int]$hL
+                    $col = Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[5] $gdFn 6 'color' $true)
+                    $im.DrawEllipse($cx, $cy, $w, $h, $col, ($gdFn -ceq 'imagefilledellipse'))
+                    return $true
+                }
+                { $_ -in @('imagepolygon','imageopenpolygon','imagefilledpolygon') } {
+                    if ($callArgs.Count -lt 3 -or $callArgs.Count -gt 4) { Throw-PhpError 'ArgumentCountError' ($gdFn + '() expects between 3 and 4 arguments, ' + $callArgs.Count + ' given') }
+                    $im = Resolve-PhpGdImageArg $callArgs[0] $gdFn 1 'image'
+                    $ptsArr = Assert-PhpBuiltinArrayArg $callArgs[1] $gdFn 2 'points'
+                    $vals = [System.Collections.Generic.List[int]]::new()
+                    foreach ($k in @($ptsArr.Items.Keys)) {
+                        [void]$vals.Add((Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $ptsArr.Items[$k] $gdFn 2 'points' $true)))
+                    }
+                    if ($callArgs.Count -eq 3 -or $null -eq $callArgs[3]) {
+                        $numPts = [int]($vals.Count / 2)
+                        $col = Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[2] $gdFn 3 'num_points_or_color' $true)
+                        if ($numPts -lt 3) {
+                            Throw-PhpError 'ValueError' ($gdFn + '(): Argument #2 ($points) must have at least 3 points')
+                        }
+                    } else {
+                        Write-PhpDiagnostic 8192 ($gdFn + '(): Using the $num_points parameter is deprecated')
+                        $numPtsL = Get-PhpGdInt64Arg $callArgs[2] $gdFn 3 'num_points_or_color' $true
+                        $col = Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[3] $gdFn 4 'color' $true)
+                        if ($numPtsL -lt 3) {
+                            Throw-PhpError 'ValueError' ($gdFn + '(): Argument #3 ($num_points_or_color) must be greater than or equal to 3')
+                        }
+                        $numPts = Clamp-PhpGdInt32 $numPtsL
+                        if ($vals.Count -lt ($numPts * 2)) {
+                            Throw-PhpError 'ValueError' ($gdFn + '(): Argument #2 ($points) must have at least 3 points')
+                        }
+                    }
+                    $xs = [int[]]::new($numPts)
+                    $ys = [int[]]::new($numPts)
+                    for ($i = 0; $i -lt $numPts; $i++) {
+                        $xs[$i] = $vals[$i * 2]
+                        $ys[$i] = $vals[$i * 2 + 1]
+                    }
+                    if ($gdFn -ceq 'imagefilledpolygon') {
+                        $im.FilledPolygon($xs, $ys, $col)
+                    } else {
+                        $im.DrawPolygon($xs, $ys, $col, ($gdFn -ceq 'imagepolygon'))
+                    }
+                    return $true
+                }
+                'imagefill' {
+                    if ($callArgs.Count -ne 4) { Throw-PhpError 'ArgumentCountError' ('imagefill() expects exactly 4 arguments, ' + $callArgs.Count + ' given') }
+                    $im = Resolve-PhpGdImageArg $callArgs[0] 'imagefill' 1 'image'
+                    $px = Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[1] 'imagefill' 2 'x' $true)
+                    $py = Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[2] 'imagefill' 3 'y' $true)
+                    $col = Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[3] 'imagefill' 4 'color' $true)
+                    $im.FloodFill($px, $py, $col)
+                    return $true
+                }
+                'imagefilltoborder' {
+                    if ($callArgs.Count -ne 5) { Throw-PhpError 'ArgumentCountError' ('imagefilltoborder() expects exactly 5 arguments, ' + $callArgs.Count + ' given') }
+                    $im = Resolve-PhpGdImageArg $callArgs[0] 'imagefilltoborder' 1 'image'
+                    $px = Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[1] 'imagefilltoborder' 2 'x' $true)
+                    $py = Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[2] 'imagefilltoborder' 3 'y' $true)
+                    $bcol = Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[3] 'imagefilltoborder' 4 'border_color' $true)
+                    $col = Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[4] 'imagefilltoborder' 5 'color' $true)
+                    $im.FloodFillToBorder($px, $py, $bcol, $col)
+                    return $true
+                }
+                { $_ -in @('imagechar','imagecharup','imagestring','imagestringup') } {
+                    if ($callArgs.Count -ne 6) { Throw-PhpError 'ArgumentCountError' ($gdFn + '() expects exactly 6 arguments, ' + $callArgs.Count + ' given') }
+                    $im = Resolve-PhpGdImageArg $callArgs[0] $gdFn 1 'image'
+                    $fd = Resolve-PhpGdFontArg $callArgs[1] $gdFn 2 'font'
+                    $px = [int](ConvertTo-PhpBuiltinInteger $callArgs[2] $gdFn 3 'x')
+                    $py = [int](ConvertTo-PhpBuiltinInteger $callArgs[3] $gdFn 4 'y')
+                    $txtBytes = (ConvertTo-PhpBuiltinBytes $callArgs[4] $gdFn 5 'string').ToArray()
+                    $col = [int](ConvertTo-PhpBuiltinInteger $callArgs[5] $gdFn 6 'color')
+                    $vert = ($gdFn -ceq 'imagecharup' -or $gdFn -ceq 'imagestringup')
+                    if ($gdFn -ceq 'imagechar' -or $gdFn -ceq 'imagecharup') {
+                        $ch = if ($txtBytes.Length -gt 0) { [int]$txtBytes[0] } else { 0 }
+                        $im.DrawChar($fd, $px, $py, $ch, $col, $vert)
+                    } else {
+                        $im.DrawString($fd, $px, $py, $txtBytes, $col, $vert)
+                    }
+                    return $true
+                }
+                { $_ -in @('imagettfbbox','imageftbbox') } {
+                    if ($callArgs.Count -lt 4 -or $callArgs.Count -gt 5) { Throw-PhpError 'ArgumentCountError' ($gdFn + '() expects between 4 and 5 arguments, ' + $callArgs.Count + ' given') }
+                    $sz = ConvertTo-PhpGdFloat $callArgs[0] $gdFn 1 'size'
+                    if ([double]::IsNaN($sz)) { Throw-PhpError 'ValueError' ($gdFn + '(): Argument #1 ($size) must be finite') }
+                    if ([double]::IsInfinity($sz) -or $sz -lt -33554432.0 -or $sz -gt 33554431.0) { Throw-PhpError 'ValueError' ($gdFn + '(): Argument #1 ($size) must be between -33554432 and 33554431') }
+                    $ang = ConvertTo-PhpGdFloat $callArgs[1] $gdFn 2 'angle'
+                    $fPath = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[2] $gdFn 3 'font_filename')
+                    if ($fPath.IndexOf([char]0) -ge 0) { Throw-PhpError 'ValueError' ($gdFn + '(): Argument #3 ($font_filename) must not contain any null bytes') }
+                    $resolvedFont = Resolve-PhpFilesystemPath $fPath $false
+                    $txtStr = [System.Text.Encoding]::UTF8.GetString((ConvertTo-PhpBuiltinBytes $callArgs[3] $gdFn 4 'string').ToArray())
+                    [string]$ttfErr = $null
+                    $box = [AllPhp.GdCore.GdCodec]::TtfBoxOrText($null, $sz, $ang, 0, 0, 0, $resolvedFont, $txtStr, $false, [ref]$ttfErr)
+                    if ($null -eq $box) {
+                        Write-PhpDiagnostic 2 ($gdFn + '(): ' + $ttfErr)
+                        return $false
+                    }
+                    $arr = New-PhpArray
+                    foreach ($bv in $box) { Set-PhpArrayItem $arr $null ([long]$bv) $true }
+                    return $arr
+                }
+                { $_ -in @('imagettftext','imagefttext') } {
+                    if ($callArgs.Count -lt 8 -or $callArgs.Count -gt 9) { Throw-PhpError 'ArgumentCountError' ($gdFn + '() expects between 8 and 9 arguments, ' + $callArgs.Count + ' given') }
+                    $im = Resolve-PhpGdImageArg $callArgs[0] $gdFn 1 'image'
+                    $sz = ConvertTo-PhpGdFloat $callArgs[1] $gdFn 2 'size'
+                    if ([double]::IsNaN($sz)) { Throw-PhpError 'ValueError' ($gdFn + '(): Argument #2 ($size) must be finite') }
+                    if ([double]::IsInfinity($sz) -or $sz -lt -33554432.0 -or $sz -gt 33554431.0) { Throw-PhpError 'ValueError' ($gdFn + '(): Argument #2 ($size) must be between -33554432 and 33554431') }
+                    $ang = ConvertTo-PhpGdFloat $callArgs[2] $gdFn 3 'angle'
+                    $px = Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[3] $gdFn 4 'x' $true)
+                    $py = Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[4] $gdFn 5 'y' $true)
+                    $col = Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[5] $gdFn 6 'color' $true)
+                    $fPath = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[6] $gdFn 7 'font_filename')
+                    if ($fPath.IndexOf([char]0) -ge 0) { Throw-PhpError 'ValueError' ($gdFn + '(): Argument #7 ($font_filename) must not contain any null bytes') }
+                    $resolvedFont = Resolve-PhpFilesystemPath $fPath $false
+                    $txtStr = [System.Text.Encoding]::UTF8.GetString((ConvertTo-PhpBuiltinBytes $callArgs[7] $gdFn 8 'text').ToArray())
+                    [string]$ttfErr = $null
+                    $box = [AllPhp.GdCore.GdCodec]::TtfBoxOrText($im, $sz, $ang, $px, $py, $col, $resolvedFont, $txtStr, $true, [ref]$ttfErr)
+                    if ($null -eq $box) {
+                        Write-PhpDiagnostic 2 ($gdFn + '(): ' + $ttfErr)
+                        return $false
+                    }
+                    $arr = New-PhpArray
+                    foreach ($bv in $box) { Set-PhpArrayItem $arr $null ([long]$bv) $true }
+                    return $arr
+                }
+                { $_ -in @('imagecopy','imagecopymerge','imagecopymergegray') } {
+                    $reqA = if ($gdFn -ceq 'imagecopy') { 8 } else { 9 }
+                    if ($callArgs.Count -ne $reqA) { Throw-PhpError 'ArgumentCountError' ($gdFn + '() expects exactly ' + $reqA + ' arguments, ' + $callArgs.Count + ' given') }
+                    $dst = Resolve-PhpGdImageArg $callArgs[0] $gdFn 1 'dst_image'
+                    $src = Resolve-PhpGdImageArg $callArgs[1] $gdFn 2 'src_image'
+                    $dx = Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[2] $gdFn 3 'dst_x' $true)
+                    $dy = Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[3] $gdFn 4 'dst_y' $true)
+                    $sx = Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[4] $gdFn 5 'src_x' $true)
+                    $sy = Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[5] $gdFn 6 'src_y' $true)
+                    $sw = Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[6] $gdFn 7 'src_width' $true)
+                    $sh = Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[7] $gdFn 8 'src_height' $true)
+                    $pct = if ($reqA -eq 9) { Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[8] $gdFn 9 'pct' $true) } else { 100 }
+                    $dst.CopyFrom($src, $dx, $dy, $sx, $sy, $sw, $sh, $pct, ($gdFn -ceq 'imagecopymergegray'))
+                    return $true
+                }
+                { $_ -in @('imagecopyresized','imagecopyresampled') } {
+                    if ($callArgs.Count -ne 10) { Throw-PhpError 'ArgumentCountError' ($gdFn + '() expects exactly 10 arguments, ' + $callArgs.Count + ' given') }
+                    $dst = Resolve-PhpGdImageArg $callArgs[0] $gdFn 1 'dst_image'
+                    $src = Resolve-PhpGdImageArg $callArgs[1] $gdFn 2 'src_image'
+                    $dx = Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[2] $gdFn 3 'dst_x' $true)
+                    $dy = Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[3] $gdFn 4 'dst_y' $true)
+                    $sx = Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[4] $gdFn 5 'src_x' $true)
+                    $sy = Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[5] $gdFn 6 'src_y' $true)
+                    $dwL = Get-PhpGdInt64Arg $callArgs[6] $gdFn 7 'dst_width' $true
+                    $dhL = Get-PhpGdInt64Arg $callArgs[7] $gdFn 8 'dst_height' $true
+                    $swL = Get-PhpGdInt64Arg $callArgs[8] $gdFn 9 'src_width' $true
+                    $shL = Get-PhpGdInt64Arg $callArgs[9] $gdFn 10 'src_height' $true
+                    if ($dwL -le 0) { Throw-PhpError 'ValueError' ($gdFn + '(): Argument #7 ($dst_width) must be greater than 0') }
+                    if ($dhL -le 0) { Throw-PhpError 'ValueError' ($gdFn + '(): Argument #8 ($dst_height) must be greater than 0') }
+                    if ($swL -le 0) { Throw-PhpError 'ValueError' ($gdFn + '(): Argument #9 ($src_width) must be greater than 0') }
+                    if ($shL -le 0) { Throw-PhpError 'ValueError' ($gdFn + '(): Argument #10 ($src_height) must be greater than 0') }
+                    $dw = Clamp-PhpGdInt32 $dwL
+                    $dh = Clamp-PhpGdInt32 $dhL
+                    $sw = Clamp-PhpGdInt32 $swL
+                    $sh = Clamp-PhpGdInt32 $shL
+                    $dst.CopyResized($src, $dx, $dy, $sx, $sy, $dw, $dh, $sw, $sh, ($gdFn -ceq 'imagecopyresampled'))
+                    return $true
+                }
+                'imagerotate' {
+                    if ($callArgs.Count -ne 3) { Throw-PhpError 'ArgumentCountError' ('imagerotate() expects exactly 3 arguments, ' + $callArgs.Count + ' given') }
+                    $im = Resolve-PhpGdImageArg $callArgs[0] 'imagerotate' 1 'image'
+                    $ang = ConvertTo-PhpGdFloat $callArgs[1] 'imagerotate' 2 'angle'
+                    if ([double]::IsNaN($ang) -or [double]::IsInfinity($ang)) { Throw-PhpError 'ValueError' 'imagerotate(): Argument #2 ($angle) must be finite' }
+                    if ($ang -lt -21474836.0 -or $ang -gt 21474836.0) { Throw-PhpError 'ValueError' 'imagerotate(): Argument #2 ($angle) must be between -21474836 and 21474836' }
+                    $bg = Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[2] 'imagerotate' 3 'background_color' $true)
+                    Sync-PhpGdAllocSetup
+                    $out = $im.Rotate($ang, $bg)
+                    Test-PhpGdAllocFailure
+                    if ($null -eq $out) { return $false }
+                    return (New-PhpGdImageObject $out)
+                }
+                'imageflip' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ('imageflip() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $im = Resolve-PhpGdImageArg $callArgs[0] 'imageflip' 1 'image'
+                    $mode = [int](ConvertTo-PhpBuiltinInteger $callArgs[1] 'imageflip' 2 'mode')
+                    if ($mode -notin @(1,2,3)) { Throw-PhpError 'ValueError' 'imageflip(): Argument #2 ($mode) must be one of IMG_FLIP_HORIZONTAL, IMG_FLIP_VERTICAL, or IMG_FLIP_BOTH' }
+                    $im.Flip($mode)
+                    return $true
+                }
+                'imagecrop' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ('imagecrop() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $im = Resolve-PhpGdImageArg $callArgs[0] 'imagecrop' 1 'image'
+                    $rectArr = Assert-PhpBuiltinArrayArg $callArgs[1] 'imagecrop' 2 'rectangle'
+                    $rxL = [long]0; $ryL = [long]0; $rwL = [long]0; $rhL = [long]0
+                    $foundKeys = 0
+                    foreach ($k in @($rectArr.Items.Keys)) {
+                        $kn = Get-PhpKeyHostText $k
+                        if ($kn -in @('x','y','width','height')) {
+                            $rv = $rectArr.Items[$k]; if (Is-PhpRefCell $rv) { $rv = $rv.Value }
+                            $iv = if ($rv -is [long] -or $rv -is [int]) { [long]$rv }
+                                  elseif ($rv -is [double]) { [long]$rv }
+                                  elseif ($rv -is [bool]) { [long]($(if ($rv) { 1 } else { 0 })) }
+                                  elseif ($null -eq $rv) { [long]0 }
+                                  elseif (Is-PhpStringValue $rv) { $ht = Get-PhpHostText $rv; if ($ht -match '^\s*([+-]?\d+)') { [long]$Matches[1] } else { [long]0 } }
+                                  else { [long]0 }
+                            if ($kn -ceq 'x') { $rxL = $iv; $foundKeys = $foundKeys -bor 1 }
+                            elseif ($kn -ceq 'y') { $ryL = $iv; $foundKeys = $foundKeys -bor 2 }
+                            elseif ($kn -ceq 'width') { $rwL = $iv; $foundKeys = $foundKeys -bor 4 }
+                            elseif ($kn -ceq 'height') { $rhL = $iv; $foundKeys = $foundKeys -bor 8 }
+                        }
+                    }
+                    if ($foundKeys -ne 15) {
+                        Write-PhpDiagnostic 2 'imagecrop(): Missing x, y, width, or height key in rectangle array'
+                        return $false
+                    }
+                    $xEnd = $rxL + $rwL
+                    if ($xEnd -gt 2147483647) { Throw-PhpError 'ValueError' 'imagecrop(): Argument #2 ($rectangle) overflow with "x" and "width" keys' }
+                    if ($xEnd -lt -2147483648) { Throw-PhpError 'ValueError' 'imagecrop(): Argument #2 ($rectangle) underflow with "x" and "width" keys' }
+                    $yEnd = $ryL + $rhL
+                    if ($yEnd -gt 2147483647) { Throw-PhpError 'ValueError' 'imagecrop(): Argument #2 ($rectangle) overflow with "y" and "height" keys' }
+                    if ($yEnd -lt -2147483648) { Throw-PhpError 'ValueError' 'imagecrop(): Argument #2 ($rectangle) underflow with "y" and "height" keys' }
+                    if ($rwL -le 0 -or $rhL -le 0) {
+                        Write-PhpDiagnostic 2 "imagecrop(): One parameter to a memory allocation multiplication is negative or zero, failing operation gracefully`n"
+                        return $false
+                    }
+                    if (($rwL * $rhL) -gt 536870911) {
+                        Write-PhpDiagnostic 2 "imagecrop(): Product of memory allocation multiplication would exceed INT_MAX, failing operation gracefully`n"
+                        return $false
+                    }
+                    Sync-PhpGdAllocSetup
+                    $out = $im.Crop((Clamp-PhpGdInt32 $rxL), (Clamp-PhpGdInt32 $ryL), [int]$rwL, [int]$rhL)
+                    Test-PhpGdAllocFailure
+                    if ($null -eq $out) { return $false }
+                    return (New-PhpGdImageObject $out)
+                }
+                'imagecropauto' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 4) { Throw-PhpError 'ArgumentCountError' ('imagecropauto() expects between 1 and 4 arguments, ' + $callArgs.Count + ' given') }
+                    $im = Resolve-PhpGdImageArg $callArgs[0] 'imagecropauto' 1 'image'
+                    $mode = if ($callArgs.Count -ge 2) { Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[1] 'imagecropauto' 2 'mode' $true) } else { 0 }
+                    $thr = if ($callArgs.Count -ge 3) { ConvertTo-PhpGdFloat $callArgs[2] 'imagecropauto' 3 'threshold' } else { 0.5 }
+                    $col = if ($callArgs.Count -ge 4) { Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[3] 'imagecropauto' 4 'color' $true) } else { -1 }
+                    if ($mode -lt 0 -or $mode -gt 5) { Throw-PhpError 'ValueError' 'imagecropauto(): Argument #2 ($mode) must be a valid IMG_CROP_* constant' }
+                    if ($mode -eq 5 -and ($col -lt 0 -or (-not $im.IsTrueColor -and $col -ge $im.PaletteCount))) {
+                        Throw-PhpError 'ValueError' 'imagecropauto(): Argument #4 ($color) must be greater than or equal to 0 when using the threshold mode'
+                    }
+                    Sync-PhpGdAllocSetup
+                    $out = $im.CropAuto($mode, $thr, $col)
+                    Test-PhpGdAllocFailure
+                    if ($null -eq $out) { return $false }
+                    return (New-PhpGdImageObject $out)
+                }
+                'imagescale' {
+                    if ($callArgs.Count -lt 2 -or $callArgs.Count -gt 4) { Throw-PhpError 'ArgumentCountError' ('imagescale() expects between 2 and 4 arguments, ' + $callArgs.Count + ' given') }
+                    $im = Resolve-PhpGdImageArg $callArgs[0] 'imagescale' 1 'image'
+                    $nwL = Get-PhpGdInt64Arg $callArgs[1] 'imagescale' 2 'width' $true
+                    $nhL = if ($callArgs.Count -ge 3) { Get-PhpGdInt64Arg $callArgs[2] 'imagescale' 3 'height' $true } else { [long]-1 }
+                    $mode = if ($callArgs.Count -ge 4) { Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[3] 'imagescale' 4 'mode' $true) } else { 3 }
+                    if ($nwL -lt 0 -and $nhL -lt 0) { Throw-PhpError 'ValueError' 'Argument #2 ($width) and argument #3 ($height) cannot be both negative' }
+                    if ($mode -lt 0 -or $mode -gt 21) { Throw-PhpError 'ValueError' 'imagescale(): Argument #4 ($mode) must be one of the GD_* constants' }
+                    if ($nwL -ne -1) {
+                        if ($nwL -gt 2147483647 -and $nhL -eq -1) { Throw-PhpError 'ValueError' 'imagescale(): Argument #2 ($width) must be less than or equal to 2147483647' }
+                        if ($nwL -le 0 -or $nwL -gt 2147483647) { Throw-PhpError 'ValueError' 'imagescale(): Argument #2 ($width) must be between 1 and 2147483647' }
+                    }
+                    if ($nhL -ne -1) {
+                        if ($nhL -gt 2147483647 -and $nwL -eq -1) { Throw-PhpError 'ValueError' 'imagescale(): Argument #3 ($height) must be less than or equal to 2147483647' }
+                        if ($nhL -le 0 -or $nhL -gt 2147483647) { Throw-PhpError 'ValueError' 'imagescale(): Argument #3 ($height) must be between 1 and 2147483647' }
+                    }
+                    Sync-PhpGdAllocSetup
+                    $out = $im.Scale((Clamp-PhpGdInt32 $nwL), (Clamp-PhpGdInt32 $nhL), $mode)
+                    Test-PhpGdAllocFailure
+                    if ($null -eq $out) { return $false }
+                    return (New-PhpGdImageObject $out)
+                }
+                'imageaffine' {
+                    if ($callArgs.Count -lt 2 -or $callArgs.Count -gt 3) { Throw-PhpError 'ArgumentCountError' ('imageaffine() expects between 2 and 3 arguments, ' + $callArgs.Count + ' given') }
+                    $im = Resolve-PhpGdImageArg $callArgs[0] 'imageaffine' 1 'image'
+                    $mArr = Assert-PhpBuiltinArrayArg $callArgs[1] 'imageaffine' 2 'affine'
+                    if ($mArr.Items.Count -lt 6) {
+                        Write-PhpDiagnostic 2 'imageaffine(): Affine array must have six elements'
+                        return $false
+                    }
+                    $mat = [double[]]::new(6)
+                    $mi = 0
+                    foreach ($k in @($mArr.Items.Keys)) {
+                        if ($mi -lt 6) {
+                            $mv = ConvertTo-PhpGdFloat $mArr.Items[$k] 'imageaffine' 2 'affine'
+                            if ([double]::IsNaN($mv) -or [double]::IsInfinity($mv) -or $mv -lt -2147483648.0 -or $mv -gt 2147483647.0) {
+                                Throw-PhpError 'ValueError' ('imageaffine(): Argument #2 ($affine) element ' + $mi + ' must be between -2147483648 and 2147483647')
+                            }
+                            $mat[$mi] = $mv
+                        }
+                        $mi++
+                    }
+                    $hasClip = $false; $cx = 0; $cy = 0; $cw = 0; $ch = 0
+                    if ($callArgs.Count -ge 3 -and $null -ne $callArgs[2]) {
+                        $cArr = Assert-PhpBuiltinArrayArg $callArgs[2] 'imageaffine' 3 'clip'
+                        $hasClip = $true
+                        foreach ($k in @($cArr.Items.Keys)) {
+                            $kn = Get-PhpKeyHostText $k
+                            if ($kn -ceq 'x') { $cx = Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $cArr.Items[$k] 'imageaffine' 3 'clip' $true) }
+                            elseif ($kn -ceq 'y') { $cy = Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $cArr.Items[$k] 'imageaffine' 3 'clip' $true) }
+                            elseif ($kn -ceq 'width') { $cw = Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $cArr.Items[$k] 'imageaffine' 3 'clip' $true) }
+                            elseif ($kn -ceq 'height') { $ch = Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $cArr.Items[$k] 'imageaffine' 3 'clip' $true) }
+                        }
+                    }
+                    Sync-PhpGdAllocSetup
+                    $out = $im.Affine($mat, $hasClip, $cx, $cy, $cw, $ch)
+                    Test-PhpGdAllocFailure
+                    if ($null -eq $out) { return $false }
+                    return (New-PhpGdImageObject $out)
+                }
+                'imageaffinematrixget' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ('imageaffinematrixget() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $atype = Clamp-PhpGdInt32 (Get-PhpGdInt64Arg $callArgs[0] 'imageaffinematrixget' 1 'type' $true)
+                    $opt = $callArgs[1]; if (Is-PhpRefCell $opt) { $opt = $opt.Value }
+                    $m = $null
+                    if ($atype -eq 0 -or $atype -eq 1) {
+                        $ox = [double]0.0; $oy = [double]0.0
+                        if (Is-PhpArray $opt) {
+                            foreach ($k in @($opt.Items.Keys)) {
+                                $kn = Get-PhpKeyHostText $k
+                                if ($kn -ceq 'x') { $ox = ConvertTo-PhpGdFloat $opt.Items[$k] 'imageaffinematrixget' 2 'options' }
+                                elseif ($kn -ceq 'y') { $oy = ConvertTo-PhpGdFloat $opt.Items[$k] 'imageaffinematrixget' 2 'options' }
+                            }
+                        } else {
+                            Throw-PhpError 'TypeError' 'imageaffinematrixget(): Argument #2 ($options) must be of type array when using translate or scale'
+                        }
+                        if ($atype -eq 0) { $m = @([double]1.0, [double]0.0, [double]0.0, [double]1.0, $ox, $oy) }
+                        else { $m = @($ox, [double]0.0, [double]0.0, $oy, [double]0.0, [double]0.0) }
+                    } elseif ($atype -in @(2,3,4)) {
+                        $ang = if (Is-PhpArray $opt) {
+                            Throw-PhpError 'TypeError' 'imageaffinematrixget(): Argument #2 ($options) must be of type int|float, array given'
+                        } elseif (Is-PhpObject $opt) {
+                            Write-PhpDiagnostic 2 ('Object of class ' + $opt.Class + ' could not be converted to float')
+                            [double]1.0
+                        } elseif ($opt -is [double]) {
+                            [double]$opt
+                        } elseif ($opt -is [long] -or $opt -is [int]) {
+                            [double]$opt
+                        } elseif ($opt -is [bool]) {
+                            if ($opt) { [double]1.0 } else { [double]0.0 }
+                        } elseif ($null -eq $opt) {
+                            [double]0.0
+                        } elseif (Is-PhpStringValue $opt) {
+                            $numA = ConvertFrom-PhpNumericString $opt $false
+                            if ($null -ne $numA) { [double]$numA } else { [double]0.0 }
+                        } else {
+                            ConvertTo-PhpGdFloat $opt 'imageaffinematrixget' 2 'options'
+                        }
+                        $rad = $ang * [Math]::PI / 180.0
+                        if ($atype -eq 2) {
+                            $c = [Math]::Cos($rad); $s = [Math]::Sin($rad)
+                            $m = @($c, $s, (-$s), $c, [double]0.0, [double]0.0)
+                        } elseif ($atype -eq 3) {
+                            $m = @([double]1.0, [double]0.0, [Math]::Tan($rad), [double]1.0, [double]0.0, [double]0.0)
+                        } else {
+                            $m = @([double]1.0, [Math]::Tan($rad), [double]0.0, [double]1.0, [double]0.0, [double]0.0)
+                        }
+                    } else {
+                        Throw-PhpError 'ValueError' 'imageaffinematrixget(): Argument #1 ($type) must be a valid element type'
+                    }
+                    $res = New-PhpArray
+                    foreach ($mv in $m) { Set-PhpArrayItem $res $null ([double]$mv) $true }
+                    return $res
+                }
+                'imageaffinematrixconcat' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ('imageaffinematrixconcat() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $a1 = Assert-PhpBuiltinArrayArg $callArgs[0] 'imageaffinematrixconcat' 1 'matrix1'
+                    $a2 = Assert-PhpBuiltinArrayArg $callArgs[1] 'imageaffinematrixconcat' 2 'matrix2'
+                    if ($a1.Items.Count -ne 6) {
+                        Throw-PhpError 'ValueError' 'imageaffinematrixconcat(): Argument #1 ($matrix1) must have 6 elements'
+                    }
+                    if ($a2.Items.Count -ne 6) {
+                        Throw-PhpError 'ValueError' 'imageaffinematrixconcat(): Argument #2 ($matrix2) must have 6 elements'
+                    }
+                    $m1 = [double[]]::new(6); $m2 = [double[]]::new(6)
+                    $i = 0; foreach ($k in @($a1.Items.Keys)) { $m1[$i++] = ConvertTo-PhpGdFloat $a1.Items[$k] 'imageaffinematrixconcat' 1 'matrix1' }
+                    $i = 0; foreach ($k in @($a2.Items.Keys)) { $m2[$i++] = ConvertTo-PhpGdFloat $a2.Items[$k] 'imageaffinematrixconcat' 2 'matrix2' }
+                    $res = New-PhpArray
+                    Set-PhpArrayItem $res $null ([double]($m1[0]*$m2[0] + $m1[1]*$m2[2])) $true
+                    Set-PhpArrayItem $res $null ([double]($m1[0]*$m2[1] + $m1[1]*$m2[3])) $true
+                    Set-PhpArrayItem $res $null ([double]($m1[2]*$m2[0] + $m1[3]*$m2[2])) $true
+                    Set-PhpArrayItem $res $null ([double]($m1[2]*$m2[1] + $m1[3]*$m2[3])) $true
+                    Set-PhpArrayItem $res $null ([double]($m1[4]*$m2[0] + $m1[5]*$m2[2] + $m2[4])) $true
+                    Set-PhpArrayItem $res $null ([double]($m1[4]*$m2[1] + $m1[5]*$m2[3] + $m2[5])) $true
+                    return $res
+                }
+                'imagefilter' {
+                    if ($callArgs.Count -lt 2) { Throw-PhpError 'TypeError' 'Wrong parameter count for imagefilter()' }
+                    $im = Resolve-PhpGdImageArg $callArgs[0] 'imagefilter' 1 'image'
+                    $ftypeL = Get-PhpGdInt64Arg $callArgs[1] 'imagefilter' 2 'filter' $true
+                    if ($ftypeL -lt 0 -or $ftypeL -gt 12) {
+                        Throw-PhpError 'ValueError' 'imagefilter(): Argument #2 ($filter) must be one of the IMG_FILTER_* filter constants'
+                    }
+                    $ftype = [int]$ftypeL
+                    $fArgs = [System.Collections.Generic.List[double]]::new()
+                    for ($fi = 2; $fi -lt $callArgs.Count; $fi++) {
+                        if ($ftype -eq 10) {
+                            [void]$fArgs.Add((ConvertTo-PhpGdFloat $callArgs[$fi] 'imagefilter' ($fi + 1) 'args'))
+                        } else {
+                            $iv = Get-PhpGdInt64Arg $callArgs[$fi] 'imagefilter' ($fi + 1) 'args' $true
+                            if ($ftype -eq 12 -and ($fi -eq 2 -or $fi -eq 3) -and ($iv -lt 0 -or $iv -gt 2147483647)) {
+                                Throw-PhpError 'ValueError' ('imagefilter(): Argument #' + ($fi + 1) + ' must be between 0 and 2147483647')
+                            }
+                            [void]$fArgs.Add([double](Clamp-PhpGdInt32 $iv))
+                        }
+                    }
+                    return ([bool]$im.ApplyFilter($ftype, $fArgs.ToArray()))
+                }
+                'imageconvolution' {
+                    if ($callArgs.Count -ne 4) { Throw-PhpError 'ArgumentCountError' ('imageconvolution() expects exactly 4 arguments, ' + $callArgs.Count + ' given') }
+                    $im = Resolve-PhpGdImageArg $callArgs[0] 'imageconvolution' 1 'image'
+                    $mArr = Assert-PhpBuiltinArrayArg $callArgs[1] 'imageconvolution' 2 'matrix'
+                    $div = ConvertTo-PhpGdFloat $callArgs[2] 'imageconvolution' 3 'divisor'
+                    $off = ConvertTo-PhpGdFloat $callArgs[3] 'imageconvolution' 4 'offset'
+                    if ([double]::IsNaN($div) -or [double]::IsInfinity($div)) { Throw-PhpError 'ValueError' 'imageconvolution(): Argument #3 ($divisor) must be finite' }
+                    if (([float]$div) -eq 0.0) { Throw-PhpError 'ValueError' 'imageconvolution(): Argument #3 ($divisor) must not be 0' }
+                    if ([double]::IsNaN($off) -or [double]::IsInfinity($off)) { Throw-PhpError 'ValueError' 'imageconvolution(): Argument #4 ($offset) must be finite' }
+                    if ($mArr.Items.Count -ne 3) { Throw-PhpError 'ValueError' 'imageconvolution(): Argument #2 ($matrix) must be a 3x3 array' }
+                    $mat = New-Object 'double[,]' 3, 3
+                    for ($ry = 0; $ry -lt 3; $ry++) {
+                        $rowKey = New-PhpIntegerKey ([long]$ry)
+                        if (-not $mArr.Items.Contains($rowKey)) {
+                            Throw-PhpError 'ValueError' ('imageconvolution(): Argument #2 ($matrix) must be a 3x3 array, matrix[' + $ry + '] cannot be found (missing integer key)')
+                        }
+                        $rowArr = Assert-PhpBuiltinArrayArg $mArr.Items[$rowKey] 'imageconvolution' 2 'matrix'
+                        if ($rowArr.Items.Count -ne 3) {
+                            Throw-PhpError 'ValueError' ('imageconvolution(): Argument #2 ($matrix) must be a 3x3 array, matrix[' + $ry + '] only has ' + $rowArr.Items.Count + ' elements')
+                        }
+                        for ($rx = 0; $rx -lt 3; $rx++) {
+                            $colKey = New-PhpIntegerKey ([long]$rx)
+                            if (-not $rowArr.Items.Contains($colKey)) {
+                                Throw-PhpError 'ValueError' ('imageconvolution(): Argument #2 ($matrix) must be a 3x3 array, matrix[' + $ry + '][' + $rx + '] cannot be found (missing integer key)')
+                            }
+                            $mat[$ry, $rx] = ConvertTo-PhpGdFloat $rowArr.Items[$colKey] 'imageconvolution' 2 'matrix'
+                        }
+                    }
+                    return ([bool]$im.Convolution($mat, $div, $off))
+                }
+                'imagegammacorrect' {
+                    if ($callArgs.Count -ne 3) { Throw-PhpError 'ArgumentCountError' ('imagegammacorrect() expects exactly 3 arguments, ' + $callArgs.Count + ' given') }
+                    $im = Resolve-PhpGdImageArg $callArgs[0] 'imagegammacorrect' 1 'image'
+                    $ig = ConvertTo-PhpGdFloat $callArgs[1] 'imagegammacorrect' 2 'input_gamma'
+                    $og = ConvertTo-PhpGdFloat $callArgs[2] 'imagegammacorrect' 3 'output_gamma'
+                    if ($ig -le 0.0) { Throw-PhpError 'ValueError' 'imagegammacorrect(): Argument #2 ($input_gamma) must be greater than 0' }
+                    if ([double]::IsNaN($ig) -or [double]::IsInfinity($ig)) { Throw-PhpError 'ValueError' 'imagegammacorrect(): Argument #2 ($input_gamma) must be finite' }
+                    if ($og -le 0.0) { Throw-PhpError 'ValueError' 'imagegammacorrect(): Argument #3 ($output_gamma) must be greater than 0' }
+                    if ([double]::IsNaN($og) -or [double]::IsInfinity($og)) { Throw-PhpError 'ValueError' 'imagegammacorrect(): Argument #3 ($output_gamma) must be finite' }
+                    $im.GammaCorrect($ig, $og)
+                    return $true
+                }
+            }
+            return $false
         }
         function Apply-PhpTidyConfig($doc, $cfgVal, [string]$caller, [int]$argPos, [bool]$throwOnOb) {
             $doc.Config = [AllPhp.TidyCore.TidyEngine]::CreateDefaultConfig()
@@ -5606,7 +6951,45 @@
             $hasDisabled = ($state.ContainsKey('DisabledFunctions') -and $null -ne $state['DisabledFunctions'] -and $state['DisabledFunctions'].Count -gt 0)
             if (-not $hasDisabled -and -not $state.Functions.ContainsKey($name)) {
                 $fnLow = [AllPhp.ValidTextSymbols.Comparers]::LowerAscii($name)
-                if ($fnLow -ceq 'ob_start' -or $fnLow -ceq 'ob_get_clean' -or $fnLow -ceq 'ob_get_contents' -or $fnLow -ceq 'ob_clean' -or $fnLow -ceq 'var_dump' -or $fnLow -ceq 'str_replace' -or $fnLow -ceq 'dechex') {
+                if ($fnLow -ceq 'imagecolorat' -and $argCnt -eq 3) {
+                    $g0 = $callArgs[0]; $g1 = $callArgs[1]; $g2 = $callArgs[2]
+                    if ($g0 -is [pscustomobject] -and $g0.PSObject.Properties['PhpGdImage'] -and $null -ne $g0.PhpGdImage -and $g1 -is [long] -and $g2 -is [long]) {
+                        $gdFast = $g0.PhpGdImage
+                        if ($g1 -ge 0 -and $g1 -lt $gdFast.Width -and $g2 -ge 0 -and $g2 -lt $gdFast.Height) {
+                            $state['DiscardPendingCall'] = $false
+                            if ($gdFast.IsTrueColor) { return [long]$gdFast.Tpels[[int]$g2 * $gdFast.Width + [int]$g1] }
+                            return [long]$gdFast.Pixels[[int]$g2 * $gdFast.Width + [int]$g1]
+                        }
+                    }
+                } elseif ($fnLow -ceq 'imagesetpixel' -and $argCnt -eq 4) {
+                    $g0 = $callArgs[0]; $g1 = $callArgs[1]; $g2 = $callArgs[2]; $g3 = $callArgs[3]
+                    if ($g0 -is [pscustomobject] -and $g0.PSObject.Properties['PhpGdImage'] -and $null -ne $g0.PhpGdImage -and $g1 -is [long] -and $g2 -is [long] -and $g3 -is [long]) {
+                        if ($g1 -ge -2147483648 -and $g1 -le 2147483647 -and $g2 -ge -2147483648 -and $g2 -le 2147483647 -and $g3 -ge -2147483648 -and $g3 -le 2147483647) {
+                            $state['DiscardPendingCall'] = $false
+                            $g0.PhpGdImage.SetPixel([int]$g1, [int]$g2, [int]$g3)
+                            return $true
+                        }
+                    }
+                } elseif ($fnLow -ceq 'imagesx' -and $argCnt -eq 1) {
+                    $g0 = $callArgs[0]
+                    if ($g0 -is [pscustomobject] -and $g0.PSObject.Properties['PhpGdImage'] -and $null -ne $g0.PhpGdImage) {
+                        $state['DiscardPendingCall'] = $false
+                        return [long]$g0.PhpGdImage.Width
+                    }
+                } elseif ($fnLow -ceq 'imagesy' -and $argCnt -eq 1) {
+                    $g0 = $callArgs[0]
+                    if ($g0 -is [pscustomobject] -and $g0.PSObject.Properties['PhpGdImage'] -and $null -ne $g0.PhpGdImage) {
+                        $state['DiscardPendingCall'] = $false
+                        return [long]$g0.PhpGdImage.Height
+                    }
+                } elseif ($fnLow -ceq 'imageistruecolor' -and $argCnt -eq 1) {
+                    $g0 = $callArgs[0]
+                    if ($g0 -is [pscustomobject] -and $g0.PSObject.Properties['PhpGdImage'] -and $null -ne $g0.PhpGdImage) {
+                        $state['DiscardPendingCall'] = $false
+                        return ([bool]$g0.PhpGdImage.IsTrueColor)
+                    }
+                }
+                if ($fnLow -ceq 'ob_start' -or $fnLow -ceq 'ob_get_clean' -or $fnLow -ceq 'ob_get_contents' -or $fnLow -ceq 'ob_clean' -or $fnLow -ceq 'var_dump' -or $fnLow -ceq 'str_replace' -or $fnLow -ceq 'dechex' -or $fnLow -ceq 'decbin') {
                     $hasNamed = $false
                     for ($ai = 0; $ai -lt $argCnt; $ai++) {
                         $ca = $callArgs[$ai]
@@ -5618,6 +7001,10 @@
                         if ($fnLow -ceq 'dechex' -and $argCnt -eq 1 -and $callArgs[0] -is [long]) {
                             $state['DiscardPendingCall'] = $false
                             return ([AllPhp.ByteValues.PhpBytes]::FromUtf8([Convert]::ToString([long]$callArgs[0], 16)))
+                        }
+                        if ($fnLow -ceq 'decbin' -and $argCnt -eq 1 -and $callArgs[0] -is [long]) {
+                            $state['DiscardPendingCall'] = $false
+                            return ([AllPhp.ByteValues.PhpBytes]::FromUtf8([Convert]::ToString([long]$callArgs[0], 2)))
                         }
                         if ($fnLow -ceq 'ob_start' -and $argCnt -eq 0) {
                             $state['DiscardPendingCall'] = $false
@@ -7164,14 +8551,14 @@
                 'extension_loaded' {
                     if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('extension_loaded() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
                     $extName = (Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'extension_loaded' 1 'extension')).ToLowerInvariant()
-                    return ($extName -in @('bcmath','bz2','calendar','core','ctype','date','dba','enchant','exif','fileinfo','filter','gettext','gmp','hash','iconv','json','libxml','mbstring','pcre','pdo','pdo_sqlite','posix','random','readline','reflection','session','shmop','simplexml','sockets','spl','sqlite3','standard','sysvmsg','sysvsem','sysvshm','tidy','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib'))
+                    return ($extName -in @('bcmath','bz2','calendar','core','ctype','date','dba','enchant','exif','fileinfo','filter','gd','gettext','gmp','hash','iconv','json','libxml','mbstring','pcre','pdo','pdo_sqlite','posix','random','readline','reflection','session','shmop','simplexml','sockets','spl','sqlite3','standard','sysvmsg','sysvsem','sysvshm','tidy','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib'))
                 }
                 'get_loaded_extensions' {
                     if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('get_loaded_extensions() expects at most 1 argument, ' + $callArgs.Count + ' given') }
                     $zendExt = if ($callArgs.Count -eq 1) { ConvertTo-PhpBuiltinBoolean $callArgs[0] 'get_loaded_extensions' 1 'zend_extensions' } else { $false }
                     $arr = New-PhpArray
                     if (-not $zendExt) {
-                        foreach ($en in @('Core','bcmath','bz2','calendar','ctype','date','dba','enchant','exif','fileinfo','filter','gettext','gmp','hash','iconv','json','libxml','mbstring','pcre','PDO','pdo_sqlite','posix','random','readline','Reflection','session','shmop','SimpleXML','sockets','SPL','sqlite3','standard','sysvmsg','sysvsem','sysvshm','tidy','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib')) {
+                        foreach ($en in @('Core','bcmath','bz2','calendar','ctype','date','dba','enchant','exif','fileinfo','filter','gd','gettext','gmp','hash','iconv','json','libxml','mbstring','pcre','PDO','pdo_sqlite','posix','random','readline','Reflection','session','shmop','SimpleXML','sockets','SPL','sqlite3','standard','sysvmsg','sysvsem','sysvshm','tidy','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib')) {
                             Set-PhpArrayItem $arr $null (To-PhpBytes $en) $true
                         }
                     }
@@ -7723,6 +9110,7 @@
                         'sockets' { @('socket_select','socket_create_listen','socket_accept','socket_set_nonblock','socket_set_block','socket_listen','socket_close','socket_write','socket_read','socket_getsockname','socket_getpeername','socket_create','socket_connect','socket_strerror','socket_bind','socket_recv','socket_send','socket_recvfrom','socket_sendto','socket_get_option','socket_getopt','socket_set_option','socket_setopt','socket_create_pair','socket_shutdown','socket_last_error','socket_clear_error','socket_import_stream','socket_export_stream','socket_sendmsg','socket_recvmsg','socket_cmsg_space','socket_addrinfo_lookup','socket_addrinfo_connect','socket_addrinfo_bind','socket_addrinfo_explain','socket_wsaprotocol_info_export','socket_wsaprotocol_info_import','socket_wsaprotocol_info_release') }
                         'tidy' { @('tidy_parse_string','tidy_get_error_buffer','tidy_get_output','tidy_parse_file','tidy_clean_repair','tidy_repair_string','tidy_repair_file','tidy_diagnose','tidy_get_release','tidy_get_opt_doc','tidy_get_config','tidy_get_status','tidy_get_html_ver','tidy_is_xhtml','tidy_is_xml','tidy_error_count','tidy_warning_count','tidy_access_count','tidy_config_count','tidy_getopt','tidy_get_root','tidy_get_html','tidy_get_head','tidy_get_body') }
                         'enchant' { @('enchant_broker_init','enchant_broker_free','enchant_broker_get_error','enchant_broker_set_dict_path','enchant_broker_get_dict_path','enchant_broker_list_dicts','enchant_broker_request_dict','enchant_broker_request_pwl_dict','enchant_broker_free_dict','enchant_broker_dict_exists','enchant_broker_set_ordering','enchant_broker_describe','enchant_dict_quick_check','enchant_dict_check','enchant_dict_suggest','enchant_dict_add','enchant_dict_remove','enchant_dict_add_to_personal','enchant_dict_add_to_session','enchant_dict_remove_from_session','enchant_dict_is_added','enchant_dict_is_in_session','enchant_dict_store_replacement','enchant_dict_get_error','enchant_dict_describe') }
+                        'gd' { @('gd_info','imageloadfont','imagesetstyle','imagecreatetruecolor','imageistruecolor','imagetruecolortopalette','imagepalettetotruecolor','imagecolormatch','imagesetthickness','imagefilledellipse','imagefilledarc','imagealphablending','imagesavealpha','imagelayereffect','imagecolorallocatealpha','imagecolorresolvealpha','imagecolorclosestalpha','imagecolorexactalpha','imagecopyresampled','imagegrabwindow','imagegrabscreen','imagerotate','imagesettile','imagesetbrush','imagecreate','imagetypes','imagecreatefromstring','imagecreatefromgif','imagecreatefromjpeg','imagecreatefrompng','imagecreatefromxbm','imagecreatefromxpm','imagecreatefromwbmp','imagecreatefromgd','imagecreatefromgd2','imagecreatefromgd2part','imagecreatefrombmp','imagecreatefromtga','imagexbm','imagegif','imagepng','imagejpeg','imagewbmp','imagegd','imagegd2','imagebmp','imagedestroy','imagecolorallocate','imagepalettecopy','imagecolorat','imagecolorclosest','imagecolorclosesthwb','imagecolordeallocate','imagecolorresolve','imagecolorexact','imagecolorset','imagecolorsforindex','imagegammacorrect','imagesetpixel','imageline','imagedashedline','imagerectangle','imagefilledrectangle','imagearc','imageellipse','imagefilltoborder','imagefill','imagecolorstotal','imagecolortransparent','imageinterlace','imagepolygon','imageopenpolygon','imagefilledpolygon','imagefontwidth','imagefontheight','imagechar','imagecharup','imagestring','imagestringup','imagecopy','imagecopymerge','imagecopymergegray','imagecopyresized','imagesx','imagesy','imagesetclip','imagegetclip','imageftbbox','imagefttext','imagettfbbox','imagettftext','imagefilter','imageconvolution','imageflip','imageantialias','imagecrop','imagecropauto','imagescale','imageaffine','imageaffinematrixget','imageaffinematrixconcat','imagegetinterpolation','imagesetinterpolation','imageresolution') }
                         default { $null }
                     }
                     if ($null -eq $modList) { return $false }
@@ -9698,6 +11086,11 @@
                     Assert-PhpStringBuiltinArity 'dechex' $callArgs 1 1
                     $num = ConvertTo-PhpBuiltinInteger $callArgs[0] 'dechex' 1 'num'
                     return (To-PhpBytes ([Convert]::ToString($num, 16)))
+                }
+                'decbin' {
+                    Assert-PhpStringBuiltinArity 'decbin' $callArgs 1 1
+                    $num = ConvertTo-PhpBuiltinInteger $callArgs[0] 'decbin' 1 'num'
+                    return (To-PhpBytes ([Convert]::ToString($num, 2)))
                 }
                 { $_ -in @('sprintf','printf','vsprintf','vprintf','fprintf') } {
                     $fnName = ConvertTo-PhpAsciiLower $name
@@ -15948,7 +17341,7 @@
                         [void]$sbInfo.Append("phpinfo()`nPHP Version => 8.5.12`n`n")
                     }
                     if (($piFlags -band 8) -ne 0) {
-                        [void]$sbInfo.Append("SimpleXML`n`nSimpleXML support => enabled`nSchema support => enabled`n`nsqlite3`n`nSQLite3 support => enabled`nSQLite Library => " + [AllPhp.Sqlite3Runtime.Sqlite3Db]::LibVersion() + "`n`nPDO`n`nPDO support => enabled`nPDO drivers => sqlite`n`npdo_sqlite`n`nPDO Driver for SQLite 3.x => enabled`nSQLite Library => " + [AllPhp.Sqlite3Runtime.Sqlite3Db]::LibVersion() + "`n`nxml`n`nXML Support => active`nXML Namespace Support => active`nlibxml2 Version => 2.11.9`n`nzlib`n`nZLib Support => enabled`nStream Wrapper => compress.zlib://`nStream Filter => zlib.inflate, zlib.deflate`nCompiled Version => 1.3.2`nLinked Version => 1.3.2`n`ngmp`n`ngmp support => enabled`nGMP version => 6.0.0`nMPIR version => 3.0.0`n`nbz2`n`nBZip2 Support => Enabled`nStream Wrapper support => compress.bzip2://`nStream Filter support => bzip2.decompress, bzip2.compress`nBZip2 Version => 1.0.8`n`nzip`n`nZip => enabled`nZip version => 1.22.5`nLibzip version => 1.11.2`nBZIP2 compression => Yes`nAES encryption => Yes`n`nfileinfo`n`nfileinfo support => enabled`nlibmagic => 545`n`ngettext`n`nGetText Support => enabled`n`nshmop`n`nshmop support => enabled`n`ndba`n`nDBA support => enabled`nSupported handlers => cdb cdb_make inifile flatfile `n`nsysvmsg`n`nsysvmsg support => enabled`n`nsysvsem`n`nsysvsem support => enabled`n`nsysvshm`n`nsysvshm support => enabled`n`nposix`n`nPOSIX support => enabled`n")
+                        [void]$sbInfo.Append("SimpleXML`n`nSimpleXML support => enabled`nSchema support => enabled`n`nsqlite3`n`nSQLite3 support => enabled`nSQLite Library => " + [AllPhp.Sqlite3Runtime.Sqlite3Db]::LibVersion() + "`n`nPDO`n`nPDO support => enabled`nPDO drivers => sqlite`n`npdo_sqlite`n`nPDO Driver for SQLite 3.x => enabled`nSQLite Library => " + [AllPhp.Sqlite3Runtime.Sqlite3Db]::LibVersion() + "`n`nxml`n`nXML Support => active`nXML Namespace Support => active`nlibxml2 Version => 2.11.9`n`nzlib`n`nZLib Support => enabled`nStream Wrapper => compress.zlib://`nStream Filter => zlib.inflate, zlib.deflate`nCompiled Version => 1.3.2`nLinked Version => 1.3.2`n`ngmp`n`ngmp support => enabled`nGMP version => 6.0.0`nMPIR version => 3.0.0`n`nbz2`n`nBZip2 Support => Enabled`nStream Wrapper support => compress.bzip2://`nStream Filter support => bzip2.decompress, bzip2.compress`nBZip2 Version => 1.0.8`n`nzip`n`nZip => enabled`nZip version => 1.22.5`nLibzip version => 1.11.2`nBZIP2 compression => Yes`nAES encryption => Yes`n`nfileinfo`n`nfileinfo support => enabled`nlibmagic => 545`n`ngettext`n`nGetText Support => enabled`n`nshmop`n`nshmop support => enabled`n`ndba`n`nDBA support => enabled`nSupported handlers => cdb cdb_make inifile flatfile `n`nsysvmsg`n`nsysvmsg support => enabled`n`nsysvsem`n`nsysvsem support => enabled`n`nsysvshm`n`nsysvshm support => enabled`n`nposix`n`nPOSIX support => enabled`n`ngd`n`nGD Support => enabled`nGD Version => bundled (2.1.0 compatible)`nFreeType Support => enabled`nFreeType Linkage => with freetype`nFreeType Version => 2.13.3`nGIF Read Support => enabled`nGIF Create Support => enabled`nJPEG Support => enabled`nlibJPEG Version => 9 compatible`nPNG Support => enabled`nlibPNG Version => 1.6.44`nWBMP Support => enabled`nXPM Support => enabled`nXBM Support => enabled`nBMP Support => enabled`nTGA Read Support => enabled`n`n")
                     }
                     Write-PhpBytes ([AllPhp.ByteValues.PhpBytes]::FromUtf8($sbInfo.ToString()))
                     return $true
@@ -19350,7 +20743,7 @@
                     else { $stream | Add-Member -NotePropertyName StreamPos -NotePropertyValue ($curPos + $take) -Force }
                     return ([AllPhp.ByteValues.PhpBytes]::FromBytes($slice))
                 }
-                'fwrite' {
+                { $_ -in @('fwrite','fputs') } {
                     if ($callArgs.Count -lt 2 -or $callArgs.Count -gt 3) {
                         Throw-PhpError 'ArgumentCountError' ('fwrite() expects between 2 and 3 arguments, ' + $callArgs.Count + ' given')
                     }
@@ -19513,7 +20906,23 @@
                         Write-PhpDiagnostic 2 ('getimagesize(' + $fileText + '): Failed to open stream: No such file or directory')
                         return $false
                     }
-                    return $false
+                    try {
+                        $szBytes = [System.IO.File]::ReadAllBytes($resolved)
+                        $sz = [AllPhp.GdCore.GdCodec]::DetectImageSize($szBytes)
+                        return (New-PhpGdSizeResult $sz $null)
+                    } catch {
+                        return $false
+                    }
+                }
+                'getimagesizefromstring' {
+                    Assert-PhpStringBuiltinArity 'getimagesizefromstring' $callArgs 1 2
+                    $rawBytes = (ConvertTo-PhpBuiltinBytes $callArgs[0] 'getimagesizefromstring' 1 'string').ToArray()
+                    if ($callArgs.Count -ge 2) {
+                        $imgInfoCell = if (Is-PhpRefCell $callArgs[1]) { $callArgs[1] } elseif ($null -ne $callArgs[1] -and $callArgs[1].PSObject.Properties['PhpType'] -and $callArgs[1].PhpType -ceq 'refargument') { $callArgs[1].Cell } else { $null }
+                        if ($null -ne $imgInfoCell) { $imgInfoCell.Value = New-PhpArray }
+                    }
+                    $sz = [AllPhp.GdCore.GdCodec]::DetectImageSize($rawBytes)
+                    return (New-PhpGdSizeResult $sz $null)
                 }
                 'exif_tagname' {
                     if ($callArgs.Count -ne 1) {
@@ -22597,6 +24006,9 @@
                     Set-PhpArrayItem $resArr (To-PhpBytes 'file') (To-PhpBytes $dState.File) $false
                     return $resArr
                 }
+                { $_ -in @('gd_info','imageloadfont','imagesetstyle','imagecreatetruecolor','imageistruecolor','imagetruecolortopalette','imagepalettetotruecolor','imagecolormatch','imagesetthickness','imagefilledellipse','imagefilledarc','imagealphablending','imagesavealpha','imagelayereffect','imagecolorallocatealpha','imagecolorresolvealpha','imagecolorclosestalpha','imagecolorexactalpha','imagecopyresampled','imagegrabwindow','imagegrabscreen','imagerotate','imagesettile','imagesetbrush','imagecreate','imagetypes','imagecreatefromstring','imagecreatefromgif','imagecreatefromjpeg','imagecreatefrompng','imagecreatefromxbm','imagecreatefromxpm','imagecreatefromwbmp','imagecreatefromgd','imagecreatefromgd2','imagecreatefromgd2part','imagecreatefrombmp','imagecreatefromtga','imagexbm','imagegif','imagepng','imagejpeg','imagewbmp','imagegd','imagegd2','imagebmp','imagedestroy','imagecolorallocate','imagepalettecopy','imagecolorat','imagecolorclosest','imagecolorclosesthwb','imagecolordeallocate','imagecolorresolve','imagecolorexact','imagecolorset','imagecolorsforindex','imagegammacorrect','imagesetpixel','imageline','imagedashedline','imagerectangle','imagefilledrectangle','imagearc','imageellipse','imagefilltoborder','imagefill','imagecolorstotal','imagecolortransparent','imageinterlace','imagepolygon','imageopenpolygon','imagefilledpolygon','imagefontwidth','imagefontheight','imagechar','imagecharup','imagestring','imagestringup','imagecopy','imagecopymerge','imagecopymergegray','imagecopyresized','imagesx','imagesy','imagesetclip','imagegetclip','imageftbbox','imagefttext','imagettfbbox','imagettftext','imagefilter','imageconvolution','imageflip','imageantialias','imagecrop','imagecropauto','imagescale','imageaffine','imageaffinematrixget','imageaffinematrixconcat','imagegetinterpolation','imagesetinterpolation','imageresolution') } {
+                    return (Invoke-PhpGdBuiltin (ConvertTo-PhpAsciiLower $name) $callArgs)
+                }
                 'readfile' {
                     Assert-PhpStringBuiltinArity 'readfile' $callArgs 1 3
                     $fileText = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'readfile' 1 'filename')
@@ -23392,7 +24804,7 @@
                         return $verVal
                     }
                     $extNm = (Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'phpversion' 1 'extension')).ToLowerInvariant()
-                    if ($extNm -in @('core','standard','date','pcre','spl','reflection','mbstring','json','ctype','hash','session','pdo','pdo_sqlite','sqlite3','readline','zlib','gmp','bcmath','tokenizer','xml','dom','libxml','simplexml','iconv','exif','filter','openssl','curl','random','posix','sockets','tidy','enchant')) {
+                    if ($extNm -in @('core','standard','date','pcre','spl','reflection','mbstring','json','ctype','hash','session','pdo','pdo_sqlite','sqlite3','readline','zlib','gmp','bcmath','tokenizer','xml','dom','libxml','simplexml','iconv','exif','filter','openssl','curl','random','posix','sockets','tidy','enchant','gd')) {
                         return $verVal
                     }
                     return $false
