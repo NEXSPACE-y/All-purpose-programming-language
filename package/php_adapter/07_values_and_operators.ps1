@@ -493,7 +493,8 @@
             $object.Props['file'] = To-PhpBytes $state.ScriptName
             $object.Props['line'] = [long]$state.Line
             Set-PhpThrowablePrivateProp $object 'string' ([AllPhp.ByteValues.PhpBytes]::Empty)
-            Set-PhpThrowablePrivateProp $object 'trace' (Build-PhpStackTraceArray 0 0)
+            $traceOpts = if ($object.Class -ceq 'SodiumException' -or ($state.ContainsKey('SodiumIgnoreTraceArgs') -and [bool]$state['SodiumIgnoreTraceArgs'])) { 2 } else { 0 }
+            Set-PhpThrowablePrivateProp $object 'trace' (Build-PhpStackTraceArray $traceOpts 0)
         }
         function Get-PhpThrowableString($object) {
             $builder=[AllPhp.ByteValues.PhpByteBuilder]::new()
@@ -596,7 +597,22 @@
                 $object.Props['code'] = [long]$errorCode
                 Set-PhpThrowablePrivateProp $object 'string' ([AllPhp.ByteValues.PhpBytes]::Empty)
                 Set-PhpThrowablePrivateProp $object 'previous' $null
-                Initialize-PhpThrowable $object
+                $pushedFastSodium = $false
+                $savedFastSodium = $null
+                if (($state.ContainsKey('SodiumIgnoreTraceArgs') -and [bool]$state['SodiumIgnoreTraceArgs']) -and $null -ne $state.ActiveBuiltinFrame) {
+                    $savedFastSodium = $state.ActiveBuiltinFrame
+                    [void]$state.CallStack.Add($savedFastSodium)
+                    $state.ActiveBuiltinFrame = $null
+                    $pushedFastSodium = $true
+                }
+                try {
+                    Initialize-PhpThrowable $object
+                } finally {
+                    if ($pushedFastSodium) {
+                        if ($state.CallStack.Count -gt 0) { $state.CallStack.RemoveAt($state.CallStack.Count - 1) }
+                        $state.ActiveBuiltinFrame = $savedFastSodium
+                    }
+                }
                 Throw-PhpObject $object $legacyText
             }
             $errArgs = if ($errorCode -ne 0) {
@@ -606,7 +622,7 @@
             }
             $pushedJsonBuiltin = $false
             $savedJsonBuiltin = $null
-            if ($className -ceq 'JsonException' -and $null -ne $state.ActiveBuiltinFrame) {
+            if (($className -ceq 'JsonException' -or $className -ceq 'SodiumException' -or ($state.ContainsKey('SodiumIgnoreTraceArgs') -and [bool]$state['SodiumIgnoreTraceArgs'])) -and $null -ne $state.ActiveBuiltinFrame) {
                 $savedJsonBuiltin = $state.ActiveBuiltinFrame
                 [void]$state.CallStack.Add($savedJsonBuiltin)
                 $state.ActiveBuiltinFrame = $null

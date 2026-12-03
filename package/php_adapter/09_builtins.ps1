@@ -4127,6 +4127,787 @@
             }
             Throw-PhpError 'TypeError' ($caller + '(): Argument #' + $pIdx + ' ($' + $paramName + ') must be of type float, ' + (Get-PhpBuiltinTypeName $v) + ' given')
         }
+        function New-PhpSodiumBytes([byte[]]$raw) {
+            if ($null -eq $raw -or $raw.Length -eq 0) { return [AllPhp.ByteValues.PhpBytes]::Empty }
+            return [AllPhp.ByteValues.PhpBytes]::FromBytes($raw)
+        }
+        function Get-PhpSodiumBytesArg($val, [string]$caller, [int]$pIdx, [string]$pName) {
+            $pb = ConvertTo-PhpBuiltinBytes $val $caller $pIdx $pName
+            return ,($pb.ToArray())
+        }
+        function Invoke-PhpSodiumSafe([scriptblock]$op) {
+            try {
+                return (& $op)
+            } catch {
+                $ex = $_.Exception
+                while ($null -ne $ex) {
+                    if ($ex -is [AllPhp.SodiumCore.SodiumOpException]) {
+                        Throw-PhpError 'SodiumException' $ex.Message
+                    }
+                    $ex = $ex.InnerException
+                }
+                throw
+            }
+        }
+        function Invoke-PhpSodiumSafeBytes([scriptblock]$op) {
+            try {
+                $r = & $op
+                if ($null -eq $r) { return $null }
+                return ,([byte[]]$r)
+            } catch {
+                $ex = $_.Exception
+                while ($null -ne $ex) {
+                    if ($ex -is [AllPhp.SodiumCore.SodiumOpException]) {
+                        Throw-PhpError 'SodiumException' $ex.Message
+                    }
+                    $ex = $ex.InnerException
+                }
+                throw
+            }
+        }
+        function Invoke-PhpPasswordBuiltin([string]$pwFn, $callArgs) {
+            switch ($pwFn) {
+                'password_algos' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('password_algos() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    $arr = New-PhpArray
+                    Set-PhpArrayItem $arr $null (To-PhpBytes '2y') $true
+                    Set-PhpArrayItem $arr $null (To-PhpBytes 'argon2i') $true
+                    Set-PhpArrayItem $arr $null (To-PhpBytes 'argon2id') $true
+                    return $arr
+                }
+                'password_get_info' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('password_get_info() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $hashStr = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'password_get_info' 1 'hash')
+                    $info = New-PhpArray
+                    $opts = New-PhpArray
+                    $a = [int]0; $m = [uint32]0; $t = [uint32]0; $p = [uint32]0
+                    [byte[]]$salt = $null; [byte[]]$exp = $null
+                    if ([AllPhp.SodiumCore.SodiumEngine]::TryParseArgon2Hash($hashStr, [ref]$a, [ref]$m, [ref]$t, [ref]$p, [ref]$salt, [ref]$exp) -and ($a -eq 1 -or $a -eq 2)) {
+                        $algName = if ($a -eq 1) { 'argon2i' } else { 'argon2id' }
+                        Set-PhpArrayItem $info (To-PhpBytes 'algo') (To-PhpBytes $algName) $false
+                        Set-PhpArrayItem $info (To-PhpBytes 'algoName') (To-PhpBytes $algName) $false
+                        Set-PhpArrayItem $opts (To-PhpBytes 'memory_cost') ([long]$m) $false
+                        Set-PhpArrayItem $opts (To-PhpBytes 'time_cost') ([long]$t) $false
+                        Set-PhpArrayItem $opts (To-PhpBytes 'threads') ([long]$p) $false
+                        Set-PhpArrayItem $info (To-PhpBytes 'options') $opts $false
+                        return $info
+                    }
+                    if ($hashStr -cmatch '^\$2[ayxb]\$(\d{2})\$([./A-Za-z0-9]{53})$') {
+                        $cost = [long]$matches[1]
+                        Set-PhpArrayItem $info (To-PhpBytes 'algo') (To-PhpBytes '2y') $false
+                        Set-PhpArrayItem $info (To-PhpBytes 'algoName') (To-PhpBytes 'bcrypt') $false
+                        Set-PhpArrayItem $opts (To-PhpBytes 'cost') $cost $false
+                        Set-PhpArrayItem $info (To-PhpBytes 'options') $opts $false
+                        return $info
+                    }
+                    Set-PhpArrayItem $info (To-PhpBytes 'algo') $null $false
+                    Set-PhpArrayItem $info (To-PhpBytes 'algoName') (To-PhpBytes 'unknown') $false
+                    Set-PhpArrayItem $info (To-PhpBytes 'options') $opts $false
+                    return $info
+                }
+                'password_hash' {
+                    if ($callArgs.Count -lt 2 -or $callArgs.Count -gt 3) { Throw-PhpError 'ArgumentCountError' ('password_hash() expects between 2 and 3 arguments, ' + $callArgs.Count + ' given') }
+                    $pwBytes = Get-PhpSodiumBytesArg $callArgs[0] 'password_hash' 1 'password'
+                    $algoRaw = $callArgs[1]; if (Is-PhpRefCell $algoRaw) { $algoRaw = $algoRaw.Value }
+                    $algoStr = if ($null -eq $algoRaw) { '2y' }
+                               elseif (Is-PhpStringValue $algoRaw) { Get-PhpHostText $algoRaw }
+                               elseif ($algoRaw -is [long] -or $algoRaw -is [double] -or $algoRaw -is [bool]) {
+                                   if ((Get-PhpBuiltinCallPolicy).ArgumentStrict) { Throw-PhpBuiltinStrictTypeError $algoRaw 'password_hash' 2 'algo' 'string|int|null' }
+                                   To-PhpText $algoRaw
+                               } else { Throw-PhpError 'TypeError' ('password_hash(): Argument #2 ($algo) must be of type string|int|null, ' + (Get-PhpBuiltinTypeName $algoRaw) + ' given') }
+                    $optsArr = if ($callArgs.Count -ge 3) {
+                        $ov = $callArgs[2]; if (Is-PhpRefCell $ov) { $ov = $ov.Value }
+                        if (-not (Is-PhpArray $ov)) { Throw-PhpError 'TypeError' ('password_hash(): Argument #3 ($options) must be of type array, ' + (Get-PhpBuiltinTypeName $ov) + ' given') }
+                        $ov
+                    } else { New-PhpArray }
+                    if ($algoStr -ceq 'argon2i' -or $algoStr -ceq 'argon2id') {
+                        $memCost = [long]65536; $timeCost = [long]4; $threads = [long]1
+                        $kMem = [AllPhp.ByteValues.PhpKey]::FromString((To-PhpBytes 'memory_cost'))
+                        $kTime = [AllPhp.ByteValues.PhpKey]::FromString((To-PhpBytes 'time_cost'))
+                        $kThr = [AllPhp.ByteValues.PhpKey]::FromString((To-PhpBytes 'threads'))
+                        if ($optsArr.Items.Contains($kMem)) {
+                            $v = $optsArr.Items[$kMem]; if (Is-PhpRefCell $v) { $v = $v.Value }
+                            $memCost = ConvertTo-PhpBuiltinInteger $v 'password_hash' 3 'options'
+                        }
+                        if ($optsArr.Items.Contains($kTime)) {
+                            $v = $optsArr.Items[$kTime]; if (Is-PhpRefCell $v) { $v = $v.Value }
+                            $timeCost = ConvertTo-PhpBuiltinInteger $v 'password_hash' 3 'options'
+                        }
+                        if ($optsArr.Items.Contains($kThr)) {
+                            $v = $optsArr.Items[$kThr]; if (Is-PhpRefCell $v) { $v = $v.Value }
+                            $threads = ConvertTo-PhpBuiltinInteger $v 'password_hash' 3 'options'
+                        }
+                        if ($threads -lt 1 -or $threads -gt 16777215) { Throw-PhpError 'ValueError' 'Invalid number of threads' }
+                        if ($timeCost -lt 1) { Throw-PhpError 'ValueError' 'Time cost must be greater than or equal to 1' }
+                        if ($memCost -lt (8 * $threads)) { Throw-PhpError 'ValueError' 'Memory cost must not be in allowed range' }
+                        $algId = if ($algoStr -ceq 'argon2i') { 1 } else { 2 }
+                        $resStr = Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::PwHashArgon2Str($pwBytes, $timeCost, $memCost, $algId, [uint32]$threads, $false) }
+                        return (To-PhpBytes $resStr)
+                    }
+                    Throw-PhpError 'ValueError' 'password_hash(): Argument #2 ($algo) must be a valid password hashing algorithm'
+                }
+                'password_verify' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ('password_verify() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $pwBytes = Get-PhpSodiumBytesArg $callArgs[0] 'password_verify' 1 'password'
+                    $hashStr = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'password_verify' 2 'hash')
+                    return [bool]([AllPhp.SodiumCore.SodiumEngine]::PwHashArgon2StrVerify($hashStr, $pwBytes))
+                }
+                'password_needs_rehash' {
+                    if ($callArgs.Count -lt 2 -or $callArgs.Count -gt 3) { Throw-PhpError 'ArgumentCountError' ('password_needs_rehash() expects between 2 and 3 arguments, ' + $callArgs.Count + ' given') }
+                    $hashStr = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'password_needs_rehash' 1 'hash')
+                    $algoRaw = $callArgs[1]; if (Is-PhpRefCell $algoRaw) { $algoRaw = $algoRaw.Value }
+                    $algoStr = if ($null -eq $algoRaw) { '2y' }
+                               elseif (Is-PhpStringValue $algoRaw) { Get-PhpHostText $algoRaw }
+                               elseif ($algoRaw -is [long] -or $algoRaw -is [double] -or $algoRaw -is [bool]) { To-PhpText $algoRaw }
+                               else { Throw-PhpError 'TypeError' ('password_needs_rehash(): Argument #2 ($algo) must be of type string|int|null, ' + (Get-PhpBuiltinTypeName $algoRaw) + ' given') }
+                    $optsArr = if ($callArgs.Count -ge 3) {
+                        $ov = $callArgs[2]; if (Is-PhpRefCell $ov) { $ov = $ov.Value }
+                        if (-not (Is-PhpArray $ov)) { Throw-PhpError 'TypeError' ('password_needs_rehash(): Argument #3 ($options) must be of type array, ' + (Get-PhpBuiltinTypeName $ov) + ' given') }
+                        $ov
+                    } else { New-PhpArray }
+                    if ($algoStr -ceq 'argon2i' -or $algoStr -ceq 'argon2id') {
+                        $memCost = [long]65536; $timeCost = [long]4; $threads = [long]1
+                        $kMem = [AllPhp.ByteValues.PhpKey]::FromString((To-PhpBytes 'memory_cost'))
+                        $kTime = [AllPhp.ByteValues.PhpKey]::FromString((To-PhpBytes 'time_cost'))
+                        $kThr = [AllPhp.ByteValues.PhpKey]::FromString((To-PhpBytes 'threads'))
+                        if ($optsArr.Items.Contains($kMem)) {
+                            $v = $optsArr.Items[$kMem]; if (Is-PhpRefCell $v) { $v = $v.Value }
+                            $memCost = ConvertTo-PhpBuiltinInteger $v 'password_needs_rehash' 3 'options'
+                        }
+                        if ($optsArr.Items.Contains($kTime)) {
+                            $v = $optsArr.Items[$kTime]; if (Is-PhpRefCell $v) { $v = $v.Value }
+                            $timeCost = ConvertTo-PhpBuiltinInteger $v 'password_needs_rehash' 3 'options'
+                        }
+                        if ($optsArr.Items.Contains($kThr)) {
+                            $v = $optsArr.Items[$kThr]; if (Is-PhpRefCell $v) { $v = $v.Value }
+                            $threads = ConvertTo-PhpBuiltinInteger $v 'password_needs_rehash' 3 'options'
+                        }
+                        $algId = if ($algoStr -ceq 'argon2i') { 1 } else { 2 }
+                        return [bool]([AllPhp.SodiumCore.SodiumEngine]::PwHashArgon2StrNeedsRehash($hashStr, $timeCost, $memCost, $algId, [uint32]$threads, $false))
+                    }
+                    return $true
+                }
+            }
+        }
+        function Invoke-PhpSodiumBuiltin([string]$sodFn, $callArgs) {
+            switch ($sodFn) {
+                'sodium_crypto_aead_aes256gcm_is_available' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    return $true
+                }
+                { $_ -in @('sodium_crypto_aead_aes256gcm_keygen','sodium_crypto_aead_aegis256_keygen','sodium_crypto_aead_chacha20poly1305_keygen','sodium_crypto_aead_chacha20poly1305_ietf_keygen','sodium_crypto_aead_xchacha20poly1305_ietf_keygen','sodium_crypto_auth_keygen','sodium_crypto_generichash_keygen','sodium_crypto_kdf_keygen','sodium_crypto_secretbox_keygen','sodium_crypto_secretstream_xchacha20poly1305_keygen','sodium_crypto_stream_keygen','sodium_crypto_stream_xchacha20_keygen') } {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    return (New-PhpSodiumBytes ([AllPhp.SodiumCore.SodiumEngine]::RandomBytes(32)))
+                }
+                { $_ -in @('sodium_crypto_aead_aegis128l_keygen','sodium_crypto_shorthash_keygen') } {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    return (New-PhpSodiumBytes ([AllPhp.SodiumCore.SodiumEngine]::RandomBytes(16)))
+                }
+                { $_ -in @('sodium_crypto_aead_aes256gcm_encrypt','sodium_crypto_aead_aegis128l_encrypt','sodium_crypto_aead_aegis256_encrypt','sodium_crypto_aead_chacha20poly1305_encrypt','sodium_crypto_aead_chacha20poly1305_ietf_encrypt','sodium_crypto_aead_xchacha20poly1305_ietf_encrypt') } {
+                    if ($callArgs.Count -ne 4) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 4 arguments, ' + $callArgs.Count + ' given') }
+                    $m = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 'message'
+                    $ad = Get-PhpSodiumBytesArg $callArgs[1] $sodFn 2 'additional_data'
+                    $n = Get-PhpSodiumBytesArg $callArgs[2] $sodFn 3 'nonce'
+                    $k = Get-PhpSodiumBytesArg $callArgs[3] $sodFn 4 'key'
+                    [byte[]]$res = Invoke-PhpSodiumSafeBytes {
+                        switch ($sodFn) {
+                            'sodium_crypto_aead_aes256gcm_encrypt' { [AllPhp.SodiumCore.SodiumEngine]::AeadAes256GcmEncrypt($m, $ad, $n, $k) }
+                            'sodium_crypto_aead_aegis128l_encrypt' { [AllPhp.SodiumCore.SodiumEngine]::AeadAegis128LEncrypt($m, $ad, $n, $k) }
+                            'sodium_crypto_aead_aegis256_encrypt'  { [AllPhp.SodiumCore.SodiumEngine]::AeadAegis256Encrypt($m, $ad, $n, $k) }
+                            'sodium_crypto_aead_chacha20poly1305_encrypt' { [AllPhp.SodiumCore.SodiumEngine]::AeadChaCha20Poly1305Encrypt($m, $ad, $n, $k) }
+                            'sodium_crypto_aead_chacha20poly1305_ietf_encrypt' { [AllPhp.SodiumCore.SodiumEngine]::AeadChaCha20Poly1305IetfEncrypt($m, $ad, $n, $k) }
+                            'sodium_crypto_aead_xchacha20poly1305_ietf_encrypt' { [AllPhp.SodiumCore.SodiumEngine]::AeadXChaCha20Poly1305IetfEncrypt($m, $ad, $n, $k) }
+                        }
+                    }
+                    return (New-PhpSodiumBytes $res)
+                }
+                { $_ -in @('sodium_crypto_aead_aes256gcm_decrypt','sodium_crypto_aead_aegis128l_decrypt','sodium_crypto_aead_aegis256_decrypt','sodium_crypto_aead_chacha20poly1305_decrypt','sodium_crypto_aead_chacha20poly1305_ietf_decrypt','sodium_crypto_aead_xchacha20poly1305_ietf_decrypt') } {
+                    if ($callArgs.Count -ne 4) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 4 arguments, ' + $callArgs.Count + ' given') }
+                    $ct = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 'ciphertext'
+                    $ad = Get-PhpSodiumBytesArg $callArgs[1] $sodFn 2 'additional_data'
+                    $n  = Get-PhpSodiumBytesArg $callArgs[2] $sodFn 3 'nonce'
+                    $k  = Get-PhpSodiumBytesArg $callArgs[3] $sodFn 4 'key'
+                    $res = Invoke-PhpSodiumSafeBytes {
+                        switch ($sodFn) {
+                            'sodium_crypto_aead_aes256gcm_decrypt' { [AllPhp.SodiumCore.SodiumEngine]::AeadAes256GcmDecrypt($ct, $ad, $n, $k) }
+                            'sodium_crypto_aead_aegis128l_decrypt' { [AllPhp.SodiumCore.SodiumEngine]::AeadAegis128LDecrypt($ct, $ad, $n, $k) }
+                            'sodium_crypto_aead_aegis256_decrypt'  { [AllPhp.SodiumCore.SodiumEngine]::AeadAegis256Decrypt($ct, $ad, $n, $k) }
+                            'sodium_crypto_aead_chacha20poly1305_decrypt' { [AllPhp.SodiumCore.SodiumEngine]::AeadChaCha20Poly1305Decrypt($ct, $ad, $n, $k) }
+                            'sodium_crypto_aead_chacha20poly1305_ietf_decrypt' { [AllPhp.SodiumCore.SodiumEngine]::AeadChaCha20Poly1305IetfDecrypt($ct, $ad, $n, $k) }
+                            'sodium_crypto_aead_xchacha20poly1305_ietf_decrypt' { [AllPhp.SodiumCore.SodiumEngine]::AeadXChaCha20Poly1305IetfDecrypt($ct, $ad, $n, $k) }
+                        }
+                    }
+                    if ($null -eq $res) { return $false }
+                    return (New-PhpSodiumBytes ([byte[]]$res))
+                }
+                'sodium_crypto_auth' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ('sodium_crypto_auth() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $m = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 'message'
+                    $k = Get-PhpSodiumBytesArg $callArgs[1] $sodFn 2 'key'
+                    return (New-PhpSodiumBytes (Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::Auth($m, $k) }))
+                }
+                'sodium_crypto_auth_verify' {
+                    if ($callArgs.Count -ne 3) { Throw-PhpError 'ArgumentCountError' ('sodium_crypto_auth_verify() expects exactly 3 arguments, ' + $callArgs.Count + ' given') }
+                    $mac = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 'mac'
+                    $m   = Get-PhpSodiumBytesArg $callArgs[1] $sodFn 2 'message'
+                    $k   = Get-PhpSodiumBytesArg $callArgs[2] $sodFn 3 'key'
+                    return [bool](Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::AuthVerify($mac, $m, $k) })
+                }
+                'sodium_crypto_box_keypair' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ('sodium_crypto_box_keypair() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    return (New-PhpSodiumBytes (Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::BoxKeypair() }))
+                }
+                'sodium_crypto_box_seed_keypair' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('sodium_crypto_box_seed_keypair() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $s = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 'seed'
+                    return (New-PhpSodiumBytes (Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::BoxSeedKeypair($s) }))
+                }
+                'sodium_crypto_box_keypair_from_secretkey_and_publickey' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $sk = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 'secret_key'
+                    $pk = Get-PhpSodiumBytesArg $callArgs[1] $sodFn 2 'public_key'
+                    return (New-PhpSodiumBytes (Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::BoxKeypairFromSkPk($sk, $pk) }))
+                }
+                'sodium_crypto_box_publickey' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $kp = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 'key_pair'
+                    if ($kp.Length -ne 64) { Throw-PhpError 'SodiumException' 'sodium_crypto_box_publickey(): Argument #1 ($key_pair) must be SODIUM_CRYPTO_BOX_KEYPAIRBYTES bytes long' }
+                    $out = [byte[]]::new(32); [System.Buffer]::BlockCopy($kp, 32, $out, 0, 32)
+                    return (New-PhpSodiumBytes $out)
+                }
+                'sodium_crypto_box_secretkey' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $kp = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 'key_pair'
+                    if ($kp.Length -ne 64) { Throw-PhpError 'SodiumException' 'sodium_crypto_box_secretkey(): Argument #1 ($key_pair) must be SODIUM_CRYPTO_BOX_KEYPAIRBYTES bytes long' }
+                    $out = [byte[]]::new(32); [System.Buffer]::BlockCopy($kp, 0, $out, 0, 32)
+                    return (New-PhpSodiumBytes $out)
+                }
+                'sodium_crypto_box_publickey_from_secretkey' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $sk = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 'secret_key'
+                    if ($sk.Length -ne 32) { Throw-PhpError 'SodiumException' 'sodium_crypto_box_publickey_from_secretkey(): Argument #1 ($secret_key) must be SODIUM_CRYPTO_BOX_SECRETKEYBYTES bytes long' }
+                    return (New-PhpSodiumBytes (Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::ScalarMultBase($sk) }))
+                }
+                'sodium_crypto_box' {
+                    if ($callArgs.Count -ne 3) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 3 arguments, ' + $callArgs.Count + ' given') }
+                    $m = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 'message'
+                    $n = Get-PhpSodiumBytesArg $callArgs[1] $sodFn 2 'nonce'
+                    $kp = Get-PhpSodiumBytesArg $callArgs[2] $sodFn 3 'key_pair'
+                    return (New-PhpSodiumBytes (Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::BoxEncrypt($m, $n, $kp) }))
+                }
+                'sodium_crypto_box_open' {
+                    if ($callArgs.Count -ne 3) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 3 arguments, ' + $callArgs.Count + ' given') }
+                    $ct = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 'ciphertext'
+                    $n  = Get-PhpSodiumBytesArg $callArgs[1] $sodFn 2 'nonce'
+                    $kp = Get-PhpSodiumBytesArg $callArgs[2] $sodFn 3 'key_pair'
+                    $pt = Invoke-PhpSodiumSafeBytes { [AllPhp.SodiumCore.SodiumEngine]::BoxOpen($ct, $n, $kp) }
+                    if ($null -eq $pt) { return $false }
+                    return (New-PhpSodiumBytes ([byte[]]$pt))
+                }
+                'sodium_crypto_box_seal' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $m  = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 'message'
+                    $pk = Get-PhpSodiumBytesArg $callArgs[1] $sodFn 2 'public_key'
+                    return (New-PhpSodiumBytes (Invoke-PhpSodiumSafeBytes { [AllPhp.SodiumCore.SodiumEngine]::BoxSeal($m, $pk) }))
+                }
+                'sodium_crypto_box_seal_open' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $ct = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 'ciphertext'
+                    $kp = Get-PhpSodiumBytesArg $callArgs[1] $sodFn 2 'key_pair'
+                    $pt = Invoke-PhpSodiumSafeBytes { [AllPhp.SodiumCore.SodiumEngine]::BoxSealOpen($ct, $kp) }
+                    if ($null -eq $pt) { return $false }
+                    return (New-PhpSodiumBytes ([byte[]]$pt))
+                }
+                'sodium_crypto_kx_keypair' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    return (New-PhpSodiumBytes (Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::KxKeypair() }))
+                }
+                'sodium_crypto_kx_seed_keypair' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $s = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 'seed'
+                    return (New-PhpSodiumBytes (Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::KxSeedKeypair($s) }))
+                }
+                'sodium_crypto_kx_publickey' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $kp = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 'key_pair'
+                    if ($kp.Length -ne 64) { Throw-PhpError 'SodiumException' 'sodium_crypto_kx_publickey(): Argument #1 ($key_pair) must be SODIUM_CRYPTO_KX_KEYPAIRBYTES bytes long' }
+                    $out = [byte[]]::new(32); [System.Buffer]::BlockCopy($kp, 32, $out, 0, 32)
+                    return (New-PhpSodiumBytes $out)
+                }
+                'sodium_crypto_kx_secretkey' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $kp = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 'key_pair'
+                    if ($kp.Length -ne 64) { Throw-PhpError 'SodiumException' 'sodium_crypto_kx_secretkey(): Argument #1 ($key_pair) must be SODIUM_CRYPTO_KX_KEYPAIRBYTES bytes long' }
+                    $out = [byte[]]::new(32); [System.Buffer]::BlockCopy($kp, 0, $out, 0, 32)
+                    return (New-PhpSodiumBytes $out)
+                }
+                { $_ -in @('sodium_crypto_kx_client_session_keys','sodium_crypto_kx_server_session_keys') } {
+                    $isCliKx = ($sodFn -ceq 'sodium_crypto_kx_client_session_keys')
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $kp = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 $(if ($isCliKx) { 'client_key_pair' } else { 'server_key_pair' })
+                    $pk = Get-PhpSodiumBytesArg $callArgs[1] $sodFn 2 $(if ($isCliKx) { 'server_key' } else { 'client_key' })
+                    $pair = Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::KxSessionKeys($kp, $pk, $isCliKx) }
+                    $arr = New-PhpArray
+                    Set-PhpArrayItem $arr ([long]0) (New-PhpSodiumBytes $pair[0]) $false
+                    Set-PhpArrayItem $arr ([long]1) (New-PhpSodiumBytes $pair[1]) $false
+                    return $arr
+                }
+                'sodium_crypto_generichash' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 3) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects between 1 and 3 arguments, ' + $callArgs.Count + ' given') }
+                    $m = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 'message'
+                    $k = if ($callArgs.Count -ge 2) { Get-PhpSodiumBytesArg $callArgs[1] $sodFn 2 'key' } else { [byte[]]::new(0) }
+                    $len = if ($callArgs.Count -ge 3) { [int](ConvertTo-PhpBuiltinInteger $callArgs[2] $sodFn 3 'length') } else { 32 }
+                    return (New-PhpSodiumBytes (Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::GenericHash($m, $k, $len) }))
+                }
+                'sodium_crypto_generichash_init' {
+                    if ($callArgs.Count -gt 2) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects at most 2 arguments, ' + $callArgs.Count + ' given') }
+                    $k = if ($callArgs.Count -ge 1) { Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 'key' } else { [byte[]]::new(0) }
+                    $len = if ($callArgs.Count -ge 2) { [int](ConvertTo-PhpBuiltinInteger $callArgs[1] $sodFn 2 'length') } else { 32 }
+                    return (New-PhpSodiumBytes (Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::GenericHashInit($k, $len) }))
+                }
+                'sodium_crypto_generichash_update' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $cell = $callArgs[0]
+                    $stB = Get-PhpSodiumBytesArg $cell $sodFn 1 'state'
+                    $m = Get-PhpSodiumBytesArg $callArgs[1] $sodFn 2 'message'
+                    $newSt = Invoke-PhpSodiumSafeBytes { [AllPhp.SodiumCore.SodiumEngine]::GenericHashUpdate($stB, $m) }
+                    if (Is-PhpRefCell $cell) { $cell.Value = (New-PhpSodiumBytes ([byte[]]$newSt)) }
+                    return $true
+                }
+                'sodium_crypto_generichash_final' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 2) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects between 1 and 2 arguments, ' + $callArgs.Count + ' given') }
+                    $cell = $callArgs[0]
+                    $stB = Get-PhpSodiumBytesArg $cell $sodFn 1 'state'
+                    $len = if ($callArgs.Count -ge 2) { [int](ConvertTo-PhpBuiltinInteger $callArgs[1] $sodFn 2 'length') } else { 32 }
+                    $res = Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::GenericHashFinal($stB, $len) }
+                    if (Is-PhpRefCell $cell) { $cell.Value = [AllPhp.ByteValues.PhpBytes]::Empty }
+                    return (New-PhpSodiumBytes $res)
+                }
+                'sodium_crypto_kdf_derive_from_key' {
+                    if ($callArgs.Count -ne 4) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 4 arguments, ' + $callArgs.Count + ' given') }
+                    $len = [int](ConvertTo-PhpBuiltinInteger $callArgs[0] $sodFn 1 'subkey_length')
+                    $sid = ConvertTo-PhpBuiltinInteger $callArgs[1] $sodFn 2 'subkey_id'
+                    $ctx = Get-PhpSodiumBytesArg $callArgs[2] $sodFn 3 'context'
+                    $k   = Get-PhpSodiumBytesArg $callArgs[3] $sodFn 4 'key'
+                    return (New-PhpSodiumBytes (Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::KdfDeriveFromKey($len, $sid, $ctx, $k) }))
+                }
+                'sodium_crypto_pwhash' {
+                    if ($callArgs.Count -lt 5 -or $callArgs.Count -gt 6) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects between 5 and 6 arguments, ' + $callArgs.Count + ' given') }
+                    $len  = [int](ConvertTo-PhpBuiltinInteger $callArgs[0] $sodFn 1 'length')
+                    $pwd  = Get-PhpSodiumBytesArg $callArgs[1] $sodFn 2 'password'
+                    $salt = Get-PhpSodiumBytesArg $callArgs[2] $sodFn 3 'salt'
+                    $ops  = ConvertTo-PhpBuiltinInteger $callArgs[3] $sodFn 4 'opslimit'
+                    $mem  = ConvertTo-PhpBuiltinInteger $callArgs[4] $sodFn 5 'memlimit'
+                    $alg  = if ($callArgs.Count -ge 6) { [int](ConvertTo-PhpBuiltinInteger $callArgs[5] $sodFn 6 'algo') } else { 2 }
+                    return (New-PhpSodiumBytes (Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::PwHashArgon2($len, $pwd, $salt, $ops, $mem, $alg) }))
+                }
+                'sodium_crypto_pwhash_str' {
+                    if ($callArgs.Count -ne 3) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 3 arguments, ' + $callArgs.Count + ' given') }
+                    $pwd = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 'password'
+                    $ops = ConvertTo-PhpBuiltinInteger $callArgs[1] $sodFn 2 'opslimit'
+                    $mem = ConvertTo-PhpBuiltinInteger $callArgs[2] $sodFn 3 'memlimit'
+                    $s = Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::PwHashArgon2Str($pwd, $ops, $mem, 2, [uint32]1, $true) }
+                    return (To-PhpBytes $s)
+                }
+                'sodium_crypto_pwhash_str_verify' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $hash = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] $sodFn 1 'hash')
+                    $pwd  = Get-PhpSodiumBytesArg $callArgs[1] $sodFn 2 'password'
+                    return [bool]([AllPhp.SodiumCore.SodiumEngine]::PwHashArgon2StrVerify($hash, $pwd))
+                }
+                'sodium_crypto_pwhash_str_needs_rehash' {
+                    if ($callArgs.Count -ne 3) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 3 arguments, ' + $callArgs.Count + ' given') }
+                    $hash = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] $sodFn 1 'password')
+                    $ops  = ConvertTo-PhpBuiltinInteger $callArgs[1] $sodFn 2 'opslimit'
+                    $mem  = ConvertTo-PhpBuiltinInteger $callArgs[2] $sodFn 3 'memlimit'
+                    return [bool]([AllPhp.SodiumCore.SodiumEngine]::PwHashArgon2StrNeedsRehash($hash, $ops, $mem, 2, [uint32]1, $true))
+                }
+                'sodium_crypto_pwhash_scryptsalsa208sha256' {
+                    if ($callArgs.Count -ne 5) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 5 arguments, ' + $callArgs.Count + ' given') }
+                    $len  = [int](ConvertTo-PhpBuiltinInteger $callArgs[0] $sodFn 1 'length')
+                    $pwd  = Get-PhpSodiumBytesArg $callArgs[1] $sodFn 2 'password'
+                    $salt = Get-PhpSodiumBytesArg $callArgs[2] $sodFn 3 'salt'
+                    $ops  = ConvertTo-PhpBuiltinInteger $callArgs[3] $sodFn 4 'opslimit'
+                    $mem  = ConvertTo-PhpBuiltinInteger $callArgs[4] $sodFn 5 'memlimit'
+                    return (New-PhpSodiumBytes (Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::PwHashScrypt($len, $pwd, $salt, $ops, $mem) }))
+                }
+                'sodium_crypto_pwhash_scryptsalsa208sha256_str' {
+                    if ($callArgs.Count -ne 3) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 3 arguments, ' + $callArgs.Count + ' given') }
+                    $pwd = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 'password'
+                    $ops = ConvertTo-PhpBuiltinInteger $callArgs[1] $sodFn 2 'opslimit'
+                    $mem = ConvertTo-PhpBuiltinInteger $callArgs[2] $sodFn 3 'memlimit'
+                    $s = Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::PwHashScryptStr($pwd, $ops, $mem) }
+                    return (To-PhpBytes $s)
+                }
+                'sodium_crypto_pwhash_scryptsalsa208sha256_str_verify' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $hash = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] $sodFn 1 'hash')
+                    $pwd  = Get-PhpSodiumBytesArg $callArgs[1] $sodFn 2 'password'
+                    return [bool]([AllPhp.SodiumCore.SodiumEngine]::PwHashScryptStrVerify($hash, $pwd))
+                }
+                'sodium_crypto_scalarmult' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $n = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 'n'
+                    $p = Get-PhpSodiumBytesArg $callArgs[1] $sodFn 2 'p'
+                    return (New-PhpSodiumBytes (Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::ScalarMult($n, $p) }))
+                }
+                'sodium_crypto_scalarmult_base' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $sk = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 'secret_key'
+                    if ($sk.Length -ne 32) { Throw-PhpError 'SodiumException' 'sodium_crypto_scalarmult_base(): Argument #1 ($secret_key) must be SODIUM_CRYPTO_SCALARMULT_SCALARBYTES bytes long' }
+                    return (New-PhpSodiumBytes (Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::ScalarMultBase($sk) }))
+                }
+                'sodium_crypto_scalarmult_ristretto255' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $n = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 'n'
+                    $p = Get-PhpSodiumBytesArg $callArgs[1] $sodFn 2 'p'
+                    return (New-PhpSodiumBytes (Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::ScalarMultRistretto255($n, $p) }))
+                }
+                'sodium_crypto_scalarmult_ristretto255_base' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $n = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 'n'
+                    return (New-PhpSodiumBytes (Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::ScalarMultRistretto255Base($n) }))
+                }
+                'sodium_crypto_core_ristretto255_is_valid_point' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $s = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 's'
+                    return [bool](Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::RistrettoIsValidPoint($s) })
+                }
+                'sodium_crypto_core_ristretto255_from_hash' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $s = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 's'
+                    return (New-PhpSodiumBytes (Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::RistrettoFromHash($s) }))
+                }
+                'sodium_crypto_core_ristretto255_random' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    return (New-PhpSodiumBytes ([AllPhp.SodiumCore.SodiumEngine]::RistrettoRandom()))
+                }
+                'sodium_crypto_core_ristretto255_add' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $p = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 'p'
+                    $q = Get-PhpSodiumBytesArg $callArgs[1] $sodFn 2 'q'
+                    return (New-PhpSodiumBytes (Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::RistrettoAdd($p, $q) }))
+                }
+                'sodium_crypto_core_ristretto255_sub' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $p = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 'p'
+                    $q = Get-PhpSodiumBytesArg $callArgs[1] $sodFn 2 'q'
+                    return (New-PhpSodiumBytes (Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::RistrettoSub($p, $q) }))
+                }
+                'sodium_crypto_core_ristretto255_scalar_random' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    return (New-PhpSodiumBytes ([AllPhp.SodiumCore.SodiumEngine]::RistrettoScalarRandom()))
+                }
+                'sodium_crypto_core_ristretto255_scalar_reduce' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $s = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 's'
+                    return (New-PhpSodiumBytes (Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::RistrettoScalarReduce($s) }))
+                }
+                'sodium_crypto_core_ristretto255_scalar_invert' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $s = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 's'
+                    return (New-PhpSodiumBytes (Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::RistrettoScalarInvert($s) }))
+                }
+                'sodium_crypto_core_ristretto255_scalar_negate' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $s = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 's'
+                    return (New-PhpSodiumBytes (Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::RistrettoScalarNegate($s) }))
+                }
+                'sodium_crypto_core_ristretto255_scalar_complement' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $s = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 's'
+                    return (New-PhpSodiumBytes (Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::RistrettoScalarComplement($s) }))
+                }
+                'sodium_crypto_core_ristretto255_scalar_add' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $x = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 'x'
+                    $y = Get-PhpSodiumBytesArg $callArgs[1] $sodFn 2 'y'
+                    return (New-PhpSodiumBytes (Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::RistrettoScalarAdd($x, $y) }))
+                }
+                'sodium_crypto_core_ristretto255_scalar_sub' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $x = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 'x'
+                    $y = Get-PhpSodiumBytesArg $callArgs[1] $sodFn 2 'y'
+                    return (New-PhpSodiumBytes (Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::RistrettoScalarSub($x, $y) }))
+                }
+                'sodium_crypto_core_ristretto255_scalar_mul' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $x = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 'x'
+                    $y = Get-PhpSodiumBytesArg $callArgs[1] $sodFn 2 'y'
+                    return (New-PhpSodiumBytes (Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::RistrettoScalarMul($x, $y) }))
+                }
+                'sodium_crypto_secretbox' {
+                    if ($callArgs.Count -ne 3) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 3 arguments, ' + $callArgs.Count + ' given') }
+                    $m = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 'message'
+                    $n = Get-PhpSodiumBytesArg $callArgs[1] $sodFn 2 'nonce'
+                    $k = Get-PhpSodiumBytesArg $callArgs[2] $sodFn 3 'key'
+                    return (New-PhpSodiumBytes (Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::SecretBox($m, $n, $k) }))
+                }
+                'sodium_crypto_secretbox_open' {
+                    if ($callArgs.Count -ne 3) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 3 arguments, ' + $callArgs.Count + ' given') }
+                    $ct = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 'ciphertext'
+                    $n  = Get-PhpSodiumBytesArg $callArgs[1] $sodFn 2 'nonce'
+                    $k  = Get-PhpSodiumBytesArg $callArgs[2] $sodFn 3 'key'
+                    $pt = Invoke-PhpSodiumSafeBytes { [AllPhp.SodiumCore.SodiumEngine]::SecretBoxOpen($ct, $n, $k) }
+                    if ($null -eq $pt) { return $false }
+                    return (New-PhpSodiumBytes ([byte[]]$pt))
+                }
+                'sodium_crypto_secretstream_xchacha20poly1305_init_push' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $k = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 'key'
+                    [byte[]]$st = $null; [byte[]]$hdr = $null
+                    Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::SecretStreamInitPush($k, [ref]$st, [ref]$hdr) }
+                    $arr = New-PhpArray
+                    Set-PhpArrayItem $arr ([long]0) (New-PhpSodiumBytes $st) $false
+                    Set-PhpArrayItem $arr ([long]1) (New-PhpSodiumBytes $hdr) $false
+                    return $arr
+                }
+                'sodium_crypto_secretstream_xchacha20poly1305_init_pull' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $hdr = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 'header'
+                    $k   = Get-PhpSodiumBytesArg $callArgs[1] $sodFn 2 'key'
+                    return (New-PhpSodiumBytes (Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::SecretStreamInitPull($hdr, $k) }))
+                }
+                'sodium_crypto_secretstream_xchacha20poly1305_push' {
+                    if ($callArgs.Count -lt 2 -or $callArgs.Count -gt 4) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects between 2 and 4 arguments, ' + $callArgs.Count + ' given') }
+                    $cell = $callArgs[0]
+                    $stB = Get-PhpSodiumBytesArg $cell $sodFn 1 'state'
+                    $m   = Get-PhpSodiumBytesArg $callArgs[1] $sodFn 2 'message'
+                    $ad  = if ($callArgs.Count -ge 3) { Get-PhpSodiumBytesArg $callArgs[2] $sodFn 3 'additional_data' } else { [byte[]]::new(0) }
+                    $tag = if ($callArgs.Count -ge 4) { [int](ConvertTo-PhpBuiltinInteger $callArgs[3] $sodFn 4 'tag') } else { 0 }
+                    $ct = Invoke-PhpSodiumSafeBytes { [AllPhp.SodiumCore.SodiumEngine]::SecretStreamPush([ref]$stB, $m, $ad, $tag) }
+                    if (Is-PhpRefCell $cell) { $cell.Value = (New-PhpSodiumBytes $stB) }
+                    return (New-PhpSodiumBytes ([byte[]]$ct))
+                }
+                'sodium_crypto_secretstream_xchacha20poly1305_pull' {
+                    if ($callArgs.Count -lt 2 -or $callArgs.Count -gt 3) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects between 2 and 3 arguments, ' + $callArgs.Count + ' given') }
+                    $cell = $callArgs[0]
+                    $stB = Get-PhpSodiumBytesArg $cell $sodFn 1 'state'
+                    $ct  = Get-PhpSodiumBytesArg $callArgs[1] $sodFn 2 'ciphertext'
+                    $ad  = if ($callArgs.Count -ge 3) { Get-PhpSodiumBytesArg $callArgs[2] $sodFn 3 'additional_data' } else { [byte[]]::new(0) }
+                    [byte[]]$pt = $null; $tag = [int]0
+                    $ok = Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::SecretStreamPull([ref]$stB, $ct, $ad, [ref]$pt, [ref]$tag) }
+                    if (-not $ok) { return $false }
+                    if (Is-PhpRefCell $cell) { $cell.Value = (New-PhpSodiumBytes $stB) }
+                    $arr = New-PhpArray
+                    Set-PhpArrayItem $arr ([long]0) (New-PhpSodiumBytes $pt) $false
+                    Set-PhpArrayItem $arr ([long]1) ([long]$tag) $false
+                    return $arr
+                }
+                'sodium_crypto_secretstream_xchacha20poly1305_rekey' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $cell = $callArgs[0]
+                    $stB = Get-PhpSodiumBytesArg $cell $sodFn 1 'state'
+                    $newSt = Invoke-PhpSodiumSafeBytes { [AllPhp.SodiumCore.SodiumEngine]::SecretStreamRekey($stB) }
+                    if (Is-PhpRefCell $cell) { $cell.Value = (New-PhpSodiumBytes ([byte[]]$newSt)) }
+                    return $null
+                }
+                'sodium_crypto_shorthash' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $m = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 'message'
+                    $k = Get-PhpSodiumBytesArg $callArgs[1] $sodFn 2 'key'
+                    return (New-PhpSodiumBytes (Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::ShortHash($m, $k) }))
+                }
+                'sodium_crypto_sign_keypair' {
+                    if ($callArgs.Count -ne 0) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 0 arguments, ' + $callArgs.Count + ' given') }
+                    return (New-PhpSodiumBytes ([AllPhp.SodiumCore.SodiumEngine]::SignKeypair()))
+                }
+                'sodium_crypto_sign_seed_keypair' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $s = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 'seed'
+                    return (New-PhpSodiumBytes (Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::SignSeedKeypair($s) }))
+                }
+                'sodium_crypto_sign_keypair_from_secretkey_and_publickey' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $sk = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 'secret_key'
+                    $pk = Get-PhpSodiumBytesArg $callArgs[1] $sodFn 2 'public_key'
+                    if ($sk.Length -ne 64) { Throw-PhpError 'SodiumException' 'sodium_crypto_sign_keypair_from_secretkey_and_publickey(): Argument #1 ($secret_key) must be SODIUM_CRYPTO_SIGN_SECRETKEYBYTES bytes long' }
+                    if ($pk.Length -ne 32) { Throw-PhpError 'SodiumException' 'sodium_crypto_sign_keypair_from_secretkey_and_publickey(): Argument #2 ($public_key) must be SODIUM_CRYPTO_SIGN_PUBLICKEYBYTES bytes long' }
+                    $kp = [byte[]]::new(96)
+                    [System.Buffer]::BlockCopy($sk, 0, $kp, 0, 64)
+                    [System.Buffer]::BlockCopy($pk, 0, $kp, 64, 32)
+                    return (New-PhpSodiumBytes $kp)
+                }
+                'sodium_crypto_sign_publickey' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $kp = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 'key_pair'
+                    if ($kp.Length -ne 96) { Throw-PhpError 'SodiumException' 'sodium_crypto_sign_publickey(): Argument #1 ($key_pair) must be SODIUM_CRYPTO_SIGN_KEYPAIRBYTES bytes long' }
+                    $out = [byte[]]::new(32); [System.Buffer]::BlockCopy($kp, 64, $out, 0, 32)
+                    return (New-PhpSodiumBytes $out)
+                }
+                'sodium_crypto_sign_secretkey' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $kp = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 'key_pair'
+                    if ($kp.Length -ne 96) { Throw-PhpError 'SodiumException' 'sodium_crypto_sign_secretkey(): Argument #1 ($key_pair) must be SODIUM_CRYPTO_SIGN_KEYPAIRBYTES bytes long' }
+                    $out = [byte[]]::new(64); [System.Buffer]::BlockCopy($kp, 0, $out, 0, 64)
+                    return (New-PhpSodiumBytes $out)
+                }
+                'sodium_crypto_sign_publickey_from_secretkey' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $sk = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 'secret_key'
+                    if ($sk.Length -ne 64) { Throw-PhpError 'SodiumException' 'sodium_crypto_sign_publickey_from_secretkey(): Argument #1 ($secret_key) must be SODIUM_CRYPTO_SIGN_SECRETKEYBYTES bytes long' }
+                    $out = [byte[]]::new(32); [System.Buffer]::BlockCopy($sk, 32, $out, 0, 32)
+                    return (New-PhpSodiumBytes $out)
+                }
+                'sodium_crypto_sign' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $m  = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 'message'
+                    $sk = Get-PhpSodiumBytesArg $callArgs[1] $sodFn 2 'secret_key'
+                    if ($sk.Length -ne 64) { Throw-PhpError 'SodiumException' 'sodium_crypto_sign(): Argument #2 ($secret_key) must be SODIUM_CRYPTO_SIGN_SECRETKEYBYTES bytes long' }
+                    [byte[]]$sig = Invoke-PhpSodiumSafeBytes { [AllPhp.SodiumCore.SodiumEngine]::SignDetached($m, $sk) }
+                    $out = [byte[]]::new(64 + $m.Length)
+                    [System.Buffer]::BlockCopy($sig, 0, $out, 0, 64)
+                    [System.Buffer]::BlockCopy($m, 0, $out, 64, $m.Length)
+                    return (New-PhpSodiumBytes $out)
+                }
+                'sodium_crypto_sign_open' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $sm = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 'signed_message'
+                    $pk = Get-PhpSodiumBytesArg $callArgs[1] $sodFn 2 'public_key'
+                    if ($pk.Length -ne 32) { Throw-PhpError 'SodiumException' 'sodium_crypto_sign_open(): Argument #2 ($public_key) must be SODIUM_CRYPTO_SIGN_PUBLICKEYBYTES bytes long' }
+                    if ($sm.Length -lt 64) { return $false }
+                    $sig = [byte[]]::new(64); [System.Buffer]::BlockCopy($sm, 0, $sig, 0, 64)
+                    $msg = [byte[]]::new($sm.Length - 64); [System.Buffer]::BlockCopy($sm, 64, $msg, 0, $msg.Length)
+                    if (-not [AllPhp.SodiumCore.SodiumEngine]::SignVerifyDetached($sig, $msg, $pk)) { return $false }
+                    return (New-PhpSodiumBytes $msg)
+                }
+                'sodium_crypto_sign_detached' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $m  = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 'message'
+                    $sk = Get-PhpSodiumBytesArg $callArgs[1] $sodFn 2 'secret_key'
+                    return (New-PhpSodiumBytes (Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::SignDetached($m, $sk) }))
+                }
+                'sodium_crypto_sign_verify_detached' {
+                    if ($callArgs.Count -ne 3) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 3 arguments, ' + $callArgs.Count + ' given') }
+                    $sig = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 'signature'
+                    $m   = Get-PhpSodiumBytesArg $callArgs[1] $sodFn 2 'message'
+                    $pk  = Get-PhpSodiumBytesArg $callArgs[2] $sodFn 3 'public_key'
+                    return [bool](Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::SignVerifyDetached($sig, $m, $pk) })
+                }
+                'sodium_crypto_sign_ed25519_pk_to_curve25519' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $pk = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 'public_key'
+                    return (New-PhpSodiumBytes (Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::Ed25519PkToCurve25519($pk) }))
+                }
+                'sodium_crypto_sign_ed25519_sk_to_curve25519' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $sk = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 'secret_key'
+                    return (New-PhpSodiumBytes (Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::Ed25519SkToCurve25519($sk) }))
+                }
+                'sodium_crypto_stream' {
+                    if ($callArgs.Count -ne 3) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 3 arguments, ' + $callArgs.Count + ' given') }
+                    $len = [int](ConvertTo-PhpBuiltinInteger $callArgs[0] $sodFn 1 'length')
+                    $n = Get-PhpSodiumBytesArg $callArgs[1] $sodFn 2 'nonce'
+                    $k = Get-PhpSodiumBytesArg $callArgs[2] $sodFn 3 'key'
+                    return (New-PhpSodiumBytes (Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::StreamXSalsa20($len, $n, $k) }))
+                }
+                'sodium_crypto_stream_xor' {
+                    if ($callArgs.Count -ne 3) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 3 arguments, ' + $callArgs.Count + ' given') }
+                    $m = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 'message'
+                    $n = Get-PhpSodiumBytesArg $callArgs[1] $sodFn 2 'nonce'
+                    $k = Get-PhpSodiumBytesArg $callArgs[2] $sodFn 3 'key'
+                    return (New-PhpSodiumBytes (Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::StreamXSalsa20Xor($m, $n, $k) }))
+                }
+                'sodium_crypto_stream_xchacha20' {
+                    if ($callArgs.Count -ne 3) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 3 arguments, ' + $callArgs.Count + ' given') }
+                    $len = [int](ConvertTo-PhpBuiltinInteger $callArgs[0] $sodFn 1 'length')
+                    $n = Get-PhpSodiumBytesArg $callArgs[1] $sodFn 2 'nonce'
+                    $k = Get-PhpSodiumBytesArg $callArgs[2] $sodFn 3 'key'
+                    return (New-PhpSodiumBytes (Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::StreamXChaCha20($len, $n, $k) }))
+                }
+                'sodium_crypto_stream_xchacha20_xor' {
+                    if ($callArgs.Count -ne 3) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 3 arguments, ' + $callArgs.Count + ' given') }
+                    $m = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 'message'
+                    $n = Get-PhpSodiumBytesArg $callArgs[1] $sodFn 2 'nonce'
+                    $k = Get-PhpSodiumBytesArg $callArgs[2] $sodFn 3 'key'
+                    return (New-PhpSodiumBytes (Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::StreamXChaCha20Xor($m, $n, $k) }))
+                }
+                'sodium_crypto_stream_xchacha20_xor_ic' {
+                    if ($callArgs.Count -ne 4) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 4 arguments, ' + $callArgs.Count + ' given') }
+                    $m   = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 'message'
+                    $n   = Get-PhpSodiumBytesArg $callArgs[1] $sodFn 2 'nonce'
+                    $ctr = ConvertTo-PhpBuiltinInteger $callArgs[2] $sodFn 3 'counter'
+                    $k   = Get-PhpSodiumBytesArg $callArgs[3] $sodFn 4 'key'
+                    return (New-PhpSodiumBytes (Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::StreamXChaCha20XorIc($m, $n, $ctr, $k) }))
+                }
+                'sodium_memzero' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('sodium_memzero() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $cell = $callArgs[0]
+                    $cur = if (Is-PhpRefCell $cell) { $cell.Value } else { $cell }
+                    if (-not (Is-PhpStringValue $cur)) { Throw-PhpError 'SodiumException' 'a PHP string is required' }
+                    if (Is-PhpRefCell $cell) { $cell.Value = $null }
+                    return $null
+                }
+                'sodium_increment' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('sodium_increment() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $cell = $callArgs[0]
+                    $cur = if (Is-PhpRefCell $cell) { $cell.Value } else { $cell }
+                    if (-not (Is-PhpStringValue $cur)) { Throw-PhpError 'SodiumException' 'a PHP string is required' }
+                    $nextBytes = [AllPhp.SodiumCore.SodiumEngine]::Increment((To-PhpBytes $cur).ToArray())
+                    if (Is-PhpRefCell $cell) { $cell.Value = (New-PhpSodiumBytes $nextBytes) }
+                    return $null
+                }
+                'sodium_add' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ('sodium_add() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $cell = $callArgs[0]
+                    $cur1 = if (Is-PhpRefCell $cell) { $cell.Value } else { $cell }
+                    $cur2 = $callArgs[1]; if (Is-PhpRefCell $cur2) { $cur2 = $cur2.Value }
+                    if (-not (Is-PhpStringValue $cur1) -or -not (Is-PhpStringValue $cur2)) { Throw-PhpError 'SodiumException' 'PHP strings are required' }
+                    $nextBytes = Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::Add((To-PhpBytes $cur1).ToArray(), (To-PhpBytes $cur2).ToArray()) }
+                    if (Is-PhpRefCell $cell) { $cell.Value = (New-PhpSodiumBytes $nextBytes) }
+                    return $null
+                }
+                'sodium_compare' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $s1 = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 'string1'
+                    $s2 = Get-PhpSodiumBytesArg $callArgs[1] $sodFn 2 'string2'
+                    return [long](Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::Compare($s1, $s2) })
+                }
+                'sodium_memcmp' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $s1 = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 'string1'
+                    $s2 = Get-PhpSodiumBytesArg $callArgs[1] $sodFn 2 'string2'
+                    return [long](Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::MemCmp($s1, $s2) })
+                }
+                'sodium_pad' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $s = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 'string'
+                    $bs = [int](ConvertTo-PhpBuiltinInteger $callArgs[1] $sodFn 2 'block_size')
+                    return (New-PhpSodiumBytes (Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::Pad($s, $bs) }))
+                }
+                'sodium_unpad' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $s = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 'string'
+                    $bs = [int](ConvertTo-PhpBuiltinInteger $callArgs[1] $sodFn 2 'block_size')
+                    return (New-PhpSodiumBytes (Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::Unpad($s, $bs) }))
+                }
+                'sodium_bin2hex' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $s = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 'string'
+                    return (To-PhpBytes ([AllPhp.SodiumCore.SodiumEngine]::Bin2Hex($s)))
+                }
+                'sodium_hex2bin' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 2) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects between 1 and 2 arguments, ' + $callArgs.Count + ' given') }
+                    $s = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] $sodFn 1 'string')
+                    $ign = if ($callArgs.Count -ge 2) { Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] $sodFn 2 'ignore') } else { '' }
+                    return (New-PhpSodiumBytes (Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::Hex2Bin($s, $ign) }))
+                }
+                'sodium_bin2base64' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $s = Get-PhpSodiumBytesArg $callArgs[0] $sodFn 1 'string'
+                    $id = [int](ConvertTo-PhpBuiltinInteger $callArgs[1] $sodFn 2 'id')
+                    $b64 = Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::Bin2Base64($s, $id) }
+                    return (To-PhpBytes $b64)
+                }
+                'sodium_base642bin' {
+                    if ($callArgs.Count -lt 2 -or $callArgs.Count -gt 3) { Throw-PhpError 'ArgumentCountError' ($sodFn + '() expects between 2 and 3 arguments, ' + $callArgs.Count + ' given') }
+                    $s = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] $sodFn 1 'string')
+                    $id = [int](ConvertTo-PhpBuiltinInteger $callArgs[1] $sodFn 2 'id')
+                    $ign = if ($callArgs.Count -ge 3) { Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[2] $sodFn 3 'ignore') } else { '' }
+                    return (New-PhpSodiumBytes (Invoke-PhpSodiumSafe { [AllPhp.SodiumCore.SodiumEngine]::Base642Bin($s, $id, $ign) }))
+                }
+            }
+        }
         function Invoke-PhpGdBuiltin([string]$gdFn, $callArgs) {
             switch ($gdFn) {
                 'gd_info' {
@@ -7122,6 +7903,10 @@
             $previousBuiltinPolicy=$state.BuiltinCallPolicy
             $state.BuiltinCallPolicy=$callPolicy
             $prevBuiltinFrame=$state.ActiveBuiltinFrame
+            $prevSodiumIgnoreTraceArgs = ($state.ContainsKey('SodiumIgnoreTraceArgs') -and [bool]$state['SodiumIgnoreTraceArgs'])
+            if ((ConvertTo-PhpAsciiLower $name).StartsWith('sodium_')) {
+                $state['SodiumIgnoreTraceArgs'] = $true
+            }
             $state.ActiveBuiltinFrame=[pscustomobject]@{
                 Name=(Get-PhpNativeName $name)
                 Line=[long]$state.Line
@@ -8551,14 +9336,14 @@
                 'extension_loaded' {
                     if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('extension_loaded() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
                     $extName = (Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'extension_loaded' 1 'extension')).ToLowerInvariant()
-                    return ($extName -in @('bcmath','bz2','calendar','core','ctype','date','dba','enchant','exif','fileinfo','filter','gd','gettext','gmp','hash','iconv','json','libxml','mbstring','pcre','pdo','pdo_sqlite','posix','random','readline','reflection','session','shmop','simplexml','sockets','spl','sqlite3','standard','sysvmsg','sysvsem','sysvshm','tidy','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib'))
+                    return ($extName -in @('bcmath','bz2','calendar','core','ctype','date','dba','enchant','exif','fileinfo','filter','gd','gettext','gmp','hash','iconv','json','libxml','mbstring','pcre','pdo','pdo_sqlite','posix','random','readline','reflection','session','shmop','simplexml','sockets','sodium','spl','sqlite3','standard','sysvmsg','sysvsem','sysvshm','tidy','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib'))
                 }
                 'get_loaded_extensions' {
                     if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('get_loaded_extensions() expects at most 1 argument, ' + $callArgs.Count + ' given') }
                     $zendExt = if ($callArgs.Count -eq 1) { ConvertTo-PhpBuiltinBoolean $callArgs[0] 'get_loaded_extensions' 1 'zend_extensions' } else { $false }
                     $arr = New-PhpArray
                     if (-not $zendExt) {
-                        foreach ($en in @('Core','bcmath','bz2','calendar','ctype','date','dba','enchant','exif','fileinfo','filter','gd','gettext','gmp','hash','iconv','json','libxml','mbstring','pcre','PDO','pdo_sqlite','posix','random','readline','Reflection','session','shmop','SimpleXML','sockets','SPL','sqlite3','standard','sysvmsg','sysvsem','sysvshm','tidy','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib')) {
+                        foreach ($en in @('Core','bcmath','bz2','calendar','ctype','date','dba','enchant','exif','fileinfo','filter','gd','gettext','gmp','hash','iconv','json','libxml','mbstring','pcre','PDO','pdo_sqlite','posix','random','readline','Reflection','session','shmop','SimpleXML','sockets','sodium','SPL','sqlite3','standard','sysvmsg','sysvsem','sysvshm','tidy','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib')) {
                             Set-PhpArrayItem $arr $null (To-PhpBytes $en) $true
                         }
                     }
@@ -9081,7 +9866,7 @@
                         'random' { @('lcg_value','mt_srand','srand','rand','mt_rand','mt_getrandmax','getrandmax','random_bytes','random_int') }
                         'reflection' { @() }
                         'spl' { @('spl_autoload_register','spl_autoload_unregister','spl_object_id','spl_object_hash') }
-                        'standard' { @('fopen','fclose','fread','fwrite','fgets','ftell','fseek','rewind','feof','tmpfile','clearstatcache','file_get_contents','file_put_contents','is_resource','get_resource_type','get_resource_id','get_resources','stream_get_meta_data','stream_context_create','stream_filter_register','stream_filter_append','stream_wrapper_register','stream_bucket_make_writeable','stream_bucket_append','stream_bucket_new','phpinfo','var_dump','var_export','print_r','serialize','unserialize','get_extension_funcs','get_loaded_extensions','extension_loaded') }
+                        'standard' { @('fopen','fclose','fread','fwrite','fgets','ftell','fseek','rewind','feof','tmpfile','clearstatcache','file_get_contents','file_put_contents','is_resource','get_resource_type','get_resource_id','get_resources','stream_get_meta_data','stream_context_create','stream_filter_register','stream_filter_append','stream_wrapper_register','stream_bucket_make_writeable','stream_bucket_append','stream_bucket_new','phpinfo','var_dump','var_export','print_r','serialize','unserialize','get_extension_funcs','get_loaded_extensions','extension_loaded','password_hash','password_verify','password_needs_rehash','password_get_info','password_algos') }
                         'tokenizer' { @('token_get_all','token_name') }
                         'uri' { @() }
                         'xml' { @('xml_parser_create','xml_parser_create_ns','xml_set_object','xml_set_element_handler','xml_set_character_data_handler','xml_set_processing_instruction_handler','xml_set_default_handler','xml_set_unparsed_entity_decl_handler','xml_set_notation_decl_handler','xml_set_external_entity_ref_handler','xml_set_start_namespace_decl_handler','xml_set_end_namespace_decl_handler','xml_parse','xml_parse_into_struct','xml_get_error_code','xml_error_string','xml_get_current_line_number','xml_get_current_column_number','xml_get_current_byte_index','xml_parser_free','xml_parser_set_option','xml_parser_get_option') }
@@ -9111,6 +9896,7 @@
                         'tidy' { @('tidy_parse_string','tidy_get_error_buffer','tidy_get_output','tidy_parse_file','tidy_clean_repair','tidy_repair_string','tidy_repair_file','tidy_diagnose','tidy_get_release','tidy_get_opt_doc','tidy_get_config','tidy_get_status','tidy_get_html_ver','tidy_is_xhtml','tidy_is_xml','tidy_error_count','tidy_warning_count','tidy_access_count','tidy_config_count','tidy_getopt','tidy_get_root','tidy_get_html','tidy_get_head','tidy_get_body') }
                         'enchant' { @('enchant_broker_init','enchant_broker_free','enchant_broker_get_error','enchant_broker_set_dict_path','enchant_broker_get_dict_path','enchant_broker_list_dicts','enchant_broker_request_dict','enchant_broker_request_pwl_dict','enchant_broker_free_dict','enchant_broker_dict_exists','enchant_broker_set_ordering','enchant_broker_describe','enchant_dict_quick_check','enchant_dict_check','enchant_dict_suggest','enchant_dict_add','enchant_dict_remove','enchant_dict_add_to_personal','enchant_dict_add_to_session','enchant_dict_remove_from_session','enchant_dict_is_added','enchant_dict_is_in_session','enchant_dict_store_replacement','enchant_dict_get_error','enchant_dict_describe') }
                         'gd' { @('gd_info','imageloadfont','imagesetstyle','imagecreatetruecolor','imageistruecolor','imagetruecolortopalette','imagepalettetotruecolor','imagecolormatch','imagesetthickness','imagefilledellipse','imagefilledarc','imagealphablending','imagesavealpha','imagelayereffect','imagecolorallocatealpha','imagecolorresolvealpha','imagecolorclosestalpha','imagecolorexactalpha','imagecopyresampled','imagegrabwindow','imagegrabscreen','imagerotate','imagesettile','imagesetbrush','imagecreate','imagetypes','imagecreatefromstring','imagecreatefromgif','imagecreatefromjpeg','imagecreatefrompng','imagecreatefromxbm','imagecreatefromxpm','imagecreatefromwbmp','imagecreatefromgd','imagecreatefromgd2','imagecreatefromgd2part','imagecreatefrombmp','imagecreatefromtga','imagexbm','imagegif','imagepng','imagejpeg','imagewbmp','imagegd','imagegd2','imagebmp','imagedestroy','imagecolorallocate','imagepalettecopy','imagecolorat','imagecolorclosest','imagecolorclosesthwb','imagecolordeallocate','imagecolorresolve','imagecolorexact','imagecolorset','imagecolorsforindex','imagegammacorrect','imagesetpixel','imageline','imagedashedline','imagerectangle','imagefilledrectangle','imagearc','imageellipse','imagefilltoborder','imagefill','imagecolorstotal','imagecolortransparent','imageinterlace','imagepolygon','imageopenpolygon','imagefilledpolygon','imagefontwidth','imagefontheight','imagechar','imagecharup','imagestring','imagestringup','imagecopy','imagecopymerge','imagecopymergegray','imagecopyresized','imagesx','imagesy','imagesetclip','imagegetclip','imageftbbox','imagefttext','imagettfbbox','imagettftext','imagefilter','imageconvolution','imageflip','imageantialias','imagecrop','imagecropauto','imagescale','imageaffine','imageaffinematrixget','imageaffinematrixconcat','imagegetinterpolation','imagesetinterpolation','imageresolution') }
+                        'sodium' { @('sodium_crypto_aead_aes256gcm_is_available','sodium_crypto_aead_aes256gcm_decrypt','sodium_crypto_aead_aes256gcm_encrypt','sodium_crypto_aead_aes256gcm_keygen','sodium_crypto_aead_aegis128l_decrypt','sodium_crypto_aead_aegis128l_encrypt','sodium_crypto_aead_aegis128l_keygen','sodium_crypto_aead_aegis256_decrypt','sodium_crypto_aead_aegis256_encrypt','sodium_crypto_aead_aegis256_keygen','sodium_crypto_aead_chacha20poly1305_decrypt','sodium_crypto_aead_chacha20poly1305_encrypt','sodium_crypto_aead_chacha20poly1305_keygen','sodium_crypto_aead_chacha20poly1305_ietf_decrypt','sodium_crypto_aead_chacha20poly1305_ietf_encrypt','sodium_crypto_aead_chacha20poly1305_ietf_keygen','sodium_crypto_aead_xchacha20poly1305_ietf_decrypt','sodium_crypto_aead_xchacha20poly1305_ietf_keygen','sodium_crypto_aead_xchacha20poly1305_ietf_encrypt','sodium_crypto_auth','sodium_crypto_auth_keygen','sodium_crypto_auth_verify','sodium_crypto_box','sodium_crypto_box_keypair','sodium_crypto_box_seed_keypair','sodium_crypto_box_keypair_from_secretkey_and_publickey','sodium_crypto_box_open','sodium_crypto_box_publickey','sodium_crypto_box_publickey_from_secretkey','sodium_crypto_box_seal','sodium_crypto_box_seal_open','sodium_crypto_box_secretkey','sodium_crypto_core_ristretto255_add','sodium_crypto_core_ristretto255_from_hash','sodium_crypto_core_ristretto255_is_valid_point','sodium_crypto_core_ristretto255_random','sodium_crypto_core_ristretto255_scalar_add','sodium_crypto_core_ristretto255_scalar_complement','sodium_crypto_core_ristretto255_scalar_invert','sodium_crypto_core_ristretto255_scalar_mul','sodium_crypto_core_ristretto255_scalar_negate','sodium_crypto_core_ristretto255_scalar_random','sodium_crypto_core_ristretto255_scalar_reduce','sodium_crypto_core_ristretto255_scalar_sub','sodium_crypto_core_ristretto255_sub','sodium_crypto_kx_keypair','sodium_crypto_kx_publickey','sodium_crypto_kx_secretkey','sodium_crypto_kx_seed_keypair','sodium_crypto_kx_client_session_keys','sodium_crypto_kx_server_session_keys','sodium_crypto_generichash','sodium_crypto_generichash_keygen','sodium_crypto_generichash_init','sodium_crypto_generichash_update','sodium_crypto_generichash_final','sodium_crypto_kdf_derive_from_key','sodium_crypto_kdf_keygen','sodium_crypto_pwhash','sodium_crypto_pwhash_str','sodium_crypto_pwhash_str_verify','sodium_crypto_pwhash_str_needs_rehash','sodium_crypto_pwhash_scryptsalsa208sha256','sodium_crypto_pwhash_scryptsalsa208sha256_str','sodium_crypto_pwhash_scryptsalsa208sha256_str_verify','sodium_crypto_scalarmult','sodium_crypto_scalarmult_ristretto255','sodium_crypto_scalarmult_ristretto255_base','sodium_crypto_secretbox','sodium_crypto_secretbox_keygen','sodium_crypto_secretbox_open','sodium_crypto_secretstream_xchacha20poly1305_keygen','sodium_crypto_secretstream_xchacha20poly1305_init_push','sodium_crypto_secretstream_xchacha20poly1305_push','sodium_crypto_secretstream_xchacha20poly1305_init_pull','sodium_crypto_secretstream_xchacha20poly1305_pull','sodium_crypto_secretstream_xchacha20poly1305_rekey','sodium_crypto_shorthash','sodium_crypto_shorthash_keygen','sodium_crypto_sign','sodium_crypto_sign_detached','sodium_crypto_sign_ed25519_pk_to_curve25519','sodium_crypto_sign_ed25519_sk_to_curve25519','sodium_crypto_sign_keypair','sodium_crypto_sign_keypair_from_secretkey_and_publickey','sodium_crypto_sign_open','sodium_crypto_sign_publickey','sodium_crypto_sign_secretkey','sodium_crypto_sign_publickey_from_secretkey','sodium_crypto_sign_seed_keypair','sodium_crypto_sign_verify_detached','sodium_crypto_stream','sodium_crypto_stream_keygen','sodium_crypto_stream_xor','sodium_crypto_stream_xchacha20','sodium_crypto_stream_xchacha20_keygen','sodium_crypto_stream_xchacha20_xor','sodium_crypto_stream_xchacha20_xor_ic','sodium_add','sodium_compare','sodium_increment','sodium_memcmp','sodium_memzero','sodium_pad','sodium_unpad','sodium_bin2hex','sodium_hex2bin','sodium_bin2base64','sodium_base642bin','sodium_crypto_scalarmult_base') }
                         default { $null }
                     }
                     if ($null -eq $modList) { return $false }
@@ -24009,6 +24795,12 @@
                 { $_ -in @('gd_info','imageloadfont','imagesetstyle','imagecreatetruecolor','imageistruecolor','imagetruecolortopalette','imagepalettetotruecolor','imagecolormatch','imagesetthickness','imagefilledellipse','imagefilledarc','imagealphablending','imagesavealpha','imagelayereffect','imagecolorallocatealpha','imagecolorresolvealpha','imagecolorclosestalpha','imagecolorexactalpha','imagecopyresampled','imagegrabwindow','imagegrabscreen','imagerotate','imagesettile','imagesetbrush','imagecreate','imagetypes','imagecreatefromstring','imagecreatefromgif','imagecreatefromjpeg','imagecreatefrompng','imagecreatefromxbm','imagecreatefromxpm','imagecreatefromwbmp','imagecreatefromgd','imagecreatefromgd2','imagecreatefromgd2part','imagecreatefrombmp','imagecreatefromtga','imagexbm','imagegif','imagepng','imagejpeg','imagewbmp','imagegd','imagegd2','imagebmp','imagedestroy','imagecolorallocate','imagepalettecopy','imagecolorat','imagecolorclosest','imagecolorclosesthwb','imagecolordeallocate','imagecolorresolve','imagecolorexact','imagecolorset','imagecolorsforindex','imagegammacorrect','imagesetpixel','imageline','imagedashedline','imagerectangle','imagefilledrectangle','imagearc','imageellipse','imagefilltoborder','imagefill','imagecolorstotal','imagecolortransparent','imageinterlace','imagepolygon','imageopenpolygon','imagefilledpolygon','imagefontwidth','imagefontheight','imagechar','imagecharup','imagestring','imagestringup','imagecopy','imagecopymerge','imagecopymergegray','imagecopyresized','imagesx','imagesy','imagesetclip','imagegetclip','imageftbbox','imagefttext','imagettfbbox','imagettftext','imagefilter','imageconvolution','imageflip','imageantialias','imagecrop','imagecropauto','imagescale','imageaffine','imageaffinematrixget','imageaffinematrixconcat','imagegetinterpolation','imagesetinterpolation','imageresolution') } {
                     return (Invoke-PhpGdBuiltin (ConvertTo-PhpAsciiLower $name) $callArgs)
                 }
+                { $_ -in @('password_hash','password_verify','password_needs_rehash','password_get_info','password_algos') } {
+                    return (Invoke-PhpPasswordBuiltin (ConvertTo-PhpAsciiLower $name) $callArgs)
+                }
+                { $_ -in @('sodium_crypto_aead_aes256gcm_is_available','sodium_crypto_aead_aes256gcm_decrypt','sodium_crypto_aead_aes256gcm_encrypt','sodium_crypto_aead_aes256gcm_keygen','sodium_crypto_aead_aegis128l_decrypt','sodium_crypto_aead_aegis128l_encrypt','sodium_crypto_aead_aegis128l_keygen','sodium_crypto_aead_aegis256_decrypt','sodium_crypto_aead_aegis256_encrypt','sodium_crypto_aead_aegis256_keygen','sodium_crypto_aead_chacha20poly1305_decrypt','sodium_crypto_aead_chacha20poly1305_encrypt','sodium_crypto_aead_chacha20poly1305_keygen','sodium_crypto_aead_chacha20poly1305_ietf_decrypt','sodium_crypto_aead_chacha20poly1305_ietf_encrypt','sodium_crypto_aead_chacha20poly1305_ietf_keygen','sodium_crypto_aead_xchacha20poly1305_ietf_decrypt','sodium_crypto_aead_xchacha20poly1305_ietf_keygen','sodium_crypto_aead_xchacha20poly1305_ietf_encrypt','sodium_crypto_auth','sodium_crypto_auth_keygen','sodium_crypto_auth_verify','sodium_crypto_box','sodium_crypto_box_keypair','sodium_crypto_box_seed_keypair','sodium_crypto_box_keypair_from_secretkey_and_publickey','sodium_crypto_box_open','sodium_crypto_box_publickey','sodium_crypto_box_publickey_from_secretkey','sodium_crypto_box_seal','sodium_crypto_box_seal_open','sodium_crypto_box_secretkey','sodium_crypto_core_ristretto255_add','sodium_crypto_core_ristretto255_from_hash','sodium_crypto_core_ristretto255_is_valid_point','sodium_crypto_core_ristretto255_random','sodium_crypto_core_ristretto255_scalar_add','sodium_crypto_core_ristretto255_scalar_complement','sodium_crypto_core_ristretto255_scalar_invert','sodium_crypto_core_ristretto255_scalar_mul','sodium_crypto_core_ristretto255_scalar_negate','sodium_crypto_core_ristretto255_scalar_random','sodium_crypto_core_ristretto255_scalar_reduce','sodium_crypto_core_ristretto255_scalar_sub','sodium_crypto_core_ristretto255_sub','sodium_crypto_kx_keypair','sodium_crypto_kx_publickey','sodium_crypto_kx_secretkey','sodium_crypto_kx_seed_keypair','sodium_crypto_kx_client_session_keys','sodium_crypto_kx_server_session_keys','sodium_crypto_generichash','sodium_crypto_generichash_keygen','sodium_crypto_generichash_init','sodium_crypto_generichash_update','sodium_crypto_generichash_final','sodium_crypto_kdf_derive_from_key','sodium_crypto_kdf_keygen','sodium_crypto_pwhash','sodium_crypto_pwhash_str','sodium_crypto_pwhash_str_verify','sodium_crypto_pwhash_str_needs_rehash','sodium_crypto_pwhash_scryptsalsa208sha256','sodium_crypto_pwhash_scryptsalsa208sha256_str','sodium_crypto_pwhash_scryptsalsa208sha256_str_verify','sodium_crypto_scalarmult','sodium_crypto_scalarmult_ristretto255','sodium_crypto_scalarmult_ristretto255_base','sodium_crypto_secretbox','sodium_crypto_secretbox_keygen','sodium_crypto_secretbox_open','sodium_crypto_secretstream_xchacha20poly1305_keygen','sodium_crypto_secretstream_xchacha20poly1305_init_push','sodium_crypto_secretstream_xchacha20poly1305_push','sodium_crypto_secretstream_xchacha20poly1305_init_pull','sodium_crypto_secretstream_xchacha20poly1305_pull','sodium_crypto_secretstream_xchacha20poly1305_rekey','sodium_crypto_shorthash','sodium_crypto_shorthash_keygen','sodium_crypto_sign','sodium_crypto_sign_detached','sodium_crypto_sign_ed25519_pk_to_curve25519','sodium_crypto_sign_ed25519_sk_to_curve25519','sodium_crypto_sign_keypair','sodium_crypto_sign_keypair_from_secretkey_and_publickey','sodium_crypto_sign_open','sodium_crypto_sign_publickey','sodium_crypto_sign_secretkey','sodium_crypto_sign_publickey_from_secretkey','sodium_crypto_sign_seed_keypair','sodium_crypto_sign_verify_detached','sodium_crypto_stream','sodium_crypto_stream_keygen','sodium_crypto_stream_xor','sodium_crypto_stream_xchacha20','sodium_crypto_stream_xchacha20_keygen','sodium_crypto_stream_xchacha20_xor','sodium_crypto_stream_xchacha20_xor_ic','sodium_add','sodium_compare','sodium_increment','sodium_memcmp','sodium_memzero','sodium_pad','sodium_unpad','sodium_bin2hex','sodium_hex2bin','sodium_bin2base64','sodium_base642bin','sodium_crypto_scalarmult_base') } {
+                    return (Invoke-PhpSodiumBuiltin (ConvertTo-PhpAsciiLower $name) $callArgs)
+                }
                 'readfile' {
                     Assert-PhpStringBuiltinArity 'readfile' $callArgs 1 3
                     $fileText = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'readfile' 1 'filename')
@@ -24804,7 +25596,7 @@
                         return $verVal
                     }
                     $extNm = (Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'phpversion' 1 'extension')).ToLowerInvariant()
-                    if ($extNm -in @('core','standard','date','pcre','spl','reflection','mbstring','json','ctype','hash','session','pdo','pdo_sqlite','sqlite3','readline','zlib','gmp','bcmath','tokenizer','xml','dom','libxml','simplexml','iconv','exif','filter','openssl','curl','random','posix','sockets','tidy','enchant','gd')) {
+                    if ($extNm -in @('core','standard','date','pcre','spl','reflection','mbstring','json','ctype','hash','session','pdo','pdo_sqlite','sqlite3','readline','zlib','gmp','bcmath','tokenizer','xml','dom','libxml','simplexml','iconv','exif','filter','openssl','curl','random','posix','sockets','tidy','enchant','gd','sodium')) {
                         return $verVal
                     }
                     return $false
@@ -25475,7 +26267,7 @@
             }
             $state['DiscardPendingCall'] = $discardForFunc
             return (Invoke-PhpCallable $state.Functions[$name] $callArgs $null '' $null $false $callPolicy)
-            } finally {$state.BuiltinCallPolicy=$previousBuiltinPolicy;$state.ActiveBuiltinFrame=$prevBuiltinFrame}
+            } finally {$state.BuiltinCallPolicy=$previousBuiltinPolicy;$state.ActiveBuiltinFrame=$prevBuiltinFrame;$state['SodiumIgnoreTraceArgs']=$prevSodiumIgnoreTraceArgs}
         }
         function Unlock-PhpCloneReadonlyProperties($obj) {
             if ($obj.Class -eq 'stdClass' -or -not $state.Classes.ContainsKey($obj.Class)) { return $null }

@@ -3108,6 +3108,119 @@
             $cachedConstants['PNG_FILTER_AVG'] = [long]64
             $cachedConstants['PNG_FILTER_PAETH'] = [long]128
             $cachedConstants['PNG_ALL_FILTERS'] = [long]248
+            # ext/sodium constants (Windows PHP 8.5.12 - libsodium 1.0.22)
+            $cachedConstants['SODIUM_LIBRARY_VERSION'] = To-PhpBytes '1.0.22'
+            $cachedConstants['SODIUM_LIBRARY_MAJOR_VERSION'] = [long]26
+            $cachedConstants['SODIUM_LIBRARY_MINOR_VERSION'] = [long]4
+            $cachedConstants['SODIUM_CRYPTO_AEAD_AES256GCM_KEYBYTES'] = [long]32
+            $cachedConstants['SODIUM_CRYPTO_AEAD_AES256GCM_NSECBYTES'] = [long]0
+            $cachedConstants['SODIUM_CRYPTO_AEAD_AES256GCM_NPUBBYTES'] = [long]12
+            $cachedConstants['SODIUM_CRYPTO_AEAD_AES256GCM_ABYTES'] = [long]16
+            $cachedConstants['SODIUM_CRYPTO_AEAD_AEGIS128L_KEYBYTES'] = [long]16
+            $cachedConstants['SODIUM_CRYPTO_AEAD_AEGIS128L_NSECBYTES'] = [long]0
+            $cachedConstants['SODIUM_CRYPTO_AEAD_AEGIS128L_NPUBBYTES'] = [long]16
+            $cachedConstants['SODIUM_CRYPTO_AEAD_AEGIS128L_ABYTES'] = [long]32
+            $cachedConstants['SODIUM_CRYPTO_AEAD_AEGIS256_KEYBYTES'] = [long]32
+            $cachedConstants['SODIUM_CRYPTO_AEAD_AEGIS256_NSECBYTES'] = [long]0
+            $cachedConstants['SODIUM_CRYPTO_AEAD_AEGIS256_NPUBBYTES'] = [long]32
+            $cachedConstants['SODIUM_CRYPTO_AEAD_AEGIS256_ABYTES'] = [long]32
+            $cachedConstants['SODIUM_CRYPTO_AEAD_CHACHA20POLY1305_KEYBYTES'] = [long]32
+            $cachedConstants['SODIUM_CRYPTO_AEAD_CHACHA20POLY1305_NSECBYTES'] = [long]0
+            $cachedConstants['SODIUM_CRYPTO_AEAD_CHACHA20POLY1305_NPUBBYTES'] = [long]8
+            $cachedConstants['SODIUM_CRYPTO_AEAD_CHACHA20POLY1305_ABYTES'] = [long]16
+            $cachedConstants['SODIUM_CRYPTO_AEAD_CHACHA20POLY1305_IETF_KEYBYTES'] = [long]32
+            $cachedConstants['SODIUM_CRYPTO_AEAD_CHACHA20POLY1305_IETF_NSECBYTES'] = [long]0
+            $cachedConstants['SODIUM_CRYPTO_AEAD_CHACHA20POLY1305_IETF_NPUBBYTES'] = [long]12
+            $cachedConstants['SODIUM_CRYPTO_AEAD_CHACHA20POLY1305_IETF_ABYTES'] = [long]16
+            $cachedConstants['SODIUM_CRYPTO_AEAD_XCHACHA20POLY1305_IETF_KEYBYTES'] = [long]32
+            $cachedConstants['SODIUM_CRYPTO_AEAD_XCHACHA20POLY1305_IETF_NSECBYTES'] = [long]0
+            $cachedConstants['SODIUM_CRYPTO_AEAD_XCHACHA20POLY1305_IETF_NPUBBYTES'] = [long]24
+            $cachedConstants['SODIUM_CRYPTO_AEAD_XCHACHA20POLY1305_IETF_ABYTES'] = [long]16
+            $cachedConstants['SODIUM_CRYPTO_AUTH_BYTES'] = [long]32
+            $cachedConstants['SODIUM_CRYPTO_AUTH_KEYBYTES'] = [long]32
+            $cachedConstants['SODIUM_CRYPTO_BOX_SEALBYTES'] = [long]48
+            $cachedConstants['SODIUM_CRYPTO_BOX_SECRETKEYBYTES'] = [long]32
+            $cachedConstants['SODIUM_CRYPTO_BOX_PUBLICKEYBYTES'] = [long]32
+            $cachedConstants['SODIUM_CRYPTO_BOX_KEYPAIRBYTES'] = [long]64
+            $cachedConstants['SODIUM_CRYPTO_BOX_MACBYTES'] = [long]16
+            $cachedConstants['SODIUM_CRYPTO_BOX_NONCEBYTES'] = [long]24
+            $cachedConstants['SODIUM_CRYPTO_BOX_SEEDBYTES'] = [long]32
+            $cachedConstants['SODIUM_CRYPTO_KDF_BYTES_MIN'] = [long]16
+            $cachedConstants['SODIUM_CRYPTO_KDF_BYTES_MAX'] = [long]64
+            $cachedConstants['SODIUM_CRYPTO_KDF_CONTEXTBYTES'] = [long]8
+            $cachedConstants['SODIUM_CRYPTO_KDF_KEYBYTES'] = [long]32
+            $cachedConstants['SODIUM_CRYPTO_KX_SEEDBYTES'] = [long]32
+            $cachedConstants['SODIUM_CRYPTO_KX_SESSIONKEYBYTES'] = [long]32
+            $cachedConstants['SODIUM_CRYPTO_KX_PUBLICKEYBYTES'] = [long]32
+            $cachedConstants['SODIUM_CRYPTO_KX_SECRETKEYBYTES'] = [long]32
+            $cachedConstants['SODIUM_CRYPTO_KX_KEYPAIRBYTES'] = [long]64
+            $cachedConstants['SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_ABYTES'] = [long]17
+            $cachedConstants['SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_HEADERBYTES'] = [long]24
+            $cachedConstants['SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_KEYBYTES'] = [long]32
+            $cachedConstants['SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_MESSAGEBYTES_MAX'] = [long]274877906816
+            $cachedConstants['SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_TAG_MESSAGE'] = [long]0
+            $cachedConstants['SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_TAG_PUSH'] = [long]1
+            $cachedConstants['SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_TAG_REKEY'] = [long]2
+            $cachedConstants['SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_TAG_FINAL'] = [long]3
+            $cachedConstants['SODIUM_CRYPTO_GENERICHASH_BYTES'] = [long]32
+            $cachedConstants['SODIUM_CRYPTO_GENERICHASH_BYTES_MIN'] = [long]16
+            $cachedConstants['SODIUM_CRYPTO_GENERICHASH_BYTES_MAX'] = [long]64
+            $cachedConstants['SODIUM_CRYPTO_GENERICHASH_KEYBYTES'] = [long]32
+            $cachedConstants['SODIUM_CRYPTO_GENERICHASH_KEYBYTES_MIN'] = [long]16
+            $cachedConstants['SODIUM_CRYPTO_GENERICHASH_KEYBYTES_MAX'] = [long]64
+            $cachedConstants['SODIUM_CRYPTO_PWHASH_ALG_ARGON2I13'] = [long]1
+            $cachedConstants['SODIUM_CRYPTO_PWHASH_ALG_ARGON2ID13'] = [long]2
+            $cachedConstants['SODIUM_CRYPTO_PWHASH_ALG_DEFAULT'] = [long]2
+            $cachedConstants['SODIUM_CRYPTO_PWHASH_SALTBYTES'] = [long]16
+            $cachedConstants['SODIUM_CRYPTO_PWHASH_STRPREFIX'] = To-PhpBytes '$argon2id$'
+            $cachedConstants['SODIUM_CRYPTO_PWHASH_OPSLIMIT_INTERACTIVE'] = [long]2
+            $cachedConstants['SODIUM_CRYPTO_PWHASH_MEMLIMIT_INTERACTIVE'] = [long]67108864
+            $cachedConstants['SODIUM_CRYPTO_PWHASH_OPSLIMIT_MODERATE'] = [long]3
+            $cachedConstants['SODIUM_CRYPTO_PWHASH_MEMLIMIT_MODERATE'] = [long]268435456
+            $cachedConstants['SODIUM_CRYPTO_PWHASH_OPSLIMIT_SENSITIVE'] = [long]4
+            $cachedConstants['SODIUM_CRYPTO_PWHASH_MEMLIMIT_SENSITIVE'] = [long]1073741824
+            $cachedConstants['SODIUM_CRYPTO_PWHASH_SCRYPTSALSA208SHA256_SALTBYTES'] = [long]32
+            $cachedConstants['SODIUM_CRYPTO_PWHASH_SCRYPTSALSA208SHA256_STRPREFIX'] = To-PhpBytes '$7$'
+            $cachedConstants['SODIUM_CRYPTO_PWHASH_SCRYPTSALSA208SHA256_OPSLIMIT_INTERACTIVE'] = [long]524288
+            $cachedConstants['SODIUM_CRYPTO_PWHASH_SCRYPTSALSA208SHA256_MEMLIMIT_INTERACTIVE'] = [long]16777216
+            $cachedConstants['SODIUM_CRYPTO_PWHASH_SCRYPTSALSA208SHA256_OPSLIMIT_SENSITIVE'] = [long]33554432
+            $cachedConstants['SODIUM_CRYPTO_PWHASH_SCRYPTSALSA208SHA256_MEMLIMIT_SENSITIVE'] = [long]1073741824
+            $cachedConstants['SODIUM_CRYPTO_SCALARMULT_BYTES'] = [long]32
+            $cachedConstants['SODIUM_CRYPTO_SCALARMULT_SCALARBYTES'] = [long]32
+            $cachedConstants['SODIUM_CRYPTO_SHORTHASH_BYTES'] = [long]8
+            $cachedConstants['SODIUM_CRYPTO_SHORTHASH_KEYBYTES'] = [long]16
+            $cachedConstants['SODIUM_CRYPTO_SECRETBOX_KEYBYTES'] = [long]32
+            $cachedConstants['SODIUM_CRYPTO_SECRETBOX_MACBYTES'] = [long]16
+            $cachedConstants['SODIUM_CRYPTO_SECRETBOX_NONCEBYTES'] = [long]24
+            $cachedConstants['SODIUM_CRYPTO_SIGN_BYTES'] = [long]64
+            $cachedConstants['SODIUM_CRYPTO_SIGN_SEEDBYTES'] = [long]32
+            $cachedConstants['SODIUM_CRYPTO_SIGN_PUBLICKEYBYTES'] = [long]32
+            $cachedConstants['SODIUM_CRYPTO_SIGN_SECRETKEYBYTES'] = [long]64
+            $cachedConstants['SODIUM_CRYPTO_SIGN_KEYPAIRBYTES'] = [long]96
+            $cachedConstants['SODIUM_CRYPTO_STREAM_NONCEBYTES'] = [long]24
+            $cachedConstants['SODIUM_CRYPTO_STREAM_KEYBYTES'] = [long]32
+            $cachedConstants['SODIUM_CRYPTO_STREAM_XCHACHA20_NONCEBYTES'] = [long]24
+            $cachedConstants['SODIUM_CRYPTO_STREAM_XCHACHA20_KEYBYTES'] = [long]32
+            $cachedConstants['SODIUM_BASE64_VARIANT_ORIGINAL'] = [long]1
+            $cachedConstants['SODIUM_BASE64_VARIANT_ORIGINAL_NO_PADDING'] = [long]3
+            $cachedConstants['SODIUM_BASE64_VARIANT_URLSAFE'] = [long]5
+            $cachedConstants['SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING'] = [long]7
+            $cachedConstants['SODIUM_CRYPTO_SCALARMULT_RISTRETTO255_BYTES'] = [long]32
+            $cachedConstants['SODIUM_CRYPTO_SCALARMULT_RISTRETTO255_SCALARBYTES'] = [long]32
+            $cachedConstants['SODIUM_CRYPTO_CORE_RISTRETTO255_BYTES'] = [long]32
+            $cachedConstants['SODIUM_CRYPTO_CORE_RISTRETTO255_HASHBYTES'] = [long]64
+            $cachedConstants['SODIUM_CRYPTO_CORE_RISTRETTO255_SCALARBYTES'] = [long]32
+            $cachedConstants['SODIUM_CRYPTO_CORE_RISTRETTO255_NONREDUCEDSCALARBYTES'] = [long]64
+            # password_* constants (PHP 8.5.12 standard)
+            $cachedConstants['PASSWORD_DEFAULT'] = To-PhpBytes '2y'
+            $cachedConstants['PASSWORD_BCRYPT'] = To-PhpBytes '2y'
+            $cachedConstants['PASSWORD_BCRYPT_DEFAULT_COST'] = [long]12
+            $cachedConstants['PASSWORD_ARGON2I'] = To-PhpBytes 'argon2i'
+            $cachedConstants['PASSWORD_ARGON2ID'] = To-PhpBytes 'argon2id'
+            $cachedConstants['PASSWORD_ARGON2_PROVIDER'] = To-PhpBytes 'standard'
+            $cachedConstants['PASSWORD_ARGON2_DEFAULT_MEMORY_COST'] = [long]65536
+            $cachedConstants['PASSWORD_ARGON2_DEFAULT_TIME_COST'] = [long]4
+            $cachedConstants['PASSWORD_ARGON2_DEFAULT_THREADS'] = [long]1
             $script:ALLPhpConstantsCacheV11 = $cachedConstants
         }
         $phpConstants = $script:ALLPhpConstantsCacheV11
@@ -3182,6 +3295,8 @@
                 'tidy_parse_string','tidy_get_error_buffer','tidy_get_output','tidy_parse_file','tidy_clean_repair','tidy_repair_string','tidy_repair_file','tidy_diagnose','tidy_get_release','tidy_get_opt_doc','tidy_get_config','tidy_get_status','tidy_get_html_ver','tidy_is_xhtml','tidy_is_xml','tidy_error_count','tidy_warning_count','tidy_access_count','tidy_config_count','tidy_getopt','tidy_get_root','tidy_get_html','tidy_get_head','tidy_get_body','ob_tidyhandler',
                 'enchant_broker_init','enchant_broker_free','enchant_broker_get_error','enchant_broker_set_dict_path','enchant_broker_get_dict_path','enchant_broker_list_dicts','enchant_broker_request_dict','enchant_broker_request_pwl_dict','enchant_broker_free_dict','enchant_broker_dict_exists','enchant_broker_set_ordering','enchant_broker_describe','enchant_dict_quick_check','enchant_dict_check','enchant_dict_suggest','enchant_dict_add','enchant_dict_remove','enchant_dict_add_to_personal','enchant_dict_add_to_session','enchant_dict_remove_from_session','enchant_dict_is_added','enchant_dict_is_in_session','enchant_dict_store_replacement','enchant_dict_get_error','enchant_dict_describe',
                 'gd_info','imageloadfont','imagesetstyle','imagecreatetruecolor','imageistruecolor','imagetruecolortopalette','imagepalettetotruecolor','imagecolormatch','imagesetthickness','imagefilledellipse','imagefilledarc','imagealphablending','imagesavealpha','imagelayereffect','imagecolorallocatealpha','imagecolorresolvealpha','imagecolorclosestalpha','imagecolorexactalpha','imagecopyresampled','imagegrabwindow','imagegrabscreen','imagerotate','imagesettile','imagesetbrush','imagecreate','imagetypes','imagecreatefromstring','imagecreatefromgif','imagecreatefromjpeg','imagecreatefrompng','imagecreatefromxbm','imagecreatefromxpm','imagecreatefromwbmp','imagecreatefromgd','imagecreatefromgd2','imagecreatefromgd2part','imagecreatefrombmp','imagecreatefromtga','imagexbm','imagegif','imagepng','imagejpeg','imagewbmp','imagegd','imagegd2','imagebmp','imagedestroy','imagecolorallocate','imagepalettecopy','imagecolorat','imagecolorclosest','imagecolorclosesthwb','imagecolordeallocate','imagecolorresolve','imagecolorexact','imagecolorset','imagecolorsforindex','imagegammacorrect','imagesetpixel','imageline','imagedashedline','imagerectangle','imagefilledrectangle','imagearc','imageellipse','imagefilltoborder','imagefill','imagecolorstotal','imagecolortransparent','imageinterlace','imagepolygon','imageopenpolygon','imagefilledpolygon','imagefontwidth','imagefontheight','imagechar','imagecharup','imagestring','imagestringup','imagecopy','imagecopymerge','imagecopymergegray','imagecopyresized','imagesx','imagesy','imagesetclip','imagegetclip','imageftbbox','imagefttext','imagettfbbox','imagettftext','imagefilter','imageconvolution','imageflip','imageantialias','imagecrop','imagecropauto','imagescale','imageaffine','imageaffinematrixget','imageaffinematrixconcat','imagegetinterpolation','imagesetinterpolation','imageresolution','getimagesizefromstring',
+                'sodium_crypto_aead_aes256gcm_is_available','sodium_crypto_aead_aes256gcm_decrypt','sodium_crypto_aead_aes256gcm_encrypt','sodium_crypto_aead_aes256gcm_keygen','sodium_crypto_aead_aegis128l_decrypt','sodium_crypto_aead_aegis128l_encrypt','sodium_crypto_aead_aegis128l_keygen','sodium_crypto_aead_aegis256_decrypt','sodium_crypto_aead_aegis256_encrypt','sodium_crypto_aead_aegis256_keygen','sodium_crypto_aead_chacha20poly1305_decrypt','sodium_crypto_aead_chacha20poly1305_encrypt','sodium_crypto_aead_chacha20poly1305_keygen','sodium_crypto_aead_chacha20poly1305_ietf_decrypt','sodium_crypto_aead_chacha20poly1305_ietf_encrypt','sodium_crypto_aead_chacha20poly1305_ietf_keygen','sodium_crypto_aead_xchacha20poly1305_ietf_decrypt','sodium_crypto_aead_xchacha20poly1305_ietf_keygen','sodium_crypto_aead_xchacha20poly1305_ietf_encrypt','sodium_crypto_auth','sodium_crypto_auth_keygen','sodium_crypto_auth_verify','sodium_crypto_box','sodium_crypto_box_keypair','sodium_crypto_box_seed_keypair','sodium_crypto_box_keypair_from_secretkey_and_publickey','sodium_crypto_box_open','sodium_crypto_box_publickey','sodium_crypto_box_publickey_from_secretkey','sodium_crypto_box_seal','sodium_crypto_box_seal_open','sodium_crypto_box_secretkey','sodium_crypto_core_ristretto255_add','sodium_crypto_core_ristretto255_from_hash','sodium_crypto_core_ristretto255_is_valid_point','sodium_crypto_core_ristretto255_random','sodium_crypto_core_ristretto255_scalar_add','sodium_crypto_core_ristretto255_scalar_complement','sodium_crypto_core_ristretto255_scalar_invert','sodium_crypto_core_ristretto255_scalar_mul','sodium_crypto_core_ristretto255_scalar_negate','sodium_crypto_core_ristretto255_scalar_random','sodium_crypto_core_ristretto255_scalar_reduce','sodium_crypto_core_ristretto255_scalar_sub','sodium_crypto_core_ristretto255_sub','sodium_crypto_kx_keypair','sodium_crypto_kx_publickey','sodium_crypto_kx_secretkey','sodium_crypto_kx_seed_keypair','sodium_crypto_kx_client_session_keys','sodium_crypto_kx_server_session_keys','sodium_crypto_generichash','sodium_crypto_generichash_keygen','sodium_crypto_generichash_init','sodium_crypto_generichash_update','sodium_crypto_generichash_final','sodium_crypto_kdf_derive_from_key','sodium_crypto_kdf_keygen','sodium_crypto_pwhash','sodium_crypto_pwhash_str','sodium_crypto_pwhash_str_verify','sodium_crypto_pwhash_str_needs_rehash','sodium_crypto_pwhash_scryptsalsa208sha256','sodium_crypto_pwhash_scryptsalsa208sha256_str','sodium_crypto_pwhash_scryptsalsa208sha256_str_verify','sodium_crypto_scalarmult','sodium_crypto_scalarmult_ristretto255','sodium_crypto_scalarmult_ristretto255_base','sodium_crypto_secretbox','sodium_crypto_secretbox_keygen','sodium_crypto_secretbox_open','sodium_crypto_secretstream_xchacha20poly1305_keygen','sodium_crypto_secretstream_xchacha20poly1305_init_push','sodium_crypto_secretstream_xchacha20poly1305_push','sodium_crypto_secretstream_xchacha20poly1305_init_pull','sodium_crypto_secretstream_xchacha20poly1305_pull','sodium_crypto_secretstream_xchacha20poly1305_rekey','sodium_crypto_shorthash','sodium_crypto_shorthash_keygen','sodium_crypto_sign','sodium_crypto_sign_detached','sodium_crypto_sign_ed25519_pk_to_curve25519','sodium_crypto_sign_ed25519_sk_to_curve25519','sodium_crypto_sign_keypair','sodium_crypto_sign_keypair_from_secretkey_and_publickey','sodium_crypto_sign_open','sodium_crypto_sign_publickey','sodium_crypto_sign_secretkey','sodium_crypto_sign_publickey_from_secretkey','sodium_crypto_sign_seed_keypair','sodium_crypto_sign_verify_detached','sodium_crypto_stream','sodium_crypto_stream_keygen','sodium_crypto_stream_xor','sodium_crypto_stream_xchacha20','sodium_crypto_stream_xchacha20_keygen','sodium_crypto_stream_xchacha20_xor','sodium_crypto_stream_xchacha20_xor_ic','sodium_add','sodium_compare','sodium_increment','sodium_memcmp','sodium_memzero','sodium_pad','sodium_unpad','sodium_bin2hex','sodium_hex2bin','sodium_bin2base64','sodium_base642bin','sodium_crypto_scalarmult_base',
+                'password_hash','password_verify','password_needs_rehash','password_get_info','password_algos',
                 'ctype_alnum','ctype_alpha','ctype_cntrl','ctype_digit','ctype_graph','ctype_lower','ctype_print','ctype_punct','ctype_space','ctype_upper','ctype_xdigit',
                 'token_get_all','token_name','__all_php_tokenize',
                 'bcadd','bcsub','bcmul','bcdiv','bcmod','bcdivmod','bcpowmod','bcpow','bcsqrt','bccomp','bcscale','bcfloor','bcceil','bcround',
