@@ -3936,7 +3936,10 @@ impl<'a> Vm<'a> {
                         | "mb_ereg_search_regs" | "mb_ereg_search_getpos" | "mb_ereg_search_setpos"
                         | "mb_ereg_search_getregs"
                 );
-                let is_std_extra = matches!(fn_low.as_str(), "shuffle" | "unpack");
+                let is_std_extra = matches!(
+                    fn_low.as_str(),
+                    "shuffle" | "unpack" | "stream_set_blocking" | "stream_socket_server" | "stream_socket_pair" | "stream_socket_client"
+                );
                 let is_exif = matches!(
                     fn_low.as_str(),
                     "exif_read_data" | "exif_thumbnail" | "exif_imagetype" | "exif_tagname"
@@ -3965,14 +3968,18 @@ impl<'a> Vm<'a> {
                     fn_low.as_str(),
                     "posix_access" | "posix_ctermid" | "posix_eaccess" | "posix_errno" | "posix_fpathconf" | "posix_get_last_error" | "posix_getcwd" | "posix_getegid" | "posix_geteuid" | "posix_getgid" | "posix_getgrgid" | "posix_getgrnam" | "posix_getgroups" | "posix_getlogin" | "posix_getpgid" | "posix_getpgrp" | "posix_getpid" | "posix_getppid" | "posix_getpwnam" | "posix_getpwuid" | "posix_getrlimit" | "posix_getsid" | "posix_getuid" | "posix_initgroups" | "posix_isatty" | "posix_kill" | "posix_mkfifo" | "posix_mknod" | "posix_pathconf" | "posix_setegid" | "posix_seteuid" | "posix_setgid" | "posix_setpgid" | "posix_setrlimit" | "posix_setsid" | "posix_setuid" | "posix_strerror" | "posix_sysconf" | "posix_times" | "posix_ttyname" | "posix_uname"
                 );
-                Ok(PhpVal::Bool(is_rl || is_mb || is_std_extra || is_exif || is_fileinfo || is_gettext || is_shmop || is_dba || is_sysv || is_posix || self.functions.contains_key(&fn_low) || is_fast_vm_builtin(&fn_low)))
+                let is_sockets = matches!(
+                    fn_low.as_str(),
+                    "socket_select" | "socket_create_listen" | "socket_accept" | "socket_set_nonblock" | "socket_set_block" | "socket_listen" | "socket_close" | "socket_write" | "socket_read" | "socket_getsockname" | "socket_getpeername" | "socket_create" | "socket_connect" | "socket_strerror" | "socket_bind" | "socket_recv" | "socket_send" | "socket_recvfrom" | "socket_sendto" | "socket_get_option" | "socket_getopt" | "socket_set_option" | "socket_setopt" | "socket_create_pair" | "socket_shutdown" | "socket_last_error" | "socket_clear_error" | "socket_import_stream" | "socket_export_stream" | "socket_sendmsg" | "socket_recvmsg" | "socket_cmsg_space" | "socket_addrinfo_lookup" | "socket_addrinfo_connect" | "socket_addrinfo_bind" | "socket_addrinfo_explain" | "socket_wsaprotocol_info_export" | "socket_wsaprotocol_info_import" | "socket_wsaprotocol_info_release"
+                );
+                Ok(PhpVal::Bool(is_rl || is_mb || is_std_extra || is_exif || is_fileinfo || is_gettext || is_shmop || is_dba || is_sysv || is_posix || is_sockets || self.functions.contains_key(&fn_low) || is_fast_vm_builtin(&fn_low)))
             }
             "extension_loaded" => {
                 let [n] = expect_1(args, "extension_loaded")?;
                 let ext = String::from_utf8_lossy(&n.to_bytes()?).to_ascii_lowercase();
                 let loaded = matches!(
                     ext.as_str(),
-                    "core" | "date" | "pcre" | "reflection" | "spl" | "standard" | "json" | "filter" | "hash" | "random" | "ctype" | "tokenizer" | "uri" | "calendar" | "bcmath" | "xmlwriter" | "iconv" | "libxml" | "xmlreader" | "xml" | "zlib" | "gmp" | "bz2" | "zip" | "simplexml" | "sqlite3" | "pdo" | "pdo_sqlite" | "session" | "readline" | "mbstring" | "exif" | "fileinfo" | "gettext" | "shmop" | "dba" | "sysvmsg" | "sysvsem" | "sysvshm" | "posix"
+                    "core" | "date" | "pcre" | "reflection" | "spl" | "standard" | "json" | "filter" | "hash" | "random" | "ctype" | "tokenizer" | "uri" | "calendar" | "bcmath" | "xmlwriter" | "iconv" | "libxml" | "xmlreader" | "xml" | "zlib" | "gmp" | "bz2" | "zip" | "simplexml" | "sqlite3" | "pdo" | "pdo_sqlite" | "session" | "readline" | "mbstring" | "exif" | "fileinfo" | "gettext" | "shmop" | "dba" | "sysvmsg" | "sysvsem" | "sysvshm" | "posix" | "sockets"
                 );
                 Ok(PhpVal::Bool(loaded))
             }

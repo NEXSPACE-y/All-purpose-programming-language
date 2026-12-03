@@ -3586,6 +3586,95 @@
                 default { return $null }
             }
         }
+        function New-PhpSocketObject($handle) {
+            $obj = [pscustomobject]@{
+                PhpType='object'
+                Id=(New-PhpObjectId)
+                Class='Socket'
+                Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+            }
+            $obj | Add-Member -NotePropertyName PhpSocketHandle -NotePropertyValue $handle -Force
+            $obj | Add-Member -NotePropertyName SocketClosed -NotePropertyValue $false -Force
+            return $obj
+        }
+        function New-PhpAddrInfoObject($entry) {
+            $obj = [pscustomobject]@{
+                PhpType='object'
+                Id=(New-PhpObjectId)
+                Class='AddressInfo'
+                Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+            }
+            $obj | Add-Member -NotePropertyName PhpAddrInfo -NotePropertyValue $entry -Force
+            return $obj
+        }
+        function New-PhpSocketStreamResource($handle) {
+            $res = [pscustomobject]@{
+                PhpType='resource'; Id=[long]0; ResourceId=(New-PhpResourceId); Class='stream'
+                Props=[System.Collections.Generic.Dictionary[string,object]]::new([System.StringComparer]::Ordinal)
+                StreamPath='socket'; StreamKind='php_socket'; StreamMode='r+'; IsPhpResource=$true; IsClosed=$false; StreamPos=[long]0
+            }
+            $res | Add-Member -NotePropertyName PhpSocketHandle -NotePropertyValue $handle -Force
+            if ($null -ne $handle -and $null -ne $handle.LinkedStreams) {
+                [void]$handle.LinkedStreams.Add($res)
+            }
+            return $res
+        }
+        function Resolve-PhpSocketArg($arg, [string]$caller, [int]$pIdx, [string]$paramName, [bool]$allowNull = $false) {
+            $v = $arg
+            if (Is-PhpRefCell $v) { $v = $v.Value }
+            if ($allowNull -and $null -eq $v) { return $null }
+            if ($null -eq $v -or -not (Is-PhpObject $v) -or -not (Test-PhpNameEqual ([string]$v.Class) 'Socket') -or -not $v.PSObject.Properties['PhpSocketHandle']) {
+                $tn = Get-PhpBuiltinTypeName $v
+                Throw-PhpError 'TypeError' ($caller + '(): Argument #' + $pIdx + ' ($' + $paramName + ') must be of type ' + $(if ($allowNull) { '?Socket' } else { 'Socket' }) + ', ' + $tn + ' given')
+            }
+            if ($v.PSObject.Properties['SocketClosed'] -and [bool]$v.SocketClosed) {
+                Throw-PhpError 'Error' ($caller + '(): Argument #' + $pIdx + ' ($' + $paramName + ') has already been closed')
+            }
+            return $v
+        }
+        function Resolve-PhpAddrInfoArg($arg, [string]$caller, [int]$pIdx, [string]$paramName) {
+            $v = $arg
+            if (Is-PhpRefCell $v) { $v = $v.Value }
+            if ($null -eq $v -or -not (Is-PhpObject $v) -or -not (Test-PhpNameEqual ([string]$v.Class) 'AddressInfo') -or -not $v.PSObject.Properties['PhpAddrInfo']) {
+                Throw-PhpError 'TypeError' ($caller + '(): Argument #' + $pIdx + ' ($' + $paramName + ') must be of type AddressInfo, ' + (Get-PhpBuiltinTypeName $v) + ' given')
+            }
+            return $v
+        }
+        function ConvertTo-PhpSocketZvalLong($val) {
+            $v = $val
+            if (Is-PhpRefCell $v) { $v = $v.Value }
+            if ($v -is [long]) { return $v }
+            if ($v -is [int]) { return [long]$v }
+            if ($v -is [bool]) { return $(if ($v) { [long]1 } else { [long]0 }) }
+            if ($null -eq $v) { return [long]0 }
+            if ($v -is [double]) { return To-PhpInt $v }
+            if (Is-PhpArray $v) { return $(if ($v.Items.Count -gt 0) { [long]1 } else { [long]0 }) }
+            if (Is-PhpObject $v) {
+                if (Test-PhpGmpObject $v) { return (ConvertTo-PhpBuiltinInteger $v 'socket_set_option' 4 'value') }
+                Write-PhpDiagnostic 2 ('Object of class ' + (Format-PhpClassDisplayName $v.Class) + ' could not be converted to int')
+                return [long]1
+            }
+            $s = Get-PhpHostText (To-PhpBytes $v)
+            if ($s -match '^\s*([+-]?\d+)') {
+                $tmpL = [long]0
+                if ([long]::TryParse($Matches[1], [ref]$tmpL)) { return $tmpL }
+            }
+            return [long]0
+        }
+        function Get-PhpSocketOptionDisplayName([int]$opt) {
+            switch ($opt) {
+                41 { return 'MCAST_JOIN_GROUP' }
+                42 { return 'MCAST_LEAVE_GROUP' }
+                43 { return 'MCAST_BLOCK_SOURCE' }
+                44 { return 'MCAST_UNBLOCK_SOURCE' }
+                45 { return 'MCAST_JOIN_SOURCE_GROUP' }
+                46 { return 'MCAST_LEAVE_SOURCE_GROUP' }
+                128 { return 'SO_LINGER' }
+                4101 { return 'SO_SNDTIMEO' }
+                4102 { return 'SO_RCVTIMEO' }
+                default { return ('#' + $opt) }
+            }
+        }
         function Read-PhpGettextStringArg($val, [string]$caller, [int]$pIdx, [string]$paramName, [bool]$checkEmpty) {
             $rawArr = (ConvertTo-PhpBuiltinBytes $val $caller $pIdx $paramName).ToArray()
             if ($rawArr.Length -gt 4096) {
@@ -6620,14 +6709,14 @@
                 'extension_loaded' {
                     if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('extension_loaded() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
                     $extName = (Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'extension_loaded' 1 'extension')).ToLowerInvariant()
-                    return ($extName -in @('bcmath','bz2','calendar','core','ctype','date','dba','exif','fileinfo','filter','gettext','gmp','hash','iconv','json','libxml','mbstring','pcre','pdo','pdo_sqlite','posix','random','readline','reflection','session','shmop','simplexml','spl','sqlite3','standard','sysvmsg','sysvsem','sysvshm','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib'))
+                    return ($extName -in @('bcmath','bz2','calendar','core','ctype','date','dba','exif','fileinfo','filter','gettext','gmp','hash','iconv','json','libxml','mbstring','pcre','pdo','pdo_sqlite','posix','random','readline','reflection','session','shmop','simplexml','sockets','spl','sqlite3','standard','sysvmsg','sysvsem','sysvshm','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib'))
                 }
                 'get_loaded_extensions' {
                     if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('get_loaded_extensions() expects at most 1 argument, ' + $callArgs.Count + ' given') }
                     $zendExt = if ($callArgs.Count -eq 1) { ConvertTo-PhpBuiltinBoolean $callArgs[0] 'get_loaded_extensions' 1 'zend_extensions' } else { $false }
                     $arr = New-PhpArray
                     if (-not $zendExt) {
-                        foreach ($en in @('Core','bcmath','bz2','calendar','ctype','date','dba','exif','fileinfo','filter','gettext','gmp','hash','iconv','json','libxml','mbstring','pcre','PDO','pdo_sqlite','posix','random','readline','Reflection','session','shmop','SimpleXML','SPL','sqlite3','standard','sysvmsg','sysvsem','sysvshm','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib')) {
+                        foreach ($en in @('Core','bcmath','bz2','calendar','ctype','date','dba','exif','fileinfo','filter','gettext','gmp','hash','iconv','json','libxml','mbstring','pcre','PDO','pdo_sqlite','posix','random','readline','Reflection','session','shmop','SimpleXML','sockets','SPL','sqlite3','standard','sysvmsg','sysvsem','sysvshm','tokenizer','uri','xml','xmlreader','xmlwriter','zip','zlib')) {
                             Set-PhpArrayItem $arr $null (To-PhpBytes $en) $true
                         }
                     }
@@ -7057,6 +7146,21 @@
                         Throw-PhpError 'TypeError' 'stream_get_meta_data(): Argument #1 ($stream) must be an open stream resource'
                     }
                     $sKind = if ($v.PSObject.Properties['StreamKind']) { [string]$v.StreamKind } else { 'file' }
+                    if ($sKind -ceq 'php_socket') {
+                        $sh = $v.PhpSocketHandle
+                        $stType = if ($null -ne $sh) { $sh.GetStreamTypeName() } else { 'generic_socket' }
+                        $sBlocked = if ($null -ne $sh) { [bool]$sh.Blocking } else { $true }
+                        $sEof = ($v.PSObject.Properties['SocketStreamEof'] -and [bool]$v.SocketStreamEof)
+                        $meta = New-PhpArray
+                        Set-PhpArrayItem $meta 'timed_out' $false $false
+                        Set-PhpArrayItem $meta 'blocked' $sBlocked $false
+                        Set-PhpArrayItem $meta 'eof' $sEof $false
+                        Set-PhpArrayItem $meta 'stream_type' (To-PhpBytes $stType) $false
+                        Set-PhpArrayItem $meta 'mode' (To-PhpBytes 'r+') $false
+                        Set-PhpArrayItem $meta 'unread_bytes' ([long]0) $false
+                        Set-PhpArrayItem $meta 'seekable' $false $false
+                        return $meta
+                    }
                     if ($sKind -ceq 'zip') {
                         $zs = $v.ZipStream
                         $sMode = if ($v.PSObject.Properties['StreamMode'] -and -not [string]::IsNullOrEmpty([string]$v.StreamMode)) { [string]$v.StreamMode } else { 'rb' }
@@ -7161,6 +7265,7 @@
                         'sysvmsg' { @('msg_get_queue','msg_send','msg_receive','msg_remove_queue','msg_stat_queue','msg_set_queue','msg_queue_exists') }
                         'sysvshm' { @('shm_attach','shm_detach','shm_has_var','shm_put_var','shm_get_var','shm_remove_var','shm_remove') }
                         'posix' { @('posix_access','posix_ctermid','posix_eaccess','posix_errno','posix_fpathconf','posix_get_last_error','posix_getcwd','posix_getegid','posix_geteuid','posix_getgid','posix_getgrgid','posix_getgrnam','posix_getgroups','posix_getlogin','posix_getpgid','posix_getpgrp','posix_getpid','posix_getppid','posix_getpwnam','posix_getpwuid','posix_getrlimit','posix_getsid','posix_getuid','posix_initgroups','posix_isatty','posix_kill','posix_mkfifo','posix_mknod','posix_pathconf','posix_setegid','posix_seteuid','posix_setgid','posix_setpgid','posix_setrlimit','posix_setsid','posix_setuid','posix_strerror','posix_sysconf','posix_times','posix_ttyname','posix_uname') }
+                        'sockets' { @('socket_select','socket_create_listen','socket_accept','socket_set_nonblock','socket_set_block','socket_listen','socket_close','socket_write','socket_read','socket_getsockname','socket_getpeername','socket_create','socket_connect','socket_strerror','socket_bind','socket_recv','socket_send','socket_recvfrom','socket_sendto','socket_get_option','socket_getopt','socket_set_option','socket_setopt','socket_create_pair','socket_shutdown','socket_last_error','socket_clear_error','socket_import_stream','socket_export_stream','socket_sendmsg','socket_recvmsg','socket_cmsg_space','socket_addrinfo_lookup','socket_addrinfo_connect','socket_addrinfo_bind','socket_addrinfo_explain','socket_wsaprotocol_info_export','socket_wsaprotocol_info_import','socket_wsaprotocol_info_release') }
                         default { $null }
                     }
                     if ($null -eq $modList) { return $false }
@@ -17973,6 +18078,13 @@
                             Write-PhpDiagnostic 2 'fclose(): cannot close the provided stream, as it must not be manually closed'
                             return $false
                         }
+                        if ($stRes.PSObject.Properties['StreamKind'] -and $stRes.StreamKind -ceq 'php_socket') {
+                            if ($stRes.PSObject.Properties['PhpSocketHandle'] -and $null -ne $stRes.PhpSocketHandle) {
+                                $stRes.PhpSocketHandle.CloseReference($true)
+                            }
+                            $stRes | Add-Member -NotePropertyName IsClosed -NotePropertyValue $true -Force
+                            return $true
+                        }
                         if ($stRes.PSObject.Properties['StreamKind'] -and $stRes.StreamKind -ceq 'zlib') {
                             [void]$stRes.GzStream.Close()
                             $stRes | Add-Member -NotePropertyName IsClosed -NotePropertyValue $true -Force
@@ -18577,6 +18689,14 @@
                         $stream.StreamPos = $stream.ZipStream.Pos
                         return ([AllPhp.ByteValues.PhpBytes]::FromBytes($zpb))
                     }
+                    if ($stream.PSObject.Properties['StreamKind'] -and $stream.StreamKind -ceq 'php_socket') {
+                        [bool]$seof = $false
+                        [int]$serr = 0
+                        $sb = [AllPhp.SocketsCore.SocketOps]::StreamRead($stream.PhpSocketHandle, [int]$readLen, $false, [ref]$seof, [ref]$serr)
+                        if ($seof) { $stream | Add-Member -NotePropertyName SocketStreamEof -NotePropertyValue $true -Force }
+                        if ($serr -ne 0 -and ($null -eq $sb -or $sb.Length -eq 0)) { return [AllPhp.ByteValues.PhpBytes]::Empty }
+                        return ([AllPhp.ByteValues.PhpBytes]::FromBytes($sb))
+                    }
                     if ($stream.PSObject.Properties['StreamKind'] -and $stream.StreamKind -ceq 'sqlite3_blob') {
                         $blb = $stream.Sqlite3Blob.Read([int]$readLen)
                         $stream.StreamPos = $stream.Sqlite3Blob.Position
@@ -18800,6 +18920,12 @@
                     }
                     if ($stream.PSObject.Properties['StreamKind'] -and $stream.StreamKind -ceq 'zip') {
                         return [long]0
+                    }
+                    if ($stream.PSObject.Properties['StreamKind'] -and $stream.StreamKind -ceq 'php_socket') {
+                        [int]$serr = 0
+                        $sw = [AllPhp.SocketsCore.SocketOps]::StreamWrite($stream.PhpSocketHandle, $rawWInput, [ref]$serr)
+                        if ($sw -lt 0) { return $false }
+                        return [long]$sw
                     }
                     if ($stream.PSObject.Properties['StreamKind'] -and $stream.StreamKind -ceq 'sqlite3_blob') {
                         [string]$blWarn = $null
@@ -20590,6 +20716,984 @@
                     Set-PhpArrayItem $arr (To-PhpBytes 'machine') (To-PhpBytes 'x86_64') $false
                     return $arr
                 }
+                'stream_set_blocking' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ('stream_set_blocking() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $st = $callArgs[0]; if (Is-PhpRefCell $st) { $st = $st.Value }
+                    if ($null -eq $st -or -not ($st -is [pscustomobject] -and (($st.PSObject.Properties['PhpType'] -and $st.PhpType -ceq 'resource') -or ($st.PSObject.Properties['IsPhpResource'] -and [bool]$st.IsPhpResource)))) {
+                        Throw-PhpError 'TypeError' ('stream_set_blocking(): Argument #1 ($stream) must be of type resource, ' + (Get-PhpBuiltinTypeName $st) + ' given')
+                    }
+                    if ($st.PSObject.Properties['IsClosed'] -and [bool]$st.IsClosed) {
+                        Throw-PhpError 'TypeError' 'stream_set_blocking(): Argument #1 ($stream) must be an open stream resource'
+                    }
+                    $blk = ConvertTo-PhpBuiltinBoolean $callArgs[1] 'stream_set_blocking' 2 'enable'
+                    if ($st.PSObject.Properties['StreamKind'] -and $st.StreamKind -ceq 'php_socket') {
+                        [int]$err = 0
+                        $ok = [AllPhp.SocketsCore.SocketOps]::SetBlocking($st.PhpSocketHandle, $blk, [ref]$err)
+                        return [bool]$ok
+                    }
+                    $st | Add-Member -NotePropertyName StreamBlocked -NotePropertyValue $blk -Force
+                    return $true
+                }
+                'stream_socket_server' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 5) { Throw-PhpError 'ArgumentCountError' ('stream_socket_server() expects between 1 and 5 arguments, ' + $callArgs.Count + ' given') }
+                    $addrStr = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'stream_socket_server' 1 'address')
+                    $sFlags = if ($callArgs.Count -ge 4 -and $null -ne $callArgs[3]) { [int](ConvertTo-PhpBuiltinInteger $callArgs[3] 'stream_socket_server' 4 'flags') } else { 12 }
+                    $proto = 'tcp'; $hostPart = $addrStr; $portPart = 0
+                    if ($addrStr -match '^(tcp|udp)://(.+)$') {
+                        $proto = $Matches[1].ToLowerInvariant()
+                        $rest = $Matches[2]
+                        if ($rest -match '^\[([^\]]+)\]:(\d+)$') {
+                            $hostPart = $Matches[1]; $portPart = [int]$Matches[2]
+                        } elseif ($rest -match '^([^:]+):(\d+)$') {
+                            $hostPart = $Matches[1]; $portPart = [int]$Matches[2]
+                        } else {
+                            $hostPart = $rest
+                        }
+                    }
+                    $dom = if ($hostPart.Contains(':')) { 23 } else { 2 }
+                    $sType = if ($proto -ceq 'udp') { 2 } else { 1 }
+                    $sProto = if ($proto -ceq 'udp') { 17 } else { 6 }
+                    [int]$err = 0
+                    $sh = [AllPhp.SocketsCore.SocketOps]::Create($dom, $sType, $sProto, [ref]$err)
+                    if ($null -eq $sh) {
+                        if ($callArgs.Count -ge 2 -and (Is-PhpRefCell $callArgs[1])) { $callArgs[1].Value = [long]$err }
+                        if ($callArgs.Count -ge 3 -and (Is-PhpRefCell $callArgs[2])) { $callArgs[2].Value = (To-PhpBytes ([AllPhp.SocketsCore.SocketOps]::GetErrorString($err))) }
+                        return $false
+                    }
+                    $cwd = if ($state.ContainsKey('Cwd')) { [string]$state['Cwd'] } else { [Environment]::CurrentDirectory }
+                    if (($sFlags -band 4) -ne 0 -or $true) {
+                        if (-not [AllPhp.SocketsCore.SocketOps]::Bind($sh, $hostPart, $portPart, $cwd, [ref]$err)) {
+                            $sh.CloseReference($true)
+                            if ($callArgs.Count -ge 2 -and (Is-PhpRefCell $callArgs[1])) { $callArgs[1].Value = [long]$err }
+                            if ($callArgs.Count -ge 3 -and (Is-PhpRefCell $callArgs[2])) { $callArgs[2].Value = (To-PhpBytes ([AllPhp.SocketsCore.SocketOps]::GetErrorString($err))) }
+                            return $false
+                        }
+                    }
+                    if ($proto -ceq 'tcp' -and ($sFlags -band 8) -ne 0) {
+                        [void][AllPhp.SocketsCore.SocketOps]::Listen($sh, 128, [ref]$err)
+                    }
+                    if ($callArgs.Count -ge 2 -and (Is-PhpRefCell $callArgs[1])) { $callArgs[1].Value = [long]0 }
+                    if ($callArgs.Count -ge 3 -and (Is-PhpRefCell $callArgs[2])) { $callArgs[2].Value = [AllPhp.ByteValues.PhpBytes]::Empty }
+                    return (New-PhpSocketStreamResource $sh)
+                }
+                'stream_socket_pair' {
+                    if ($callArgs.Count -ne 3) { Throw-PhpError 'ArgumentCountError' ('stream_socket_pair() expects exactly 3 arguments, ' + $callArgs.Count + ' given') }
+                    $dom = [int](ConvertTo-PhpBuiltinInteger $callArgs[0] 'stream_socket_pair' 1 'domain')
+                    $stp = [int](ConvertTo-PhpBuiltinInteger $callArgs[1] 'stream_socket_pair' 2 'type')
+                    $prt = [int](ConvertTo-PhpBuiltinInteger $callArgs[2] 'stream_socket_pair' 3 'protocol')
+                    $s0 = $null; $s1 = $null; [int]$err = 0
+                    if (-not [AllPhp.SocketsCore.SocketOps]::CreatePair($dom, $stp, $prt, [ref]$s0, [ref]$s1, [ref]$err)) {
+                        Write-PhpDiagnostic 2 ('stream_socket_pair(): failed to create sockets: [' + $err + ']: ' + [AllPhp.SocketsCore.SocketOps]::GetErrorString($err))
+                        return $false
+                    }
+                    $arr = New-PhpArray
+                    Set-PhpArrayItem $arr ([long]0) (New-PhpSocketStreamResource $s0) $false
+                    Set-PhpArrayItem $arr ([long]1) (New-PhpSocketStreamResource $s1) $false
+                    return $arr
+                }
+                'stream_socket_client' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 6) { Throw-PhpError 'ArgumentCountError' ('stream_socket_client() expects between 1 and 6 arguments, ' + $callArgs.Count + ' given') }
+                    $addrStr = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'stream_socket_client' 1 'address')
+                    $proto = 'tcp'; $hostPart = $addrStr; $portPart = 0
+                    if ($addrStr -match '^(tcp|udp)://(.+)$') {
+                        $proto = $Matches[1].ToLowerInvariant()
+                        $rest = $Matches[2]
+                        if ($rest -match '^\[([^\]]+)\]:(\d+)$') {
+                            $hostPart = $Matches[1]; $portPart = [int]$Matches[2]
+                        } elseif ($rest -match '^([^:]+):(\d+)$') {
+                            $hostPart = $Matches[1]; $portPart = [int]$Matches[2]
+                        } else {
+                            $hostPart = $rest
+                        }
+                    }
+                    $dom = if ($hostPart.Contains(':')) { 23 } else { 2 }
+                    $sType = if ($proto -ceq 'udp') { 2 } else { 1 }
+                    $sProto = if ($proto -ceq 'udp') { 17 } else { 6 }
+                    [int]$err = 0
+                    $sh = [AllPhp.SocketsCore.SocketOps]::Create($dom, $sType, $sProto, [ref]$err)
+                    if ($null -eq $sh) {
+                        if ($callArgs.Count -ge 2 -and (Is-PhpRefCell $callArgs[1])) { $callArgs[1].Value = [long]$err }
+                        if ($callArgs.Count -ge 3 -and (Is-PhpRefCell $callArgs[2])) { $callArgs[2].Value = (To-PhpBytes ([AllPhp.SocketsCore.SocketOps]::GetErrorString($err))) }
+                        return $false
+                    }
+                    if (-not [AllPhp.SocketsCore.SocketOps]::Connect($sh, $hostPart, $portPart, [ref]$err)) {
+                        $sh.CloseReference($true)
+                        if ($callArgs.Count -ge 2 -and (Is-PhpRefCell $callArgs[1])) { $callArgs[1].Value = [long]$err }
+                        if ($callArgs.Count -ge 3 -and (Is-PhpRefCell $callArgs[2])) { $callArgs[2].Value = (To-PhpBytes ([AllPhp.SocketsCore.SocketOps]::GetErrorString($err))) }
+                        return $false
+                    }
+                    if ($callArgs.Count -ge 2 -and (Is-PhpRefCell $callArgs[1])) { $callArgs[1].Value = [long]0 }
+                    if ($callArgs.Count -ge 3 -and (Is-PhpRefCell $callArgs[2])) { $callArgs[2].Value = [AllPhp.ByteValues.PhpBytes]::Empty }
+                    return (New-PhpSocketStreamResource $sh)
+                }
+                'socket_create' {
+                    if ($callArgs.Count -ne 3) { Throw-PhpError 'ArgumentCountError' ('socket_create() expects exactly 3 arguments, ' + $callArgs.Count + ' given') }
+                    $dom = [int](ConvertTo-PhpBuiltinInteger $callArgs[0] 'socket_create' 1 'domain')
+                    $stp = [int](ConvertTo-PhpBuiltinInteger $callArgs[1] 'socket_create' 2 'type')
+                    $prt = [int](ConvertTo-PhpBuiltinInteger $callArgs[2] 'socket_create' 3 'protocol')
+                    [int]$err = 0
+                    $sh = [AllPhp.SocketsCore.SocketOps]::Create($dom, $stp, $prt, [ref]$err)
+                    if ($null -eq $sh) {
+                        Write-PhpDiagnostic 2 ('socket_create(): Unable to create socket [' + $err + ']: ' + [AllPhp.SocketsCore.SocketOps]::GetErrorString($err))
+                        return $false
+                    }
+                    return (New-PhpSocketObject $sh)
+                }
+                'socket_create_listen' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 2) { Throw-PhpError 'ArgumentCountError' ('socket_create_listen() expects between 1 and 2 arguments, ' + $callArgs.Count + ' given') }
+                    $port = ConvertTo-PhpBuiltinInteger $callArgs[0] 'socket_create_listen' 1 'port'
+                    if ($port -lt 0 -or $port -gt 65535) {
+                        Throw-PhpError 'ValueError' 'socket_create_listen(): Argument #1 ($port) must be between 0 and 65535'
+                    }
+                    $backlog = if ($callArgs.Count -ge 2 -and $null -ne $callArgs[1]) { ConvertTo-PhpBuiltinInteger $callArgs[1] 'socket_create_listen' 2 'backlog' } else { [long]2147483647 }
+                    $blInt = if ($backlog -gt [int]::MaxValue) { [int]::MaxValue } elseif ($backlog -lt 0) { 0 } else { [int]$backlog }
+                    [int]$err = 0
+                    $sh = [AllPhp.SocketsCore.SocketOps]::CreateListen([int]$port, $blInt, [ref]$err)
+                    if ($null -eq $sh) {
+                        Write-PhpDiagnostic 2 ('socket_create_listen(): unable to bind to given address [' + $err + ']: ' + [AllPhp.SocketsCore.SocketOps]::GetErrorString($err))
+                        return $false
+                    }
+                    return (New-PhpSocketObject $sh)
+                }
+                'socket_create_pair' {
+                    if ($callArgs.Count -ne 4) { Throw-PhpError 'ArgumentCountError' ('socket_create_pair() expects exactly 4 arguments, ' + $callArgs.Count + ' given') }
+                    $dom = ConvertTo-PhpBuiltinInteger $callArgs[0] 'socket_create_pair' 1 'domain'
+                    if ($dom -notin @([long]1, [long]2, [long]23)) {
+                        Throw-PhpError 'ValueError' 'socket_create_pair(): Argument #1 ($domain) must be one of AF_UNIX, AF_INET6, or AF_INET'
+                    }
+                    $stp = ConvertTo-PhpBuiltinInteger $callArgs[1] 'socket_create_pair' 2 'type'
+                    if ($stp -notin @([long]0, [long]1, [long]2, [long]3, [long]4, [long]5)) {
+                        Throw-PhpError 'ValueError' 'socket_create_pair(): Argument #2 ($type) must be one of SOCK_STREAM, SOCK_DGRAM, SOCK_SEQPACKET, SOCK_RAW, or SOCK_RDM'
+                    }
+                    $prt = ConvertTo-PhpBuiltinInteger $callArgs[2] 'socket_create_pair' 3 'protocol'
+                    $s0 = $null; $s1 = $null; [int]$err = 0
+                    if (-not [AllPhp.SocketsCore.SocketOps]::CreatePair([int]$dom, [int]$stp, [int]$prt, [ref]$s0, [ref]$s1, [ref]$err)) {
+                        Write-PhpDiagnostic 2 ('socket_create_pair(): unable to create socket pair [' + $err + ']: ' + [AllPhp.SocketsCore.SocketOps]::GetErrorString($err))
+                        return $false
+                    }
+                    $pairArr = New-PhpArray
+                    Set-PhpArrayItem $pairArr ([long]0) (New-PhpSocketObject $s0) $false
+                    Set-PhpArrayItem $pairArr ([long]1) (New-PhpSocketObject $s1) $false
+                    if (Is-PhpRefCell $callArgs[3]) { $callArgs[3].Value = $pairArr }
+                    return $true
+                }
+                'socket_bind' {
+                    if ($callArgs.Count -lt 2 -or $callArgs.Count -gt 3) { Throw-PhpError 'ArgumentCountError' ('socket_bind() expects between 2 and 3 arguments, ' + $callArgs.Count + ' given') }
+                    $sObj = Resolve-PhpSocketArg $callArgs[0] 'socket_bind' 1 'socket'
+                    $addr = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'socket_bind' 2 'address')
+                    $port = if ($callArgs.Count -ge 3 -and $null -ne $callArgs[2]) { ConvertTo-PhpBuiltinInteger $callArgs[2] 'socket_bind' 3 'port' } else { [long]0 }
+                    $sh = $sObj.PhpSocketHandle
+                    if (($sh.Domain -eq 2 -or $sh.Domain -eq 23) -and ($port -lt 0 -or $port -gt 65535)) {
+                        Throw-PhpError 'ValueError' 'socket_bind(): Argument #3 ($port) must be between 0 and 65535'
+                    }
+                    $cwd = if ($state.ContainsKey('Cwd')) { [string]$state['Cwd'] } else { [Environment]::CurrentDirectory }
+                    [int]$err = 0
+                    if (-not [AllPhp.SocketsCore.SocketOps]::Bind($sh, $addr, [int]$port, $cwd, [ref]$err)) {
+                        Write-PhpDiagnostic 2 ('socket_bind(): unable to bind address [' + $err + ']: ' + [AllPhp.SocketsCore.SocketOps]::GetErrorString($err))
+                        return $false
+                    }
+                    return $true
+                }
+                'socket_listen' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 2) { Throw-PhpError 'ArgumentCountError' ('socket_listen() expects between 1 and 2 arguments, ' + $callArgs.Count + ' given') }
+                    $sObj = Resolve-PhpSocketArg $callArgs[0] 'socket_listen' 1 'socket'
+                    $bl = if ($callArgs.Count -ge 2 -and $null -ne $callArgs[1]) { ConvertTo-PhpBuiltinInteger $callArgs[1] 'socket_listen' 2 'backlog' } else { [long]0 }
+                    $blInt = if ($bl -gt [int]::MaxValue) { [int]::MaxValue } elseif ($bl -lt 0) { 0 } else { [int]$bl }
+                    [int]$err = 0
+                    if (-not [AllPhp.SocketsCore.SocketOps]::Listen($sObj.PhpSocketHandle, $blInt, [ref]$err)) {
+                        Write-PhpDiagnostic 2 ('socket_listen(): unable to listen on socket [' + $err + ']: ' + [AllPhp.SocketsCore.SocketOps]::GetErrorString($err))
+                        return $false
+                    }
+                    return $true
+                }
+                'socket_accept' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('socket_accept() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $sObj = Resolve-PhpSocketArg $callArgs[0] 'socket_accept' 1 'socket'
+                    [int]$err = 0
+                    $ch = [AllPhp.SocketsCore.SocketOps]::Accept($sObj.PhpSocketHandle, [ref]$err)
+                    if ($null -eq $ch) {
+                        Write-PhpDiagnostic 2 ('socket_accept(): unable to accept incoming connection [' + $err + ']: ' + [AllPhp.SocketsCore.SocketOps]::GetErrorString($err))
+                        return $false
+                    }
+                    return (New-PhpSocketObject $ch)
+                }
+                'socket_connect' {
+                    if ($callArgs.Count -lt 2) { Throw-PhpError 'ArgumentCountError' ('socket_connect() expects at least 2 arguments, ' + $callArgs.Count + ' given') }
+                    if ($callArgs.Count -gt 3) { Throw-PhpError 'ArgumentCountError' ('socket_connect() expects at most 3 arguments, ' + $callArgs.Count + ' given') }
+                    $sObj = Resolve-PhpSocketArg $callArgs[0] 'socket_connect' 1 'socket'
+                    $addr = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[1] 'socket_connect' 2 'address')
+                    $sh = $sObj.PhpSocketHandle
+                    $pRaw = if ($callArgs.Count -ge 3) { $callArgs[2] } else { $null }
+                    if (Is-PhpRefCell $pRaw) { $pRaw = $pRaw.Value }
+                    if ($null -eq $pRaw) {
+                        if ($sh.Domain -eq 2 -or $sh.Domain -eq 23) {
+                            $famName = if ($sh.Domain -eq 23) { 'AF_INET6' } else { 'AF_INET' }
+                            Throw-PhpError 'ValueError' ('socket_connect(): Argument #3 ($port) cannot be null when the socket type is ' + $famName)
+                        }
+                        $port = [long]0
+                    } else {
+                        $port = ConvertTo-PhpBuiltinInteger $pRaw 'socket_connect' 3 'port'
+                        if ($port -lt 0 -or $port -gt 65535) {
+                            Throw-PhpError 'ValueError' 'socket_connect(): Argument #3 ($port) must be between 0 and 65535'
+                        }
+                    }
+                    [int]$err = 0
+                    if (-not [AllPhp.SocketsCore.SocketOps]::Connect($sh, $addr, [int]$port, [ref]$err)) {
+                        Write-PhpDiagnostic 2 ('socket_connect(): unable to connect [' + $err + ']: ' + [AllPhp.SocketsCore.SocketOps]::GetErrorString($err))
+                        return $false
+                    }
+                    return $true
+                }
+                'socket_close' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('socket_close() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $sObj = Resolve-PhpSocketArg $callArgs[0] 'socket_close' 1 'socket'
+                    $sObj.SocketClosed = $true
+                    $sh = $sObj.PhpSocketHandle
+                    if ($null -ne $sh) {
+                        if ($null -ne $sh.LinkedStreams) {
+                            foreach ($ls in $sh.LinkedStreams) {
+                                if ($null -ne $ls) { $ls | Add-Member -NotePropertyName IsClosed -NotePropertyValue $true -Force }
+                            }
+                        }
+                        $sh.CloseReference($false)
+                    }
+                    return $null
+                }
+                'socket_set_nonblock' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('socket_set_nonblock() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $sObj = Resolve-PhpSocketArg $callArgs[0] 'socket_set_nonblock' 1 'socket'
+                    [int]$err = 0
+                    if (-not [AllPhp.SocketsCore.SocketOps]::SetBlocking($sObj.PhpSocketHandle, $false, [ref]$err)) {
+                        Write-PhpDiagnostic 2 ('socket_set_nonblock(): unable to set nonblocking mode [' + $err + ']: ' + [AllPhp.SocketsCore.SocketOps]::GetErrorString($err))
+                        return $false
+                    }
+                    return $true
+                }
+                'socket_set_block' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('socket_set_block() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $sObj = Resolve-PhpSocketArg $callArgs[0] 'socket_set_block' 1 'socket'
+                    [int]$err = 0
+                    if (-not [AllPhp.SocketsCore.SocketOps]::SetBlocking($sObj.PhpSocketHandle, $true, [ref]$err)) {
+                        Write-PhpDiagnostic 2 ('socket_set_block(): unable to set blocking mode [' + $err + ']: ' + [AllPhp.SocketsCore.SocketOps]::GetErrorString($err))
+                        return $false
+                    }
+                    return $true
+                }
+                'socket_write' {
+                    if ($callArgs.Count -lt 2 -or $callArgs.Count -gt 3) { Throw-PhpError 'ArgumentCountError' ('socket_write() expects between 2 and 3 arguments, ' + $callArgs.Count + ' given') }
+                    $sObj = Resolve-PhpSocketArg $callArgs[0] 'socket_write' 1 'socket'
+                    $dataB = (ConvertTo-PhpBuiltinBytes $callArgs[1] 'socket_write' 2 'data').ToArray()
+                    $lenArg = if ($callArgs.Count -ge 3 -and $null -ne $callArgs[2]) { ConvertTo-PhpBuiltinInteger $callArgs[2] 'socket_write' 3 'length' } else { [long]$dataB.Length }
+                    if ($lenArg -lt 0) {
+                        Throw-PhpError 'ValueError' 'socket_write(): Argument #3 ($length) must be greater than or equal to 0'
+                    }
+                    $sendLen = if ($lenArg -gt [int]::MaxValue) { $dataB.Length } else { [int]$lenArg }
+                    [int]$err = 0
+                    $sent = [AllPhp.SocketsCore.SocketOps]::Write($sObj.PhpSocketHandle, $dataB, $sendLen, [ref]$err)
+                    if ($sent -lt 0) {
+                        Write-PhpDiagnostic 2 ('socket_write(): unable to write to socket [' + $err + ']: ' + [AllPhp.SocketsCore.SocketOps]::GetErrorString($err))
+                        return $false
+                    }
+                    return [long]$sent
+                }
+                'socket_read' {
+                    if ($callArgs.Count -lt 2 -or $callArgs.Count -gt 3) { Throw-PhpError 'ArgumentCountError' ('socket_read() expects between 2 and 3 arguments, ' + $callArgs.Count + ' given') }
+                    $sObj = Resolve-PhpSocketArg $callArgs[0] 'socket_read' 1 'socket'
+                    $len = ConvertTo-PhpBuiltinInteger $callArgs[1] 'socket_read' 2 'length'
+                    $mode = if ($callArgs.Count -ge 3 -and $null -ne $callArgs[2]) { ConvertTo-PhpBuiltinInteger $callArgs[2] 'socket_read' 3 'mode' } else { [long]2 }
+                    if ($mode -ne 1 -and $mode -ne 2) {
+                        Throw-PhpError 'ValueError' 'socket_read(): Argument #3 ($mode) must be one of PHP_BINARY_READ or PHP_NORMAL_READ'
+                    }
+                    if ($len -le 0 -or $len -gt [int]::MaxValue) { return $false }
+                    [byte[]]$outB = $null; [int]$err = 0
+                    if (-not [AllPhp.SocketsCore.SocketOps]::Read($sObj.PhpSocketHandle, [int]$len, [int]$mode, [ref]$outB, [ref]$err)) {
+                        Write-PhpDiagnostic 2 ('socket_read(): unable to read from socket [' + $err + ']: ' + [AllPhp.SocketsCore.SocketOps]::GetErrorString($err))
+                        return $false
+                    }
+                    return ([AllPhp.ByteValues.PhpBytes]::FromBytes($outB))
+                }
+                'socket_send' {
+                    if ($callArgs.Count -ne 4) { Throw-PhpError 'ArgumentCountError' ('socket_send() expects exactly 4 arguments, ' + $callArgs.Count + ' given') }
+                    $sObj = Resolve-PhpSocketArg $callArgs[0] 'socket_send' 1 'socket'
+                    $dataB = (ConvertTo-PhpBuiltinBytes $callArgs[1] 'socket_send' 2 'data').ToArray()
+                    $len = ConvertTo-PhpBuiltinInteger $callArgs[2] 'socket_send' 3 'length'
+                    if ($len -lt 0) {
+                        Throw-PhpError 'ValueError' 'socket_send(): Argument #3 ($length) must be greater than or equal to 0'
+                    }
+                    $flags = ConvertTo-PhpBuiltinInteger $callArgs[3] 'socket_send' 4 'flags'
+                    $sendLen = if ($len -gt [int]::MaxValue) { [int]::MaxValue } else { [int]$len }
+                    [int]$err = 0
+                    $sent = [AllPhp.SocketsCore.SocketOps]::Send($sObj.PhpSocketHandle, $dataB, $sendLen, [int]$flags, [ref]$err)
+                    if ($sent -lt 0) {
+                        Write-PhpDiagnostic 2 ('socket_send(): unable to send to socket [' + $err + ']: ' + [AllPhp.SocketsCore.SocketOps]::GetErrorString($err))
+                        return $false
+                    }
+                    return [long]$sent
+                }
+                'socket_recv' {
+                    if ($callArgs.Count -ne 4) { Throw-PhpError 'ArgumentCountError' ('socket_recv() expects exactly 4 arguments, ' + $callArgs.Count + ' given') }
+                    $sObj = Resolve-PhpSocketArg $callArgs[0] 'socket_recv' 1 'socket'
+                    $len = ConvertTo-PhpBuiltinInteger $callArgs[2] 'socket_recv' 3 'length'
+                    $flags = ConvertTo-PhpBuiltinInteger $callArgs[3] 'socket_recv' 4 'flags'
+                    if ($len -le 0 -or $len -gt [int]::MaxValue) { return $false }
+                    [byte[]]$outB = $null; [int]$err = 0
+                    $got = [AllPhp.SocketsCore.SocketOps]::Recv($sObj.PhpSocketHandle, [int]$len, [int]$flags, [ref]$outB, [ref]$err)
+                    if ($got -lt 0) {
+                        Write-PhpDiagnostic 2 ('socket_recv(): unable to read from socket [' + $err + ']: ' + [AllPhp.SocketsCore.SocketOps]::GetErrorString($err))
+                        return $false
+                    }
+                    if (Is-PhpRefCell $callArgs[1]) {
+                        $callArgs[1].Value = if ($null -ne $outB -and $got -gt 0) { [AllPhp.ByteValues.PhpBytes]::FromBytes($outB) } else { [AllPhp.ByteValues.PhpBytes]::Empty }
+                    }
+                    return [long]$got
+                }
+                'socket_sendto' {
+                    if ($callArgs.Count -lt 5 -or $callArgs.Count -gt 6) { Throw-PhpError 'ArgumentCountError' ('socket_sendto() expects between 5 and 6 arguments, ' + $callArgs.Count + ' given') }
+                    $sObj = Resolve-PhpSocketArg $callArgs[0] 'socket_sendto' 1 'socket'
+                    $dataB = (ConvertTo-PhpBuiltinBytes $callArgs[1] 'socket_sendto' 2 'data').ToArray()
+                    $len = ConvertTo-PhpBuiltinInteger $callArgs[2] 'socket_sendto' 3 'length'
+                    if ($len -lt 0) {
+                        Throw-PhpError 'ValueError' 'socket_sendto(): Argument #3 ($length) must be greater than or equal to 0'
+                    }
+                    $flags = ConvertTo-PhpBuiltinInteger $callArgs[3] 'socket_sendto' 4 'flags'
+                    $addr = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[4] 'socket_sendto' 5 'address')
+                    $sh = $sObj.PhpSocketHandle
+                    $pRaw = if ($callArgs.Count -ge 6) { $callArgs[5] } else { $null }
+                    if (Is-PhpRefCell $pRaw) { $pRaw = $pRaw.Value }
+                    $port = if ($null -eq $pRaw) {
+                        if ($sh.Domain -eq 2 -or $sh.Domain -eq 23) {
+                            Throw-PhpError 'ValueError' ('socket_sendto(): Argument #6 ($port) cannot be null when the socket type is ' + $(if ($sh.Domain -eq 23) { 'AF_INET6' } else { 'AF_INET' }))
+                        }
+                        [long]0
+                    } else {
+                        $pv = ConvertTo-PhpBuiltinInteger $pRaw 'socket_sendto' 6 'port'
+                        if ($pv -lt 0 -or $pv -gt 65535) {
+                            Throw-PhpError 'ValueError' 'socket_sendto(): Argument #6 ($port) must be between 0 and 65535'
+                        }
+                        $pv
+                    }
+                    $sendLen = if ($len -gt [int]::MaxValue) { [int]::MaxValue } else { [int]$len }
+                    [int]$err = 0
+                    $sent = [AllPhp.SocketsCore.SocketOps]::SendTo($sh, $dataB, $sendLen, [int]$flags, $addr, [int]$port, [ref]$err)
+                    if ($sent -lt 0) {
+                        Write-PhpDiagnostic 2 ('socket_sendto(): unable to write to socket [' + $err + ']: ' + [AllPhp.SocketsCore.SocketOps]::GetErrorString($err))
+                        return $false
+                    }
+                    return [long]$sent
+                }
+                'socket_recvfrom' {
+                    if ($callArgs.Count -lt 5 -or $callArgs.Count -gt 6) { Throw-PhpError 'ArgumentCountError' ('socket_recvfrom() expects between 5 and 6 arguments, ' + $callArgs.Count + ' given') }
+                    $sObj = Resolve-PhpSocketArg $callArgs[0] 'socket_recvfrom' 1 'socket'
+                    $len = ConvertTo-PhpBuiltinInteger $callArgs[2] 'socket_recvfrom' 3 'length'
+                    $flags = ConvertTo-PhpBuiltinInteger $callArgs[3] 'socket_recvfrom' 4 'flags'
+                    if ($len -lt 0) {
+                        Throw-PhpError 'ValueError' 'socket_recvfrom(): Argument #3 ($length) must be greater than or equal to 0'
+                    }
+                    $rr = [AllPhp.SocketsCore.SocketOps]::RecvFrom($sObj.PhpSocketHandle, [int]$len, [int]$flags, $false)
+                    if (-not $rr.Success) {
+                        Write-PhpDiagnostic 2 ('socket_recvfrom(): unable to recvfrom [' + $rr.ErrorCode + ']: ' + [AllPhp.SocketsCore.SocketOps]::GetErrorString($rr.ErrorCode))
+                        return $false
+                    }
+                    if (Is-PhpRefCell $callArgs[1]) {
+                        $callArgs[1].Value = if ($null -ne $rr.Data) { [AllPhp.ByteValues.PhpBytes]::FromBytes($rr.Data) } else { [AllPhp.ByteValues.PhpBytes]::Empty }
+                    }
+                    if (Is-PhpRefCell $callArgs[4]) {
+                        $callArgs[4].Value = if ($null -ne $rr.FromAddr) { To-PhpBytes $rr.FromAddr } else { [AllPhp.ByteValues.PhpBytes]::Empty }
+                    }
+                    if ($callArgs.Count -ge 6 -and (Is-PhpRefCell $callArgs[5])) {
+                        $callArgs[5].Value = [long]$rr.FromPort
+                    }
+                    return [long]$rr.Data.Length
+                }
+                'socket_getsockname' {
+                    if ($callArgs.Count -lt 2 -or $callArgs.Count -gt 3) { Throw-PhpError 'ArgumentCountError' ('socket_getsockname() expects between 2 and 3 arguments, ' + $callArgs.Count + ' given') }
+                    $sObj = Resolve-PhpSocketArg $callArgs[0] 'socket_getsockname' 1 'socket'
+                    [string]$outAddr = $null; [int]$outPort = 0; [bool]$hasPort = $false; [int]$err = 0
+                    if (-not [AllPhp.SocketsCore.SocketOps]::GetSockName($sObj.PhpSocketHandle, [ref]$outAddr, [ref]$outPort, [ref]$hasPort, [ref]$err)) {
+                        Write-PhpDiagnostic 2 ('socket_getsockname(): unable to retrieve socket name [' + $err + ']: ' + [AllPhp.SocketsCore.SocketOps]::GetErrorString($err))
+                        return $false
+                    }
+                    if (Is-PhpRefCell $callArgs[1]) { $callArgs[1].Value = To-PhpBytes $outAddr }
+                    if ($hasPort -and $callArgs.Count -ge 3 -and (Is-PhpRefCell $callArgs[2])) { $callArgs[2].Value = [long]$outPort }
+                    return $true
+                }
+                'socket_getpeername' {
+                    if ($callArgs.Count -lt 2 -or $callArgs.Count -gt 3) { Throw-PhpError 'ArgumentCountError' ('socket_getpeername() expects between 2 and 3 arguments, ' + $callArgs.Count + ' given') }
+                    $sObj = Resolve-PhpSocketArg $callArgs[0] 'socket_getpeername' 1 'socket'
+                    [string]$outAddr = $null; [int]$outPort = 0; [bool]$hasPort = $false; [int]$err = 0
+                    if (-not [AllPhp.SocketsCore.SocketOps]::GetPeerName($sObj.PhpSocketHandle, [ref]$outAddr, [ref]$outPort, [ref]$hasPort, [ref]$err)) {
+                        Write-PhpDiagnostic 2 ('socket_getpeername(): unable to retrieve peer name [' + $err + ']: ' + [AllPhp.SocketsCore.SocketOps]::GetErrorString($err))
+                        return $false
+                    }
+                    if (Is-PhpRefCell $callArgs[1]) { $callArgs[1].Value = To-PhpBytes $outAddr }
+                    if ($hasPort -and $callArgs.Count -ge 3 -and (Is-PhpRefCell $callArgs[2])) { $callArgs[2].Value = [long]$outPort }
+                    return $true
+                }
+                'socket_shutdown' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 2) { Throw-PhpError 'ArgumentCountError' ('socket_shutdown() expects between 1 and 2 arguments, ' + $callArgs.Count + ' given') }
+                    $sObj = Resolve-PhpSocketArg $callArgs[0] 'socket_shutdown' 1 'socket'
+                    $mode = if ($callArgs.Count -ge 2 -and $null -ne $callArgs[1]) { ConvertTo-PhpBuiltinInteger $callArgs[1] 'socket_shutdown' 2 'mode' } else { [long]2 }
+                    [int]$err = 0
+                    if (-not [AllPhp.SocketsCore.SocketOps]::Shutdown($sObj.PhpSocketHandle, [int]$mode, [ref]$err)) {
+                        Write-PhpDiagnostic 2 ('socket_shutdown(): Unable to shutdown socket [' + $err + ']: ' + [AllPhp.SocketsCore.SocketOps]::GetErrorString($err))
+                        return $false
+                    }
+                    return $true
+                }
+                'socket_last_error' {
+                    if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('socket_last_error() expects at most 1 argument, ' + $callArgs.Count + ' given') }
+                    if ($callArgs.Count -eq 1) {
+                        $sObj = Resolve-PhpSocketArg $callArgs[0] 'socket_last_error' 1 'socket' $true
+                        if ($null -ne $sObj) { return [long]([AllPhp.SocketsCore.SocketOps]::GetLastError($sObj.PhpSocketHandle)) }
+                    }
+                    return [long]([AllPhp.SocketsCore.SocketOps]::GetLastError($null))
+                }
+                'socket_clear_error' {
+                    if ($callArgs.Count -gt 1) { Throw-PhpError 'ArgumentCountError' ('socket_clear_error() expects at most 1 argument, ' + $callArgs.Count + ' given') }
+                    if ($callArgs.Count -eq 1) {
+                        $sObj = Resolve-PhpSocketArg $callArgs[0] 'socket_clear_error' 1 'socket' $true
+                        if ($null -ne $sObj) {
+                            [AllPhp.SocketsCore.SocketOps]::ClearError($sObj.PhpSocketHandle)
+                            return $null
+                        }
+                    }
+                    [AllPhp.SocketsCore.SocketOps]::ClearError($null)
+                    return $null
+                }
+                'socket_strerror' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('socket_strerror() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $ec = ConvertTo-PhpBuiltinInteger $callArgs[0] 'socket_strerror' 1 'error_code'
+                    if ($ec -lt [int]::MinValue -or $ec -gt [int]::MaxValue) {
+                        Throw-PhpError 'ValueError' ('socket_strerror(): Argument #1 ($error_code) must be between ' + [int]::MinValue + ' and ' + [int]::MaxValue)
+                    }
+                    return (To-PhpBytes ([AllPhp.SocketsCore.SocketOps]::GetErrorString([int]$ec)))
+                }
+                'socket_select' {
+                    if ($callArgs.Count -lt 4 -or $callArgs.Count -gt 5) { Throw-PhpError 'ArgumentCountError' ('socket_select() expects between 4 and 5 arguments, ' + $callArgs.Count + ' given') }
+                    $rRaw = $callArgs[0]; if (Is-PhpRefCell $rRaw) { $rRaw = $rRaw.Value }
+                    $wRaw = $callArgs[1]; if (Is-PhpRefCell $wRaw) { $wRaw = $wRaw.Value }
+                    $eRaw = $callArgs[2]; if (Is-PhpRefCell $eRaw) { $eRaw = $eRaw.Value }
+                    if ($null -eq $rRaw -and $null -eq $wRaw -and $null -eq $eRaw) {
+                        Throw-PhpError 'ValueError' 'socket_select(): At least one array argument must be passed'
+                    }
+                    $secArg = $callArgs[3]; if (Is-PhpRefCell $secArg) { $secArg = $secArg.Value }
+                    $infinite = ($null -eq $secArg)
+                    $secVal = if ($infinite) { [long]0 } else { ConvertTo-PhpBuiltinInteger $secArg 'socket_select' 4 'seconds' }
+                    $usecVal = if ($callArgs.Count -ge 5 -and $null -ne $callArgs[4]) { ConvertTo-PhpBuiltinInteger $callArgs[4] 'socket_select' 5 'microseconds' } else { [long]0 }
+
+                    $extractSelectList = {
+                        param($arrVal, [int]$aPos, [string]$aName)
+                        if ($null -eq $arrVal) { return $null }
+                        if (-not (Is-PhpArray $arrVal)) {
+                            Throw-PhpError 'TypeError' ('socket_select(): Argument #' + $aPos + ' ($' + $aName + ') must be of type ?array, ' + (Get-PhpBuiltinTypeName $arrVal) + ' given')
+                        }
+                        if ($arrVal.Items.Count -gt 256) {
+                            Write-PhpDiagnostic 2 'socket_select(): PHP needs to be recompiled with a larger value of FD_SETSIZE. Current value is 256.'
+                            return 'OVERFLOW'
+                        }
+                        $entries = [System.Collections.Generic.List[object]]::new()
+                        foreach ($k in @($arrVal.Items.Keys)) {
+                            $rawV = $arrVal.Items[$k]
+                            $elem = $rawV
+                            if (Is-PhpRefCell $elem) { $elem = $elem.Value }
+                            if ($null -eq $elem -or -not (Is-PhpObject $elem) -or -not (Test-PhpNameEqual ([string]$elem.Class) 'Socket') -or -not $elem.PSObject.Properties['PhpSocketHandle']) {
+                                Throw-PhpError 'TypeError' ('socket_select(): Argument #' + $aPos + ' ($' + $aName + ') must only have elements of type Socket, ' + (Get-PhpBuiltinTypeName $elem) + ' given')
+                            }
+                            if ($elem.PSObject.Properties['SocketClosed'] -and [bool]$elem.SocketClosed) {
+                                Throw-PhpError 'Error' ('socket_select(): Argument #' + $aPos + ' ($' + $aName + ') contains a closed Socket')
+                            }
+                            [void]$entries.Add([pscustomobject]@{ Key=$k; RawVal=$rawV; Handle=$elem.PhpSocketHandle })
+                        }
+                        return $entries
+                    }
+                    $rEntries = & $extractSelectList $rRaw 1 'read'
+                    if ($rEntries -ceq 'OVERFLOW') { return $false }
+                    $wEntries = & $extractSelectList $wRaw 2 'write'
+                    if ($wEntries -ceq 'OVERFLOW') { return $false }
+                    $eEntries = & $extractSelectList $eRaw 3 'except'
+                    if ($eEntries -ceq 'OVERFLOW') { return $false }
+
+                    $rHandles = [System.Collections.Generic.List[AllPhp.SocketsCore.SocketHandle]]::new()
+                    $wHandles = [System.Collections.Generic.List[AllPhp.SocketsCore.SocketHandle]]::new()
+                    $eHandles = [System.Collections.Generic.List[AllPhp.SocketsCore.SocketHandle]]::new()
+                    if ($null -ne $rEntries) { foreach ($it in $rEntries) { [void]$rHandles.Add($it.Handle) } }
+                    if ($null -ne $wEntries) { foreach ($it in $wEntries) { [void]$wHandles.Add($it.Handle) } }
+                    if ($null -ne $eEntries) { foreach ($it in $eEntries) { [void]$eHandles.Add($it.Handle) } }
+
+                    [long]$totalMicros = if ($secVal -lt 0) { [long]0 } else { $secVal * 1000000L + $usecVal }
+                    if ($totalMicros -lt 0) { $totalMicros = 0 }
+
+                    $readyR = $null; $readyW = $null; $readyE = $null; [int]$err = 0
+                    $cnt = [AllPhp.SocketsCore.SocketOps]::Select($rHandles, $wHandles, $eHandles, $totalMicros, $infinite, [ref]$readyR, [ref]$readyW, [ref]$readyE, [ref]$err)
+                    if ($cnt -lt 0) {
+                        Write-PhpDiagnostic 2 ('socket_select(): unable to select [' + $err + ']: ' + [AllPhp.SocketsCore.SocketOps]::GetErrorString($err))
+                        return $false
+                    }
+                    $rebuildSelected = {
+                        param($origEntries, $readyHandles)
+                        $outArr = New-PhpArray
+                        if ($null -eq $origEntries -or $null -eq $readyHandles) { return $outArr }
+                        foreach ($it in $origEntries) {
+                            $matched = $false
+                            foreach ($rh in $readyHandles) {
+                                if ([object]::ReferenceEquals($it.Handle, $rh)) { $matched = $true; break }
+                            }
+                            if ($matched) {
+                                $rawK = if ($it.Key.IsInteger) { [long]$it.Key.IntegerValue } else { To-PhpBytes (Get-PhpKeyHostText $it.Key) }
+                                Set-PhpArrayItem $outArr $rawK $it.RawVal $false
+                            }
+                        }
+                        return $outArr
+                    }
+                    if ($null -ne $rEntries -and (Is-PhpRefCell $callArgs[0])) { $callArgs[0].Value = (& $rebuildSelected $rEntries $readyR) }
+                    if ($null -ne $wEntries -and (Is-PhpRefCell $callArgs[1])) { $callArgs[1].Value = (& $rebuildSelected $wEntries $readyW) }
+                    if ($null -ne $eEntries -and (Is-PhpRefCell $callArgs[2])) { $callArgs[2].Value = (& $rebuildSelected $eEntries $readyE) }
+                    return [long]$cnt
+                }
+                { $_ -in @('socket_get_option','socket_getopt') } {
+                    $fnDisp = (ConvertTo-PhpAsciiLower $name)
+                    if ($callArgs.Count -ne 3) { Throw-PhpError 'ArgumentCountError' ($fnDisp + '() expects exactly 3 arguments, ' + $callArgs.Count + ' given') }
+                    $sObj = Resolve-PhpSocketArg $callArgs[0] $fnDisp 1 'socket'
+                    $level = [int](ConvertTo-PhpBuiltinInteger $callArgs[1] $fnDisp 2 'level')
+                    $opt = [int](ConvertTo-PhpBuiltinInteger $callArgs[2] $fnDisp 3 'option')
+                    $sh = $sObj.PhpSocketHandle
+                    [int]$err = 0
+                    if ($level -eq 65535 -and ($opt -eq 4101 -or $opt -eq 4102)) {
+                        [int]$sec = 0; [int]$usec = 0
+                        if (-not [AllPhp.SocketsCore.SocketOps]::GetOptionTimeval($sh, $opt, [ref]$sec, [ref]$usec, [ref]$err)) {
+                            Write-PhpDiagnostic 2 ($fnDisp + '(): Unable to retrieve socket option [' + $err + ']: ' + [AllPhp.SocketsCore.SocketOps]::GetErrorString($err))
+                            return $false
+                        }
+                        $resArr = New-PhpArray
+                        Set-PhpArrayItem $resArr (To-PhpBytes 'sec') ([long]$sec) $false
+                        Set-PhpArrayItem $resArr (To-PhpBytes 'usec') ([long]$usec) $false
+                        return $resArr
+                    }
+                    if ($level -eq 65535 -and $opt -eq 128) {
+                        [int]$lon = 0; [int]$lsec = 0
+                        if (-not [AllPhp.SocketsCore.SocketOps]::GetOptionLinger($sh, [ref]$lon, [ref]$lsec, [ref]$err)) {
+                            Write-PhpDiagnostic 2 ($fnDisp + '(): Unable to retrieve socket option [' + $err + ']: ' + [AllPhp.SocketsCore.SocketOps]::GetErrorString($err))
+                            return $false
+                        }
+                        $resArr = New-PhpArray
+                        Set-PhpArrayItem $resArr (To-PhpBytes 'l_onoff') ([long]$lon) $false
+                        Set-PhpArrayItem $resArr (To-PhpBytes 'l_linger') ([long]$lsec) $false
+                        return $resArr
+                    }
+                    [int]$outVal = 0
+                    if (-not [AllPhp.SocketsCore.SocketOps]::GetOptionInt($sh, $level, $opt, [ref]$outVal, [ref]$err)) {
+                        Write-PhpDiagnostic 2 ($fnDisp + '(): Unable to retrieve socket option [' + $err + ']: ' + [AllPhp.SocketsCore.SocketOps]::GetErrorString($err))
+                        return $false
+                    }
+                    return [long]$outVal
+                }
+                { $_ -in @('socket_set_option','socket_setopt') } {
+                    $fnDisp = (ConvertTo-PhpAsciiLower $name)
+                    if ($callArgs.Count -ne 4) { Throw-PhpError 'ArgumentCountError' ($fnDisp + '() expects exactly 4 arguments, ' + $callArgs.Count + ' given') }
+                    $sObj = Resolve-PhpSocketArg $callArgs[0] $fnDisp 1 'socket'
+                    $level = [int](ConvertTo-PhpBuiltinInteger $callArgs[1] $fnDisp 2 'level')
+                    $opt = [int](ConvertTo-PhpBuiltinInteger $callArgs[2] $fnDisp 3 'option')
+                    $valArg = $callArgs[3]; if (Is-PhpRefCell $valArg) { $valArg = $valArg.Value }
+                    $sh = $sObj.PhpSocketHandle
+                    [int]$err = 0
+
+                    $readHashKey = {
+                        param($container, [string]$keyName)
+                        if (Is-PhpArray $container) {
+                            foreach ($k in @($container.Items.Keys)) {
+                                if (-not $k.IsInteger -and (Get-PhpKeyHostText $k) -ceq $keyName) {
+                                    $dv = $container.Items[$k]; if (Is-PhpRefCell $dv) { $dv = $dv.Value }
+                                    return [pscustomobject]@{ Found=$true; Val=$dv }
+                                }
+                            }
+                            return [pscustomobject]@{ Found=$false; Val=$null }
+                        }
+                        if (Is-PhpObject $container) {
+                            if ($container.PSObject.Properties['Props'] -and $null -ne $container.Props -and $container.Props.Contains($keyName)) {
+                                $pv = $container.Props[$keyName]; if (Is-PhpRefCell $pv) { $pv = $pv.Value }
+                                return [pscustomobject]@{ Found=$true; Val=$pv }
+                            }
+                            return [pscustomobject]@{ Found=$false; Val=$null }
+                        }
+                        return $null
+                    }
+                    $valTypeStr = if ($valArg -is [bool]) { if ($valArg) { 'true' } else { 'false' } } else { Get-PhpBuiltinTypeName $valArg }
+
+                    if ($level -eq 65535 -and ($opt -eq 4101 -or $opt -eq 4102)) {
+                        if (-not (Is-PhpArray $valArg) -and -not (Is-PhpObject $valArg)) {
+                            Throw-PhpError 'TypeError' ($fnDisp + '(): Argument #4 ($value) must be of type array when argument #3 ($option) is ' + (Get-PhpSocketOptionDisplayName $opt) + ', ' + $valTypeStr + ' given')
+                        }
+                        $kSec = & $readHashKey $valArg 'sec'
+                        if ($null -eq $kSec -or -not $kSec.Found) {
+                            Throw-PhpError 'ValueError' ($fnDisp + '(): Argument #4 ($value) must have key "sec"')
+                        }
+                        $secI = [int](ConvertTo-PhpSocketZvalLong $kSec.Val)
+                        $kUsec = & $readHashKey $valArg 'usec'
+                        $usecI = if ($null -ne $kUsec -and $kUsec.Found) { [int](ConvertTo-PhpSocketZvalLong $kUsec.Val) } else { 0 }
+                        if (-not [AllPhp.SocketsCore.SocketOps]::SetOptionTimeval($sh, $opt, $secI, $usecI, [ref]$err)) {
+                            Write-PhpDiagnostic 2 ($fnDisp + '(): unable to set socket option [' + $err + ']: ' + [AllPhp.SocketsCore.SocketOps]::GetErrorString($err))
+                            return $false
+                        }
+                        return $true
+                    }
+                    if ($level -eq 65535 -and $opt -eq 128) {
+                        if (-not (Is-PhpArray $valArg) -and -not (Is-PhpObject $valArg)) {
+                            Throw-PhpError 'TypeError' ($fnDisp + '(): Argument #4 ($value) must be of type array when argument #3 ($option) is SO_LINGER, ' + $valTypeStr + ' given')
+                        }
+                        $kOn = & $readHashKey $valArg 'l_onoff'
+                        if ($null -eq $kOn -or -not $kOn.Found) {
+                            Throw-PhpError 'ValueError' ($fnDisp + '(): Argument #4 ($value) must have key "l_onoff"')
+                        }
+                        $kLi = & $readHashKey $valArg 'l_linger'
+                        if ($null -eq $kLi -or -not $kLi.Found) {
+                            Throw-PhpError 'ValueError' ($fnDisp + '(): Argument #4 ($value) must have key "l_linger"')
+                        }
+                        $onL = ConvertTo-PhpSocketZvalLong $kOn.Val
+                        if ($onL -lt 0 -or $onL -gt 65535) {
+                            Throw-PhpError 'ValueError' ($fnDisp + '(): Argument #4 ($value) "l_onoff" must be between 0 and 65535')
+                        }
+                        $liL = ConvertTo-PhpSocketZvalLong $kLi.Val
+                        if ($liL -lt 0 -or $liL -gt 65535) {
+                            Throw-PhpError 'ValueError' ($fnDisp + '(): Argument #4 ($value) "l_linger" must be between 0 and 65535')
+                        }
+                        if (-not [AllPhp.SocketsCore.SocketOps]::SetOptionLinger($sh, [int]$onL, [int]$liL, [ref]$err)) {
+                            Write-PhpDiagnostic 2 ($fnDisp + '(): unable to set socket option [' + $err + ']: ' + [AllPhp.SocketsCore.SocketOps]::GetErrorString($err))
+                            return $false
+                        }
+                        return $true
+                    }
+                    if ($opt -in @(41, 42, 43, 44, 45, 46)) {
+                        if (-not (Is-PhpArray $valArg) -and -not (Is-PhpObject $valArg)) {
+                            Throw-PhpError 'TypeError' ($fnDisp + '(): Argument #4 ($value) must be of type array when argument #3 ($option) is ' + (Get-PhpSocketOptionDisplayName $opt) + ', ' + $valTypeStr + ' given')
+                        }
+                        $kGrp = & $readHashKey $valArg 'group'
+                        if ($null -eq $kGrp -or -not $kGrp.Found) {
+                            Throw-PhpError 'ValueError' ($fnDisp + '(): Argument #4 ($value) must have key "group"')
+                        }
+                        $grpStr = Get-PhpHostText (To-PhpBytes $kGrp.Val)
+                        $kIf = & $readHashKey $valArg 'interface'
+                        $ifIdx = 0
+                        if ($null -ne $kIf -and $kIf.Found) {
+                            $rawIf = $kIf.Val
+                            if ($rawIf -is [long] -or $rawIf -is [int] -or $rawIf -is [bool] -or $null -eq $rawIf) {
+                                $ifIdx = [int](ConvertTo-PhpSocketZvalLong $rawIf)
+                            } else {
+                                $ifTxt = Get-PhpHostText (To-PhpBytes $rawIf)
+                                $tmpIfI = 0
+                                if ([int]::TryParse($ifTxt, [ref]$tmpIfI)) {
+                                    $ifIdx = $tmpIfI
+                                } else {
+                                    $matchedNic = $null
+                                    foreach ($nic in [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+                                        if ($nic.Name -ieq $ifTxt -or $nic.Id -ieq $ifTxt) { $matchedNic = $nic; break }
+                                    }
+                                    if ($null -eq $matchedNic) {
+                                        [AllPhp.SocketsCore.SocketOps]::SetError($sh, 19)
+                                        Write-PhpDiagnostic 2 ($fnDisp + '(): unable to set socket option [19]: ' + [AllPhp.SocketsCore.SocketOps]::GetErrorString(19))
+                                        return $false
+                                    }
+                                    $v4p = try { $matchedNic.GetIPProperties().GetIPv4Properties() } catch { $null }
+                                    $ifIdx = if ($null -ne $v4p) { [int]$v4p.Index } else { 1 }
+                                }
+                            }
+                        }
+                        if (-not [AllPhp.SocketsCore.SocketOps]::SetOptionMcastGroup($sh, $level, $opt, $grpStr, $ifIdx, [ref]$err)) {
+                            Write-PhpDiagnostic 2 ($fnDisp + '(): unable to set socket option [' + $err + ']: ' + [AllPhp.SocketsCore.SocketOps]::GetErrorString($err))
+                            return $false
+                        }
+                        return $true
+                    }
+                    $intL = ConvertTo-PhpSocketZvalLong $valArg
+                    if ($level -eq 0 -and $opt -eq 10) {
+                        if ($intL -lt 0 -or $intL -gt 255) {
+                            Throw-PhpError 'ValueError' ($fnDisp + '(): Argument #4 ($value) must be between 0 and 255')
+                        }
+                    }
+                    if (-not [AllPhp.SocketsCore.SocketOps]::SetOptionInt($sh, $level, $opt, [int]$intL, [ref]$err)) {
+                        Write-PhpDiagnostic 2 ($fnDisp + '(): unable to set socket option [' + $err + ']: ' + [AllPhp.SocketsCore.SocketOps]::GetErrorString($err))
+                        return $false
+                    }
+                    return $true
+                }
+                'socket_export_stream' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('socket_export_stream() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $sObj = Resolve-PhpSocketArg $callArgs[0] 'socket_export_stream' 1 'socket'
+                    return (New-PhpSocketStreamResource $sObj.PhpSocketHandle)
+                }
+                'socket_import_stream' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('socket_import_stream() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $st = $callArgs[0]; if (Is-PhpRefCell $st) { $st = $st.Value }
+                    if ($null -eq $st -or -not ($st -is [pscustomobject] -and (($st.PSObject.Properties['PhpType'] -and $st.PhpType -ceq 'resource') -or ($st.PSObject.Properties['IsPhpResource'] -and [bool]$st.IsPhpResource)))) {
+                        Throw-PhpError 'TypeError' ('socket_import_stream(): Argument #1 ($stream) must be of type resource, ' + (Get-PhpBuiltinTypeName $st) + ' given')
+                    }
+                    if ($st.PSObject.Properties['IsClosed'] -and [bool]$st.IsClosed) {
+                        Throw-PhpError 'TypeError' 'socket_import_stream(): supplied resource is not a valid stream resource'
+                    }
+                    if (-not ($st.PSObject.Properties['StreamKind'] -and $st.StreamKind -ceq 'php_socket' -and $st.PSObject.Properties['PhpSocketHandle'] -and $null -ne $st.PhpSocketHandle)) {
+                        $sKind = if ($st.PSObject.Properties['StreamKind']) { [string]$st.StreamKind } else { 'file' }
+                        $sType = if ($sKind -ceq 'memory') { 'MEMORY' } elseif ($sKind -ceq 'user') { 'user-space' } else { 'STDIO' }
+                        Write-PhpDiagnostic 2 ('socket_import_stream(): Cannot represent a stream of type ' + $sType + ' as a Socket Descriptor')
+                        return $false
+                    }
+                    return (New-PhpSocketObject $st.PhpSocketHandle)
+                }
+                'socket_addrinfo_lookup' {
+                    if ($callArgs.Count -lt 1 -or $callArgs.Count -gt 3) { Throw-PhpError 'ArgumentCountError' ('socket_addrinfo_lookup() expects between 1 and 3 arguments, ' + $callArgs.Count + ' given') }
+                    $lookupHost = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'socket_addrinfo_lookup' 1 'host')
+                    $svcArg = if ($callArgs.Count -ge 2) { $callArgs[1] } else { $null }
+                    if (Is-PhpRefCell $svcArg) { $svcArg = $svcArg.Value }
+                    $svc = if ($null -eq $svcArg) { $null } else { Get-PhpHostText (ConvertTo-PhpBuiltinBytes $svcArg 'socket_addrinfo_lookup' 2 'service') }
+
+                    $hFlags = 0; $hFamily = 0; $hSocktype = 0; $hProtocol = 0
+                    if ($callArgs.Count -ge 3 -and $null -ne $callArgs[2]) {
+                        $hints = $callArgs[2]; if (Is-PhpRefCell $hints) { $hints = $hints.Value }
+                        if (-not (Is-PhpArray $hints)) {
+                            Throw-PhpError 'TypeError' ('socket_addrinfo_lookup(): Argument #3 ($hints) must be of type array, ' + (Get-PhpBuiltinTypeName $hints) + ' given')
+                        }
+                        foreach ($k in @($hints.Items.Keys)) {
+                            if ($k.IsInteger) {
+                                Throw-PhpError 'ValueError' 'socket_addrinfo_lookup(): Argument #3 ($hints) must only contain array keys "ai_flags", "ai_socktype", "ai_protocol", or "ai_family"'
+                            }
+                            $kTxt = Get-PhpKeyHostText $k
+                            if ($kTxt -cnotin @('ai_flags','ai_socktype','ai_protocol','ai_family')) {
+                                Throw-PhpError 'ValueError' 'socket_addrinfo_lookup(): Argument #3 ($hints) must only contain array keys "ai_flags", "ai_socktype", "ai_protocol", or "ai_family"'
+                            }
+                            $hv = $hints.Items[$k]; if (Is-PhpRefCell $hv) { $hv = $hv.Value }
+                            if ($hv -isnot [long]) {
+                                Throw-PhpError 'TypeError' ('socket_addrinfo_lookup(): Argument #3 ($hints) "' + $kTxt + '" key must be of type int, ' + (Get-PhpBuiltinTypeName $hv) + ' given')
+                            }
+                            if ($kTxt -ceq 'ai_family') {
+                                if ($hv -notin @([long]0, [long]1, [long]2, [long]23)) {
+                                    Throw-PhpError 'ValueError' 'socket_addrinfo_lookup(): Argument #3 ($hints) "ai_family" key must be AF_INET, AF_INET6, or AF_UNIX'
+                                }
+                                $hFamily = [int]$hv
+                            } else {
+                                if ($hv -lt 0 -or $hv -gt [int]::MaxValue) {
+                                    Throw-PhpError 'ValueError' ('socket_addrinfo_lookup(): Argument #3 ($hints) "' + $kTxt + '" key must be between 0 and ' + [int]::MaxValue)
+                                }
+                                if ($kTxt -ceq 'ai_flags') { $hFlags = [int]$hv }
+                                elseif ($kTxt -ceq 'ai_socktype') { $hSocktype = [int]$hv }
+                                elseif ($kTxt -ceq 'ai_protocol') { $hProtocol = [int]$hv }
+                            }
+                        }
+                    }
+                    [int]$err = 0
+                    $entries = [AllPhp.SocketsCore.SocketOps]::AddrInfoLookup($lookupHost, $svc, $hFlags, $hFamily, $hSocktype, $hProtocol, [ref]$err)
+                    if ($null -eq $entries) {
+                        Write-PhpDiagnostic 2 ('socket_addrinfo_lookup(): unable to lookup address info [' + $err + ']: ' + [AllPhp.SocketsCore.SocketOps]::GetErrorString($err))
+                        return $false
+                    }
+                    $outArr = New-PhpArray
+                    foreach ($e in $entries) {
+                        Set-PhpArrayItem $outArr $null (New-PhpAddrInfoObject $e) $true
+                    }
+                    return $outArr
+                }
+                'socket_addrinfo_explain' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('socket_addrinfo_explain() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $aiObj = Resolve-PhpAddrInfoArg $callArgs[0] 'socket_addrinfo_explain' 1 'address'
+                    $e = $aiObj.PhpAddrInfo
+                    $res = New-PhpArray
+                    Set-PhpArrayItem $res (To-PhpBytes 'ai_flags') ([long]$e.Flags) $false
+                    Set-PhpArrayItem $res (To-PhpBytes 'ai_family') ([long]$e.Family) $false
+                    Set-PhpArrayItem $res (To-PhpBytes 'ai_socktype') ([long]$e.SockType) $false
+                    Set-PhpArrayItem $res (To-PhpBytes 'ai_protocol') ([long]$e.Protocol) $false
+                    if (-not [string]::IsNullOrEmpty($e.CanonName)) {
+                        Set-PhpArrayItem $res (To-PhpBytes 'ai_canonname') (To-PhpBytes $e.CanonName) $false
+                    }
+                    $addrArr = New-PhpArray
+                    if ($e.Family -eq 23) {
+                        Set-PhpArrayItem $addrArr (To-PhpBytes 'sin6_port') ([long]$e.Port) $false
+                        Set-PhpArrayItem $addrArr (To-PhpBytes 'sin6_addr') (To-PhpBytes $e.Address) $false
+                        Set-PhpArrayItem $addrArr (To-PhpBytes 'sin6_flowinfo') ([long]$e.FlowInfo) $false
+                        Set-PhpArrayItem $addrArr (To-PhpBytes 'sin6_scope_id') ([long]$e.ScopeId) $false
+                    } else {
+                        Set-PhpArrayItem $addrArr (To-PhpBytes 'sin_port') ([long]$e.Port) $false
+                        Set-PhpArrayItem $addrArr (To-PhpBytes 'sin_addr') (To-PhpBytes $e.Address) $false
+                    }
+                    Set-PhpArrayItem $res (To-PhpBytes 'ai_addr') $addrArr $false
+                    return $res
+                }
+                'socket_addrinfo_bind' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('socket_addrinfo_bind() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $aiObj = Resolve-PhpAddrInfoArg $callArgs[0] 'socket_addrinfo_bind' 1 'address'
+                    [int]$err = 0
+                    $sh = [AllPhp.SocketsCore.SocketOps]::AddrInfoBind($aiObj.PhpAddrInfo, [ref]$err)
+                    if ($null -eq $sh) {
+                        Write-PhpDiagnostic 2 ('socket_addrinfo_bind(): unable to bind [' + $err + ']: ' + [AllPhp.SocketsCore.SocketOps]::GetErrorString($err))
+                        return $false
+                    }
+                    return (New-PhpSocketObject $sh)
+                }
+                'socket_addrinfo_connect' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('socket_addrinfo_connect() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $aiObj = Resolve-PhpAddrInfoArg $callArgs[0] 'socket_addrinfo_connect' 1 'address'
+                    [int]$err = 0
+                    $sh = [AllPhp.SocketsCore.SocketOps]::AddrInfoConnect($aiObj.PhpAddrInfo, [ref]$err)
+                    if ($null -eq $sh) {
+                        Write-PhpDiagnostic 2 ('socket_addrinfo_connect(): unable to connect [' + $err + ']: ' + [AllPhp.SocketsCore.SocketOps]::GetErrorString($err))
+                        return $false
+                    }
+                    return (New-PhpSocketObject $sh)
+                }
+                'socket_cmsg_space' {
+                    if ($callArgs.Count -lt 2 -or $callArgs.Count -gt 3) { Throw-PhpError 'ArgumentCountError' ('socket_cmsg_space() expects between 2 and 3 arguments, ' + $callArgs.Count + ' given') }
+                    $lvl = ConvertTo-PhpBuiltinInteger $callArgs[0] 'socket_cmsg_space' 1 'level'
+                    $typ = ConvertTo-PhpBuiltinInteger $callArgs[1] 'socket_cmsg_space' 2 'type'
+                    $num = if ($callArgs.Count -ge 3 -and $null -ne $callArgs[2]) { ConvertTo-PhpBuiltinInteger $callArgs[2] 'socket_cmsg_space' 3 'num' } else { [long]0 }
+                    if ($lvl -eq 41 -and ($typ -eq 19 -or $typ -eq 21 -or $typ -eq 39 -or $typ -eq 40)) {
+                        return [long]40
+                    }
+                    if ($lvl -eq 65535) { return [long](24 + [Math]::Max(0, $num) * 4) }
+                    return [long]32
+                }
+                'socket_sendmsg' {
+                    if ($callArgs.Count -lt 2 -or $callArgs.Count -gt 3) { Throw-PhpError 'ArgumentCountError' ('socket_sendmsg() expects between 2 and 3 arguments, ' + $callArgs.Count + ' given') }
+                    $sObj = Resolve-PhpSocketArg $callArgs[0] 'socket_sendmsg' 1 'socket'
+                    $msgArr = $callArgs[1]; if (Is-PhpRefCell $msgArr) { $msgArr = $msgArr.Value }
+                    if (-not (Is-PhpArray $msgArr)) { Throw-PhpError 'TypeError' ('socket_sendmsg(): Argument #2 ($message) must be of type array, ' + (Get-PhpBuiltinTypeName $msgArr) + ' given') }
+                    $flags = if ($callArgs.Count -ge 3 -and $null -ne $callArgs[2]) { ConvertTo-PhpBuiltinInteger $callArgs[2] 'socket_sendmsg' 3 'flags' } else { [long]0 }
+                    if ($flags -lt 0) {
+                        Write-PhpDiagnostic 2 ('socket_sendmsg(): Error in sendmsg [10022]: ' + [AllPhp.SocketsCore.SocketOps]::GetErrorString(10022))
+                        return $false
+                    }
+                    $ms = [System.IO.MemoryStream]::new()
+                    $dstAddr = $null; $dstPort = 0
+                    foreach ($k in @($msgArr.Items.Keys)) {
+                        if ($k.IsInteger) { continue }
+                        $kt = Get-PhpKeyHostText $k
+                        $dv = $msgArr.Items[$k]; if (Is-PhpRefCell $dv) { $dv = $dv.Value }
+                        if ($kt -ceq 'iov' -and (Is-PhpArray $dv)) {
+                            foreach ($ik in @($dv.Items.Keys)) {
+                                $iv = $dv.Items[$ik]; if (Is-PhpRefCell $iv) { $iv = $iv.Value }
+                                $ib = (To-PhpBytes $iv).ToArray()
+                                if ($ib.Length -gt 0) { $ms.Write($ib, 0, $ib.Length) }
+                            }
+                        } elseif ($kt -ceq 'name' -and (Is-PhpArray $dv)) {
+                            foreach ($nk in @($dv.Items.Keys)) {
+                                if ($nk.IsInteger) { continue }
+                                $nkt = Get-PhpKeyHostText $nk
+                                $ndv = $dv.Items[$nk]; if (Is-PhpRefCell $ndv) { $ndv = $ndv.Value }
+                                if ($nkt -ceq 'addr' -or $nkt -ceq 'path') { $dstAddr = Get-PhpHostText (To-PhpBytes $ndv) }
+                                elseif ($nkt -ceq 'port') { $dstPort = [int](To-Number $ndv) }
+                            }
+                        }
+                    }
+                    $payload = $ms.ToArray()
+                    $ms.Dispose()
+                    [int]$err = 0
+                    $sent = if (-not [string]::IsNullOrEmpty($dstAddr)) {
+                        [AllPhp.SocketsCore.SocketOps]::SendTo($sObj.PhpSocketHandle, $payload, $payload.Length, [int]$flags, $dstAddr, $dstPort, [ref]$err)
+                    } else {
+                        [AllPhp.SocketsCore.SocketOps]::Send($sObj.PhpSocketHandle, $payload, $payload.Length, [int]$flags, [ref]$err)
+                    }
+                    if ($sent -lt 0) {
+                        Write-PhpDiagnostic 2 ('socket_sendmsg(): Error in sendmsg [' + $err + ']: ' + [AllPhp.SocketsCore.SocketOps]::GetErrorString($err))
+                        return $false
+                    }
+                    return [long]$sent
+                }
+                'socket_recvmsg' {
+                    if ($callArgs.Count -lt 2 -or $callArgs.Count -gt 3) { Throw-PhpError 'ArgumentCountError' ('socket_recvmsg() expects between 2 and 3 arguments, ' + $callArgs.Count + ' given') }
+                    $sObj = Resolve-PhpSocketArg $callArgs[0] 'socket_recvmsg' 1 'socket'
+                    $msgArr = $callArgs[1]; if (Is-PhpRefCell $msgArr) { $msgArr = $msgArr.Value }
+                    if (-not (Is-PhpArray $msgArr)) { Throw-PhpError 'TypeError' ('socket_recvmsg(): Argument #2 ($message) must be of type array, ' + (Get-PhpBuiltinTypeName $msgArr) + ' given') }
+                    $flags = if ($callArgs.Count -ge 3 -and $null -ne $callArgs[2]) { ConvertTo-PhpBuiltinInteger $callArgs[2] 'socket_recvmsg' 3 'flags' } else { [long]0 }
+                    if ($flags -lt 0) {
+                        Write-PhpDiagnostic 2 ('socket_recvmsg(): Error in recvmsg [10022]: ' + [AllPhp.SocketsCore.SocketOps]::GetErrorString(10022))
+                        return $false
+                    }
+                    [int]$bufSize = 8192
+                    foreach ($k in @($msgArr.Items.Keys)) {
+                        if (-not $k.IsInteger -and (Get-PhpKeyHostText $k) -ceq 'buffer_size') {
+                            $bv = $msgArr.Items[$k]; if (Is-PhpRefCell $bv) { $bv = $bv.Value }
+                            $bufSize = [int](To-Number $bv)
+                        }
+                    }
+                    if ($bufSize -le 0) { $bufSize = 8192 }
+                    $rr = [AllPhp.SocketsCore.SocketOps]::RecvFrom($sObj.PhpSocketHandle, $bufSize, [int]$flags, $true)
+                    if (-not $rr.Success) {
+                        Write-PhpDiagnostic 2 ('socket_recvmsg(): Error in recvmsg [' + $rr.ErrorCode + ']: ' + [AllPhp.SocketsCore.SocketOps]::GetErrorString($rr.ErrorCode))
+                        return $false
+                    }
+                    $outMsg = New-PhpArray
+                    $nameArr = New-PhpArray
+                    Set-PhpArrayItem $nameArr (To-PhpBytes 'family') ([long]$rr.Family) $false
+                    if ($rr.Family -eq 23) {
+                        Set-PhpArrayItem $nameArr (To-PhpBytes 'addr') (To-PhpBytes $rr.FromAddr) $false
+                        Set-PhpArrayItem $nameArr (To-PhpBytes 'port') ([long]$rr.FromPort) $false
+                        Set-PhpArrayItem $nameArr (To-PhpBytes 'flowinfo') ([long]0) $false
+                        Set-PhpArrayItem $nameArr (To-PhpBytes 'scope_id') ([long]0) $false
+                    } else {
+                        Set-PhpArrayItem $nameArr (To-PhpBytes 'addr') (To-PhpBytes $(if ($null -ne $rr.FromAddr) { $rr.FromAddr } else { '' })) $false
+                        Set-PhpArrayItem $nameArr (To-PhpBytes 'port') ([long]$rr.FromPort) $false
+                    }
+                    Set-PhpArrayItem $outMsg (To-PhpBytes 'name') $nameArr $false
+
+                    $ctrlArr = New-PhpArray
+                    if ($rr.HasPktInfo) {
+                        $c1 = New-PhpArray
+                        Set-PhpArrayItem $c1 (To-PhpBytes 'level') ([long]41) $false
+                        Set-PhpArrayItem $c1 (To-PhpBytes 'type') ([long]19) $false
+                        $d1 = New-PhpArray
+                        Set-PhpArrayItem $d1 (To-PhpBytes 'addr') (To-PhpBytes $rr.PktAddr) $false
+                        Set-PhpArrayItem $d1 (To-PhpBytes 'ifindex') ([long]$rr.PktIfIndex) $false
+                        Set-PhpArrayItem $c1 (To-PhpBytes 'data') $d1 $false
+                        Set-PhpArrayItem $ctrlArr $null $c1 $true
+                    }
+                    if ($rr.HasTClass) {
+                        $c2 = New-PhpArray
+                        Set-PhpArrayItem $c2 (To-PhpBytes 'level') ([long]41) $false
+                        Set-PhpArrayItem $c2 (To-PhpBytes 'type') ([long]39) $false
+                        Set-PhpArrayItem $c2 (To-PhpBytes 'data') ([long]$rr.TClass) $false
+                        Set-PhpArrayItem $ctrlArr $null $c2 $true
+                    }
+                    if ($rr.HasHopLimit) {
+                        $c3 = New-PhpArray
+                        Set-PhpArrayItem $c3 (To-PhpBytes 'level') ([long]41) $false
+                        Set-PhpArrayItem $c3 (To-PhpBytes 'type') ([long]21) $false
+                        Set-PhpArrayItem $c3 (To-PhpBytes 'data') ([long]$rr.HopLimit) $false
+                        Set-PhpArrayItem $ctrlArr $null $c3 $true
+                    }
+                    Set-PhpArrayItem $outMsg (To-PhpBytes 'control') $ctrlArr $false
+
+                    $iovArr = New-PhpArray
+                    $dataBytes = if ($null -ne $rr.Data) { [AllPhp.ByteValues.PhpBytes]::FromBytes($rr.Data) } else { [AllPhp.ByteValues.PhpBytes]::Empty }
+                    Set-PhpArrayItem $iovArr ([long]0) $dataBytes $false
+                    Set-PhpArrayItem $outMsg (To-PhpBytes 'iov') $iovArr $false
+                    Set-PhpArrayItem $outMsg (To-PhpBytes 'flags') ([long]0) $false
+                    if (Is-PhpRefCell $callArgs[1]) { $callArgs[1].Value = $outMsg }
+                    return [long]$rr.Data.Length
+                }
+                'socket_wsaprotocol_info_export' {
+                    if ($callArgs.Count -ne 2) { Throw-PhpError 'ArgumentCountError' ('socket_wsaprotocol_info_export() expects exactly 2 arguments, ' + $callArgs.Count + ' given') }
+                    $sObj = Resolve-PhpSocketArg $callArgs[0] 'socket_wsaprotocol_info_export' 1 'socket'
+                    $targetPid = ConvertTo-PhpBuiltinInteger $callArgs[1] 'socket_wsaprotocol_info_export' 2 'process_id'
+                    [int]$err = 0
+                    $pidInt = if ($targetPid -lt [int]::MinValue -or $targetPid -gt [int]::MaxValue) { -1 } else { [int]$targetPid }
+                    $infoId = [AllPhp.SocketsCore.SocketOps]::WsaExport($sObj.PhpSocketHandle, $pidInt, [ref]$err)
+                    if ([string]::IsNullOrEmpty($infoId)) {
+                        Write-PhpDiagnostic 2 ('socket_wsaprotocol_info_export(): Unable to export WSA protocol info [0x' + $err.ToString('x8') + ']: ' + [AllPhp.SocketsCore.SocketOps]::GetErrorString($err))
+                        return $false
+                    }
+                    return (To-PhpBytes $infoId)
+                }
+                'socket_wsaprotocol_info_import' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('socket_wsaprotocol_info_import() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $infoId = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'socket_wsaprotocol_info_import' 1 'info_id')
+                    [int]$err = 0
+                    $sh = [AllPhp.SocketsCore.SocketOps]::WsaImport($infoId, [ref]$err)
+                    if ($null -eq $sh) {
+                        Write-PhpDiagnostic 2 ('socket_wsaprotocol_info_import(): Unable to open file mapping [0x' + $err.ToString('x8') + ']')
+                        return $false
+                    }
+                    return (New-PhpSocketObject $sh)
+                }
+                'socket_wsaprotocol_info_release' {
+                    if ($callArgs.Count -ne 1) { Throw-PhpError 'ArgumentCountError' ('socket_wsaprotocol_info_release() expects exactly 1 argument, ' + $callArgs.Count + ' given') }
+                    $infoId = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'socket_wsaprotocol_info_release' 1 'info_id')
+                    return ([bool][AllPhp.SocketsCore.SocketOps]::WsaRelease($infoId))
+                }
                 'readfile' {
                     Assert-PhpStringBuiltinArity 'readfile' $callArgs 1 3
                     $fileText = Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'readfile' 1 'filename')
@@ -21385,7 +22489,7 @@
                         return $verVal
                     }
                     $extNm = (Get-PhpHostText (ConvertTo-PhpBuiltinBytes $callArgs[0] 'phpversion' 1 'extension')).ToLowerInvariant()
-                    if ($extNm -in @('core','standard','date','pcre','spl','reflection','mbstring','json','ctype','hash','session','pdo','pdo_sqlite','sqlite3','readline','zlib','gmp','bcmath','tokenizer','xml','dom','libxml','simplexml','iconv','exif','filter','openssl','curl','random','posix')) {
+                    if ($extNm -in @('core','standard','date','pcre','spl','reflection','mbstring','json','ctype','hash','session','pdo','pdo_sqlite','sqlite3','readline','zlib','gmp','bcmath','tokenizer','xml','dom','libxml','simplexml','iconv','exif','filter','openssl','curl','random','posix','sockets')) {
                         return $verVal
                     }
                     return $false
@@ -21430,6 +22534,17 @@
                         }
                         $stream.StreamPos = $stream.ZipStream.Pos
                         return ([AllPhp.ByteValues.PhpBytes]::FromBytes($zpAll))
+                    }
+                    if ($stream.PSObject.Properties['StreamKind'] -and $stream.StreamKind -ceq 'php_socket') {
+                        if ($stream.PSObject.Properties['IsClosed'] -and [bool]$stream.IsClosed) {
+                            Throw-PhpError 'TypeError' 'stream_get_contents(): supplied resource is not a valid stream resource'
+                        }
+                        [bool]$seof = $false
+                        [int]$serr = 0
+                        $sAll = [AllPhp.SocketsCore.SocketOps]::StreamRead($stream.PhpSocketHandle, [int]$maxLen, $true, [ref]$seof, [ref]$serr)
+                        if ($seof) { $stream | Add-Member -NotePropertyName SocketStreamEof -NotePropertyValue $true -Force }
+                        if ($null -eq $sAll) { return [AllPhp.ByteValues.PhpBytes]::Empty }
+                        return ([AllPhp.ByteValues.PhpBytes]::FromBytes($sAll))
                     }
                     if ($stream.PSObject.Properties['StreamKind'] -and $stream.StreamKind -ceq 'sqlite3_blob') {
                         if ($reqOffset -ge 0) { [void]$stream.Sqlite3Blob.Seek($reqOffset, 0) }

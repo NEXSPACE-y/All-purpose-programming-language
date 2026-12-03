@@ -5270,6 +5270,14 @@
                     $ra = Resolve-PhpRealObject $a
                     $rb = Resolve-PhpRealObject $b
                     if ([object]::ReferenceEquals($ra, $rb)) { return 0 }
+                    if (($ra.PSObject.Properties['PhpSocketHandle'] -and $rb.PSObject.Properties['PhpSocketHandle'])) {
+                        if ([object]::ReferenceEquals($ra.PhpSocketHandle, $rb.PhpSocketHandle)) { return 0 }
+                        return 1
+                    }
+                    if (($ra.PSObject.Properties['PhpAddrInfo'] -and $rb.PSObject.Properties['PhpAddrInfo'])) {
+                        if ([object]::ReferenceEquals($ra.PhpAddrInfo, $rb.PhpAddrInfo)) { return 0 }
+                        return 1
+                    }
                     if ((Test-PhpSxeObject $ra) -and (Test-PhpSxeObject $rb)) {
                         $sa = Get-PhpSxeState $ra
                         $sb = Get-PhpSxeState $rb
