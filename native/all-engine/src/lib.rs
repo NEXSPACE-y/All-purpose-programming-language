@@ -885,13 +885,14 @@ pub unsafe extern "C" fn all_uri_parse_rfc3986(
             let norm_pass = p.raw_password.as_ref().map(|pw| ext_uri::normalize_rfc3986_pct(pw, false));
             let port_json = p.port.map(|pt| pt.to_string()).unwrap_or_else(|| "null".into());
             let j = format!(
-                "{{\"ok\":true,\"raw_scheme\":{},\"scheme\":{},\"raw_username\":{},\"username\":{},\"raw_password\":{},\"password\":{},\"raw_host\":{},\"host\":{},\"port\":{},\"raw_path\":{},\"path\":{},\"raw_query\":{},\"query\":{},\"raw_fragment\":{},\"fragment\":{},\"raw_str\":{},\"norm_str\":{}}}",
+                "{{\"ok\":true,\"raw_scheme\":{},\"scheme\":{},\"raw_username\":{},\"username\":{},\"raw_password\":{},\"password\":{},\"has_password_colon\":{},\"raw_host\":{},\"host\":{},\"port\":{},\"raw_path\":{},\"path\":{},\"raw_query\":{},\"query\":{},\"raw_fragment\":{},\"fragment\":{},\"raw_str\":{},\"norm_str\":{},\"eq_str\":{}}}",
                 json_opt_str(&p.scheme),
                 json_opt_str(&p.normalized_scheme()),
                 json_opt_str(&p.raw_username),
                 json_opt_str(&norm_user),
                 json_opt_str(&p.raw_password),
                 json_opt_str(&norm_pass),
+                if p.has_password_colon { "true" } else { "false" },
                 json_opt_str(&p.raw_host),
                 json_opt_str(&p.normalized_host()),
                 port_json,
@@ -903,6 +904,7 @@ pub unsafe extern "C" fn all_uri_parse_rfc3986(
                 json_opt_str(&p.normalized_fragment()),
                 json_escape_str(&p.to_raw_string()),
                 json_escape_str(&p.to_normalized_string()),
+                json_escape_str(&p.to_equals_string()),
             );
             store_overflow_json(j, out_id, out_len)
         }
@@ -989,11 +991,14 @@ pub unsafe extern "C" fn all_uri_parse_whatwg(
     match ext_uri::parse_whatwg(uri_str, base_parts.as_ref()) {
         Ok(w) => {
             let port_json = w.port.map(|pt| pt.to_string()).unwrap_or_else(|| "null".into());
+            let has_userinfo = !w.username.is_empty() || !w.password.is_empty();
+            let user_json = if has_userinfo { json_escape_str(&w.username) } else { "null".into() };
+            let pass_json = if has_userinfo { json_escape_str(&w.password) } else { "null".into() };
             let j = format!(
                 "{{\"ok\":true,\"scheme\":{},\"username\":{},\"password\":{},\"ascii_host\":{},\"unicode_host\":{},\"port\":{},\"path\":{},\"query\":{},\"fragment\":{},\"ascii_str\":{},\"unicode_str\":{},\"errors\":{}}}",
                 json_escape_str(&w.scheme),
-                json_escape_str(&w.username),
-                json_escape_str(&w.password),
+                user_json,
+                pass_json,
                 json_opt_str(&w.ascii_host),
                 json_opt_str(&w.unicode_host),
                 port_json,

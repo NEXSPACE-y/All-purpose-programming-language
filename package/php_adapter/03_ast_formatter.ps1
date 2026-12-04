@@ -1281,20 +1281,130 @@
             }
             return $obj
         }
-        function New-PhpBuiltinSigParam([string]$pName, [bool]$optional = $false, [bool]$byRef = $false, [bool]$variadic = $false, [bool]$hasKnownDefault = $true, $defaultValue = $null, [string]$typeName = '') {
+        function New-PhpBuiltinSigParam([string]$pName, [bool]$optional = $false, [bool]$byRef = $false, [bool]$variadic = $false, [bool]$hasKnownDefault = $true, $defaultValue = $null, [string]$typeName = '', [object[]]$attributes = @()) {
             return [pscustomobject]@{
                 Name=$pName; Default=$null; Optional=$optional; ByRef=$byRef; Variadic=$variadic
-                TypeName=$typeName; HasKnownDefault=$hasKnownDefault; DefaultValue=$defaultValue
+                TypeName=$typeName; HasKnownDefault=$hasKnownDefault; DefaultValue=$defaultValue; Attributes=$attributes
             }
         }
         function Get-PhpBuiltinSignatureDef([string]$fnName) {
             $low = ConvertTo-PhpAsciiLower $fnName
             $acceptsNamedVariadic = $true
+            $sensAttr = @([pscustomobject]@{ Name = 'SensitiveParameter'; Args = @() })
             $ps = switch ($low) {
                 'strrev' { @((New-PhpBuiltinSigParam 'string')) }
                 'strlen' { @((New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string')) }
                 'strcmp' { @((New-PhpBuiltinSigParam 'string1'), (New-PhpBuiltinSigParam 'string2')) }
                 'strcasecmp' { @((New-PhpBuiltinSigParam 'string1'), (New-PhpBuiltinSigParam 'string2')) }
+                'strnatcmp' { @((New-PhpBuiltinSigParam 'string1'), (New-PhpBuiltinSigParam 'string2')) }
+                'strnatcasecmp' { @((New-PhpBuiltinSigParam 'string1'), (New-PhpBuiltinSigParam 'string2')) }
+                'pdo_drivers' { @() }
+                'tmpfile' { @() }
+                'clearstatcache' { @((New-PhpBuiltinSigParam 'clear_realpath_cache' $true $false $false $true $false 'bool'), (New-PhpBuiltinSigParam 'filename' $true $false $false $true '' 'string')) }
+                'pathinfo' { @((New-PhpBuiltinSigParam 'path' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'flags' $true $false $false $true ([long]15) 'int')) }
+                'headers_list' { @() }
+                'output_reset_rewrite_vars' { @() }
+                'session_name' { @((New-PhpBuiltinSigParam 'name' $true $false $false $true $null '?string')) }
+                'session_module_name' { @((New-PhpBuiltinSigParam 'module' $true $false $false $true $null '?string')) }
+                'session_save_path' { @((New-PhpBuiltinSigParam 'path' $true $false $false $true $null '?string')) }
+                'session_id' { @((New-PhpBuiltinSigParam 'id' $true $false $false $true $null '?string')) }
+                'session_create_id' { @((New-PhpBuiltinSigParam 'prefix' $true $false $false $true ([AllPhp.ByteValues.PhpBytes]::Empty) 'string')) }
+                'session_regenerate_id' { @((New-PhpBuiltinSigParam 'delete_old_session' $true $false $false $true $false 'bool')) }
+                'session_decode' { @((New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string')) }
+                'session_encode' { @() }
+                'session_destroy' { @() }
+                'session_unset' { @() }
+                'session_gc' { @() }
+                'session_get_cookie_params' { @() }
+                'session_set_cookie_params' { @((New-PhpBuiltinSigParam 'lifetime_or_options' $false $false $false $true $null 'array|int'), (New-PhpBuiltinSigParam 'path' $true $false $false $true $null '?string'), (New-PhpBuiltinSigParam 'domain' $true $false $false $true $null '?string'), (New-PhpBuiltinSigParam 'secure' $true $false $false $true $null '?bool'), (New-PhpBuiltinSigParam 'httponly' $true $false $false $true $null '?bool')) }
+                'session_write_close' { @() }
+                'session_commit' { @() }
+                'session_abort' { @() }
+                'session_reset' { @() }
+                'session_status' { @() }
+                'session_register_shutdown' { @() }
+                'session_set_save_handler' { @((New-PhpBuiltinSigParam 'open' $false $false $false $true $null), (New-PhpBuiltinSigParam 'close' $true $false $false $true $null), (New-PhpBuiltinSigParam 'read' $true $false $false $true $null), (New-PhpBuiltinSigParam 'write' $true $false $false $true $null), (New-PhpBuiltinSigParam 'destroy' $true $false $false $true $null), (New-PhpBuiltinSigParam 'gc' $true $false $false $true $null), (New-PhpBuiltinSigParam 'create_sid' $true $false $false $true $null '?callable'), (New-PhpBuiltinSigParam 'validate_sid' $true $false $false $true $null '?callable'), (New-PhpBuiltinSigParam 'update_timestamp' $true $false $false $true $null '?callable')) }
+                'session_cache_limiter' { @((New-PhpBuiltinSigParam 'value' $true $false $false $true $null '?string')) }
+                'session_cache_expire' { @((New-PhpBuiltinSigParam 'value' $true $false $false $true $null '?int')) }
+                'session_start' { @((New-PhpBuiltinSigParam 'options' $true $false $false $true (New-PhpArray) 'array')) }
+                'readline' { @((New-PhpBuiltinSigParam 'prompt' $true $false $false $true $null '?string')) }
+                'readline_info' { @((New-PhpBuiltinSigParam 'var_name' $true $false $false $true $null '?string'), (New-PhpBuiltinSigParam 'value' $true $false $false $true $null 'int|string|bool|null')) }
+                'readline_add_history' { @((New-PhpBuiltinSigParam 'prompt' $false $false $false $true $null 'string')) }
+                'readline_clear_history' { @() }
+                'readline_list_history' { @() }
+                'readline_read_history' { @((New-PhpBuiltinSigParam 'filename' $true $false $false $true $null '?string')) }
+                'readline_write_history' { @((New-PhpBuiltinSigParam 'filename' $true $false $false $true $null '?string')) }
+                'readline_completion_function' { @((New-PhpBuiltinSigParam 'callback' $false $false $false $true $null 'callable')) }
+                'readline_callback_handler_install' { @((New-PhpBuiltinSigParam 'prompt' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'callback' $false $false $false $true $null 'callable')) }
+                'readline_callback_read_char' { @() }
+                'readline_callback_handler_remove' { @() }
+                'readline_redisplay' { @() }
+                'readline_on_new_line' { @() }
+                'mb_convert_encoding' { @((New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'array|string'), (New-PhpBuiltinSigParam 'to_encoding' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'from_encoding' $true $false $false $true $null 'array|string|null')) }
+                'mb_strlen' { @((New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string')) }
+                'mb_substr' { @((New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'start' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'length' $true $false $false $true $null '?int'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string')) }
+                'mb_strcut' { @((New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'start' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'length' $true $false $false $true $null '?int'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string')) }
+                'mb_strpos' { @((New-PhpBuiltinSigParam 'haystack' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'needle' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'offset' $true $false $false $true ([long]0) 'int'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string')) }
+                'mb_strrpos' { @((New-PhpBuiltinSigParam 'haystack' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'needle' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'offset' $true $false $false $true ([long]0) 'int'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string')) }
+                'mb_stripos' { @((New-PhpBuiltinSigParam 'haystack' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'needle' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'offset' $true $false $false $true ([long]0) 'int'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string')) }
+                'mb_strripos' { @((New-PhpBuiltinSigParam 'haystack' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'needle' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'offset' $true $false $false $true ([long]0) 'int'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string')) }
+                'mb_strstr' { @((New-PhpBuiltinSigParam 'haystack' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'needle' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'before_needle' $true $false $false $true $false 'bool'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string')) }
+                'mb_stristr' { @((New-PhpBuiltinSigParam 'haystack' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'needle' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'before_needle' $true $false $false $true $false 'bool'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string')) }
+                'mb_strrchr' { @((New-PhpBuiltinSigParam 'haystack' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'needle' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'before_needle' $true $false $false $true $false 'bool'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string')) }
+                'mb_strrichr' { @((New-PhpBuiltinSigParam 'haystack' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'needle' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'before_needle' $true $false $false $true $false 'bool'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string')) }
+                'mb_substr_count' { @((New-PhpBuiltinSigParam 'haystack' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'needle' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string')) }
+                'mb_str_split' { @((New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'length' $true $false $false $true ([long]1) 'int'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string')) }
+                'mb_strwidth' { @((New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string')) }
+                'mb_strimwidth' { @((New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'start' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'width' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'trim_marker' $true $false $false $true ([AllPhp.ByteValues.PhpBytes]::Empty) 'string'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string')) }
+                'mb_str_pad' { @((New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'length' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'pad_string' $true $false $false $true (To-PhpBytes ' ') 'string'), (New-PhpBuiltinSigParam 'pad_type' $true $false $false $true ([long]1) 'int'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string')) }
+                'mb_trim' { @((New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'characters' $true $false $false $true $null '?string'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string')) }
+                'mb_ltrim' { @((New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'characters' $true $false $false $true $null '?string'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string')) }
+                'mb_rtrim' { @((New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'characters' $true $false $false $true $null '?string'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string')) }
+                'mb_ucfirst' { @((New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string')) }
+                'mb_lcfirst' { @((New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string')) }
+                'mb_ord' { @((New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string')) }
+                'mb_chr' { @((New-PhpBuiltinSigParam 'codepoint' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string')) }
+                'mb_scrub' { @((New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string')) }
+                'mb_check_encoding' { @((New-PhpBuiltinSigParam 'value' $true $false $false $true $null 'array|string|null'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string')) }
+                'mb_convert_case' { @((New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'mode' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string')) }
+                'mb_strtoupper' { @((New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string')) }
+                'mb_strtolower' { @((New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string')) }
+                'mb_convert_kana' { @((New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'mode' $true $false $false $true (To-PhpBytes 'KV') 'string'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string')) }
+                'mb_convert_variables' { @((New-PhpBuiltinSigParam 'to_encoding' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'from_encoding' $false $false $false $true $null 'array|string'), (New-PhpBuiltinSigParam 'var' $false $true $false $false $null 'mixed'), (New-PhpBuiltinSigParam 'vars' $true $true $true $false $null 'mixed')) }
+                'mb_detect_encoding' { @((New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'encodings' $true $false $false $true $null 'array|string|null'), (New-PhpBuiltinSigParam 'strict' $true $false $false $true $false 'bool')) }
+                'mb_detect_order' { @((New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null 'array|string|null')) }
+                'mb_internal_encoding' { @((New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string')) }
+                'mb_substitute_character' { @((New-PhpBuiltinSigParam 'substitute_character' $true $false $false $true $null 'string|int|null')) }
+                'mb_language' { @((New-PhpBuiltinSigParam 'language' $true $false $false $true $null '?string')) }
+                'mb_http_input' { @((New-PhpBuiltinSigParam 'type' $true $false $false $true $null '?string')) }
+                'mb_http_output' { @((New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string')) }
+                'mb_get_info' { @((New-PhpBuiltinSigParam 'type' $true $false $false $true (To-PhpBytes 'all') 'string')) }
+                'mb_list_encodings' { @() }
+                'mb_encoding_aliases' { @((New-PhpBuiltinSigParam 'encoding' $false $false $false $true $null 'string')) }
+                'mb_preferred_mime_name' { @((New-PhpBuiltinSigParam 'encoding' $false $false $false $true $null 'string')) }
+                'mb_encode_numericentity' { @((New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'map' $false $false $false $true $null 'array'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string'), (New-PhpBuiltinSigParam 'hex' $true $false $false $true $false 'bool')) }
+                'mb_decode_numericentity' { @((New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'map' $false $false $false $true $null 'array'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string')) }
+                'mb_encode_mimeheader' { @((New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'charset' $true $false $false $true $null '?string'), (New-PhpBuiltinSigParam 'transfer_encoding' $true $false $false $true $null '?string'), (New-PhpBuiltinSigParam 'newline' $true $false $false $true (To-PhpBytes "`r`n") 'string'), (New-PhpBuiltinSigParam 'indent' $true $false $false $true ([long]0) 'int')) }
+                'mb_decode_mimeheader' { @((New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string')) }
+                'mb_parse_str' { @((New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'result' $false $true $false $false $null 'array')) }
+                'mb_output_handler' { @((New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'status' $false $false $false $true $null 'int')) }
+                'mb_send_mail' { @((New-PhpBuiltinSigParam 'to' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'subject' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'message' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'additional_headers' $true $false $false $true (New-PhpArray) 'array|string'), (New-PhpBuiltinSigParam 'additional_params' $true $false $false $true $null '?string')) }
+                'mb_regex_encoding' { @((New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string')) }
+                'mb_regex_set_options' { @((New-PhpBuiltinSigParam 'options' $true $false $false $true $null '?string')) }
+                'mb_ereg' { @((New-PhpBuiltinSigParam 'pattern' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'matches' $true $true $false $false $null 'array')) }
+                'mb_eregi' { @((New-PhpBuiltinSigParam 'pattern' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'matches' $true $true $false $false $null 'array')) }
+                'mb_ereg_match' { @((New-PhpBuiltinSigParam 'pattern' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'options' $true $false $false $true $null '?string')) }
+                'mb_ereg_replace' { @((New-PhpBuiltinSigParam 'pattern' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'replacement' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'options' $true $false $false $true $null '?string')) }
+                'mb_eregi_replace' { @((New-PhpBuiltinSigParam 'pattern' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'replacement' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'options' $true $false $false $true $null '?string')) }
+                'mb_ereg_replace_callback' { @((New-PhpBuiltinSigParam 'pattern' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'callback' $false $false $false $true $null 'callable'), (New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'options' $true $false $false $true $null '?string')) }
+                'mb_split' { @((New-PhpBuiltinSigParam 'pattern' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'limit' $true $false $false $true ([long]-1) 'int')) }
+                'mb_ereg_search' { @((New-PhpBuiltinSigParam 'pattern' $true $false $false $true $null '?string'), (New-PhpBuiltinSigParam 'options' $true $false $false $true $null '?string')) }
+                'mb_ereg_search_init' { @((New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'pattern' $true $false $false $true $null '?string'), (New-PhpBuiltinSigParam 'options' $true $false $false $true $null '?string')) }
+                'mb_ereg_search_pos' { @((New-PhpBuiltinSigParam 'pattern' $true $false $false $true $null '?string'), (New-PhpBuiltinSigParam 'options' $true $false $false $true $null '?string')) }
+                'mb_ereg_search_regs' { @((New-PhpBuiltinSigParam 'pattern' $true $false $false $true $null '?string'), (New-PhpBuiltinSigParam 'options' $true $false $false $true $null '?string')) }
+                'mb_ereg_search_getpos' { @() }
+                'mb_ereg_search_setpos' { @((New-PhpBuiltinSigParam 'offset' $false $false $false $true $null 'int')) }
+                'mb_ereg_search_getregs' { @() }
                 'sin' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'float')) }
                 'iterator_to_array' { @((New-PhpBuiltinSigParam 'iterator' $false $false $false $true $null 'Traversable|array'), (New-PhpBuiltinSigParam 'preserve_keys' $true $false $false $true $true 'bool')) }
                 'assert' { @((New-PhpBuiltinSigParam 'assertion'), (New-PhpBuiltinSigParam 'description' $true $false $false $true $null)) }
@@ -1329,8 +1439,69 @@
                 'stream_bucket_append' { @((New-PhpBuiltinSigParam 'brigade'), (New-PhpBuiltinSigParam 'bucket')) }
                 'stream_bucket_new' { @((New-PhpBuiltinSigParam 'stream'), (New-PhpBuiltinSigParam 'buffer')) }
                 'readfile' { @((New-PhpBuiltinSigParam 'filename'), (New-PhpBuiltinSigParam 'use_include_path' $true $false $false $true $false), (New-PhpBuiltinSigParam 'context' $true $false $false $true $null)) }
-                'random_int' { @((New-PhpBuiltinSigParam 'min'), (New-PhpBuiltinSigParam 'max')) }
-                'random_bytes' { @((New-PhpBuiltinSigParam 'length')) }
+                'lcg_value' { @() }
+                'mt_srand' { @((New-PhpBuiltinSigParam 'seed' $true $false $false $true $null '?int'), (New-PhpBuiltinSigParam 'mode' $true $false $false $true ([long]0) 'int')) }
+                'srand' { @((New-PhpBuiltinSigParam 'seed' $true $false $false $true $null '?int'), (New-PhpBuiltinSigParam 'mode' $true $false $false $true ([long]0) 'int')) }
+                'mt_rand' { @((New-PhpBuiltinSigParam 'min' $true $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'max' $true $false $false $true $null 'int')) }
+                'rand' { @((New-PhpBuiltinSigParam 'min' $true $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'max' $true $false $false $true $null 'int')) }
+                'mt_getrandmax' { @() }
+                'getrandmax' { @() }
+                'random_int' { @((New-PhpBuiltinSigParam 'min' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'max' $false $false $false $true $null 'int')) }
+                'random_bytes' { @((New-PhpBuiltinSigParam 'length' $false $false $false $true $null 'int')) }
+                'array_rand' { @((New-PhpBuiltinSigParam 'array' $false $false $false $true $null 'array'), (New-PhpBuiltinSigParam 'num' $true $false $false $true ([long]1) 'int')) }
+                'shuffle' { @((New-PhpBuiltinSigParam 'array' $false $true $false $true $null 'array')) }
+                'pack' { $acceptsNamedVariadic = $false; @((New-PhpBuiltinSigParam 'format' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'values' $true $false $true)) }
+                'unpack' { @((New-PhpBuiltinSigParam 'format' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'offset' $true $false $false $true ([long]0) 'int')) }
+                'filter_has_var' { @((New-PhpBuiltinSigParam 'input_type' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'var_name' $false $false $false $true $null 'string')) }
+                'filter_input' { @((New-PhpBuiltinSigParam 'type' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'var_name' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'filter' $true $false $false $true ([long]516) 'int'), (New-PhpBuiltinSigParam 'options' $true $false $false $true ([long]0) 'array|int')) }
+                'filter_var' { @((New-PhpBuiltinSigParam 'value' $false $false $false $true $null 'mixed'), (New-PhpBuiltinSigParam 'filter' $true $false $false $true ([long]516) 'int'), (New-PhpBuiltinSigParam 'options' $true $false $false $true ([long]0) 'array|int')) }
+                'filter_input_array' { @((New-PhpBuiltinSigParam 'type' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'options' $true $false $false $true ([long]516) 'array|int'), (New-PhpBuiltinSigParam 'add_empty' $true $false $false $true $true 'bool')) }
+                'filter_var_array' { @((New-PhpBuiltinSigParam 'array' $false $false $false $true $null 'array'), (New-PhpBuiltinSigParam 'options' $true $false $false $true ([long]516) 'array|int'), (New-PhpBuiltinSigParam 'add_empty' $true $false $false $true $true 'bool')) }
+                'filter_list' { @() }
+                'filter_id' { @((New-PhpBuiltinSigParam 'name' $false $false $false $true $null 'string')) }
+                'preg_match' { @((New-PhpBuiltinSigParam 'pattern' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'subject' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'matches' $true $true $false $false $null), (New-PhpBuiltinSigParam 'flags' $true $false $false $true ([long]0) 'int'), (New-PhpBuiltinSigParam 'offset' $true $false $false $true ([long]0) 'int')) }
+                'preg_match_all' { @((New-PhpBuiltinSigParam 'pattern' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'subject' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'matches' $true $true $false $false $null), (New-PhpBuiltinSigParam 'flags' $true $false $false $true ([long]0) 'int'), (New-PhpBuiltinSigParam 'offset' $true $false $false $true ([long]0) 'int')) }
+                'preg_replace' { @((New-PhpBuiltinSigParam 'pattern' $false $false $false $true $null 'string|array'), (New-PhpBuiltinSigParam 'replacement' $false $false $false $true $null 'string|array'), (New-PhpBuiltinSigParam 'subject' $false $false $false $true $null 'string|array'), (New-PhpBuiltinSigParam 'limit' $true $false $false $true ([long]-1) 'int'), (New-PhpBuiltinSigParam 'count' $true $true $false $false $null)) }
+                'preg_filter' { @((New-PhpBuiltinSigParam 'pattern' $false $false $false $true $null 'string|array'), (New-PhpBuiltinSigParam 'replacement' $false $false $false $true $null 'string|array'), (New-PhpBuiltinSigParam 'subject' $false $false $false $true $null 'string|array'), (New-PhpBuiltinSigParam 'limit' $true $false $false $true ([long]-1) 'int'), (New-PhpBuiltinSigParam 'count' $true $true $false $false $null)) }
+                'preg_replace_callback' { @((New-PhpBuiltinSigParam 'pattern' $false $false $false $true $null 'string|array'), (New-PhpBuiltinSigParam 'callback' $false $false $false $true $null 'callable'), (New-PhpBuiltinSigParam 'subject' $false $false $false $true $null 'string|array'), (New-PhpBuiltinSigParam 'limit' $true $false $false $true ([long]-1) 'int'), (New-PhpBuiltinSigParam 'count' $true $true $false $false $null), (New-PhpBuiltinSigParam 'flags' $true $false $false $true ([long]0) 'int')) }
+                'preg_replace_callback_array' { @((New-PhpBuiltinSigParam 'pattern' $false $false $false $true $null 'array'), (New-PhpBuiltinSigParam 'subject' $false $false $false $true $null 'string|array'), (New-PhpBuiltinSigParam 'limit' $true $false $false $true ([long]-1) 'int'), (New-PhpBuiltinSigParam 'count' $true $true $false $false $null), (New-PhpBuiltinSigParam 'flags' $true $false $false $true ([long]0) 'int')) }
+                'preg_split' { @((New-PhpBuiltinSigParam 'pattern' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'subject' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'limit' $true $false $false $true ([long]-1) 'int'), (New-PhpBuiltinSigParam 'flags' $true $false $false $true ([long]0) 'int')) }
+                'preg_quote' { @((New-PhpBuiltinSigParam 'str' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'delimiter' $true $false $false $true $null '?string')) }
+                'preg_grep' { @((New-PhpBuiltinSigParam 'pattern' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'array' $false $false $false $true $null 'array'), (New-PhpBuiltinSigParam 'flags' $true $false $false $true ([long]0) 'int')) }
+                'preg_last_error' { @() }
+                'preg_last_error_msg' { @() }
+                'bcadd' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'scale' $true $false $false $true $null '?int')) }
+                'bcsub' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'scale' $true $false $false $true $null '?int')) }
+                'bcmul' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'scale' $true $false $false $true $null '?int')) }
+                'bcdiv' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'scale' $true $false $false $true $null '?int')) }
+                'bcmod' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'scale' $true $false $false $true $null '?int')) }
+                'bcdivmod' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'scale' $true $false $false $true $null '?int')) }
+                'bcpowmod' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'exponent' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'modulus' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'scale' $true $false $false $true $null '?int')) }
+                'bcpow' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'exponent' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'scale' $true $false $false $true $null '?int')) }
+                'bcsqrt' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'scale' $true $false $false $true $null '?int')) }
+                'bccomp' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'scale' $true $false $false $true $null '?int')) }
+                'bcscale' { @((New-PhpBuiltinSigParam 'scale' $true $false $false $true $null '?int')) }
+                'bcfloor' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'string')) }
+                'bcceil' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'string')) }
+                'bcround' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'precision' $true $false $false $true ([long]0) 'int'), (New-PhpBuiltinSigParam 'mode' $true $false $false $false $null 'RoundingMode')) }
+                'cal_days_in_month' { @((New-PhpBuiltinSigParam 'calendar' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'month' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'year' $false $false $false $true $null 'int')) }
+                'cal_from_jd' { @((New-PhpBuiltinSigParam 'julian_day' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'calendar' $false $false $false $true $null 'int')) }
+                'cal_info' { @((New-PhpBuiltinSigParam 'calendar' $true $false $false $true ([long]-1) 'int')) }
+                'cal_to_jd' { @((New-PhpBuiltinSigParam 'calendar' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'month' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'day' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'year' $false $false $false $true $null 'int')) }
+                'easter_date' { @((New-PhpBuiltinSigParam 'year' $true $false $false $true $null '?int'), (New-PhpBuiltinSigParam 'mode' $true $false $false $true ([long]0) 'int')) }
+                'easter_days' { @((New-PhpBuiltinSigParam 'year' $true $false $false $true $null '?int'), (New-PhpBuiltinSigParam 'mode' $true $false $false $true ([long]0) 'int')) }
+                'frenchtojd' { @((New-PhpBuiltinSigParam 'month' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'day' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'year' $false $false $false $true $null 'int')) }
+                'gregoriantojd' { @((New-PhpBuiltinSigParam 'month' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'day' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'year' $false $false $false $true $null 'int')) }
+                'jddayofweek' { @((New-PhpBuiltinSigParam 'julian_day' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'mode' $true $false $false $true ([long]0) 'int')) }
+                'jdmonthname' { @((New-PhpBuiltinSigParam 'julian_day' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'mode' $false $false $false $true $null 'int')) }
+                'jdtofrench' { @((New-PhpBuiltinSigParam 'julian_day' $false $false $false $true $null 'int')) }
+                'jdtogregorian' { @((New-PhpBuiltinSigParam 'julian_day' $false $false $false $true $null 'int')) }
+                'jdtojewish' { @((New-PhpBuiltinSigParam 'julian_day' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'hebrew' $true $false $false $true $false 'bool'), (New-PhpBuiltinSigParam 'flags' $true $false $false $true ([long]0) 'int')) }
+                'jdtojulian' { @((New-PhpBuiltinSigParam 'julian_day' $false $false $false $true $null 'int')) }
+                'jdtounix' { @((New-PhpBuiltinSigParam 'julian_day' $false $false $false $true $null 'int')) }
+                'jewishtojd' { @((New-PhpBuiltinSigParam 'month' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'day' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'year' $false $false $false $true $null 'int')) }
+                'juliantojd' { @((New-PhpBuiltinSigParam 'month' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'day' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'year' $false $false $false $true $null 'int')) }
+                'unixtojd' { @((New-PhpBuiltinSigParam 'timestamp' $true $false $false $true $null '?int')) }
                 'array_map' { @((New-PhpBuiltinSigParam 'callback'), (New-PhpBuiltinSigParam 'array'), (New-PhpBuiltinSigParam 'arrays' $true $false $true)) }
                 'array_filter' { @((New-PhpBuiltinSigParam 'array'), (New-PhpBuiltinSigParam 'callback' $true $false $false $true $null), (New-PhpBuiltinSigParam 'mode' $true $false $false $true ([long]0))) }
                 'array_slice' { @((New-PhpBuiltinSigParam 'array'), (New-PhpBuiltinSigParam 'offset'), (New-PhpBuiltinSigParam 'length' $true $false $false $true $null), (New-PhpBuiltinSigParam 'preserve_keys' $true $false $false $true $false)) }
@@ -1346,6 +1517,647 @@
                 'ob_start' { @((New-PhpBuiltinSigParam 'callback' $true $false $false $true $null), (New-PhpBuiltinSigParam 'chunk_size' $true $false $false $true ([long]0)), (New-PhpBuiltinSigParam 'flags' $true $false $false $true ([long]112))) }
                 'exec' { @((New-PhpBuiltinSigParam 'command'), (New-PhpBuiltinSigParam 'output' $true $true $false $true $null), (New-PhpBuiltinSigParam 'result_code' $true $true $false $true $null)) }
                 'getimagesize' { @((New-PhpBuiltinSigParam 'filename'), (New-PhpBuiltinSigParam 'image_info' $true $true $false $true $null)) }
+                'exif_read_data' { @((New-PhpBuiltinSigParam 'file'), (New-PhpBuiltinSigParam 'required_sections' $true $false $false $true $null '?string'), (New-PhpBuiltinSigParam 'as_arrays' $true $false $false $true $false 'bool'), (New-PhpBuiltinSigParam 'read_thumbnail' $true $false $false $true $false 'bool')) }
+                'exif_thumbnail' { @((New-PhpBuiltinSigParam 'file'), (New-PhpBuiltinSigParam 'width' $true $true $false $true $null), (New-PhpBuiltinSigParam 'height' $true $true $false $true $null), (New-PhpBuiltinSigParam 'image_type' $true $true $false $true $null)) }
+                'exif_imagetype' { @((New-PhpBuiltinSigParam 'filename')) }
+                'exif_tagname' { @((New-PhpBuiltinSigParam 'index')) }
+                'finfo_open' { @((New-PhpBuiltinSigParam 'flags' $true $false $false $true ([long]0) 'int'), (New-PhpBuiltinSigParam 'magic_database' $true $false $false $true $null '?string')) }
+                'finfo_close' { @((New-PhpBuiltinSigParam 'finfo' $false $false $false $true $null 'finfo')) }
+                'finfo_set_flags' { @((New-PhpBuiltinSigParam 'finfo' $false $false $false $true $null 'finfo'), (New-PhpBuiltinSigParam 'flags' $false $false $false $true $null 'int')) }
+                'finfo_file' { @((New-PhpBuiltinSigParam 'finfo' $false $false $false $true $null 'finfo'), (New-PhpBuiltinSigParam 'filename' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'flags' $true $false $false $true ([long]0) 'int'), (New-PhpBuiltinSigParam 'context' $true $false $false $true $null)) }
+                'finfo_buffer' { @((New-PhpBuiltinSigParam 'finfo' $false $false $false $true $null 'finfo'), (New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'flags' $true $false $false $true ([long]0) 'int'), (New-PhpBuiltinSigParam 'context' $true $false $false $true $null)) }
+                'mime_content_type' { @((New-PhpBuiltinSigParam 'filename')) }
+                'textdomain' { @((New-PhpBuiltinSigParam 'domain' $false $false $false $true $null '?string')) }
+                'gettext' { @((New-PhpBuiltinSigParam 'message' $false $false $false $true $null 'string')) }
+                '_' { @((New-PhpBuiltinSigParam 'message' $false $false $false $true $null 'string')) }
+                'dgettext' { @((New-PhpBuiltinSigParam 'domain' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'message' $false $false $false $true $null 'string')) }
+                'dcgettext' { @((New-PhpBuiltinSigParam 'domain' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'message' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'category' $false $false $false $true $null 'int')) }
+                'bindtextdomain' { @((New-PhpBuiltinSigParam 'domain' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'directory' $false $false $false $true $null '?string')) }
+                'ngettext' { @((New-PhpBuiltinSigParam 'singular' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'plural' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'count' $false $false $false $true $null 'int')) }
+                'dngettext' { @((New-PhpBuiltinSigParam 'domain' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'singular' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'plural' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'count' $false $false $false $true $null 'int')) }
+                'dcngettext' { @((New-PhpBuiltinSigParam 'domain' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'singular' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'plural' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'count' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'category' $false $false $false $true $null 'int')) }
+                'bind_textdomain_codeset' { @((New-PhpBuiltinSigParam 'domain' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'codeset' $false $false $false $true $null '?string')) }
+                'shmop_open' { @((New-PhpBuiltinSigParam 'key' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'mode' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'permissions' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'size' $false $false $false $true $null 'int')) }
+                'shmop_read' { @((New-PhpBuiltinSigParam 'shmop' $false $false $false $true $null 'Shmop'), (New-PhpBuiltinSigParam 'offset' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'size' $false $false $false $true $null 'int')) }
+                'shmop_write' { @((New-PhpBuiltinSigParam 'shmop' $false $false $false $true $null 'Shmop'), (New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'offset' $false $false $false $true $null 'int')) }
+                'shmop_size' { @((New-PhpBuiltinSigParam 'shmop' $false $false $false $true $null 'Shmop')) }
+                'shmop_delete' { @((New-PhpBuiltinSigParam 'shmop' $false $false $false $true $null 'Shmop')) }
+                'shmop_close' { @((New-PhpBuiltinSigParam 'shmop' $false $false $false $true $null 'Shmop')) }
+                'ftok' { @((New-PhpBuiltinSigParam 'filename' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'project_id' $false $false $false $true $null 'string')) }
+                'dba_open' { @((New-PhpBuiltinSigParam 'path' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'mode' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'handler' $true $false $false $true $null '?string'), (New-PhpBuiltinSigParam 'permission' $true $false $false $true ([long]420) 'int'), (New-PhpBuiltinSigParam 'map_size' $true $false $false $true ([long]0) 'int'), (New-PhpBuiltinSigParam 'flags' $true $false $false $true $null '?int')) }
+                'dba_popen' { @((New-PhpBuiltinSigParam 'path' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'mode' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'handler' $true $false $false $true $null '?string'), (New-PhpBuiltinSigParam 'permission' $true $false $false $true ([long]420) 'int'), (New-PhpBuiltinSigParam 'map_size' $true $false $false $true ([long]0) 'int'), (New-PhpBuiltinSigParam 'flags' $true $false $false $true $null '?int')) }
+                'dba_close' { @((New-PhpBuiltinSigParam 'dba' $false $false $false $true $null 'Dba\Connection')) }
+                'dba_exists' { @((New-PhpBuiltinSigParam 'key' $false $false $false $true $null 'string|array'), (New-PhpBuiltinSigParam 'dba' $false $false $false $true $null 'Dba\Connection')) }
+                'dba_fetch' { @((New-PhpBuiltinSigParam 'key' $false $false $false $true $null 'string|array'), (New-PhpBuiltinSigParam 'dba' $false $false $false $true $null), (New-PhpBuiltinSigParam 'skip' $true $false $false $true ([long]0))) }
+                'dba_insert' { @((New-PhpBuiltinSigParam 'key' $false $false $false $true $null 'string|array'), (New-PhpBuiltinSigParam 'value' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'dba' $false $false $false $true $null 'Dba\Connection')) }
+                'dba_replace' { @((New-PhpBuiltinSigParam 'key' $false $false $false $true $null 'string|array'), (New-PhpBuiltinSigParam 'value' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'dba' $false $false $false $true $null 'Dba\Connection')) }
+                'dba_delete' { @((New-PhpBuiltinSigParam 'key' $false $false $false $true $null 'string|array'), (New-PhpBuiltinSigParam 'dba' $false $false $false $true $null 'Dba\Connection')) }
+                'dba_firstkey' { @((New-PhpBuiltinSigParam 'dba' $false $false $false $true $null 'Dba\Connection')) }
+                'dba_nextkey' { @((New-PhpBuiltinSigParam 'dba' $false $false $false $true $null 'Dba\Connection')) }
+                'dba_key_split' { @((New-PhpBuiltinSigParam 'key' $false $false $false $true $null '?string')) }
+                'dba_handlers' { @((New-PhpBuiltinSigParam 'full_info' $true $false $false $true $false 'bool')) }
+                'dba_list' { @() }
+                'dba_optimize' { @((New-PhpBuiltinSigParam 'dba' $false $false $false $true $null 'Dba\Connection')) }
+                'dba_sync' { @((New-PhpBuiltinSigParam 'dba' $false $false $false $true $null 'Dba\Connection')) }
+                'getmyuid' { @() }
+                'getmygid' { @() }
+                'getmypid' { @() }
+                'sem_get' { @((New-PhpBuiltinSigParam 'key' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'max_acquire' $true $false $false $true ([long]1) 'int'), (New-PhpBuiltinSigParam 'permissions' $true $false $false $true ([long]438) 'int'), (New-PhpBuiltinSigParam 'auto_release' $true $false $false $true $true 'bool')) }
+                'sem_acquire' { @((New-PhpBuiltinSigParam 'semaphore' $false $false $false $true $null 'SysvSemaphore'), (New-PhpBuiltinSigParam 'non_blocking' $true $false $false $true $false 'bool')) }
+                'sem_release' { @((New-PhpBuiltinSigParam 'semaphore' $false $false $false $true $null 'SysvSemaphore')) }
+                'sem_remove' { @((New-PhpBuiltinSigParam 'semaphore' $false $false $false $true $null 'SysvSemaphore')) }
+                'msg_get_queue' { @((New-PhpBuiltinSigParam 'key' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'permissions' $true $false $false $true ([long]438) 'int')) }
+                'msg_queue_exists' { @((New-PhpBuiltinSigParam 'key' $false $false $false $true $null 'int')) }
+                'msg_remove_queue' { @((New-PhpBuiltinSigParam 'queue' $false $false $false $true $null 'SysvMessageQueue')) }
+                'msg_stat_queue' { @((New-PhpBuiltinSigParam 'queue' $false $false $false $true $null 'SysvMessageQueue')) }
+                'msg_set_queue' { @((New-PhpBuiltinSigParam 'queue' $false $false $false $true $null 'SysvMessageQueue'), (New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'array')) }
+                'msg_send' { @((New-PhpBuiltinSigParam 'queue' $false $false $false $true $null 'SysvMessageQueue'), (New-PhpBuiltinSigParam 'message_type' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'message' $false $false $false $true $null), (New-PhpBuiltinSigParam 'serialize' $true $false $false $true $true 'bool'), (New-PhpBuiltinSigParam 'blocking' $true $false $false $true $true 'bool'), (New-PhpBuiltinSigParam 'error_code' $true $false $true $true $null)) }
+                'msg_receive' { @((New-PhpBuiltinSigParam 'queue' $false $false $false $true $null 'SysvMessageQueue'), (New-PhpBuiltinSigParam 'desired_message_type' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'received_message_type' $false $false $true $false $null), (New-PhpBuiltinSigParam 'max_message_size' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'message' $false $false $true $false $null), (New-PhpBuiltinSigParam 'unserialize' $true $false $false $true $true 'bool'), (New-PhpBuiltinSigParam 'flags' $true $false $false $true ([long]0) 'int'), (New-PhpBuiltinSigParam 'error_code' $true $false $true $true $null)) }
+                'shm_attach' { @((New-PhpBuiltinSigParam 'key' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'size' $true $false $false $true $null '?int'), (New-PhpBuiltinSigParam 'permissions' $true $false $false $true ([long]438) 'int')) }
+                'shm_detach' { @((New-PhpBuiltinSigParam 'shm' $false $false $false $true $null 'SysvSharedMemory')) }
+                'shm_remove' { @((New-PhpBuiltinSigParam 'shm' $false $false $false $true $null 'SysvSharedMemory')) }
+                'shm_has_var' { @((New-PhpBuiltinSigParam 'shm' $false $false $false $true $null 'SysvSharedMemory'), (New-PhpBuiltinSigParam 'key' $false $false $false $true $null 'int')) }
+                'shm_put_var' { @((New-PhpBuiltinSigParam 'shm' $false $false $false $true $null 'SysvSharedMemory'), (New-PhpBuiltinSigParam 'key' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'value' $false $false $false $true $null)) }
+                'shm_get_var' { @((New-PhpBuiltinSigParam 'shm' $false $false $false $true $null 'SysvSharedMemory'), (New-PhpBuiltinSigParam 'key' $false $false $false $true $null 'int')) }
+                'shm_remove_var' { @((New-PhpBuiltinSigParam 'shm' $false $false $false $true $null 'SysvSharedMemory'), (New-PhpBuiltinSigParam 'key' $false $false $false $true $null 'int')) }
+                'posix_access' { @((New-PhpBuiltinSigParam 'filename' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'flags' $true $false $false $true ([long]0) 'int')) }
+                'posix_ctermid' { @() }
+                'posix_eaccess' { @((New-PhpBuiltinSigParam 'filename' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'flags' $true $false $false $true ([long]0) 'int')) }
+                'posix_errno' { @() }
+                'posix_fpathconf' { @((New-PhpBuiltinSigParam 'file_descriptor' $false $false $false $true $null), (New-PhpBuiltinSigParam 'name' $false $false $false $true $null 'int')) }
+                'posix_get_last_error' { @() }
+                'posix_getcwd' { @() }
+                'posix_getegid' { @() }
+                'posix_geteuid' { @() }
+                'posix_getgid' { @() }
+                'posix_getgrgid' { @((New-PhpBuiltinSigParam 'group_id' $false $false $false $true $null 'int')) }
+                'posix_getgrnam' { @((New-PhpBuiltinSigParam 'name' $false $false $false $true $null 'string')) }
+                'posix_getgroups' { @() }
+                'posix_getlogin' { @() }
+                'posix_getpgid' { @((New-PhpBuiltinSigParam 'process_id' $false $false $false $true $null 'int')) }
+                'posix_getpgrp' { @() }
+                'posix_getpid' { @() }
+                'posix_getppid' { @() }
+                'posix_getpwnam' { @((New-PhpBuiltinSigParam 'username' $false $false $false $true $null 'string')) }
+                'posix_getpwuid' { @((New-PhpBuiltinSigParam 'user_id' $false $false $false $true $null 'int')) }
+                'posix_getrlimit' { @((New-PhpBuiltinSigParam 'resource' $true $false $false $true $null '?int')) }
+                'posix_getsid' { @((New-PhpBuiltinSigParam 'process_id' $false $false $false $true $null 'int')) }
+                'posix_getuid' { @() }
+                'posix_initgroups' { @((New-PhpBuiltinSigParam 'username' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'base_group_id' $false $false $false $true $null 'int')) }
+                'posix_isatty' { @((New-PhpBuiltinSigParam 'file_descriptor' $false $false $false $true $null)) }
+                'posix_kill' { @((New-PhpBuiltinSigParam 'process_id' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'signal' $false $false $false $true $null 'int')) }
+                'posix_mkfifo' { @((New-PhpBuiltinSigParam 'filename' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'permissions' $false $false $false $true $null 'int')) }
+                'posix_mknod' { @((New-PhpBuiltinSigParam 'filename' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'flags' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'major' $true $false $false $true ([long]0) 'int'), (New-PhpBuiltinSigParam 'minor' $true $false $false $true ([long]0) 'int')) }
+                'posix_pathconf' { @((New-PhpBuiltinSigParam 'path' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'name' $false $false $false $true $null 'int')) }
+                'posix_setegid' { @((New-PhpBuiltinSigParam 'group_id' $false $false $false $true $null 'int')) }
+                'posix_seteuid' { @((New-PhpBuiltinSigParam 'user_id' $false $false $false $true $null 'int')) }
+                'posix_setgid' { @((New-PhpBuiltinSigParam 'group_id' $false $false $false $true $null 'int')) }
+                'posix_setpgid' { @((New-PhpBuiltinSigParam 'process_id' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'process_group_id' $false $false $false $true $null 'int')) }
+                'posix_setrlimit' { @((New-PhpBuiltinSigParam 'resource' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'soft_limit' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'hard_limit' $false $false $false $true $null 'int')) }
+                'posix_setsid' { @() }
+                'posix_setuid' { @((New-PhpBuiltinSigParam 'user_id' $false $false $false $true $null 'int')) }
+                'posix_strerror' { @((New-PhpBuiltinSigParam 'error_code' $false $false $false $true $null 'int')) }
+                'posix_sysconf' { @((New-PhpBuiltinSigParam 'conf_id' $false $false $false $true $null 'int')) }
+                'posix_times' { @() }
+                'posix_ttyname' { @((New-PhpBuiltinSigParam 'file_descriptor' $false $false $false $true $null)) }
+                'posix_uname' { @() }
+                'socket_select' { @((New-PhpBuiltinSigParam 'read' $false $false $true $true $null '?array'), (New-PhpBuiltinSigParam 'write' $false $false $true $true $null '?array'), (New-PhpBuiltinSigParam 'except' $false $false $true $true $null '?array'), (New-PhpBuiltinSigParam 'seconds' $false $false $false $true $null '?int'), (New-PhpBuiltinSigParam 'microseconds' $true $false $false $true ([long]0) 'int')) }
+                'socket_create_listen' { @((New-PhpBuiltinSigParam 'port' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'backlog' $true $false $false $true ([long]2147483647) 'int')) }
+                'socket_accept' { @((New-PhpBuiltinSigParam 'socket' $false $false $false $true $null 'Socket')) }
+                'socket_set_nonblock' { @((New-PhpBuiltinSigParam 'socket' $false $false $false $true $null 'Socket')) }
+                'socket_set_block' { @((New-PhpBuiltinSigParam 'socket' $false $false $false $true $null 'Socket')) }
+                'socket_listen' { @((New-PhpBuiltinSigParam 'socket' $false $false $false $true $null 'Socket'), (New-PhpBuiltinSigParam 'backlog' $true $false $false $true ([long]0) 'int')) }
+                'socket_close' { @((New-PhpBuiltinSigParam 'socket' $false $false $false $true $null 'Socket')) }
+                'socket_write' { @((New-PhpBuiltinSigParam 'socket' $false $false $false $true $null 'Socket'), (New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'length' $true $false $false $true $null '?int')) }
+                'socket_read' { @((New-PhpBuiltinSigParam 'socket' $false $false $false $true $null 'Socket'), (New-PhpBuiltinSigParam 'length' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'mode' $true $false $false $true ([long]2) 'int')) }
+                'socket_getsockname' { @((New-PhpBuiltinSigParam 'socket' $false $false $false $true $null 'Socket'), (New-PhpBuiltinSigParam 'address' $false $false $true $false $null), (New-PhpBuiltinSigParam 'port' $true $false $true $true $null)) }
+                'socket_getpeername' { @((New-PhpBuiltinSigParam 'socket' $false $false $false $true $null 'Socket'), (New-PhpBuiltinSigParam 'address' $false $false $true $false $null), (New-PhpBuiltinSigParam 'port' $true $false $true $true $null)) }
+                'socket_create' { @((New-PhpBuiltinSigParam 'domain' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'type' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'protocol' $false $false $false $true $null 'int')) }
+                'socket_connect' { @((New-PhpBuiltinSigParam 'socket' $false $false $false $true $null 'Socket'), (New-PhpBuiltinSigParam 'address' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'port' $true $false $false $true $null '?int')) }
+                'socket_strerror' { @((New-PhpBuiltinSigParam 'error_code' $false $false $false $true $null 'int')) }
+                'socket_bind' { @((New-PhpBuiltinSigParam 'socket' $false $false $false $true $null 'Socket'), (New-PhpBuiltinSigParam 'address' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'port' $true $false $false $true ([long]0) 'int')) }
+                'socket_recv' { @((New-PhpBuiltinSigParam 'socket' $false $false $false $true $null 'Socket'), (New-PhpBuiltinSigParam 'data' $false $false $true $false $null), (New-PhpBuiltinSigParam 'length' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'flags' $false $false $false $true $null 'int')) }
+                'socket_send' { @((New-PhpBuiltinSigParam 'socket' $false $false $false $true $null 'Socket'), (New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'length' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'flags' $false $false $false $true $null 'int')) }
+                'socket_recvfrom' { @((New-PhpBuiltinSigParam 'socket' $false $false $false $true $null 'Socket'), (New-PhpBuiltinSigParam 'data' $false $false $true $false $null), (New-PhpBuiltinSigParam 'length' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'flags' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'address' $false $false $true $false $null), (New-PhpBuiltinSigParam 'port' $true $false $true $true $null)) }
+                'socket_sendto' { @((New-PhpBuiltinSigParam 'socket' $false $false $false $true $null 'Socket'), (New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'length' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'flags' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'address' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'port' $true $false $false $true $null '?int')) }
+                'socket_get_option' { @((New-PhpBuiltinSigParam 'socket' $false $false $false $true $null 'Socket'), (New-PhpBuiltinSigParam 'level' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'option' $false $false $false $true $null 'int')) }
+                'socket_getopt' { @((New-PhpBuiltinSigParam 'socket' $false $false $false $true $null 'Socket'), (New-PhpBuiltinSigParam 'level' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'option' $false $false $false $true $null 'int')) }
+                'socket_set_option' { @((New-PhpBuiltinSigParam 'socket' $false $false $false $true $null 'Socket'), (New-PhpBuiltinSigParam 'level' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'option' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'value' $false $false $false $true $null)) }
+                'socket_setopt' { @((New-PhpBuiltinSigParam 'socket' $false $false $false $true $null 'Socket'), (New-PhpBuiltinSigParam 'level' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'option' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'value' $false $false $false $true $null)) }
+                'socket_create_pair' { @((New-PhpBuiltinSigParam 'domain' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'type' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'protocol' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'pair' $false $false $true $false $null)) }
+                'socket_shutdown' { @((New-PhpBuiltinSigParam 'socket' $false $false $false $true $null 'Socket'), (New-PhpBuiltinSigParam 'mode' $true $false $false $true ([long]2) 'int')) }
+                'socket_last_error' { @((New-PhpBuiltinSigParam 'socket' $true $false $false $true $null '?Socket')) }
+                'socket_clear_error' { @((New-PhpBuiltinSigParam 'socket' $true $false $false $true $null '?Socket')) }
+                'socket_import_stream' { @((New-PhpBuiltinSigParam 'stream' $false $false $false $true $null)) }
+                'socket_export_stream' { @((New-PhpBuiltinSigParam 'socket' $false $false $false $true $null 'Socket')) }
+                'socket_sendmsg' { @((New-PhpBuiltinSigParam 'socket' $false $false $false $true $null 'Socket'), (New-PhpBuiltinSigParam 'message' $false $false $false $true $null 'array'), (New-PhpBuiltinSigParam 'flags' $true $false $false $true ([long]0) 'int')) }
+                'socket_recvmsg' { @((New-PhpBuiltinSigParam 'socket' $false $false $false $true $null 'Socket'), (New-PhpBuiltinSigParam 'message' $false $false $true $true $null 'array'), (New-PhpBuiltinSigParam 'flags' $true $false $false $true ([long]0) 'int')) }
+                'socket_cmsg_space' { @((New-PhpBuiltinSigParam 'level' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'type' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'num' $true $false $false $true ([long]0) 'int')) }
+                'socket_addrinfo_lookup' { @((New-PhpBuiltinSigParam 'host' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'service' $true $false $false $true $null '?string'), (New-PhpBuiltinSigParam 'hints' $true $false $false $true (New-PhpArray) 'array')) }
+                'socket_addrinfo_connect' { @((New-PhpBuiltinSigParam 'address' $false $false $false $true $null 'AddressInfo')) }
+                'socket_addrinfo_bind' { @((New-PhpBuiltinSigParam 'address' $false $false $false $true $null 'AddressInfo')) }
+                'socket_addrinfo_explain' { @((New-PhpBuiltinSigParam 'address' $false $false $false $true $null 'AddressInfo')) }
+                'socket_wsaprotocol_info_export' { @((New-PhpBuiltinSigParam 'socket' $false $false $false $true $null 'Socket'), (New-PhpBuiltinSigParam 'process_id' $false $false $false $true $null 'int')) }
+                'socket_wsaprotocol_info_import' { @((New-PhpBuiltinSigParam 'info_id' $false $false $false $true $null 'string')) }
+                'socket_wsaprotocol_info_release' { @((New-PhpBuiltinSigParam 'info_id' $false $false $false $true $null 'string')) }
+                'stream_set_blocking' { @((New-PhpBuiltinSigParam 'stream' $false $false $false $true $null), (New-PhpBuiltinSigParam 'enable' $false $false $false $true $null 'bool')) }
+                'stream_socket_server' { @((New-PhpBuiltinSigParam 'address' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'error_code' $true $false $true $true $null), (New-PhpBuiltinSigParam 'error_message' $true $false $true $true $null), (New-PhpBuiltinSigParam 'flags' $true $false $false $true ([long]12) 'int'), (New-PhpBuiltinSigParam 'context' $true $false $false $true $null)) }
+                'stream_socket_pair' { @((New-PhpBuiltinSigParam 'domain' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'type' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'protocol' $false $false $false $true $null 'int')) }
+                'stream_socket_client' { @((New-PhpBuiltinSigParam 'address' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'error_code' $true $false $true $true $null), (New-PhpBuiltinSigParam 'error_message' $true $false $true $true $null), (New-PhpBuiltinSigParam 'timeout' $true $false $false $true $null '?float'), (New-PhpBuiltinSigParam 'flags' $true $false $false $true ([long]4) 'int'), (New-PhpBuiltinSigParam 'context' $true $false $false $true $null)) }
+                'tidy_parse_string' { @((New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'config' $true $false $false $true $null 'array|string|null'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string')) }
+                'tidy_get_error_buffer' { @((New-PhpBuiltinSigParam 'tidy' $false $false $false $true $null 'tidy')) }
+                'tidy_get_output' { @((New-PhpBuiltinSigParam 'tidy' $false $false $false $true $null 'tidy')) }
+                'tidy_parse_file' { @((New-PhpBuiltinSigParam 'filename' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'config' $true $false $false $true $null 'array|string|null'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string'), (New-PhpBuiltinSigParam 'use_include_path' $true $false $false $true $false 'bool')) }
+                'tidy_clean_repair' { @((New-PhpBuiltinSigParam 'tidy' $false $false $false $true $null 'tidy')) }
+                'tidy_repair_string' { @((New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'config' $true $false $false $true $null 'array|string|null'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string')) }
+                'tidy_repair_file' { @((New-PhpBuiltinSigParam 'filename' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'config' $true $false $false $true $null 'array|string|null'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string'), (New-PhpBuiltinSigParam 'use_include_path' $true $false $false $true $false 'bool')) }
+                'tidy_diagnose' { @((New-PhpBuiltinSigParam 'tidy' $false $false $false $true $null 'tidy')) }
+                'tidy_get_release' { @() }
+                'tidy_get_opt_doc' { @((New-PhpBuiltinSigParam 'tidy' $false $false $false $true $null 'tidy'), (New-PhpBuiltinSigParam 'option' $false $false $false $true $null 'string')) }
+                'tidy_get_config' { @((New-PhpBuiltinSigParam 'tidy' $false $false $false $true $null 'tidy')) }
+                'tidy_get_status' { @((New-PhpBuiltinSigParam 'tidy' $false $false $false $true $null 'tidy')) }
+                'tidy_get_html_ver' { @((New-PhpBuiltinSigParam 'tidy' $false $false $false $true $null 'tidy')) }
+                'tidy_is_xhtml' { @((New-PhpBuiltinSigParam 'tidy' $false $false $false $true $null 'tidy')) }
+                'tidy_is_xml' { @((New-PhpBuiltinSigParam 'tidy' $false $false $false $true $null 'tidy')) }
+                'tidy_error_count' { @((New-PhpBuiltinSigParam 'tidy' $false $false $false $true $null 'tidy')) }
+                'tidy_warning_count' { @((New-PhpBuiltinSigParam 'tidy' $false $false $false $true $null 'tidy')) }
+                'tidy_access_count' { @((New-PhpBuiltinSigParam 'tidy' $false $false $false $true $null 'tidy')) }
+                'tidy_config_count' { @((New-PhpBuiltinSigParam 'tidy' $false $false $false $true $null 'tidy')) }
+                'tidy_getopt' { @((New-PhpBuiltinSigParam 'tidy' $false $false $false $true $null 'tidy'), (New-PhpBuiltinSigParam 'option' $false $false $false $true $null 'string')) }
+                'tidy_get_root' { @((New-PhpBuiltinSigParam 'tidy' $false $false $false $true $null 'tidy')) }
+                'tidy_get_html' { @((New-PhpBuiltinSigParam 'tidy' $false $false $false $true $null 'tidy')) }
+                'tidy_get_head' { @((New-PhpBuiltinSigParam 'tidy' $false $false $false $true $null 'tidy')) }
+                'tidy_get_body' { @((New-PhpBuiltinSigParam 'tidy' $false $false $false $true $null 'tidy')) }
+                'ob_tidyhandler' { @((New-PhpBuiltinSigParam 'input' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'mode' $true $false $false $true ([long]0) 'int')) }
+                'enchant_broker_init' { @() }
+                'enchant_broker_free' { @((New-PhpBuiltinSigParam 'broker' $false $false $false $true $null 'EnchantBroker')) }
+                'enchant_broker_get_error' { @((New-PhpBuiltinSigParam 'broker' $false $false $false $true $null 'EnchantBroker')) }
+                'enchant_broker_set_dict_path' { @((New-PhpBuiltinSigParam 'broker' $false $false $false $true $null 'EnchantBroker'), (New-PhpBuiltinSigParam 'type' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'path' $false $false $false $true $null 'string')) }
+                'enchant_broker_get_dict_path' { @((New-PhpBuiltinSigParam 'broker' $false $false $false $true $null 'EnchantBroker'), (New-PhpBuiltinSigParam 'type' $false $false $false $true $null 'int')) }
+                'enchant_broker_list_dicts' { @((New-PhpBuiltinSigParam 'broker' $false $false $false $true $null 'EnchantBroker')) }
+                'enchant_broker_request_dict' { @((New-PhpBuiltinSigParam 'broker' $false $false $false $true $null 'EnchantBroker'), (New-PhpBuiltinSigParam 'tag' $false $false $false $true $null 'string')) }
+                'enchant_broker_request_pwl_dict' { @((New-PhpBuiltinSigParam 'broker' $false $false $false $true $null 'EnchantBroker'), (New-PhpBuiltinSigParam 'filename' $false $false $false $true $null 'string')) }
+                'enchant_broker_free_dict' { @((New-PhpBuiltinSigParam 'dictionary' $false $false $false $true $null 'EnchantDictionary')) }
+                'enchant_broker_dict_exists' { @((New-PhpBuiltinSigParam 'broker' $false $false $false $true $null 'EnchantBroker'), (New-PhpBuiltinSigParam 'tag' $false $false $false $true $null 'string')) }
+                'enchant_broker_set_ordering' { @((New-PhpBuiltinSigParam 'broker' $false $false $false $true $null 'EnchantBroker'), (New-PhpBuiltinSigParam 'tag' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'ordering' $false $false $false $true $null 'string')) }
+                'enchant_broker_describe' { @((New-PhpBuiltinSigParam 'broker' $false $false $false $true $null 'EnchantBroker')) }
+                'enchant_dict_quick_check' { @((New-PhpBuiltinSigParam 'dictionary' $false $false $false $true $null 'EnchantDictionary'), (New-PhpBuiltinSigParam 'word' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'suggestions' $true $true $false $true $null)) }
+                'enchant_dict_check' { @((New-PhpBuiltinSigParam 'dictionary' $false $false $false $true $null 'EnchantDictionary'), (New-PhpBuiltinSigParam 'word' $false $false $false $true $null 'string')) }
+                'enchant_dict_suggest' { @((New-PhpBuiltinSigParam 'dictionary' $false $false $false $true $null 'EnchantDictionary'), (New-PhpBuiltinSigParam 'word' $false $false $false $true $null 'string')) }
+                'enchant_dict_add' { @((New-PhpBuiltinSigParam 'dictionary' $false $false $false $true $null 'EnchantDictionary'), (New-PhpBuiltinSigParam 'word' $false $false $false $true $null 'string')) }
+                'enchant_dict_remove' { @((New-PhpBuiltinSigParam 'dictionary' $false $false $false $true $null 'EnchantDictionary'), (New-PhpBuiltinSigParam 'word' $false $false $false $true $null 'string')) }
+                'enchant_dict_add_to_personal' { @((New-PhpBuiltinSigParam 'dictionary' $false $false $false $true $null 'EnchantDictionary'), (New-PhpBuiltinSigParam 'word' $false $false $false $true $null 'string')) }
+                'enchant_dict_add_to_session' { @((New-PhpBuiltinSigParam 'dictionary' $false $false $false $true $null 'EnchantDictionary'), (New-PhpBuiltinSigParam 'word' $false $false $false $true $null 'string')) }
+                'enchant_dict_remove_from_session' { @((New-PhpBuiltinSigParam 'dictionary' $false $false $false $true $null 'EnchantDictionary'), (New-PhpBuiltinSigParam 'word' $false $false $false $true $null 'string')) }
+                'enchant_dict_is_added' { @((New-PhpBuiltinSigParam 'dictionary' $false $false $false $true $null 'EnchantDictionary'), (New-PhpBuiltinSigParam 'word' $false $false $false $true $null 'string')) }
+                'enchant_dict_is_in_session' { @((New-PhpBuiltinSigParam 'dictionary' $false $false $false $true $null 'EnchantDictionary'), (New-PhpBuiltinSigParam 'word' $false $false $false $true $null 'string')) }
+                'enchant_dict_store_replacement' { @((New-PhpBuiltinSigParam 'dictionary' $false $false $false $true $null 'EnchantDictionary'), (New-PhpBuiltinSigParam 'misspelled' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'correct' $false $false $false $true $null 'string')) }
+                'enchant_dict_get_error' { @((New-PhpBuiltinSigParam 'dictionary' $false $false $false $true $null 'EnchantDictionary')) }
+                'enchant_dict_describe' { @((New-PhpBuiltinSigParam 'dictionary' $false $false $false $true $null 'EnchantDictionary')) }
+                'sodium_crypto_aead_aes256gcm_is_available' { @() }
+                'sodium_crypto_aead_aes256gcm_decrypt' { @((New-PhpBuiltinSigParam 'ciphertext' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'additional_data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'nonce' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'key' $false $false $false $true $null 'string')) }
+                'sodium_crypto_aead_aes256gcm_encrypt' { @((New-PhpBuiltinSigParam 'message' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'additional_data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'nonce' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'key' $false $false $false $true $null 'string')) }
+                'sodium_crypto_aead_aes256gcm_keygen' { @() }
+                'sodium_crypto_aead_aegis128l_decrypt' { @((New-PhpBuiltinSigParam 'ciphertext' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'additional_data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'nonce' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'key' $false $false $false $true $null 'string')) }
+                'sodium_crypto_aead_aegis128l_encrypt' { @((New-PhpBuiltinSigParam 'message' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'additional_data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'nonce' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'key' $false $false $false $true $null 'string')) }
+                'sodium_crypto_aead_aegis128l_keygen' { @() }
+                'sodium_crypto_aead_aegis256_decrypt' { @((New-PhpBuiltinSigParam 'ciphertext' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'additional_data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'nonce' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'key' $false $false $false $true $null 'string')) }
+                'sodium_crypto_aead_aegis256_encrypt' { @((New-PhpBuiltinSigParam 'message' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'additional_data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'nonce' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'key' $false $false $false $true $null 'string')) }
+                'sodium_crypto_aead_aegis256_keygen' { @() }
+                'sodium_crypto_aead_chacha20poly1305_decrypt' { @((New-PhpBuiltinSigParam 'ciphertext' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'additional_data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'nonce' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'key' $false $false $false $true $null 'string')) }
+                'sodium_crypto_aead_chacha20poly1305_encrypt' { @((New-PhpBuiltinSigParam 'message' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'additional_data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'nonce' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'key' $false $false $false $true $null 'string')) }
+                'sodium_crypto_aead_chacha20poly1305_keygen' { @() }
+                'sodium_crypto_aead_chacha20poly1305_ietf_decrypt' { @((New-PhpBuiltinSigParam 'ciphertext' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'additional_data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'nonce' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'key' $false $false $false $true $null 'string')) }
+                'sodium_crypto_aead_chacha20poly1305_ietf_encrypt' { @((New-PhpBuiltinSigParam 'message' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'additional_data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'nonce' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'key' $false $false $false $true $null 'string')) }
+                'sodium_crypto_aead_chacha20poly1305_ietf_keygen' { @() }
+                'sodium_crypto_aead_xchacha20poly1305_ietf_decrypt' { @((New-PhpBuiltinSigParam 'ciphertext' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'additional_data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'nonce' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'key' $false $false $false $true $null 'string')) }
+                'sodium_crypto_aead_xchacha20poly1305_ietf_keygen' { @() }
+                'sodium_crypto_aead_xchacha20poly1305_ietf_encrypt' { @((New-PhpBuiltinSigParam 'message' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'additional_data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'nonce' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'key' $false $false $false $true $null 'string')) }
+                'sodium_crypto_auth' { @((New-PhpBuiltinSigParam 'message' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'key' $false $false $false $true $null 'string')) }
+                'sodium_crypto_auth_keygen' { @() }
+                'sodium_crypto_auth_verify' { @((New-PhpBuiltinSigParam 'mac' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'message' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'key' $false $false $false $true $null 'string')) }
+                'sodium_crypto_box' { @((New-PhpBuiltinSigParam 'message' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'nonce' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'key_pair' $false $false $false $true $null 'string')) }
+                'sodium_crypto_box_keypair' { @() }
+                'sodium_crypto_box_seed_keypair' { @((New-PhpBuiltinSigParam 'seed' $false $false $false $true $null 'string')) }
+                'sodium_crypto_box_keypair_from_secretkey_and_publickey' { @((New-PhpBuiltinSigParam 'secret_key' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'public_key' $false $false $false $true $null 'string')) }
+                'sodium_crypto_box_open' { @((New-PhpBuiltinSigParam 'ciphertext' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'nonce' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'key_pair' $false $false $false $true $null 'string')) }
+                'sodium_crypto_box_publickey' { @((New-PhpBuiltinSigParam 'key_pair' $false $false $false $true $null 'string')) }
+                'sodium_crypto_box_publickey_from_secretkey' { @((New-PhpBuiltinSigParam 'secret_key' $false $false $false $true $null 'string')) }
+                'sodium_crypto_box_seal' { @((New-PhpBuiltinSigParam 'message' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'public_key' $false $false $false $true $null 'string')) }
+                'sodium_crypto_box_seal_open' { @((New-PhpBuiltinSigParam 'ciphertext' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'key_pair' $false $false $false $true $null 'string')) }
+                'sodium_crypto_box_secretkey' { @((New-PhpBuiltinSigParam 'key_pair' $false $false $false $true $null 'string')) }
+                'sodium_crypto_core_ristretto255_add' { @((New-PhpBuiltinSigParam 'p' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'q' $false $false $false $true $null 'string')) }
+                'sodium_crypto_core_ristretto255_from_hash' { @((New-PhpBuiltinSigParam 's' $false $false $false $true $null 'string')) }
+                'sodium_crypto_core_ristretto255_is_valid_point' { @((New-PhpBuiltinSigParam 's' $false $false $false $true $null 'string')) }
+                'sodium_crypto_core_ristretto255_random' { @() }
+                'sodium_crypto_core_ristretto255_scalar_add' { @((New-PhpBuiltinSigParam 'x' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'y' $false $false $false $true $null 'string')) }
+                'sodium_crypto_core_ristretto255_scalar_complement' { @((New-PhpBuiltinSigParam 's' $false $false $false $true $null 'string')) }
+                'sodium_crypto_core_ristretto255_scalar_invert' { @((New-PhpBuiltinSigParam 's' $false $false $false $true $null 'string')) }
+                'sodium_crypto_core_ristretto255_scalar_mul' { @((New-PhpBuiltinSigParam 'x' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'y' $false $false $false $true $null 'string')) }
+                'sodium_crypto_core_ristretto255_scalar_negate' { @((New-PhpBuiltinSigParam 's' $false $false $false $true $null 'string')) }
+                'sodium_crypto_core_ristretto255_scalar_random' { @() }
+                'sodium_crypto_core_ristretto255_scalar_reduce' { @((New-PhpBuiltinSigParam 's' $false $false $false $true $null 'string')) }
+                'sodium_crypto_core_ristretto255_scalar_sub' { @((New-PhpBuiltinSigParam 'x' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'y' $false $false $false $true $null 'string')) }
+                'sodium_crypto_core_ristretto255_sub' { @((New-PhpBuiltinSigParam 'p' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'q' $false $false $false $true $null 'string')) }
+                'sodium_crypto_kx_keypair' { @() }
+                'sodium_crypto_kx_publickey' { @((New-PhpBuiltinSigParam 'key_pair' $false $false $false $true $null 'string')) }
+                'sodium_crypto_kx_secretkey' { @((New-PhpBuiltinSigParam 'key_pair' $false $false $false $true $null 'string')) }
+                'sodium_crypto_kx_seed_keypair' { @((New-PhpBuiltinSigParam 'seed' $false $false $false $true $null 'string')) }
+                'sodium_crypto_kx_client_session_keys' { @((New-PhpBuiltinSigParam 'client_key_pair' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'server_key' $false $false $false $true $null 'string')) }
+                'sodium_crypto_kx_server_session_keys' { @((New-PhpBuiltinSigParam 'server_key_pair' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'client_key' $false $false $false $true $null 'string')) }
+                'sodium_crypto_generichash' { @((New-PhpBuiltinSigParam 'message' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'key' $true $false $false $true (To-PhpBytes '') 'string'), (New-PhpBuiltinSigParam 'length' $true $false $false $true ([long]32) 'int')) }
+                'sodium_crypto_generichash_keygen' { @() }
+                'sodium_crypto_generichash_init' { @((New-PhpBuiltinSigParam 'key' $true $false $false $true (To-PhpBytes '') 'string'), (New-PhpBuiltinSigParam 'length' $true $false $false $true ([long]32) 'int')) }
+                'sodium_crypto_generichash_update' { @((New-PhpBuiltinSigParam 'state' $false $true $false $true $null 'string'), (New-PhpBuiltinSigParam 'message' $false $false $false $true $null 'string')) }
+                'sodium_crypto_generichash_final' { @((New-PhpBuiltinSigParam 'state' $false $true $false $true $null 'string'), (New-PhpBuiltinSigParam 'length' $true $false $false $true ([long]32) 'int')) }
+                'sodium_crypto_kdf_derive_from_key' { @((New-PhpBuiltinSigParam 'subkey_length' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'subkey_id' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'context' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'key' $false $false $false $true $null 'string')) }
+                'sodium_crypto_kdf_keygen' { @() }
+                'sodium_crypto_pwhash' { @((New-PhpBuiltinSigParam 'length' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'password' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'salt' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'opslimit' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'memlimit' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'algo' $true $false $false $true ([long]2) 'int')) }
+                'sodium_crypto_pwhash_str' { @((New-PhpBuiltinSigParam 'password' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'opslimit' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'memlimit' $false $false $false $true $null 'int')) }
+                'sodium_crypto_pwhash_str_verify' { @((New-PhpBuiltinSigParam 'hash' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'password' $false $false $false $true $null 'string')) }
+                'sodium_crypto_pwhash_str_needs_rehash' { @((New-PhpBuiltinSigParam 'password' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'opslimit' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'memlimit' $false $false $false $true $null 'int')) }
+                'sodium_crypto_pwhash_scryptsalsa208sha256' { @((New-PhpBuiltinSigParam 'length' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'password' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'salt' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'opslimit' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'memlimit' $false $false $false $true $null 'int')) }
+                'sodium_crypto_pwhash_scryptsalsa208sha256_str' { @((New-PhpBuiltinSigParam 'password' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'opslimit' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'memlimit' $false $false $false $true $null 'int')) }
+                'sodium_crypto_pwhash_scryptsalsa208sha256_str_verify' { @((New-PhpBuiltinSigParam 'hash' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'password' $false $false $false $true $null 'string')) }
+                'sodium_crypto_scalarmult' { @((New-PhpBuiltinSigParam 'n' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'p' $false $false $false $true $null 'string')) }
+                'sodium_crypto_scalarmult_ristretto255' { @((New-PhpBuiltinSigParam 'n' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'p' $false $false $false $true $null 'string')) }
+                'sodium_crypto_scalarmult_ristretto255_base' { @((New-PhpBuiltinSigParam 'n' $false $false $false $true $null 'string')) }
+                'sodium_crypto_secretbox' { @((New-PhpBuiltinSigParam 'message' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'nonce' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'key' $false $false $false $true $null 'string')) }
+                'sodium_crypto_secretbox_keygen' { @() }
+                'sodium_crypto_secretbox_open' { @((New-PhpBuiltinSigParam 'ciphertext' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'nonce' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'key' $false $false $false $true $null 'string')) }
+                'sodium_crypto_secretstream_xchacha20poly1305_keygen' { @() }
+                'sodium_crypto_secretstream_xchacha20poly1305_init_push' { @((New-PhpBuiltinSigParam 'key' $false $false $false $true $null 'string')) }
+                'sodium_crypto_secretstream_xchacha20poly1305_push' { @((New-PhpBuiltinSigParam 'state' $false $true $false $true $null 'string'), (New-PhpBuiltinSigParam 'message' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'additional_data' $true $false $false $true (To-PhpBytes '') 'string'), (New-PhpBuiltinSigParam 'tag' $true $false $false $true ([long]0) 'int')) }
+                'sodium_crypto_secretstream_xchacha20poly1305_init_pull' { @((New-PhpBuiltinSigParam 'header' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'key' $false $false $false $true $null 'string')) }
+                'sodium_crypto_secretstream_xchacha20poly1305_pull' { @((New-PhpBuiltinSigParam 'state' $false $true $false $true $null 'string'), (New-PhpBuiltinSigParam 'ciphertext' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'additional_data' $true $false $false $true (To-PhpBytes '') 'string')) }
+                'sodium_crypto_secretstream_xchacha20poly1305_rekey' { @((New-PhpBuiltinSigParam 'state' $false $true $false $true $null 'string')) }
+                'sodium_crypto_shorthash' { @((New-PhpBuiltinSigParam 'message' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'key' $false $false $false $true $null 'string')) }
+                'sodium_crypto_shorthash_keygen' { @() }
+                'sodium_crypto_sign' { @((New-PhpBuiltinSigParam 'message' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'secret_key' $false $false $false $true $null 'string')) }
+                'sodium_crypto_sign_detached' { @((New-PhpBuiltinSigParam 'message' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'secret_key' $false $false $false $true $null 'string')) }
+                'sodium_crypto_sign_ed25519_pk_to_curve25519' { @((New-PhpBuiltinSigParam 'public_key' $false $false $false $true $null 'string')) }
+                'sodium_crypto_sign_ed25519_sk_to_curve25519' { @((New-PhpBuiltinSigParam 'secret_key' $false $false $false $true $null 'string')) }
+                'sodium_crypto_sign_keypair' { @() }
+                'sodium_crypto_sign_keypair_from_secretkey_and_publickey' { @((New-PhpBuiltinSigParam 'secret_key' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'public_key' $false $false $false $true $null 'string')) }
+                'sodium_crypto_sign_open' { @((New-PhpBuiltinSigParam 'signed_message' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'public_key' $false $false $false $true $null 'string')) }
+                'sodium_crypto_sign_publickey' { @((New-PhpBuiltinSigParam 'key_pair' $false $false $false $true $null 'string')) }
+                'sodium_crypto_sign_secretkey' { @((New-PhpBuiltinSigParam 'key_pair' $false $false $false $true $null 'string')) }
+                'sodium_crypto_sign_publickey_from_secretkey' { @((New-PhpBuiltinSigParam 'secret_key' $false $false $false $true $null 'string')) }
+                'sodium_crypto_sign_seed_keypair' { @((New-PhpBuiltinSigParam 'seed' $false $false $false $true $null 'string')) }
+                'sodium_crypto_sign_verify_detached' { @((New-PhpBuiltinSigParam 'signature' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'message' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'public_key' $false $false $false $true $null 'string')) }
+                'sodium_crypto_stream' { @((New-PhpBuiltinSigParam 'length' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'nonce' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'key' $false $false $false $true $null 'string')) }
+                'sodium_crypto_stream_keygen' { @() }
+                'sodium_crypto_stream_xor' { @((New-PhpBuiltinSigParam 'message' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'nonce' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'key' $false $false $false $true $null 'string')) }
+                'sodium_crypto_stream_xchacha20' { @((New-PhpBuiltinSigParam 'length' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'nonce' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'key' $false $false $false $true $null 'string')) }
+                'sodium_crypto_stream_xchacha20_keygen' { @() }
+                'sodium_crypto_stream_xchacha20_xor' { @((New-PhpBuiltinSigParam 'message' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'nonce' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'key' $false $false $false $true $null 'string')) }
+                'sodium_crypto_stream_xchacha20_xor_ic' { @((New-PhpBuiltinSigParam 'message' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'nonce' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'counter' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'key' $false $false $false $true $null 'string')) }
+                'sodium_add' { @((New-PhpBuiltinSigParam 'string1' $false $true $false $true $null 'string'), (New-PhpBuiltinSigParam 'string2' $false $false $false $true $null 'string')) }
+                'sodium_compare' { @((New-PhpBuiltinSigParam 'string1' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'string2' $false $false $false $true $null 'string')) }
+                'sodium_increment' { @((New-PhpBuiltinSigParam 'string' $false $true $false $true $null 'string')) }
+                'sodium_memcmp' { @((New-PhpBuiltinSigParam 'string1' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'string2' $false $false $false $true $null 'string')) }
+                'sodium_memzero' { @((New-PhpBuiltinSigParam 'string' $false $true $false $true $null 'string')) }
+                'sodium_pad' { @((New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'block_size' $false $false $false $true $null 'int')) }
+                'sodium_unpad' { @((New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'block_size' $false $false $false $true $null 'int')) }
+                'sodium_bin2hex' { @((New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string')) }
+                'sodium_hex2bin' { @((New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'ignore' $true $false $false $true (To-PhpBytes '') 'string')) }
+                'sodium_bin2base64' { @((New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'id' $false $false $false $true $null 'int')) }
+                'sodium_base642bin' { @((New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'id' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'ignore' $true $false $false $true (To-PhpBytes '') 'string')) }
+                'sodium_crypto_scalarmult_base' { @((New-PhpBuiltinSigParam 'secret_key' $false $false $false $true $null 'string')) }
+                'password_hash' { @((New-PhpBuiltinSigParam 'password' $false $false $false $true $null 'string' $sensAttr), (New-PhpBuiltinSigParam 'algo' $false $false $false $true $null 'string|int|null'), (New-PhpBuiltinSigParam 'options' $true $false $false $true (New-PhpArray) 'array')) }
+                'password_verify' { @((New-PhpBuiltinSigParam 'password' $false $false $false $true $null 'string' $sensAttr), (New-PhpBuiltinSigParam 'hash' $false $false $false $true $null 'string')) }
+                'password_needs_rehash' { @((New-PhpBuiltinSigParam 'hash' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'algo' $false $false $false $true $null 'string|int|null'), (New-PhpBuiltinSigParam 'options' $true $false $false $true (New-PhpArray) 'array')) }
+                'password_get_info' { @((New-PhpBuiltinSigParam 'hash' $false $false $false $true $null 'string')) }
+                'password_algos' { @() }
+                'http_response_code' { @((New-PhpBuiltinSigParam 'response_code' $true $false $false $true $null '?int')) }
+                'curl_close' { @((New-PhpBuiltinSigParam 'handle' $false $false $false $true $null 'CurlHandle')) }
+                'curl_copy_handle' { @((New-PhpBuiltinSigParam 'handle' $false $false $false $true $null 'CurlHandle')) }
+                'curl_errno' { @((New-PhpBuiltinSigParam 'handle' $false $false $false $true $null 'CurlHandle')) }
+                'curl_error' { @((New-PhpBuiltinSigParam 'handle' $false $false $false $true $null 'CurlHandle')) }
+                'curl_escape' { @((New-PhpBuiltinSigParam 'handle' $false $false $false $true $null 'CurlHandle'), (New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string')) }
+                'curl_unescape' { @((New-PhpBuiltinSigParam 'handle' $false $false $false $true $null 'CurlHandle'), (New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string')) }
+                'curl_multi_setopt' { @((New-PhpBuiltinSigParam 'multi_handle' $false $false $false $true $null 'CurlMultiHandle'), (New-PhpBuiltinSigParam 'option' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'value' $false $false $false $true $null 'mixed')) }
+                'curl_exec' { @((New-PhpBuiltinSigParam 'handle' $false $false $false $true $null 'CurlHandle')) }
+                'curl_file_create' { @((New-PhpBuiltinSigParam 'filename' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'mime_type' $true $false $false $true $null '?string'), (New-PhpBuiltinSigParam 'posted_filename' $true $false $false $true $null '?string')) }
+                'curl_getinfo' { @((New-PhpBuiltinSigParam 'handle' $false $false $false $true $null 'CurlHandle'), (New-PhpBuiltinSigParam 'option' $true $false $false $true $null '?int')) }
+                'curl_init' { @((New-PhpBuiltinSigParam 'url' $true $false $false $true $null '?string')) }
+                'curl_upkeep' { @((New-PhpBuiltinSigParam 'handle' $false $false $false $true $null 'CurlHandle')) }
+                'curl_multi_add_handle' { @((New-PhpBuiltinSigParam 'multi_handle' $false $false $false $true $null 'CurlMultiHandle'), (New-PhpBuiltinSigParam 'handle' $false $false $false $true $null 'CurlHandle')) }
+                'curl_multi_get_handles' { @((New-PhpBuiltinSigParam 'multi_handle' $false $false $false $true $null 'CurlMultiHandle')) }
+                'curl_multi_close' { @((New-PhpBuiltinSigParam 'multi_handle' $false $false $false $true $null 'CurlMultiHandle')) }
+                'curl_multi_errno' { @((New-PhpBuiltinSigParam 'multi_handle' $false $false $false $true $null 'CurlMultiHandle')) }
+                'curl_multi_exec' { @((New-PhpBuiltinSigParam 'multi_handle' $false $false $false $true $null 'CurlMultiHandle'), (New-PhpBuiltinSigParam 'still_running' $false $true $false $false $null)) }
+                'curl_multi_getcontent' { @((New-PhpBuiltinSigParam 'handle' $false $false $false $true $null 'CurlHandle')) }
+                'curl_multi_info_read' { @((New-PhpBuiltinSigParam 'multi_handle' $false $false $false $true $null 'CurlMultiHandle'), (New-PhpBuiltinSigParam 'queued_messages' $true $true $false $true $null)) }
+                'curl_multi_init' { @() }
+                'curl_multi_remove_handle' { @((New-PhpBuiltinSigParam 'multi_handle' $false $false $false $true $null 'CurlMultiHandle'), (New-PhpBuiltinSigParam 'handle' $false $false $false $true $null 'CurlHandle')) }
+                'curl_multi_select' { @((New-PhpBuiltinSigParam 'multi_handle' $false $false $false $true $null 'CurlMultiHandle'), (New-PhpBuiltinSigParam 'timeout' $true $false $false $true ([double]1.0) 'float')) }
+                'curl_multi_strerror' { @((New-PhpBuiltinSigParam 'error_code' $false $false $false $true $null 'int')) }
+                'curl_pause' { @((New-PhpBuiltinSigParam 'handle' $false $false $false $true $null 'CurlHandle'), (New-PhpBuiltinSigParam 'flags' $false $false $false $true $null 'int')) }
+                'curl_reset' { @((New-PhpBuiltinSigParam 'handle' $false $false $false $true $null 'CurlHandle')) }
+                'curl_setopt_array' { @((New-PhpBuiltinSigParam 'handle' $false $false $false $true $null 'CurlHandle'), (New-PhpBuiltinSigParam 'options' $false $false $false $true $null 'array')) }
+                'curl_setopt' { @((New-PhpBuiltinSigParam 'handle' $false $false $false $true $null 'CurlHandle'), (New-PhpBuiltinSigParam 'option' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'value' $false $false $false $true $null 'mixed')) }
+                'curl_share_close' { @((New-PhpBuiltinSigParam 'share_handle' $false $false $false $true $null 'CurlShareHandle')) }
+                'curl_share_errno' { @((New-PhpBuiltinSigParam 'share_handle' $false $false $false $true $null 'CurlShareHandle')) }
+                'curl_share_init' { @() }
+                'curl_share_setopt' { @((New-PhpBuiltinSigParam 'share_handle' $false $false $false $true $null 'CurlShareHandle'), (New-PhpBuiltinSigParam 'option' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'value' $false $false $false $true $null 'mixed')) }
+                'curl_share_strerror' { @((New-PhpBuiltinSigParam 'error_code' $false $false $false $true $null 'int')) }
+                'curl_share_init_persistent' { @((New-PhpBuiltinSigParam 'share_options' $false $false $false $true $null 'array')) }
+                'curl_strerror' { @((New-PhpBuiltinSigParam 'error_code' $false $false $false $true $null 'int')) }
+                'curl_version' { @() }
+                'gd_info' { @() }
+                'imageloadfont' { @((New-PhpBuiltinSigParam 'filename' $false $false $false $true $null 'string')) }
+                'imagesetstyle' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'style' $false $false $false $true $null 'array')) }
+                'imagecreatetruecolor' { @((New-PhpBuiltinSigParam 'width' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'height' $false $false $false $true $null 'int')) }
+                'imageistruecolor' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage')) }
+                'imagetruecolortopalette' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'dither' $false $false $false $true $null 'bool'), (New-PhpBuiltinSigParam 'num_colors' $false $false $false $true $null 'int')) }
+                'imagepalettetotruecolor' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage')) }
+                'imagecolormatch' { @((New-PhpBuiltinSigParam 'image1' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'image2' $false $false $false $true $null 'GdImage')) }
+                'imagesetthickness' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'thickness' $false $false $false $true $null 'int')) }
+                'imagefilledellipse' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'center_x' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'center_y' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'width' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'height' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'color' $false $false $false $true $null 'int')) }
+                'imagefilledarc' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'center_x' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'center_y' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'width' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'height' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'start_angle' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'end_angle' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'color' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'style' $false $false $false $true $null 'int')) }
+                'imagealphablending' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'enable' $false $false $false $true $null 'bool')) }
+                'imagesavealpha' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'enable' $false $false $false $true $null 'bool')) }
+                'imagelayereffect' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'effect' $false $false $false $true $null 'int')) }
+                'imagecolorallocatealpha' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'red' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'green' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'blue' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'alpha' $false $false $false $true $null 'int')) }
+                'imagecolorresolvealpha' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'red' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'green' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'blue' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'alpha' $false $false $false $true $null 'int')) }
+                'imagecolorclosestalpha' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'red' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'green' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'blue' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'alpha' $false $false $false $true $null 'int')) }
+                'imagecolorexactalpha' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'red' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'green' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'blue' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'alpha' $false $false $false $true $null 'int')) }
+                'imagecopyresampled' { @((New-PhpBuiltinSigParam 'dst_image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'src_image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'dst_x' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'dst_y' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'src_x' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'src_y' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'dst_width' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'dst_height' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'src_width' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'src_height' $false $false $false $true $null 'int')) }
+                'imagegrabwindow' { @((New-PhpBuiltinSigParam 'handle' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'client_area' $true $false $false $true $false 'bool')) }
+                'imagegrabscreen' { @() }
+                'imagerotate' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'angle' $false $false $false $true $null 'float'), (New-PhpBuiltinSigParam 'background_color' $false $false $false $true $null 'int')) }
+                'imagesettile' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'tile' $false $false $false $true $null 'GdImage')) }
+                'imagesetbrush' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'brush' $false $false $false $true $null 'GdImage')) }
+                'imagecreate' { @((New-PhpBuiltinSigParam 'width' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'height' $false $false $false $true $null 'int')) }
+                'imagetypes' { @() }
+                'imagecreatefromstring' { @((New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string')) }
+                'imagecreatefromgif' { @((New-PhpBuiltinSigParam 'filename' $false $false $false $true $null 'string')) }
+                'imagecreatefromjpeg' { @((New-PhpBuiltinSigParam 'filename' $false $false $false $true $null 'string')) }
+                'imagecreatefrompng' { @((New-PhpBuiltinSigParam 'filename' $false $false $false $true $null 'string')) }
+                'imagecreatefromxbm' { @((New-PhpBuiltinSigParam 'filename' $false $false $false $true $null 'string')) }
+                'imagecreatefromxpm' { @((New-PhpBuiltinSigParam 'filename' $false $false $false $true $null 'string')) }
+                'imagecreatefromwbmp' { @((New-PhpBuiltinSigParam 'filename' $false $false $false $true $null 'string')) }
+                'imagecreatefromgd' { @((New-PhpBuiltinSigParam 'filename' $false $false $false $true $null 'string')) }
+                'imagecreatefromgd2' { @((New-PhpBuiltinSigParam 'filename' $false $false $false $true $null 'string')) }
+                'imagecreatefromgd2part' { @((New-PhpBuiltinSigParam 'filename' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'x' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'y' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'width' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'height' $false $false $false $true $null 'int')) }
+                'imagecreatefrombmp' { @((New-PhpBuiltinSigParam 'filename' $false $false $false $true $null 'string')) }
+                'imagecreatefromtga' { @((New-PhpBuiltinSigParam 'filename' $false $false $false $true $null 'string')) }
+                'imagexbm' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'filename' $false $false $false $true $null '?string'), (New-PhpBuiltinSigParam 'foreground_color' $true $false $false $true $null '?int')) }
+                'imagegif' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'file' $true $false $false $true $null)) }
+                'imagepng' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'file' $true $false $false $true $null), (New-PhpBuiltinSigParam 'quality' $true $false $false $true ([long]-1) 'int'), (New-PhpBuiltinSigParam 'filters' $true $false $false $true ([long]-1) 'int')) }
+                'imagejpeg' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'file' $true $false $false $true $null), (New-PhpBuiltinSigParam 'quality' $true $false $false $true ([long]-1) 'int')) }
+                'imagewbmp' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'file' $true $false $false $true $null), (New-PhpBuiltinSigParam 'foreground_color' $true $false $false $true $null '?int')) }
+                'imagegd' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'file' $true $false $false $true $null '?string')) }
+                'imagegd2' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'file' $true $false $false $true $null '?string'), (New-PhpBuiltinSigParam 'chunk_size' $true $false $false $true ([long]128) 'int'), (New-PhpBuiltinSigParam 'mode' $true $false $false $true ([long]1) 'int')) }
+                'imagebmp' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'file' $true $false $false $true $null), (New-PhpBuiltinSigParam 'compressed' $true $false $false $true $true 'bool')) }
+                'imagedestroy' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage')) }
+                'imagecolorallocate' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'red' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'green' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'blue' $false $false $false $true $null 'int')) }
+                'imagepalettecopy' { @((New-PhpBuiltinSigParam 'dst' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'src' $false $false $false $true $null 'GdImage')) }
+                'imagecolorat' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'x' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'y' $false $false $false $true $null 'int')) }
+                'imagecolorclosest' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'red' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'green' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'blue' $false $false $false $true $null 'int')) }
+                'imagecolorclosesthwb' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'red' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'green' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'blue' $false $false $false $true $null 'int')) }
+                'imagecolordeallocate' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'color' $false $false $false $true $null 'int')) }
+                'imagecolorresolve' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'red' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'green' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'blue' $false $false $false $true $null 'int')) }
+                'imagecolorexact' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'red' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'green' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'blue' $false $false $false $true $null 'int')) }
+                'imagecolorset' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'color' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'red' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'green' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'blue' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'alpha' $true $false $false $true ([long]0) 'int')) }
+                'imagecolorsforindex' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'color' $false $false $false $true $null 'int')) }
+                'imagegammacorrect' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'input_gamma' $false $false $false $true $null 'float'), (New-PhpBuiltinSigParam 'output_gamma' $false $false $false $true $null 'float')) }
+                'imagesetpixel' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'x' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'y' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'color' $false $false $false $true $null 'int')) }
+                'imageline' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'x1' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'y1' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'x2' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'y2' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'color' $false $false $false $true $null 'int')) }
+                'imagedashedline' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'x1' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'y1' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'x2' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'y2' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'color' $false $false $false $true $null 'int')) }
+                'imagerectangle' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'x1' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'y1' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'x2' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'y2' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'color' $false $false $false $true $null 'int')) }
+                'imagefilledrectangle' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'x1' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'y1' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'x2' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'y2' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'color' $false $false $false $true $null 'int')) }
+                'imagearc' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'center_x' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'center_y' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'width' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'height' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'start_angle' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'end_angle' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'color' $false $false $false $true $null 'int')) }
+                'imageellipse' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'center_x' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'center_y' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'width' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'height' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'color' $false $false $false $true $null 'int')) }
+                'imagefilltoborder' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'x' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'y' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'border_color' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'color' $false $false $false $true $null 'int')) }
+                'imagefill' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'x' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'y' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'color' $false $false $false $true $null 'int')) }
+                'imagecolorstotal' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage')) }
+                'imagecolortransparent' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'color' $true $false $false $true $null '?int')) }
+                'imageinterlace' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'enable' $true $false $false $true $null '?bool')) }
+                'imagepolygon' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'points' $false $false $false $true $null 'array'), (New-PhpBuiltinSigParam 'num_points_or_color' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'color' $true $false $false $true $null '?int')) }
+                'imageopenpolygon' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'points' $false $false $false $true $null 'array'), (New-PhpBuiltinSigParam 'num_points_or_color' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'color' $true $false $false $true $null '?int')) }
+                'imagefilledpolygon' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'points' $false $false $false $true $null 'array'), (New-PhpBuiltinSigParam 'num_points_or_color' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'color' $true $false $false $true $null '?int')) }
+                'imagefontwidth' { @((New-PhpBuiltinSigParam 'font' $false $false $false $true $null 'GdFont|int')) }
+                'imagefontheight' { @((New-PhpBuiltinSigParam 'font' $false $false $false $true $null 'GdFont|int')) }
+                'imagechar' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'font' $false $false $false $true $null 'GdFont|int'), (New-PhpBuiltinSigParam 'x' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'y' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'char' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'color' $false $false $false $true $null 'int')) }
+                'imagecharup' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'font' $false $false $false $true $null 'GdFont|int'), (New-PhpBuiltinSigParam 'x' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'y' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'char' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'color' $false $false $false $true $null 'int')) }
+                'imagestring' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'font' $false $false $false $true $null 'GdFont|int'), (New-PhpBuiltinSigParam 'x' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'y' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'color' $false $false $false $true $null 'int')) }
+                'imagestringup' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'font' $false $false $false $true $null 'GdFont|int'), (New-PhpBuiltinSigParam 'x' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'y' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'color' $false $false $false $true $null 'int')) }
+                'imagecopy' { @((New-PhpBuiltinSigParam 'dst_image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'src_image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'dst_x' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'dst_y' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'src_x' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'src_y' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'src_width' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'src_height' $false $false $false $true $null 'int')) }
+                'imagecopymerge' { @((New-PhpBuiltinSigParam 'dst_image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'src_image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'dst_x' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'dst_y' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'src_x' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'src_y' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'src_width' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'src_height' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'pct' $false $false $false $true $null 'int')) }
+                'imagecopymergegray' { @((New-PhpBuiltinSigParam 'dst_image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'src_image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'dst_x' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'dst_y' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'src_x' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'src_y' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'src_width' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'src_height' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'pct' $false $false $false $true $null 'int')) }
+                'imagecopyresized' { @((New-PhpBuiltinSigParam 'dst_image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'src_image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'dst_x' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'dst_y' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'src_x' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'src_y' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'dst_width' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'dst_height' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'src_width' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'src_height' $false $false $false $true $null 'int')) }
+                'imagesx' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage')) }
+                'imagesy' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage')) }
+                'imagesetclip' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'x1' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'y1' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'x2' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'y2' $false $false $false $true $null 'int')) }
+                'imagegetclip' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage')) }
+                'imageftbbox' { @((New-PhpBuiltinSigParam 'size' $false $false $false $true $null 'float'), (New-PhpBuiltinSigParam 'angle' $false $false $false $true $null 'float'), (New-PhpBuiltinSigParam 'font_filename' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'options' $true $false $false $true (New-PhpArray) 'array')) }
+                'imagefttext' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'size' $false $false $false $true $null 'float'), (New-PhpBuiltinSigParam 'angle' $false $false $false $true $null 'float'), (New-PhpBuiltinSigParam 'x' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'y' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'color' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'font_filename' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'text' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'options' $true $false $false $true (New-PhpArray) 'array')) }
+                'imagettfbbox' { @((New-PhpBuiltinSigParam 'size' $false $false $false $true $null 'float'), (New-PhpBuiltinSigParam 'angle' $false $false $false $true $null 'float'), (New-PhpBuiltinSigParam 'font_filename' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'options' $true $false $false $true (New-PhpArray) 'array')) }
+                'imagettftext' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'size' $false $false $false $true $null 'float'), (New-PhpBuiltinSigParam 'angle' $false $false $false $true $null 'float'), (New-PhpBuiltinSigParam 'x' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'y' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'color' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'font_filename' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'text' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'options' $true $false $false $true (New-PhpArray) 'array')) }
+                'imagefilter' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'filter' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'args' $true $false $true $false $null)) }
+                'imageconvolution' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'matrix' $false $false $false $true $null 'array'), (New-PhpBuiltinSigParam 'divisor' $false $false $false $true $null 'float'), (New-PhpBuiltinSigParam 'offset' $false $false $false $true $null 'float')) }
+                'imageflip' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'mode' $false $false $false $true $null 'int')) }
+                'imageantialias' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'enable' $false $false $false $true $null 'bool')) }
+                'imagecrop' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'rectangle' $false $false $false $true $null 'array')) }
+                'imagecropauto' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'mode' $true $false $false $true ([long]0) 'int'), (New-PhpBuiltinSigParam 'threshold' $true $false $false $true ([double]0.5) 'float'), (New-PhpBuiltinSigParam 'color' $true $false $false $true ([long]-1) 'int')) }
+                'imagescale' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'width' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'height' $true $false $false $true ([long]-1) 'int'), (New-PhpBuiltinSigParam 'mode' $true $false $false $true ([long]3) 'int')) }
+                'imageaffine' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'affine' $false $false $false $true $null 'array'), (New-PhpBuiltinSigParam 'clip' $true $false $false $true $null '?array')) }
+                'imageaffinematrixget' { @((New-PhpBuiltinSigParam 'type' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'options' $false $false $false $true $null)) }
+                'imageaffinematrixconcat' { @((New-PhpBuiltinSigParam 'matrix1' $false $false $false $true $null 'array'), (New-PhpBuiltinSigParam 'matrix2' $false $false $false $true $null 'array')) }
+                'imagegetinterpolation' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage')) }
+                'imagesetinterpolation' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'method' $true $false $false $true ([long]3) 'int')) }
+                'imageresolution' { @((New-PhpBuiltinSigParam 'image' $false $false $false $true $null 'GdImage'), (New-PhpBuiltinSigParam 'resolution_x' $true $false $false $true $null '?int'), (New-PhpBuiltinSigParam 'resolution_y' $true $false $false $true $null '?int')) }
+                'getimagesizefromstring' { @((New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'image_info' $true $true $false $true $null 'array')) }
+                'hash' { @((New-PhpBuiltinSigParam 'algo' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'binary' $true $false $false $true $false 'bool'), (New-PhpBuiltinSigParam 'options' $true $false $false $true (New-PhpArray) 'array')) }
+                'hash_file' { @((New-PhpBuiltinSigParam 'algo' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'filename' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'binary' $true $false $false $true $false 'bool'), (New-PhpBuiltinSigParam 'options' $true $false $false $true (New-PhpArray) 'array')) }
+                'hash_hmac' { @((New-PhpBuiltinSigParam 'algo' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'key' $false $false $false $true $null 'string' $sensAttr), (New-PhpBuiltinSigParam 'binary' $true $false $false $true $false 'bool')) }
+                'hash_hmac_file' { @((New-PhpBuiltinSigParam 'algo' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'filename' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'key' $false $false $false $true $null 'string' $sensAttr), (New-PhpBuiltinSigParam 'binary' $true $false $false $true $false 'bool')) }
+                'hash_init' { @((New-PhpBuiltinSigParam 'algo' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'flags' $true $false $false $true ([long]0) 'int'), (New-PhpBuiltinSigParam 'key' $true $false $false $true ([AllPhp.ByteValues.PhpBytes]::Empty) 'string' $sensAttr), (New-PhpBuiltinSigParam 'options' $true $false $false $true (New-PhpArray) 'array')) }
+                'hash_update' { @((New-PhpBuiltinSigParam 'context' $false $false $false $true $null 'HashContext'), (New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string')) }
+                'hash_update_stream' { @((New-PhpBuiltinSigParam 'context' $false $false $false $true $null 'HashContext'), (New-PhpBuiltinSigParam 'stream'), (New-PhpBuiltinSigParam 'length' $true $false $false $true ([long]-1) 'int')) }
+                'hash_update_file' { @((New-PhpBuiltinSigParam 'context' $false $false $false $true $null 'HashContext'), (New-PhpBuiltinSigParam 'filename' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'stream_context' $true $false $false $true $null)) }
+                'hash_final' { @((New-PhpBuiltinSigParam 'context' $false $false $false $true $null 'HashContext'), (New-PhpBuiltinSigParam 'binary' $true $false $false $true $false 'bool')) }
+                'hash_copy' { @((New-PhpBuiltinSigParam 'context' $false $false $false $true $null 'HashContext')) }
+                'hash_algos' { @() }
+                'hash_hmac_algos' { @() }
+                'hash_pbkdf2' { @((New-PhpBuiltinSigParam 'algo' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'password' $false $false $false $true $null 'string' $sensAttr), (New-PhpBuiltinSigParam 'salt' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'iterations' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'length' $true $false $false $true ([long]0) 'int'), (New-PhpBuiltinSigParam 'binary' $true $false $false $true $false 'bool'), (New-PhpBuiltinSigParam 'options' $true $false $false $true (New-PhpArray) 'array')) }
+                'hash_equals' { @((New-PhpBuiltinSigParam 'known_string' $false $false $false $true $null 'string' $sensAttr), (New-PhpBuiltinSigParam 'user_string' $false $false $false $true $null 'string' $sensAttr)) }
+                'hash_hkdf' { @((New-PhpBuiltinSigParam 'algo' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'key' $false $false $false $true $null 'string' $sensAttr), (New-PhpBuiltinSigParam 'length' $true $false $false $true ([long]0) 'int'), (New-PhpBuiltinSigParam 'info' $true $false $false $true ([AllPhp.ByteValues.PhpBytes]::Empty) 'string'), (New-PhpBuiltinSigParam 'salt' $true $false $false $true ([AllPhp.ByteValues.PhpBytes]::Empty) 'string')) }
+                'md5' { @((New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'binary' $true $false $false $true $false 'bool')) }
+                'md5_file' { @((New-PhpBuiltinSigParam 'filename' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'binary' $true $false $false $true $false 'bool')) }
+                'xmlwriter_open_uri' { @((New-PhpBuiltinSigParam 'uri' $false $false $false $true $null 'string')) }
+                'xmlwriter_open_memory' { @() }
+                'xmlwriter_set_indent' { @((New-PhpBuiltinSigParam 'writer' $false $false $false $true $null 'XMLWriter'), (New-PhpBuiltinSigParam 'enable' $false $false $false $true $null 'bool')) }
+                'xmlwriter_set_indent_string' { @((New-PhpBuiltinSigParam 'writer' $false $false $false $true $null 'XMLWriter'), (New-PhpBuiltinSigParam 'indentation' $false $false $false $true $null 'string')) }
+                'xmlwriter_start_attribute' { @((New-PhpBuiltinSigParam 'writer' $false $false $false $true $null 'XMLWriter'), (New-PhpBuiltinSigParam 'name' $false $false $false $true $null 'string')) }
+                'xmlwriter_end_attribute' { @((New-PhpBuiltinSigParam 'writer' $false $false $false $true $null 'XMLWriter')) }
+                'xmlwriter_write_attribute' { @((New-PhpBuiltinSigParam 'writer' $false $false $false $true $null 'XMLWriter'), (New-PhpBuiltinSigParam 'name' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'value' $false $false $false $true $null 'string')) }
+                'xmlwriter_start_element' { @((New-PhpBuiltinSigParam 'writer' $false $false $false $true $null 'XMLWriter'), (New-PhpBuiltinSigParam 'name' $false $false $false $true $null 'string')) }
+                'xmlwriter_end_element' { @((New-PhpBuiltinSigParam 'writer' $false $false $false $true $null 'XMLWriter')) }
+                'xmlwriter_full_end_element' { @((New-PhpBuiltinSigParam 'writer' $false $false $false $true $null 'XMLWriter')) }
+                'xmlwriter_write_element' { @((New-PhpBuiltinSigParam 'writer' $false $false $false $true $null 'XMLWriter'), (New-PhpBuiltinSigParam 'name' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'content' $true $false $false $true $null '?string')) }
+                'xmlwriter_start_document' { @((New-PhpBuiltinSigParam 'writer' $false $false $false $true $null 'XMLWriter'), (New-PhpBuiltinSigParam 'version' $true $false $false $true (To-PhpBytes '1.0') '?string'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string'), (New-PhpBuiltinSigParam 'standalone' $true $false $false $true $null '?string')) }
+                'xmlwriter_end_document' { @((New-PhpBuiltinSigParam 'writer' $false $false $false $true $null 'XMLWriter')) }
+                'xmlwriter_output_memory' { @((New-PhpBuiltinSigParam 'writer' $false $false $false $true $null 'XMLWriter'), (New-PhpBuiltinSigParam 'flush' $true $false $false $true $true 'bool')) }
+                'xmlwriter_flush' { @((New-PhpBuiltinSigParam 'writer' $false $false $false $true $null 'XMLWriter'), (New-PhpBuiltinSigParam 'empty' $true $false $false $true $true 'bool')) }
+                'iconv' { @((New-PhpBuiltinSigParam 'from_encoding' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'to_encoding' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string')) }
+                'iconv_strlen' { @((New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string')) }
+                'iconv_substr' { @((New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'offset' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'length' $true $false $false $true $null '?int'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string')) }
+                'iconv_strpos' { @((New-PhpBuiltinSigParam 'haystack' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'needle' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'offset' $true $false $false $true ([long]0) 'int'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string')) }
+                'iconv_strrpos' { @((New-PhpBuiltinSigParam 'haystack' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'needle' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string')) }
+                'iconv_mime_encode' { @((New-PhpBuiltinSigParam 'field_name' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'field_value' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'options' $true $false $false $true (New-PhpArray) 'array')) }
+                'iconv_mime_decode' { @((New-PhpBuiltinSigParam 'string' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'mode' $true $false $false $true ([long]0) 'int'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string')) }
+                'iconv_mime_decode_headers' { @((New-PhpBuiltinSigParam 'headers' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'mode' $true $false $false $true ([long]0) 'int'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string')) }
+                'iconv_set_encoding' { @((New-PhpBuiltinSigParam 'type' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'encoding' $false $false $false $true $null 'string')) }
+                'iconv_get_encoding' { @((New-PhpBuiltinSigParam 'type' $true $false $false $true (To-PhpBytes 'all') 'string')) }
+                'ob_iconv_handler' { @((New-PhpBuiltinSigParam 'contents' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'status' $false $false $false $true $null 'int')) }
+                'libxml_set_streams_context' { @((New-PhpBuiltinSigParam 'context')) }
+                'libxml_use_internal_errors' { @((New-PhpBuiltinSigParam 'use_errors' $true $false $false $true $null '?bool')) }
+                'libxml_get_last_error' { @() }
+                'libxml_get_errors' { @() }
+                'libxml_clear_errors' { @() }
+                'libxml_disable_entity_loader' { @((New-PhpBuiltinSigParam 'disable' $true $false $false $true $true 'bool')) }
+                'libxml_set_external_entity_loader' { @((New-PhpBuiltinSigParam 'resolver_function' $false $false $false $true $null '?callable')) }
+                'libxml_get_external_entity_loader' { @() }
+                'xml_parser_create' { @((New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string')) }
+                'xml_parser_create_ns' { @((New-PhpBuiltinSigParam 'encoding' $true $false $false $true $null '?string'), (New-PhpBuiltinSigParam 'separator' $true $false $false $true (To-PhpBytes ':') 'string')) }
+                'xml_set_object' { @((New-PhpBuiltinSigParam 'parser'), (New-PhpBuiltinSigParam 'object')) }
+                'xml_set_element_handler' { @((New-PhpBuiltinSigParam 'parser'), (New-PhpBuiltinSigParam 'start_handler'), (New-PhpBuiltinSigParam 'end_handler')) }
+                'xml_set_character_data_handler' { @((New-PhpBuiltinSigParam 'parser'), (New-PhpBuiltinSigParam 'handler')) }
+                'xml_set_processing_instruction_handler' { @((New-PhpBuiltinSigParam 'parser'), (New-PhpBuiltinSigParam 'handler')) }
+                'xml_set_default_handler' { @((New-PhpBuiltinSigParam 'parser'), (New-PhpBuiltinSigParam 'handler')) }
+                'xml_set_unparsed_entity_decl_handler' { @((New-PhpBuiltinSigParam 'parser'), (New-PhpBuiltinSigParam 'handler')) }
+                'xml_set_notation_decl_handler' { @((New-PhpBuiltinSigParam 'parser'), (New-PhpBuiltinSigParam 'handler')) }
+                'xml_set_external_entity_ref_handler' { @((New-PhpBuiltinSigParam 'parser'), (New-PhpBuiltinSigParam 'handler')) }
+                'xml_set_start_namespace_decl_handler' { @((New-PhpBuiltinSigParam 'parser'), (New-PhpBuiltinSigParam 'handler')) }
+                'xml_set_end_namespace_decl_handler' { @((New-PhpBuiltinSigParam 'parser'), (New-PhpBuiltinSigParam 'handler')) }
+                'xml_parse' { @((New-PhpBuiltinSigParam 'parser'), (New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'is_final' $true $false $false $true $false 'bool')) }
+                'xml_parse_into_struct' { @((New-PhpBuiltinSigParam 'parser'), (New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'values' $false $true), (New-PhpBuiltinSigParam 'index' $true $true $false $true $null)) }
+                'xml_get_error_code' { @((New-PhpBuiltinSigParam 'parser')) }
+                'xml_error_string' { @((New-PhpBuiltinSigParam 'error_code' $false $false $false $true $null 'int')) }
+                'xml_get_current_line_number' { @((New-PhpBuiltinSigParam 'parser')) }
+                'xml_get_current_column_number' { @((New-PhpBuiltinSigParam 'parser')) }
+                'xml_get_current_byte_index' { @((New-PhpBuiltinSigParam 'parser')) }
+                'xml_parser_free' { @((New-PhpBuiltinSigParam 'parser')) }
+                'xml_parser_set_option' { @((New-PhpBuiltinSigParam 'parser'), (New-PhpBuiltinSigParam 'option' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'value')) }
+                'xml_parser_get_option' { @((New-PhpBuiltinSigParam 'parser'), (New-PhpBuiltinSigParam 'option' $false $false $false $true $null 'int')) }
+                'phpinfo' { @((New-PhpBuiltinSigParam 'flags' $true $false $false $true ([long]-1) 'int')) }
+                'ob_gzhandler' { @((New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'flags' $false $false $false $true $null 'int')) }
+                'zlib_get_coding_type' { @() }
+                'gzfile' { @((New-PhpBuiltinSigParam 'filename' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'use_include_path' $true $false $false $true $false 'bool')) }
+                'gzopen' { @((New-PhpBuiltinSigParam 'filename' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'mode' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'use_include_path' $true $false $false $true $false 'bool')) }
+                'readgzfile' { @((New-PhpBuiltinSigParam 'filename' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'use_include_path' $true $false $false $true $false 'bool')) }
+                'zlib_encode' { @((New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'encoding' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'level' $true $false $false $true ([long]-1) 'int')) }
+                'zlib_decode' { @((New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'max_length' $true $false $false $true ([long]0) 'int')) }
+                'gzdeflate' { @((New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'level' $true $false $false $true ([long]-1) 'int'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true ([long]-15) 'int')) }
+                'gzencode' { @((New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'level' $true $false $false $true ([long]-1) 'int'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true ([long]31) 'int')) }
+                'gzcompress' { @((New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'level' $true $false $false $true ([long]-1) 'int'), (New-PhpBuiltinSigParam 'encoding' $true $false $false $true ([long]15) 'int')) }
+                'gzinflate' { @((New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'max_length' $true $false $false $true ([long]0) 'int')) }
+                'gzdecode' { @((New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'max_length' $true $false $false $true ([long]0) 'int')) }
+                'gzuncompress' { @((New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'max_length' $true $false $false $true ([long]0) 'int')) }
+                'gzwrite' { @((New-PhpBuiltinSigParam 'stream'), (New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'length' $true $false $false $true $null '?int')) }
+                'gzputs' { @((New-PhpBuiltinSigParam 'stream'), (New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'length' $true $false $false $true $null '?int')) }
+                'gzrewind' { @((New-PhpBuiltinSigParam 'stream')) }
+                'gzclose' { @((New-PhpBuiltinSigParam 'stream')) }
+                'gzeof' { @((New-PhpBuiltinSigParam 'stream')) }
+                'gzgetc' { @((New-PhpBuiltinSigParam 'stream')) }
+                'gzpassthru' { @((New-PhpBuiltinSigParam 'stream')) }
+                'gzseek' { @((New-PhpBuiltinSigParam 'stream'), (New-PhpBuiltinSigParam 'offset' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'whence' $true $false $false $true ([long]0) 'int')) }
+                'gztell' { @((New-PhpBuiltinSigParam 'stream')) }
+                'gzread' { @((New-PhpBuiltinSigParam 'stream'), (New-PhpBuiltinSigParam 'length' $false $false $false $true $null 'int')) }
+                'gzgets' { @((New-PhpBuiltinSigParam 'stream'), (New-PhpBuiltinSigParam 'length' $true $false $false $true $null '?int')) }
+                'deflate_init' { @((New-PhpBuiltinSigParam 'encoding' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'options' $true $false $false $true (New-PhpArray) 'array|object')) }
+                'deflate_add' { @((New-PhpBuiltinSigParam 'context'), (New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'flush_mode' $true $false $false $true ([long]2) 'int')) }
+                'inflate_init' { @((New-PhpBuiltinSigParam 'encoding' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'options' $true $false $false $true (New-PhpArray) 'array|object')) }
+                'inflate_add' { @((New-PhpBuiltinSigParam 'context'), (New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'flush_mode' $true $false $false $true ([long]2) 'int')) }
+                'inflate_get_status' { @((New-PhpBuiltinSigParam 'context')) }
+                'inflate_get_read_len' { @((New-PhpBuiltinSigParam 'context')) }
+                'ftell' { @((New-PhpBuiltinSigParam 'stream')) }
+                'rewind' { @((New-PhpBuiltinSigParam 'stream')) }
+                'fflush' { @((New-PhpBuiltinSigParam 'stream')) }
+                'flock' { @((New-PhpBuiltinSigParam 'stream'), (New-PhpBuiltinSigParam 'operation' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'would_block' $true $true $false $false $null '?int')) }
+                'fstat' { @((New-PhpBuiltinSigParam 'stream')) }
+                'ftruncate' { @((New-PhpBuiltinSigParam 'stream'), (New-PhpBuiltinSigParam 'size' $false $false $false $true $null 'int')) }
+                'fpassthru' { @((New-PhpBuiltinSigParam 'stream')) }
+                'stream_filter_remove' { @((New-PhpBuiltinSigParam 'stream_filter')) }
+                'stream_copy_to_stream' { @((New-PhpBuiltinSigParam 'from'), (New-PhpBuiltinSigParam 'to'), (New-PhpBuiltinSigParam 'length' $true $false $false $true $null '?int'), (New-PhpBuiltinSigParam 'offset' $true $false $false $true ([long]0) 'int')) }
+                'stream_set_chunk_size' { @((New-PhpBuiltinSigParam 'stream'), (New-PhpBuiltinSigParam 'size' $false $false $false $true $null 'int')) }
+                'gmp_init' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'string|int'), (New-PhpBuiltinSigParam 'base' $true $false $false $true ([long]0) 'int')) }
+                'gmp_import' { @((New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'word_size' $true $false $false $true ([long]1) 'int'), (New-PhpBuiltinSigParam 'flags' $true $false $false $true ([long]17) 'int')) }
+                'gmp_export' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'word_size' $true $false $false $true ([long]1) 'int'), (New-PhpBuiltinSigParam 'flags' $true $false $false $true ([long]17) 'int')) }
+                'gmp_intval' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_strval' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'base' $true $false $false $true ([long]10) 'int')) }
+                'gmp_add' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_sub' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_mul' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_div_qr' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'rounding_mode' $true $false $false $true ([long]0) 'int')) }
+                'gmp_div_q' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'rounding_mode' $true $false $false $true ([long]0) 'int')) }
+                'gmp_div_r' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'rounding_mode' $true $false $false $true ([long]0) 'int')) }
+                'gmp_div' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'rounding_mode' $true $false $false $true ([long]0) 'int')) }
+                'gmp_mod' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_divexact' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_neg' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_abs' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_fact' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_sqrt' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_sqrtrem' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_root' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'nth' $false $false $false $true $null 'int')) }
+                'gmp_rootrem' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'nth' $false $false $false $true $null 'int')) }
+                'gmp_pow' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'exponent' $false $false $false $true $null 'int')) }
+                'gmp_powm' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'exponent' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'modulus' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_perfect_square' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_perfect_power' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_prob_prime' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'repetitions' $true $false $false $true ([long]10) 'int')) }
+                'gmp_gcd' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_gcdext' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_lcm' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_invert' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_jacobi' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_legendre' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_kronecker' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_cmp' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_sign' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_random_seed' { @((New-PhpBuiltinSigParam 'seed' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_random_bits' { @((New-PhpBuiltinSigParam 'bits' $false $false $false $true $null 'int')) }
+                'gmp_random_range' { @((New-PhpBuiltinSigParam 'min' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'max' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_and' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_or' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_com' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_xor' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_setbit' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'GMP'), (New-PhpBuiltinSigParam 'index' $false $false $false $true $null 'int'), (New-PhpBuiltinSigParam 'value' $true $false $false $true $true 'bool')) }
+                'gmp_clrbit' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'GMP'), (New-PhpBuiltinSigParam 'index' $false $false $false $true $null 'int')) }
+                'gmp_testbit' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'index' $false $false $false $true $null 'int')) }
+                'gmp_scan0' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'start' $false $false $false $true $null 'int')) }
+                'gmp_scan1' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'start' $false $false $false $true $null 'int')) }
+                'gmp_popcount' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_hamdist' { @((New-PhpBuiltinSigParam 'num1' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'num2' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_nextprime' { @((New-PhpBuiltinSigParam 'num' $false $false $false $true $null 'GMP|string|int')) }
+                'gmp_binomial' { @((New-PhpBuiltinSigParam 'n' $false $false $false $true $null 'GMP|string|int'), (New-PhpBuiltinSigParam 'k' $false $false $false $true $null 'int')) }
+                'bzopen' { @((New-PhpBuiltinSigParam 'file'), (New-PhpBuiltinSigParam 'mode' $false $false $false $true $null 'string')) }
+                'bzread' { @((New-PhpBuiltinSigParam 'bz'), (New-PhpBuiltinSigParam 'length' $true $false $false $true ([long]1024) 'int')) }
+                'bzwrite' { @((New-PhpBuiltinSigParam 'bz'), (New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'length' $true $false $false $true $null '?int')) }
+                'bzflush' { @((New-PhpBuiltinSigParam 'bz')) }
+                'bzclose' { @((New-PhpBuiltinSigParam 'bz')) }
+                'bzerrno' { @((New-PhpBuiltinSigParam 'bz')) }
+                'bzerrstr' { @((New-PhpBuiltinSigParam 'bz')) }
+                'bzerror' { @((New-PhpBuiltinSigParam 'bz')) }
+                'bzcompress' { @((New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'block_size' $true $false $false $true ([long]4) 'int'), (New-PhpBuiltinSigParam 'work_factor' $true $false $false $true ([long]0) 'int')) }
+                'bzdecompress' { @((New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'use_less_memory' $true $false $false $true $false 'bool')) }
+                'zip_open' { @((New-PhpBuiltinSigParam 'filename' $false $false $false $true $null 'string')) }
+                'zip_close' { @((New-PhpBuiltinSigParam 'zip')) }
+                'zip_read' { @((New-PhpBuiltinSigParam 'zip')) }
+                'zip_entry_open' { @((New-PhpBuiltinSigParam 'zip_dp'), (New-PhpBuiltinSigParam 'zip_entry'), (New-PhpBuiltinSigParam 'mode' $true $false $false $true 'rb' 'string')) }
+                'zip_entry_close' { @((New-PhpBuiltinSigParam 'zip_ent')) }
+                'zip_entry_read' { @((New-PhpBuiltinSigParam 'zip_entry'), (New-PhpBuiltinSigParam 'len' $true $false $false $true ([long]1024) 'int')) }
+                'zip_entry_name' { @((New-PhpBuiltinSigParam 'zip_entry')) }
+                'zip_entry_filesize' { @((New-PhpBuiltinSigParam 'zip_entry')) }
+                'zip_entry_compressedsize' { @((New-PhpBuiltinSigParam 'zip_entry')) }
+                'zip_entry_compressionmethod' { @((New-PhpBuiltinSigParam 'zip_entry')) }
+                'simplexml_load_file' { @((New-PhpBuiltinSigParam 'filename' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'class_name' $true $false $false $true 'SimpleXMLElement' '?string'), (New-PhpBuiltinSigParam 'options' $true $false $false $true ([long]0) 'int'), (New-PhpBuiltinSigParam 'namespace_or_prefix' $true $false $false $true '' 'string'), (New-PhpBuiltinSigParam 'is_prefix' $true $false $false $true $false 'bool')) }
+                'simplexml_load_string' { @((New-PhpBuiltinSigParam 'data' $false $false $false $true $null 'string'), (New-PhpBuiltinSigParam 'class_name' $true $false $false $true 'SimpleXMLElement' '?string'), (New-PhpBuiltinSigParam 'options' $true $false $false $true ([long]0) 'int'), (New-PhpBuiltinSigParam 'namespace_or_prefix' $true $false $false $true '' 'string'), (New-PhpBuiltinSigParam 'is_prefix' $true $false $false $true $false 'bool')) }
+                'simplexml_import_dom' { @((New-PhpBuiltinSigParam 'node' $false $false $false $true $null 'object'), (New-PhpBuiltinSigParam 'class_name' $true $false $false $true 'SimpleXMLElement' '?string')) }
                 default { $null }
             }
             if ($null -eq $ps) { return $null }
@@ -1868,12 +2680,33 @@
                         $plainObjPrefix = if ($value.LazyState.Mode -ceq 'proxy') { 'lazy proxy object(' } else { 'lazy ghost object(' }
                     }
                     $entries=Get-PhpObjectDumpEntries $value
+                    if ($state.PreludeLoaded -and (Test-PhpInstanceOf $value.Class 'XMLReader')) {
+                        $xrProps = [System.Collections.Generic.List[object]]::new()
+                        foreach ($xe in $entries) { [void]$xrProps.Add($xe) }
+                        foreach ($xvn in @('attributeCount','baseURI','depth','hasAttributes','hasValue','isDefault','isEmptyElement','localName','name','namespaceURI','nodeType','prefix','value','xmlLang')) {
+                            $xvRes = Invoke-PhpXmlReaderOp 'XMLReader::getPropRaw' $value @((To-PhpBytes $xvn))
+                            if ($null -ne $xvRes -and $xvRes.PSObject.Properties['XmlReaderUnsetProp'] -and [bool]$xvRes.XmlReaderUnsetProp) {
+                                continue
+                            }
+                            [void]$xrProps.Add([pscustomobject]@{
+                                Name=$xvn; Suffix=''; PlainSuffix=''; Present=$true; TypeName=''
+                                Visibility='public'; Owner='XMLReader'; Storage=$null; StorageKey=$xvn
+                                Value=$xvRes
+                            })
+                        }
+                        $entries = $xrProps.ToArray()
+                    }
                     $count=0
                     foreach($entry in $entries){if($entry.Present){$count++}}
                     if ($value.PSObject.Properties['UnsettingPropCount'] -and [int]$value.UnsettingPropCount -gt 0) { $count += [int]$value.UnsettingPropCount }
                     $builder.AppendUtf8($pad+$referenceMark+$plainObjPrefix+$dispClass+')#'+$id+' ('+$count+')'+$objOpen+"`n")
                     foreach($entry in $entries) {
-                        $builder.AppendUtf8($pad+'  ["'+$entry.Name+'"'+$entry.Suffix+"]=>`n")
+                        $propDumpKey = if ($entry.Suffix -ceq '') { To-PhpKey (To-PhpBytes ([string]$entry.Name)) } else { $null }
+                        if ($null -ne $propDumpKey -and $propDumpKey.IsInteger) {
+                            $builder.AppendUtf8($pad+'  ['+$propDumpKey.IntegerValue+"]=>`n")
+                        } else {
+                            $builder.AppendUtf8($pad+'  ["'+$entry.Name+'"'+$entry.Suffix+"]=>`n")
+                        }
                         if($entry.Present){$builder.Append((Format-PhpBytesDump $entry.Value ($pad+'  ') $referenceContext $includeRefcount))}
                         else{$builder.AppendUtf8($pad+'  uninitialized('+$entry.TypeName+")`n")}
                     }
@@ -2102,27 +2935,46 @@
             # array arguments must snapshot at evaluation time, before later
             # argument expressions can mutate the source array.
             $lowerName=(ConvertTo-PhpAsciiLower $name)
-            $firstByReference=$lowerName -cin @('array_push','array_pop','array_shift','array_unshift','sort','rsort','asort','arsort','ksort','krsort','usort','uasort','uksort','array_multisort','array_splice','next','prev','reset','end','array_walk','array_walk_recursive')
+            $firstByReference=$lowerName -cin @('array_push','array_pop','array_shift','array_unshift','sort','rsort','asort','arsort','ksort','krsort','usort','uasort','uksort','shuffle','array_multisort','array_splice','next','prev','reset','end','array_walk','array_walk_recursive')
             $isMultisort=($lowerName -ceq 'array_multisort')
             $isSettype=($lowerName -ceq 'settype')
-            $isPregMatch=($lowerName -cin @('preg_match','preg_match_all'))
+            $isPregMatch=($lowerName -cin @('preg_match','preg_match_all','mb_ereg','mb_eregi'))
+            $isPregReplaceCount=($lowerName -cin @('preg_replace','preg_filter','preg_replace_callback'))
+            $isPregReplaceCbArray=($lowerName -ceq 'preg_replace_callback_array')
             $isHeadersSent=($lowerName -ceq 'headers_sent')
             $isIsCallable=($lowerName -ceq 'is_callable')
             $isExec=($lowerName -ceq 'exec')
-            $isParseStr=($lowerName -ceq 'parse_str')
+            $isParseStr=($lowerName -cin @('parse_str','mb_parse_str'))
+            $isMbConvertVars=($lowerName -ceq 'mb_convert_variables')
             $isProcOpen=($lowerName -ceq 'proc_open')
             $isFsockopen=($lowerName -ceq 'fsockopen')
             $isStrReplace=($lowerName -cin @('str_replace','str_ireplace'))
             $isSimilarText=($lowerName -ceq 'similar_text')
             $isSscanf=($lowerName -ceq 'sscanf')
-            $isGetimagesize=($lowerName -ceq 'getimagesize')
+            $isGetimagesize=($lowerName -cin @('getimagesize','getimagesizefromstring'))
+            $isExifThumbnail=($lowerName -ceq 'exif_thumbnail')
+            $isXmlParseIntoStruct=($lowerName -ceq 'xml_parse_into_struct')
+            $isMsgSend=($lowerName -ceq 'msg_send')
+            $isMsgReceive=($lowerName -ceq 'msg_receive')
+            $isSocketSelect=($lowerName -ceq 'socket_select')
+            $isSocketGetName=($lowerName -cin @('socket_getsockname','socket_getpeername'))
+            $isSocketRecv=($lowerName -ceq 'socket_recv')
+            $isSocketRecvFrom=($lowerName -ceq 'socket_recvfrom')
+            $isSocketCreatePair=($lowerName -ceq 'socket_create_pair')
+            $isSocketRecvMsg=($lowerName -ceq 'socket_recvmsg')
+            $isStreamSocketSrvCli=($lowerName -cin @('stream_socket_server','stream_socket_client'))
+            $isEnchantQuickCheck=($lowerName -ceq 'enchant_dict_quick_check')
+            $isSodiumStateRef=($lowerName -cin @('sodium_crypto_generichash_update','sodium_crypto_generichash_final','sodium_crypto_secretstream_xchacha20poly1305_push','sodium_crypto_secretstream_xchacha20poly1305_pull','sodium_crypto_secretstream_xchacha20poly1305_rekey'))
+            $isSodiumStrRef=($lowerName -cin @('sodium_increment','sodium_memzero'))
+            $isSodiumAddRef=($lowerName -ceq 'sodium_add')
+            $isCurlMultiRef=($lowerName -cin @('curl_multi_exec','curl_multi_info_read'))
             $posIndex=0
             $sawNamed=$false
             for($i=0;$i-lt$expressions.Count;$i++) {
                 $expression=$expressions[$i]
                 if($expression.Kind-ceq'named_argument') {
                     $sawNamed=$true
-                    if(($isSettype -and $expression.Name -ceq 'var') -or ($isHeadersSent -and $expression.Name -in @('filename','line')) -or ($isIsCallable -and $expression.Name -ceq 'callable_name') -or ($isExec -and $expression.Name -in @('output','result_code')) -or ($isParseStr -and $expression.Name -ceq 'result') -or ($isProcOpen -and $expression.Name -ceq 'pipes') -or ($isFsockopen -and $expression.Name -in @('error_code','error_message')) -or ($isStrReplace -and $expression.Name -ceq 'count') -or ($isSimilarText -and $expression.Name -ceq 'percent') -or ($isGetimagesize -and $expression.Name -ceq 'image_info')) {
+                    if(($isSettype -and $expression.Name -ceq 'var') -or ($isPregMatch -and $expression.Name -ceq 'matches') -or ($isPregReplaceCount -and $expression.Name -ceq 'count') -or ($isPregReplaceCbArray -and $expression.Name -ceq 'count') -or ($isHeadersSent -and $expression.Name -in @('filename','line')) -or ($isIsCallable -and $expression.Name -ceq 'callable_name') -or ($isExec -and $expression.Name -in @('output','result_code')) -or ($isParseStr -and $expression.Name -ceq 'result') -or ($isProcOpen -and $expression.Name -ceq 'pipes') -or ($isFsockopen -and $expression.Name -in @('error_code','error_message')) -or ($isStrReplace -and $expression.Name -ceq 'count') -or ($isSimilarText -and $expression.Name -ceq 'percent') -or ($isGetimagesize -and $expression.Name -ceq 'image_info') -or ($isExifThumbnail -and $expression.Name -in @('width','height','image_type')) -or ($isXmlParseIntoStruct -and $expression.Name -in @('values','index')) -or ($isMsgSend -and $expression.Name -ceq 'error_code') -or ($isMsgReceive -and $expression.Name -in @('received_message_type','message','error_code')) -or ($isSocketSelect -and $expression.Name -in @('read','write','except')) -or ($isSocketGetName -and $expression.Name -in @('address','port')) -or ($isSocketRecv -and $expression.Name -ceq 'data') -or ($isSocketRecvFrom -and $expression.Name -in @('data','address','port')) -or ($isSocketCreatePair -and $expression.Name -ceq 'pair') -or ($isSocketRecvMsg -and $expression.Name -ceq 'message') -or ($isStreamSocketSrvCli -and $expression.Name -in @('error_code','error_message')) -or ($isEnchantQuickCheck -and $expression.Name -ceq 'suggestions') -or ($isSodiumStateRef -and $expression.Name -ceq 'state') -or ($isSodiumStrRef -and $expression.Name -ceq 'string') -or ($isSodiumAddRef -and $expression.Name -ceq 'string1') -or ($isCurlMultiRef -and $expression.Name -in @('still_running','queued_messages'))) {
                         $exprInner=$expression.Expr
                         if($exprInner.Kind -notin @('variable','dynamic_variable','index','property','static_property') -or ($exprInner.Kind -ceq 'variable' -and $exprInner.Name -ceq 'GLOBALS')) {
                             Throw-PhpError 'Error' ($lowerName + '(): Argument ($' + $expression.Name + ') could not be passed by reference') ('ALL PHP: ' + $lowerName + '() argument must be passed by reference')
@@ -2165,9 +3017,9 @@
                     if ($sawNamed) {
                         Throw-PhpError 'Error' 'Cannot use positional argument after named argument' 'ALL PHP: Positional argument after named argument'
                     }
-                    if(($isSettype -and $posIndex -eq 0) -or ($isPregMatch -and $posIndex -eq 2) -or ($isHeadersSent -and ($posIndex -eq 0 -or $posIndex -eq 1)) -or ($isIsCallable -and $posIndex -eq 2) -or ($isExec -and ($posIndex -eq 1 -or $posIndex -eq 2)) -or ($isParseStr -and $posIndex -eq 1) -or ($isProcOpen -and $posIndex -eq 2) -or ($isFsockopen -and ($posIndex -eq 2 -or $posIndex -eq 3)) -or ($isStrReplace -and $posIndex -eq 3) -or ($isSimilarText -and $posIndex -eq 2) -or ($isSscanf -and $posIndex -ge 2) -or ($isGetimagesize -and $posIndex -eq 1)) {
+                    if(($isSettype -and $posIndex -eq 0) -or ($isPregMatch -and $posIndex -eq 2) -or ($isPregReplaceCount -and $posIndex -eq 4) -or ($isPregReplaceCbArray -and $posIndex -eq 3) -or ($isHeadersSent -and ($posIndex -eq 0 -or $posIndex -eq 1)) -or ($isIsCallable -and $posIndex -eq 2) -or ($isExec -and ($posIndex -eq 1 -or $posIndex -eq 2)) -or ($isParseStr -and $posIndex -eq 1) -or ($isMbConvertVars -and $posIndex -ge 2) -or ($isProcOpen -and $posIndex -eq 2) -or ($isFsockopen -and ($posIndex -eq 2 -or $posIndex -eq 3)) -or ($isStrReplace -and $posIndex -eq 3) -or ($isSimilarText -and $posIndex -eq 2) -or ($isSscanf -and $posIndex -ge 2) -or ($isGetimagesize -and $posIndex -eq 1) -or ($isExifThumbnail -and $posIndex -in @(1,2,3)) -or ($isXmlParseIntoStruct -and ($posIndex -eq 2 -or $posIndex -eq 3)) -or ($isMsgSend -and $posIndex -eq 5) -or ($isMsgReceive -and $posIndex -in @(2,4,7)) -or ($isSocketSelect -and $posIndex -in @(0,1,2)) -or ($isSocketGetName -and $posIndex -in @(1,2)) -or ($isSocketRecv -and $posIndex -eq 1) -or ($isSocketRecvFrom -and $posIndex -in @(1,4,5)) -or ($isSocketCreatePair -and $posIndex -eq 3) -or ($isSocketRecvMsg -and $posIndex -eq 1) -or ($isStreamSocketSrvCli -and $posIndex -in @(1,2)) -or ($isEnchantQuickCheck -and $posIndex -eq 2) -or (($isSodiumStateRef -or $isSodiumStrRef -or $isSodiumAddRef) -and $posIndex -eq 0) -or ($isCurlMultiRef -and $posIndex -eq 1)) {
                         if($expression.Kind -notin @('variable','dynamic_variable','index','property','static_property') -or ($expression.Kind -ceq 'variable' -and $expression.Name -ceq 'GLOBALS')) {
-                            $refParamLabel = if ($isStrReplace -and $posIndex -eq 3) { ' ($count)' } elseif ($isSimilarText -and $posIndex -eq 2) { ' ($percent)' } else { '' }
+                            $refParamLabel = if (($isStrReplace -and $posIndex -eq 3) -or ($isPregReplaceCount -and $posIndex -eq 4) -or ($isPregReplaceCbArray -and $posIndex -eq 3)) { ' ($count)' } elseif ($isPregMatch -and $posIndex -eq 2) { ' ($matches)' } elseif ($isSimilarText -and $posIndex -eq 2) { ' ($percent)' } else { '' }
                             Throw-PhpError 'Error' ($lowerName + '(): Argument #' + ($posIndex + 1) + $refParamLabel + ' could not be passed by reference') ('ALL PHP: ' + $lowerName + '() reference argument must be passed by reference')
                         }
                         $cell=Get-PhpLValueCell $expression

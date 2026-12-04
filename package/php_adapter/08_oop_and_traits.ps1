@@ -1508,6 +1508,11 @@
                 try { $key = Invoke-PhpExpr $node.Key } finally { $state.QuietDepth = $prevQKey }
                 if (-not $container.Found -or $null -eq $container.Value) { return $missing }
                 if ((Is-PhpObject $container.Value)) {
+                    if (Test-PhpSxeObject $container.Value) {
+                        if (-not (Test-PhpSxeIndexExists $container.Value $key)) { return $missing }
+                        $sxIVal = if ($FetchLeafValue) { Get-PhpSxeIndexValue $container.Value $key } else { $true }
+                        return [pscustomobject]@{ Found=$true; Value=$sxIVal; ShortCircuited=$false }
+                    }
                     if ($state.PreludeLoaded -and (Test-PhpInstanceOf $container.Value.Class 'ArrayAccess')) {
                         if (Test-PhpInstanceOf $container.Value.Class 'ArrayObject') {
                             $oeM = Find-OptionalPhpMethod $container.Value.Class 'offsetExists'
@@ -1677,6 +1682,13 @@
                         if ($null -ne $getFallbackDef -and -not (Test-PhpMagicGuardActive '__get' $receiver $propName)) {
                             $issetOpKind = 'read'
                         }
+                    }
+                    if ($null -eq $declared -and (Test-PhpSxeObject $receiver)) {
+                        $sxRec = Get-PhpSxeState $receiver
+                        if ($null -eq $sxRec -or -not $sxRec.IssetProperty($propName)) { return $missing }
+                        $sxSubRead = $sxRec.GetPropertyForRead($propName)
+                        $sxPVal = if ($FetchLeafValue) { New-PhpSxeObject $sxSubRead ([string]$receiver.Class) } else { $true }
+                        return [pscustomobject]@{ Found=$true; Value=$sxPVal; ShortCircuited=$false }
                     }
                     $realReceiver = Ensure-PhpPropertyTargetReady $receiver $declared $propName $issetOpKind
                     if ($null -eq $declared -and $realReceiver.Class -ne 'stdClass' -and -not (Test-PhpNameEqual $realReceiver.Class $receiver.Class)) {
@@ -1850,6 +1862,15 @@
                     -not $declared.HookBacked -and
                     -not (Test-PhpPropertyHookActive $base $propName)) {
                     Throw-PhpError 'Error' ('Property ' + (Format-PhpClassDisplayName $base.Class) + '::$' + $propName + ' is write-only') ("ALL PHP: write-only property '$propName'")
+                }
+                if ($null -eq $declared -and (Test-PhpSxeObject $base)) {
+                    $sxR = Get-PhpSxeState $base
+                    if ($null -eq $sxR -or $sxR.Kind -eq [AllPhp.SimpleXmlRuntime.SxeNodeKind]::Uninitialized) {
+                        Throw-PhpError 'Error' 'SimpleXMLElement is not properly initialized'
+                    }
+                    $sxReadNode = $sxR.GetPropertyForRead($propName)
+                    if ($null -eq $sxReadNode) { return $null }
+                    return (New-PhpSxeObject $sxReadNode ([string]$base.Class))
                 }
                 $storageBase = Ensure-PhpPropertyTargetReady $base $declared $propName 'read'
                 if ($null -eq $declared -and $storageBase.Class -ne 'stdClass' -and -not (Test-PhpNameEqual $storageBase.Class $base.Class)) {
@@ -2070,6 +2091,9 @@
                         }
                     }
                 }
+                if ((Test-PhpSxeObject $innerBase) -and $null -eq (Find-PhpPropertyForScope $innerBase.Class $innerProp $false)) {
+                    return (Get-PhpSxeWriteProperty $innerBase $innerProp)
+                }
                 return (Get-LValue ([pscustomobject]@{ Kind='property'; Base=[pscustomobject]@{ Kind='literal'; Value=$innerBase }; Name=$innerProp; NullSafe=$false }))
             }
             if ($baseNode.Kind -ceq 'index') {
@@ -2201,12 +2225,25 @@
                         }
                         Throw-PhpError 'Error' ('Attempt to modify property "' + $rProp + '" on ' + (Get-PhpStrictUnionActualType $rObj)) 'ALL PHP: Property modification requires object'
                     }
-                    $curVal = Get-LValue ([pscustomobject]@{ Kind='property'; Base=[pscustomobject]@{ Kind='literal'; Value=$rObj }; Name=$rProp; NullSafe=$false })
+                    if ((Test-PhpSxeObject $rObj) -and $null -eq (Find-PhpPropertyForScope $rObj.Class $rProp $false)) {
+                        $curVal = Get-PhpSxeWriteProperty $rObj $rProp
+                    } else {
+                        $curVal = Get-LValue ([pscustomobject]@{ Kind='property'; Base=[pscustomobject]@{ Kind='literal'; Value=$rObj }; Name=$rProp; NullSafe=$false })
+                    }
                 } else {
                     $curVal = Invoke-PhpExpr $rootWalk
                 }
                 for ($si = $idxSteps.Count - 1; $si -ge 0; $si--) {
                     $stepNode = $idxSteps[$si]
+                    if (Test-PhpSxeObject $curVal) {
+                        if ($null -eq $stepNode.Key) {
+                            $curVal = Get-PhpSxeWriteIndex $curVal $null $true
+                        } else {
+                            $stepKeyValS = Invoke-PhpExpr $stepNode.Key
+                            $curVal = Get-PhpSxeWriteIndex $curVal $stepKeyValS $false
+                        }
+                        continue
+                    }
                     if ($null -eq $stepNode.Key) {
                         Throw-PhpRuntimeFatalError 'Cannot use [] for reading' 'ALL PHP: Cannot read an empty [] index'
                     }
@@ -2469,13 +2506,14 @@
         }
         function Invoke-PhpDynamicPropCreateDeprecationIfNeeded($storageBase, [string]$propName) {
             if (-not (Is-PhpObject $storageBase) -or $storageBase.Class -eq 'stdClass') { return }
+            if (Test-PhpSxeObject $storageBase) { return }
             if ($null -ne (Find-PhpPropertyForScope $storageBase.Class $propName $false)) { return }
             if ($state.Classes[$storageBase.Class].Readonly) {
                 Throw-PhpError 'Error' ('Cannot create dynamic property ' + (Format-PhpClassDisplayName $storageBase.Class) + '::$' + $propName) 'ALL PHP: Cannot create dynamic property on readonly class'
             }
             if ($state.Classes[$storageBase.Class].PSObject.Properties['IsInternalPrelude'] -and [bool]$state.Classes[$storageBase.Class].IsInternalPrelude -and
                 ($storageBase.Class -in @('Closure','Generator','Fiber','WeakReference','WeakMap','WeakMapIterator','SensitiveParameterValue') -or
-                 $storageBase.Class -like 'Reflection*' -or $storageBase.Class -like 'Random\*' -or $storageBase.Class -like 'Uri\*')) {
+                 $storageBase.Class -like 'Reflection*' -or $storageBase.Class -like 'Random\*' -or $storageBase.Class -like 'Uri\*' -or $storageBase.Class -like 'BcMath\*')) {
                 Throw-PhpError 'Error' ('Cannot create dynamic property ' + (Format-PhpClassDisplayName $storageBase.Class) + '::$' + $propName) 'ALL PHP: Cannot create dynamic property on internal class'
             }
             if (-not $isCli -or (Test-PhpInstanceOf $storageBase.Class 'stdClass')) { return }
@@ -2535,7 +2573,18 @@
                     } elseif ((Is-PhpObject $propTargetObj) -and (Test-PhpIsUninitializedLazy $propTargetObj)) {
                         # Uninitialized lazy with magic/skipped: let normal path handle
                     }
-                    if ((Is-PhpObject $propTargetObj) -and $propTargetObj.Class -ne 'stdClass') {
+                    $isSxeXmlPropRoot = $false
+                    if (Test-PhpSxeObject $propTargetObj) {
+                        $propRootNameSxe = Resolve-PhpMemberNodeName $walkNode
+                        if ($null -eq (Find-PhpPropertyForScope $propTargetObj.Class $propRootNameSxe $false)) {
+                            $resolvedRootVal = Get-PhpSxeWriteProperty $propTargetObj $propRootNameSxe
+                            $usedFastRoot = $true
+                            $isSxeXmlPropRoot = $true
+                        }
+                    }
+                    if ($isSxeXmlPropRoot) {
+                        # Resolved via SimpleXMLElement XML property access
+                    } elseif ((Is-PhpObject $propTargetObj) -and $propTargetObj.Class -ne 'stdClass') {
                         $propRootName = Resolve-PhpMemberNodeName $walkNode
                         $propDeclared = Find-PhpPropertyForScope $propTargetObj.Class $propRootName $false
                         if ($null -ne $propDeclared) {
@@ -2676,13 +2725,22 @@
                             $curVal = $resolvedRootVal
                             for ($ci = $indexChain.Count - 1; $ci -ge 0; $ci--) {
                                 $curStep = $indexChain[$ci]
-                                if ($null -eq $curStep.Key -and -not (Is-PhpArray $curVal) -and -not ((Is-PhpObject $curVal) -and $state.PreludeLoaded -and (Test-PhpInstanceOf $curVal.Class 'ArrayAccess'))) {
+                                if ($null -eq $curStep.Key -and -not (Is-PhpArray $curVal) -and -not (Test-PhpSxeObject $curVal) -and -not ((Is-PhpObject $curVal) -and $state.PreludeLoaded -and (Test-PhpInstanceOf $curVal.Class 'ArrayAccess'))) {
                                     if (Is-PhpStringValue $curVal) { Throw-PhpError 'Error' '[] operator not supported for strings' }
                                     if (Is-PhpObject $curVal) { Throw-PhpError 'Error' ('Cannot use object of type ' + (Format-PhpClassDisplayName $curVal.Class) + ' as array') }
                                     Throw-PhpError 'Error' 'Cannot use a scalar value as an array'
                                 }
                                 $stepContainerType = 'array'
                                 $aoMatchedNative = $false
+                                if (Test-PhpSxeObject $curVal) {
+                                    if ($null -eq $curStep.Key) {
+                                        $curVal = Get-PhpSxeWriteIndex $curVal $null $true
+                                    } else {
+                                        $stepKey = Invoke-PhpExpr $curStep.Key
+                                        $curVal = Get-PhpSxeWriteIndex $curVal $stepKey $false
+                                    }
+                                    continue
+                                }
                                 if ((Is-PhpObject $curVal) -and $state.PreludeLoaded -and (Test-PhpInstanceOf $curVal.Class 'ArrayAccess')) {
                                     $isAoStep = (Test-PhpInstanceOf $curVal.Class 'ArrayObject')
                                     $ogMethod = Find-OptionalPhpMethod $curVal.Class 'offsetGet'
@@ -2817,16 +2875,25 @@
                         }
                         [void](ConvertTo-PhpStringOffset (Invoke-PhpExpr $outerStrStep.Key))
                         Throw-PhpError 'Error' 'Cannot use string offset as an array'
-                    } elseif ((Is-PhpObject $wRoot) -and -not ($state.PreludeLoaded -and (Test-PhpInstanceOf $wRoot.Class 'ArrayAccess'))) {
+                    } elseif ((Is-PhpObject $wRoot) -and -not (Test-PhpSxeObject $wRoot) -and -not ($state.PreludeLoaded -and (Test-PhpInstanceOf $wRoot.Class 'ArrayAccess'))) {
                         Throw-PhpError 'Error' ('Cannot use object of type ' + (Format-PhpClassDisplayName $wRoot.Class) + ' as array')
                     } elseif (-not (Is-PhpArray $wRoot) -and -not (Is-PhpObject $wRoot)) {
                         Throw-PhpError 'Error' 'Cannot use a scalar value as an array'
                     }
-                    if ((Is-PhpArray $wRoot) -or ($state.PreludeLoaded -and (Is-PhpObject $wRoot) -and (Test-PhpInstanceOf $wRoot.Class 'ArrayAccess'))) {
+                    if ((Is-PhpArray $wRoot) -or (Test-PhpSxeObject $wRoot) -or ($state.PreludeLoaded -and (Is-PhpObject $wRoot) -and (Test-PhpInstanceOf $wRoot.Class 'ArrayAccess'))) {
                         $curVal = $wRoot
                         for ($ci = $indexChain.Count - 1; $ci -ge 0; $ci--) {
                             $curStep = $indexChain[$ci]
                             $stepContainerType = 'array'
+                            if (Test-PhpSxeObject $curVal) {
+                                if ($null -eq $curStep.Key) {
+                                    $curVal = Get-PhpSxeWriteIndex $curVal $null $true
+                                } else {
+                                    $stepKey = Invoke-PhpExpr $curStep.Key
+                                    $curVal = Get-PhpSxeWriteIndex $curVal $stepKey $false
+                                }
+                                continue
+                            }
                             if ((Is-PhpObject $curVal) -and $state.PreludeLoaded -and (Test-PhpInstanceOf $curVal.Class 'ArrayAccess')) {
                                 if ($curVal.Class -ieq 'WeakMap' -and $null -eq $curStep.Key) {
                                     Throw-PhpError 'Error' 'Cannot append to WeakMap'
@@ -3114,6 +3181,9 @@
                         }
                         Throw-PhpError 'Error' ('Attempt to assign property "' + $pName + '" on ' + (Get-PhpStrictUnionActualType $pBase)) 'ALL PHP: Property assignment requires object'
                     }
+                    if ((Test-PhpSxeObject $pBase) -and [string]::IsNullOrEmpty($pName)) {
+                        Throw-PhpError 'ValueError' 'Cannot create element with an empty name'
+                    }
                     $opDynEmitted = $false
                     if ((Is-PhpObject $pBase) -and $pBase.Class -ne 'stdClass' -and $null -eq (Find-PhpPropertyForScope $pBase.Class $pName $false) -and $null -eq (Find-OptionalPhpMethod $pBase.Class '__get') -and $null -eq (Find-OptionalPhpMethod $pBase.Class '__set')) {
                         Invoke-PhpDynamicPropCreateDeprecationIfNeeded $pBase $pName
@@ -3183,7 +3253,12 @@
                         if ($null -ne $resolvedIndexBase -and -not (Is-PhpArray $resolvedIndexBase) -and -not (Is-PhpObject $resolvedIndexBase) -and -not ($resolvedIndexBase -is [bool] -and -not $resolvedIndexBase)) {
                             Throw-PhpError 'Error' 'Cannot use a scalar value as an array' 'ALL PHP: Index assignment requires array'
                         }
-                        if ((Is-PhpObject $resolvedIndexBase) -and $state.PreludeLoaded -and (Test-PhpInstanceOf $resolvedIndexBase.Class 'ArrayAccess')) {
+                        if ((Test-PhpSxeObject $resolvedIndexBase) -and $null -ne $node.Key) {
+                            $arrKeyVal = Invoke-PhpExpr $node.Key
+                            $preEvaluatedIndexKey = $arrKeyVal; $hasPreEvaluatedIndexKey = $true
+                            $previous = Get-PhpSxeIndexValue $resolvedIndexBase $arrKeyVal
+                            $handledPrevious = $true
+                        } elseif ((Is-PhpObject $resolvedIndexBase) -and $state.PreludeLoaded -and (Test-PhpInstanceOf $resolvedIndexBase.Class 'ArrayAccess')) {
                             $aaKey = if ($null -eq $node.Key) { $null } else { Invoke-PhpExpr $node.Key }
                             $preEvaluatedIndexKey = $aaKey; $hasPreEvaluatedIndexKey = $true
                             $previous = Invoke-PhpMethod $resolvedIndexBase 'offsetGet' @($aaKey)
@@ -3240,12 +3315,20 @@
                                 }
                             }
                             $value = $union
+                        } elseif ((Test-PhpBcMathNumber $previous) -or (Test-PhpBcMathNumber $value)) {
+                            $value = Invoke-PhpBcMathBinaryOp $previous $value '+'
+                        } elseif ((Test-PhpGmpObject $previous) -or (Test-PhpGmpObject $value)) {
+                            $value = Invoke-PhpGmpBinaryOp $previous $value '+'
                         } else {
                             $nums = Convert-PhpBinaryNumericOperands $previous $value '+'
                             $value = Php-Add $nums[0] $nums[1]
                         }
                     }
-                    '-=' { $nums = Convert-PhpBinaryNumericOperands $previous $value '-'; $value = Php-Sub $nums[0] $nums[1] }
+                    '-=' {
+                        if ((Test-PhpBcMathNumber $previous) -or (Test-PhpBcMathNumber $value)) { $value = Invoke-PhpBcMathBinaryOp $previous $value '-' }
+                        elseif ((Test-PhpGmpObject $previous) -or (Test-PhpGmpObject $value)) { $value = Invoke-PhpGmpBinaryOp $previous $value '-' }
+                        else { $nums = Convert-PhpBinaryNumericOperands $previous $value '-'; $value = Php-Sub $nums[0] $nums[1] }
+                    }
                     '.=' {
                         $prevB = To-PhpBytes $previous
                         $addB = To-PhpBytes $value
@@ -3254,24 +3337,49 @@
                             Add-PhpMemoryAllocation $addB.Length
                         }
                     }
-                    '*=' { $nums = Convert-PhpBinaryNumericOperands $previous $value '*'; $value = Php-Mul $nums[0] $nums[1] }
-                    '/=' { $nums = Convert-PhpBinaryNumericOperands $previous $value '/'; $value = Php-Div $nums[0] $nums[1] }
-                    '%=' { Assert-PhpBinaryNumericOperands $previous $value '%'; $value = Php-Mod $previous $value }
+                    '*=' {
+                        if ((Test-PhpBcMathNumber $previous) -or (Test-PhpBcMathNumber $value)) { $value = Invoke-PhpBcMathBinaryOp $previous $value '*' }
+                        elseif ((Test-PhpGmpObject $previous) -or (Test-PhpGmpObject $value)) { $value = Invoke-PhpGmpBinaryOp $previous $value '*' }
+                        else { $nums = Convert-PhpBinaryNumericOperands $previous $value '*'; $value = Php-Mul $nums[0] $nums[1] }
+                    }
+                    '/=' {
+                        if ((Test-PhpBcMathNumber $previous) -or (Test-PhpBcMathNumber $value)) { $value = Invoke-PhpBcMathBinaryOp $previous $value '/' }
+                        elseif ((Test-PhpGmpObject $previous) -or (Test-PhpGmpObject $value)) { $value = Invoke-PhpGmpBinaryOp $previous $value '/' }
+                        else { $nums = Convert-PhpBinaryNumericOperands $previous $value '/'; $value = Php-Div $nums[0] $nums[1] }
+                    }
+                    '%=' {
+                        if ((Test-PhpBcMathNumber $previous) -or (Test-PhpBcMathNumber $value)) { $value = Invoke-PhpBcMathBinaryOp $previous $value '%' }
+                        elseif ((Test-PhpGmpObject $previous) -or (Test-PhpGmpObject $value)) { $value = Invoke-PhpGmpBinaryOp $previous $value '%' }
+                        else { Assert-PhpBinaryNumericOperands $previous $value '%'; $value = Php-Mod $previous $value }
+                    }
                     '&=' {
-                        if ((Is-PhpStringValue $previous) -and (Is-PhpStringValue $value)) { $value=(To-PhpBytes $previous).Bitwise((To-PhpBytes $value),[char]'&') }
+                        if ((Test-PhpGmpObject $previous) -or (Test-PhpGmpObject $value)) { $value = Invoke-PhpGmpBinaryOp $previous $value '&' }
+                        elseif ((Is-PhpStringValue $previous) -and (Is-PhpStringValue $value)) { $value=(To-PhpBytes $previous).Bitwise((To-PhpBytes $value),[char]'&') }
                         else { Assert-PhpBinaryNumericOperands $previous $value '&'; $value = [long]((ConvertTo-PhpModOperandInt $previous) -band (ConvertTo-PhpModOperandInt $value)) }
                     }
                     '|=' {
-                        if ((Is-PhpStringValue $previous) -and (Is-PhpStringValue $value)) { $value=(To-PhpBytes $previous).Bitwise((To-PhpBytes $value),[char]'|') }
+                        if ((Test-PhpGmpObject $previous) -or (Test-PhpGmpObject $value)) { $value = Invoke-PhpGmpBinaryOp $previous $value '|' }
+                        elseif ((Is-PhpStringValue $previous) -and (Is-PhpStringValue $value)) { $value=(To-PhpBytes $previous).Bitwise((To-PhpBytes $value),[char]'|') }
                         else { Assert-PhpBinaryNumericOperands $previous $value '|'; $value = [long]((ConvertTo-PhpModOperandInt $previous) -bor (ConvertTo-PhpModOperandInt $value)) }
                     }
                     '^=' {
-                        if ((Is-PhpStringValue $previous) -and (Is-PhpStringValue $value)) { $value=(To-PhpBytes $previous).Bitwise((To-PhpBytes $value),[char]'^') }
+                        if ((Test-PhpGmpObject $previous) -or (Test-PhpGmpObject $value)) { $value = Invoke-PhpGmpBinaryOp $previous $value '^' }
+                        elseif ((Is-PhpStringValue $previous) -and (Is-PhpStringValue $value)) { $value=(To-PhpBytes $previous).Bitwise((To-PhpBytes $value),[char]'^') }
                         else { Assert-PhpBinaryNumericOperands $previous $value '^'; $value = [long]((ConvertTo-PhpModOperandInt $previous) -bxor (ConvertTo-PhpModOperandInt $value)) }
                     }
-                    '<<=' { Assert-PhpBinaryNumericOperands $previous $value '<<'; $value = Php-Shift $previous $value $true }
-                    '>>=' { Assert-PhpBinaryNumericOperands $previous $value '>>'; $value = Php-Shift $previous $value $false }
-                    '**=' { $nums = Convert-PhpBinaryNumericOperands $previous $value '**'; $value = Php-Pow $nums[0] $nums[1] }
+                    '<<=' {
+                        if ((Test-PhpGmpObject $previous) -or (Test-PhpGmpObject $value)) { $value = Invoke-PhpGmpBinaryOp $previous $value '<<' }
+                        else { Assert-PhpBinaryNumericOperands $previous $value '<<'; $value = Php-Shift $previous $value $true }
+                    }
+                    '>>=' {
+                        if ((Test-PhpGmpObject $previous) -or (Test-PhpGmpObject $value)) { $value = Invoke-PhpGmpBinaryOp $previous $value '>>' }
+                        else { Assert-PhpBinaryNumericOperands $previous $value '>>'; $value = Php-Shift $previous $value $false }
+                    }
+                    '**=' {
+                        if ((Test-PhpBcMathNumber $previous) -or (Test-PhpBcMathNumber $value)) { $value = Invoke-PhpBcMathBinaryOp $previous $value '**' }
+                        elseif ((Test-PhpGmpObject $previous) -or (Test-PhpGmpObject $value)) { $value = Invoke-PhpGmpBinaryOp $previous $value '**' }
+                        else { $nums = Convert-PhpBinaryNumericOperands $previous $value '**'; $value = Php-Pow $nums[0] $nums[1] }
+                    }
                 }
                 if ($null -ne $AssignmentResult) {
                     $AssignmentResult | Add-Member -NotePropertyName HasValue -NotePropertyValue $true -Force
@@ -3468,6 +3576,10 @@
                     }
                     return
                 }
+                if (Test-PhpSxeObject $base) {
+                    Set-PhpSxeIndexValue $base $key $value $append
+                    return
+                }
                 if ((Is-PhpObject $base) -and $state.PreludeLoaded -and (Test-PhpInstanceOf $base.Class 'ArrayAccess')) {
                     if ($base.Class -ieq 'WeakMap' -and $append) {
                         Throw-PhpError 'Error' 'Cannot append to WeakMap'
@@ -3540,7 +3652,27 @@
                     $null -ne $declared.GetHook -and $null -eq $declared.SetHook -and
                     -not $declared.HookBacked -and
                     -not (Test-PhpPropertyHookActive $base $propName)) {
+                    if ($declared.Owner -ceq 'XMLReader') {
+                        Throw-PhpError 'Error' ('Cannot modify readonly property ' + (Format-PhpClassDisplayName $declared.Owner) + '::$' + $propName) ("ALL PHP: get-only property '$propName'")
+                    }
                     Throw-PhpError 'Error' ('Property ' + (Format-PhpClassDisplayName $base.Class) + '::$' + $propName + ' is read-only') ("ALL PHP: get-only property '$propName'")
+                }
+                if ($null -eq $declared -and (Test-PhpSxeObject $base)) {
+                    if ([string]::IsNullOrEmpty($propName)) {
+                        Throw-PhpError 'ValueError' 'Cannot create element with an empty name'
+                    }
+                    $isResSxe = ($null -ne $value -and $value -is [pscustomobject] -and (($value.PSObject.Properties['PhpType'] -and $value.PhpType -ceq 'resource') -or ($value.PSObject.Properties['IsPhpResource'] -and [bool]$value.IsPhpResource)))
+                    if ($isResSxe -or (Is-PhpArray $value) -or ((Is-PhpObject $value) -and -not (Test-PhpSxeObject $value) -and $null -eq (Find-OptionalPhpMethod $value.Class '__toString'))) {
+                        $cTypeName = if ($isResSxe) { 'resource' } elseif (Is-PhpObject $value) { Format-PhpClassDisplayName ([string]$value.Class) } elseif (Is-PhpArray $value) { 'array' } else { Get-PhpBuiltinTypeName $value }
+                        Throw-PhpError 'TypeError' ("It's not possible to assign a complex type to properties, $cTypeName given")
+                    }
+                    $sxW = Get-PhpSxeState $base
+                    if ($null -eq $sxW -or $sxW.Kind -eq [AllPhp.SimpleXmlRuntime.SxeNodeKind]::Uninitialized) {
+                        Throw-PhpError 'Error' 'SimpleXMLElement is not properly initialized'
+                    }
+                    $wTxt = if ($null -eq $value) { '' } else { Get-PhpHostText (To-PhpBytes $value) }
+                    $sxW.SetProperty($propName, $wTxt)
+                    return
                 }
                 $storageBase = Ensure-PhpPropertyTargetReady $base $declared $propName 'write'
                 if ($null -eq $declared -and $storageBase.Class -ne 'stdClass' -and -not (Test-PhpNameEqual $storageBase.Class $base.Class)) {
@@ -3610,7 +3742,7 @@
                     }
                     if ($state.Classes[$storageBase.Class].PSObject.Properties['IsInternalPrelude'] -and [bool]$state.Classes[$storageBase.Class].IsInternalPrelude -and
                         ($storageBase.Class -in @('Closure','Generator','Fiber','WeakReference','WeakMap','WeakMapIterator','SensitiveParameterValue') -or
-                         $storageBase.Class -like 'Reflection*' -or $storageBase.Class -like 'Random\*' -or $storageBase.Class -like 'Uri\*')) {
+                         $storageBase.Class -like 'Reflection*' -or $storageBase.Class -like 'Random\*' -or $storageBase.Class -like 'Uri\*' -or $storageBase.Class -like 'BcMath\*')) {
                         Throw-PhpError 'Error' ('Cannot create dynamic property ' + (Format-PhpClassDisplayName $storageBase.Class) + '::$' + $propName) 'ALL PHP: Cannot create dynamic property on internal class'
                     }
                     $staticShadowWrite = Find-PhpPropertyForScope $storageBase.Class $propName $true
@@ -3983,9 +4115,18 @@
             $discardThisCall = [bool]$state['DiscardPendingCall']
             $state['DiscardPendingCall'] = $false
             if ($definition.Abstract) { throw 'ALL PHP: Cannot invoke an abstract method' }
-            if ($state.CallDepth -ge 2048) {
+            $effCallLimit = 2048
+            $effStackReportBytes = [long]8388608
+            if ($state.Ini.ContainsKey('zend.max_allowed_stack_size')) {
+                $reqStackBytes = Parse-PhpQuantity ([string]$state.Ini['zend.max_allowed_stack_size'])
+                if ($reqStackBytes -gt 0) {
+                    $effStackReportBytes = [Math]::Max([long]32768, $reqStackBytes - 32768)
+                    $effCallLimit = if ($reqStackBytes -le 524288) { 80 } else { 300 }
+                }
+            }
+            if ($state.CallDepth -ge $effCallLimit) {
                 if ($isCli -or $PhpDiagnostics) {
-                    Throw-PhpError 'Error' 'Maximum call stack size of 8388608 bytes (zend.max_allowed_stack_size - zend.reserved_stack_size) reached. Infinite recursion?'
+                    Throw-PhpError 'Error' ('Maximum call stack size of ' + $effStackReportBytes + ' bytes (zend.max_allowed_stack_size - zend.reserved_stack_size) reached. Infinite recursion?')
                 }
                 throw 'ALL PHP: Call depth limit reached (2048)'
             }
@@ -4578,7 +4719,7 @@
                             if ($trampArgsOk) {
                                 $didTailTrampoline = $true
                                 $tailDepth = [long]0
-                                $maxVirtualDepth = if ($state.Ini.ContainsKey('zend.max_allowed_stack_size')) { [long]2048 } else { [long]8192 }
+                                $maxVirtualDepth = if ($state.Ini.ContainsKey('zend.max_allowed_stack_size')) { [long]80 } else { [long]8192 }
                                 while ($true) {
                                     if (-not (Is-Truthy (Invoke-PhpExpr $trampIf.Test))) { break }
                                     for ($ti = 0; $ti -lt ($trampThenStmts.Count - 1); $ti++) {
@@ -4607,6 +4748,98 @@
                                     for ($fi = 0; $fi -lt $argCount; $fi++) {
                                         $nv = $nextArgVals[$fi]
                                         $state.Vars[$defParams[$fi].Name] = if ($nv -is [pscustomobject]) { Copy-PhpValue $nv } else { $nv }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if (-not $didTailTrampoline -and $canFastBind -and $null -eq $closure -and [string]::IsNullOrEmpty($owner) -and -not $referenceContext -and
+                    [string]::IsNullOrEmpty($returnType) -and -not $state.ReturnByRef -and
+                    $null -ne $definition.Body -and $definition.Body.Kind -ceq 'block' -and $null -ne $definition.Body.Body) {
+                    $linIf = $null
+                    $linBaseNode = $null
+                    $linRecNode = $null
+                    if ($definition.Body.Body.Count -eq 1 -and $definition.Body.Body[0].Kind -ceq 'if' -and
+                        $null -ne $definition.Body.Body[0].Yes -and $null -ne $definition.Body.Body[0].No) {
+                        $linIf = $definition.Body.Body[0]
+                        $linBaseNode = $linIf.Yes
+                        $linRecNode = $linIf.No
+                    } elseif ($definition.Body.Body.Count -eq 2 -and $definition.Body.Body[0].Kind -ceq 'if' -and
+                        $null -ne $definition.Body.Body[0].Yes -and $null -eq $definition.Body.Body[0].No) {
+                        $linIf = $definition.Body.Body[0]
+                        $linBaseNode = $linIf.Yes
+                        $linRecNode = $definition.Body.Body[1]
+                    }
+                    if ($null -ne $linIf) {
+                        $linBaseStmt = if ($linBaseNode.Kind -ceq 'block' -and $null -ne $linBaseNode.Body -and $linBaseNode.Body.Count -eq 1) { $linBaseNode.Body[0] } else { $linBaseNode }
+                        $linRecStmt = if ($linRecNode.Kind -ceq 'block' -and $null -ne $linRecNode.Body -and $linRecNode.Body.Count -eq 1) { $linRecNode.Body[0] } else { $linRecNode }
+                        if ($null -ne $linBaseStmt -and $linBaseStmt.Kind -ceq 'return' -and
+                            (-not ($null -ne $linBaseStmt.Expr -and $linBaseStmt.Expr.Kind -ceq 'call')) -and
+                            $null -ne $linRecStmt -and $linRecStmt.Kind -ceq 'return' -and
+                            $null -ne $linRecStmt.Expr -and $linRecStmt.Expr.Kind -ceq 'call' -and
+                            (-not [string]::IsNullOrEmpty([string]$linRecStmt.Expr.Name)) -and
+                            (-not ($linRecStmt.Expr.PSObject.Properties['Callable'] -and $null -ne $linRecStmt.Expr.Callable)) -and
+                            $linRecStmt.Expr.Args.Count -eq 2) {
+                            $outerCall = $linRecStmt.Expr
+                            $oa0 = $outerCall.Args[0]; $oa1 = $outerCall.Args[1]
+                            $oa0Bad = ($null -eq $oa0 -or $oa0.Kind -in @('named_argument','spread_argument'))
+                            $oa1Bad = ($null -eq $oa1 -or $oa1.Kind -in @('named_argument','spread_argument'))
+                            if (-not $oa0Bad -and -not $oa1Bad) {
+                                $oa0Rec = ($oa0.Kind -ceq 'call' -and -not [string]::IsNullOrEmpty([string]$oa0.Name) -and (Test-PhpNameEqual ([string]$oa0.Name) ([string]$definition.Name)) -and $oa0.Args.Count -eq $defParams.Count)
+                                $oa1Rec = ($oa1.Kind -ceq 'call' -and -not [string]::IsNullOrEmpty([string]$oa1.Name) -and (Test-PhpNameEqual ([string]$oa1.Name) ([string]$definition.Name)) -and $oa1.Args.Count -eq $defParams.Count)
+                                if (($oa0Rec -xor $oa1Rec)) {
+                                    $linRecIdx = if ($oa0Rec) { 0 } else { 1 }
+                                    $linOtherIdx = if ($oa0Rec) { 1 } else { 0 }
+                                    $linRecCall = $outerCall.Args[$linRecIdx]
+                                    $linOtherArg = $outerCall.Args[$linOtherIdx]
+                                    $linArgsOk = ($linOtherArg.Kind -in @('variable','literal','constant','unary'))
+                                    if ($linArgsOk) {
+                                        foreach ($lra in $linRecCall.Args) {
+                                            if ($null -ne $lra -and $lra.Kind -in @('named_argument','spread_argument')) { $linArgsOk = $false; break }
+                                        }
+                                    }
+                                    if ($linArgsOk) {
+                                        $didTailTrampoline = $true
+                                        $linStack = [System.Collections.Generic.Stack[object]]::new()
+                                        $maxLinDepth = if ($state.Ini.ContainsKey('zend.max_allowed_stack_size')) { [long]80 } else { [long]8192 }
+                                        while (-not (Is-Truthy (Invoke-PhpExpr $linIf.Test))) {
+                                            if (($state.CallDepth + $linStack.Count + 1) -ge $maxLinDepth) {
+                                                if ($isCli -or $PhpDiagnostics) {
+                                                    Throw-PhpError 'Error' 'Maximum call stack size of 8388608 bytes (zend.max_allowed_stack_size - zend.reserved_stack_size) reached. Infinite recursion?'
+                                                }
+                                                throw 'ALL PHP: Call depth limit reached (2048)'
+                                            }
+                                            $ovCur = Invoke-PhpExpr $linOtherArg
+                                            $linStack.Push($ovCur)
+                                            $nextLinArgs = [object[]]::new($argCount)
+                                            for ($li = 0; $li -lt $argCount; $li++) {
+                                                $nextLinArgs[$li] = Invoke-PhpExpr $linRecCall.Args[$li]
+                                            }
+                                            if (($linStack.Count -band 255) -eq 0) {
+                                                Check-PhpExecutionTimeout
+                                                if ($null -ne $state -and $state.ContainsKey('PendingOomBytes') -and [long]$state['PendingOomBytes'] -gt 0) {
+                                                    Test-PhpPendingOom
+                                                }
+                                            }
+                                            $state.Vars.Clear()
+                                            for ($li = 0; $li -lt $argCount; $li++) {
+                                                $lnv = $nextLinArgs[$li]
+                                                $state.Vars[$defParams[$li].Name] = if ($lnv -is [pscustomobject]) { Copy-PhpValue $lnv } else { $lnv }
+                                            }
+                                        }
+                                        $linAcc = if ($null -ne $linBaseStmt.Expr) { Invoke-PhpExpr $linBaseStmt.Expr } else { $null }
+                                        while ($linStack.Count -gt 0) {
+                                            $popOther = $linStack.Pop()
+                                            $sCallArgs = [object[]]::new(2)
+                                            $sCallArgs[$linOtherIdx] = [pscustomobject]@{ Kind = 'literal'; Value = $popOther }
+                                            $sCallArgs[$linRecIdx] = [pscustomobject]@{ Kind = 'literal'; Value = $linAcc }
+                                            $sCallNode = [pscustomobject]@{ Kind = 'call'; Name = $outerCall.Name; Args = $sCallArgs; Line = $linRecStmt.Line }
+                                            $linAcc = Invoke-PhpExpr $sCallNode
+                                        }
+                                        $state.Flow.Returned = $true
+                                        $state.Flow.Value = $linAcc
+                                        $state.Flow.ReturnedWithExpr = ($null -ne $linBaseStmt.Expr -or $true)
                                     }
                                 }
                             }

@@ -340,11 +340,12 @@
                 }
             }
             if ($null -ne $node.Parent -and $state.Classes[$node.Parent].Final) {
+                $parentDisp = Format-PhpClassDisplayName ([string]$state.Classes[$node.Parent].Name)
                 if ($state.Classes[$node.Parent].PSObject.Properties['Enum'] -and [bool]$state.Classes[$node.Parent].Enum) {
-                    Throw-PhpStrictCompileError ('Class ' + (Format-PhpClassDisplayName $node.Name) + ' cannot extend enum ' + (Format-PhpClassDisplayName $node.Parent)) $clsErrLine "ALL PHP: Cannot extend final class '$($node.Parent)'"
+                    Throw-PhpStrictCompileError ('Class ' + (Format-PhpClassDisplayName $node.Name) + ' cannot extend enum ' + $parentDisp) $clsErrLine "ALL PHP: Cannot extend final class '$($node.Parent)'"
                 }
                 if ($isCli -or $PhpDiagnostics) {
-                    Throw-PhpStrictCompileError ('Class ' + (Format-PhpClassDisplayName $node.Name) + ' cannot extend final class ' + (Format-PhpClassDisplayName $node.Parent)) $clsErrLine "ALL PHP: Cannot extend final class '$($node.Parent)'"
+                    Throw-PhpStrictCompileError ('Class ' + (Format-PhpClassDisplayName $node.Name) + ' cannot extend final class ' + $parentDisp) $clsErrLine "ALL PHP: Cannot extend final class '$($node.Parent)'"
                 }
                 throw "ALL PHP: Cannot extend final class '$($node.Parent)'"
             }
@@ -1178,6 +1179,7 @@
             }
             if (-not $state.ParsingInternalPrelude) {
                 if (-not [bool]$node.Abstract -and $state.Interfaces.ContainsKey('Traversable') -and $node.Name -ine 'Generator' -and
+                    -not (Test-PhpInstanceOf $node.Name 'SimpleXMLElement') -and
                     (Test-PhpImplements $node.Name 'Traversable') -and
                     -not (Test-PhpImplements $node.Name 'Iterator') -and
                     -not (Test-PhpImplements $node.Name 'IteratorAggregate')) {
@@ -1393,12 +1395,17 @@
             $exprKind = $node.Kind
             if ($exprKind -ceq 'literal') {
                 $lv = $node.Value
-                if ($lv -is [string]) { return [AllPhp.ByteValues.PhpBytes]::FromUtf8($lv) }
+                if ($lv -is [string]) {
+                    if ([bool]$state['SourceIsRawBytes'] -or (-not [string]::IsNullOrEmpty([string]$state['SourceInternalEncoding']) -and [string]$state['SourceInternalEncoding'] -cne 'UTF-8')) {
+                        return [AllPhp.ByteValues.PhpBytes]::FromBytes((ConvertTo-PhpLiteralBytes $lv))
+                    }
+                    return [AllPhp.ByteValues.PhpBytes]::FromUtf8($lv)
+                }
                 return $lv
             }
             if ($exprKind -ceq 'variable') {
                 $vName = $node.Name
-                if ($vName -cnotin @('GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and $state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0 -and $state.Vars.ContainsKey($vName)) {
+                if ($vName -cnotin @('GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','_SESSION') -and $state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0 -and $state.Vars.ContainsKey($vName)) {
                     $vv = $state.Vars[$vName]
                     if ($vv -is [pscustomobject] -and $vv.PSObject.Properties['PhpType'] -and $vv.PhpType -ceq 'refcell') { return $vv.Value }
                     return $vv
@@ -1408,10 +1415,15 @@
             if ($exprKind -ceq 'double_string') {
                 if (-not ($node.PSObject.Properties['IsBody'] -and [bool]$node.IsBody)) {
                     $rawDs = [string]$node.Raw
+                    $dsNeedMb = ([bool]$state['SourceIsRawBytes']) -or (-not [string]::IsNullOrEmpty([string]$state['SourceInternalEncoding']) -and [string]$state['SourceInternalEncoding'] -cne 'UTF-8')
                     if ($rawDs -ceq '""') { return [AllPhp.ByteValues.PhpBytes]::Empty }
-                    if ($rawDs -ceq '"\n"') { return [AllPhp.ByteValues.PhpBytes]::FromUtf8("`n") }
-                    if ($rawDs.Length -ge 2 -and $rawDs[0] -eq '"' -and $rawDs[$rawDs.Length - 1] -eq '"' -and $rawDs.IndexOfAny([char[]]@('$','{','\')) -lt 0) {
-                        return [AllPhp.ByteValues.PhpBytes]::FromUtf8($rawDs.Substring(1, $rawDs.Length - 2))
+                    if (-not $dsNeedMb) {
+                        if ($rawDs -ceq '"\n"') { return [AllPhp.ByteValues.PhpBytes]::FromUtf8("`n") }
+                        if ($rawDs.Length -ge 2 -and $rawDs[0] -eq '"' -and $rawDs[$rawDs.Length - 1] -eq '"' -and $rawDs.IndexOfAny([char[]]@('$','{','\')) -lt 0) {
+                            return [AllPhp.ByteValues.PhpBytes]::FromUtf8($rawDs.Substring(1, $rawDs.Length - 2))
+                        }
+                    } elseif ($rawDs.Length -ge 2 -and $rawDs[0] -eq '"' -and $rawDs[$rawDs.Length - 1] -eq '"' -and $rawDs.IndexOfAny([char[]]@('$','{','\')) -lt 0) {
+                        return [AllPhp.ByteValues.PhpBytes]::FromBytes((ConvertTo-PhpLiteralBytes $rawDs.Substring(1, $rawDs.Length - 2)))
                     }
                 }
             }
@@ -1419,7 +1431,7 @@
                 if (Is-Truthy (Invoke-PhpExpr $node.Test)) { return (Invoke-PhpExpr $node.Yes) }
                 return (Invoke-PhpExpr $node.No)
             }
-            if ($exprKind -ceq 'index' -and $null -ne $node.Key -and $node.Base.Kind -ceq 'variable' -and $node.Base.Name -cnotin @('GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and $state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0 -and $state.Vars.ContainsKey($node.Base.Name)) {
+            if ($exprKind -ceq 'index' -and $null -ne $node.Key -and $node.Base.Kind -ceq 'variable' -and $node.Base.Name -cnotin @('GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','_SESSION') -and $state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0 -and $state.Vars.ContainsKey($node.Base.Name)) {
                 $idxArr = $state.Vars[$node.Base.Name]
                 if ($idxArr -is [pscustomobject] -and $idxArr.PSObject.Properties['PhpType'] -and $idxArr.PhpType -ceq 'refcell') { $idxArr = $idxArr.Value }
                 if ($idxArr -is [pscustomobject] -and $idxArr.PSObject.Properties['PhpType'] -and $idxArr.PhpType -ceq 'array') {
@@ -1504,6 +1516,65 @@
                             }
                         } else {
                             $cLow = [AllPhp.ValidTextSymbols.Comparers]::LowerAscii($cn)
+                            if ($cLow -ceq 'mt_rand' -or $cLow -ceq 'rand') {
+                                $nRArgs = $rawArgList.Count
+                                if ($nRArgs -eq 0) {
+                                    $state['DiscardPendingCall'] = $false
+                                    $rMt = $state['GlobalMt19937']
+                                    if ($null -eq $rMt) { $rMt = [AllPhp.RandomRuntime.PhpMt19937Engine]::new(); $state['GlobalMt19937'] = $rMt }
+                                    return [long]($rMt.NextU32() -shr 1)
+                                }
+                                if ($nRArgs -eq 2) {
+                                    $rA0 = Invoke-PhpExpr $rawArgList[0]
+                                    $rA1 = Invoke-PhpExpr $rawArgList[1]
+                                    if (($rA0 -is [long]) -and ($rA1 -is [long])) {
+                                        $mn = [long]$rA0; $mx = [long]$rA1
+                                        if ($mx -lt $mn -and $cLow -ceq 'rand') { $tmpR = $mn; $mn = $mx; $mx = $tmpR }
+                                        if ($mx -ge $mn) {
+                                            $state['DiscardPendingCall'] = $false
+                                            $rMt = $state['GlobalMt19937']
+                                            if ($null -eq $rMt) { $rMt = [AllPhp.RandomRuntime.PhpMt19937Engine]::new(); $state['GlobalMt19937'] = $rMt }
+                                            return [long]([AllPhp.RandomRuntime.PhpRandomOps]::RangeInt($rMt, $mn, $mx, $true))
+                                        }
+                                    }
+                                    $state['DiscardPendingCall'] = [object]::ReferenceEquals($node, $state['DiscardReturnTarget'])
+                                    if ($state['DiscardPendingCall']) { $state['DiscardReturnTarget'] = $null }
+                                    try { return (Invoke-PhpFunction $cn @($rA0, $rA1)) }
+                                    finally { $state['DiscardPendingCall'] = $false }
+                                }
+                            }
+                            if ($cLow -ceq 'sha1' -and $rawArgList.Count -eq 2) {
+                                $sa0 = Invoke-PhpExpr $rawArgList[0]
+                                $sa1 = Invoke-PhpExpr $rawArgList[1]
+                                if (($sa0 -is [AllPhp.ByteValues.PhpBytes]) -and ($sa1 -is [bool])) {
+                                    if ([object]::ReferenceEquals($node, $state['DiscardReturnTarget'])) { $state['DiscardReturnTarget'] = $null }
+                                    $state['DiscardPendingCall'] = $false
+                                    return [AllPhp.ByteValues.PhpBytes]::FromBytes([AllPhp.HashRuntime.HashEngine]::ComputeOnce('sha1', $sa0.ToArray(), $sa1, $false, [uint64]0, $null))
+                                }
+                                $state['DiscardPendingCall'] = [object]::ReferenceEquals($node, $state['DiscardReturnTarget'])
+                                if ($state['DiscardPendingCall']) { $state['DiscardReturnTarget'] = $null }
+                                $oldSL = $state.Line; if ($node.PSObject.Properties['Line'] -and $null -ne $node.Line -and [long]$node.Line -gt 0) { $state.Line = [long]$node.Line }
+                                try { return (Invoke-PhpFunction $cn @($sa0, $sa1)) }
+                                finally { $state['DiscardPendingCall'] = $false; $state.Line = $oldSL }
+                            }
+                            if ($cLow -ceq 'substr' -and $rawArgList.Count -eq 3) {
+                                $ba0 = Invoke-PhpExpr $rawArgList[0]
+                                $ba1 = Invoke-PhpExpr $rawArgList[1]
+                                $ba2 = Invoke-PhpExpr $rawArgList[2]
+                                if (($ba0 -is [AllPhp.ByteValues.PhpBytes]) -and ($ba1 -is [long]) -and ($ba2 -is [long]) -and $ba1 -ge 0 -and $ba2 -ge 0) {
+                                    if ([object]::ReferenceEquals($node, $state['DiscardReturnTarget'])) { $state['DiscardReturnTarget'] = $null }
+                                    $state['DiscardPendingCall'] = $false
+                                    $bLen = [long]$ba0.Length
+                                    if ($ba1 -ge $bLen -or $ba2 -eq 0) { return [AllPhp.ByteValues.PhpBytes]::Empty }
+                                    $takeL = [Math]::Min($ba2, $bLen - $ba1)
+                                    return $ba0.Slice($ba1, $takeL)
+                                }
+                                $state['DiscardPendingCall'] = [object]::ReferenceEquals($node, $state['DiscardReturnTarget'])
+                                if ($state['DiscardPendingCall']) { $state['DiscardReturnTarget'] = $null }
+                                $oldSubL = $state.Line; if ($node.PSObject.Properties['Line'] -and $null -ne $node.Line -and [long]$node.Line -gt 0) { $state.Line = [long]$node.Line }
+                                try { return (Invoke-PhpFunction $cn @($ba0, $ba1, $ba2)) }
+                                finally { $state['DiscardPendingCall'] = $false; $state.Line = $oldSubL }
+                            }
                             if ($cLow -ceq 'ob_start' -or $cLow -ceq 'ob_get_clean' -or $cLow -ceq 'var_dump' -or ($cLow -ceq 'str_replace' -and $rawArgList.Count -eq 3) -or $cLow -ceq 'count' -or $cLow -ceq 'strlen') {
                                 $isDiscardedCall = [object]::ReferenceEquals($node, $state['DiscardReturnTarget'])
                                 if ($isDiscardedCall) { $state['DiscardReturnTarget'] = $null }
@@ -1541,6 +1612,236 @@
                                     }
                                     finally { $state['DiscardPendingCall'] = $false }
                                 } finally { $state.Line = $oldCallLine }
+                            }
+                        }
+                    }
+                }
+            }
+            if ($exprKind -ceq 'method' -and -not [bool]$node.NullSafe -and -not ($node.PSObject.Properties['NameExpr'] -and $null -ne $node.NameExpr)) {
+                $fMethodName = [string]$node.Name
+                $fastRndRawArgs = $node.Args
+                $nFArgs = $fastRndRawArgs.Count
+                if ($nFArgs -le 2) {
+                    $fastBaseObj = $null
+                    $nbk = $node.Base.Kind
+                    if ($nbk -ceq 'variable') {
+                        $cand = $null
+                        if ($state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0 -and $state.Vars.TryGetValue([string]$node.Base.Name, [ref]$cand)) {
+                            if ($cand -is [pscustomobject] -and $cand.PSObject.Properties['PhpType']) {
+                                if ($cand.PhpType -ceq 'refcell') { $cand = $cand.Value }
+                                if ($cand -is [pscustomobject] -and $cand.PSObject.Properties['PhpType'] -and $cand.PhpType -ceq 'object') {
+                                    $fastBaseObj = $cand
+                                }
+                            }
+                        }
+                    } elseif ($nbk -ceq 'property' -and -not ($node.Base.PSObject.Properties['NullSafe'] -and [bool]$node.Base.NullSafe) -and
+                        -not ($node.Base.PSObject.Properties['NameExpr'] -and $null -ne $node.Base.NameExpr) -and
+                        $node.Base.Base.Kind -ceq 'variable' -and $node.Base.Base.Name -ceq 'this') {
+                        $thisCand = $null
+                        if ($state.Vars.TryGetValue('this', [ref]$thisCand) -and $thisCand -is [pscustomobject] -and $thisCand.PSObject.Properties['PhpType'] -and $thisCand.PhpType -ceq 'object') {
+                            $pn = [string]$node.Base.Name
+                            $pv = $null
+                            if (-not [string]::IsNullOrEmpty($state.ClassContext) -and $thisCand.PrivateProps.TryGetValue(($state.ClassContext + '::' + $pn), [ref]$pv)) {
+                            } elseif ($thisCand.Props.TryGetValue($pn, [ref]$pv)) {
+                            } else { $pv = $null }
+                            if ($pv -is [pscustomobject] -and $pv.PSObject.Properties['PhpType']) {
+                                if ($pv.PhpType -ceq 'refcell') { $pv = $pv.Value }
+                                if ($pv -is [pscustomobject] -and $pv.PSObject.Properties['PhpType'] -and $pv.PhpType -ceq 'object') {
+                                    $fastBaseObj = $pv
+                                }
+                            }
+                        }
+                    }
+                    if ($null -ne $fastBaseObj) {
+                        $fastRndSafeArgs = ($nFArgs -eq 0) -or (
+                            ($fastRndRawArgs[0].Kind -cne 'named_argument' -and $fastRndRawArgs[0].Kind -cne 'spread_argument') -and
+                            ($nFArgs -eq 1 -or ($fastRndRawArgs[1].Kind -cne 'named_argument' -and $fastRndRawArgs[1].Kind -cne 'spread_argument'))
+                        )
+                        if ($fastRndSafeArgs) {
+                            if ($nFArgs -eq 0 -and $fastBaseObj.PSObject.Properties['RandomEngineState'] -and $null -ne $fastBaseObj.RandomEngineState -and $fMethodName -ieq 'generate') {
+                                if ([object]::ReferenceEquals($node, $state['DiscardReturnTarget'])) { $state['DiscardReturnTarget'] = $null }
+                                $state['DiscardPendingCall'] = $false
+                                return [AllPhp.ByteValues.PhpBytes]::FromBytes($fastBaseObj.RandomEngineState.Generate())
+                            }
+                            if ($fastBaseObj.Class -ceq 'Random\Randomizer' -and $fastBaseObj.Props.ContainsKey('engine')) {
+                                $rEngObj = $fastBaseObj.Props['engine']
+                                $rNat = if ($rEngObj.PSObject.Properties['RandomEngineState'] -and $null -ne $rEngObj.RandomEngineState) {
+                                    $rEngObj.RandomEngineState
+                                } elseif ($rEngObj.Class -ceq 'Random\Engine\Secure') {
+                                    $sNat = [AllPhp.RandomRuntime.PhpSecureEngine]::new()
+                                    $rEngObj | Add-Member -NotePropertyName RandomEngineState -NotePropertyValue $sNat -Force
+                                    $sNat
+                                } else { $null }
+                                if ($null -ne $rNat) {
+                                    $mLow = [AllPhp.ValidTextSymbols.Comparers]::LowerAscii($fMethodName)
+                                    if ($mLow -ceq 'nextint' -and $nFArgs -eq 0) {
+                                        if ([object]::ReferenceEquals($node, $state['DiscardReturnTarget'])) { $state['DiscardReturnTarget'] = $null }
+                                        $state['DiscardPendingCall'] = $false
+                                        return [long]([AllPhp.RandomRuntime.PhpRandomOps]::NextInt($rNat))
+                                    }
+                                    if ($mLow -ceq 'nextfloat' -and $nFArgs -eq 0) {
+                                        if ([object]::ReferenceEquals($node, $state['DiscardReturnTarget'])) { $state['DiscardReturnTarget'] = $null }
+                                        $state['DiscardPendingCall'] = $false
+                                        return [double]([AllPhp.RandomRuntime.PhpRandomOps]::NextFloat($rNat))
+                                    }
+                                    if ($mLow -ceq 'getint' -and $nFArgs -eq 2) {
+                                        $fa0 = Invoke-PhpExpr $fastRndRawArgs[0]; $fa1 = Invoke-PhpExpr $fastRndRawArgs[1]
+                                        if (($fa0 -is [long]) -and ($fa1 -is [long]) -and $fa1 -ge $fa0) {
+                                            if ([object]::ReferenceEquals($node, $state['DiscardReturnTarget'])) { $state['DiscardReturnTarget'] = $null }
+                                            $state['DiscardPendingCall'] = $false
+                                            return [long]([AllPhp.RandomRuntime.PhpRandomOps]::RangeInt($rNat, $fa0, $fa1, $true))
+                                        }
+                                        $isDiscM = [object]::ReferenceEquals($node, $state['DiscardReturnTarget'])
+                                        if ($isDiscM) { $state['DiscardReturnTarget'] = $null }
+                                        $oldML = $state.Line; if ($node.PSObject.Properties['Line'] -and $null -ne $node.Line -and [long]$node.Line -gt 0) { $state.Line = [long]$node.Line }
+                                        $state['DiscardPendingCall'] = $isDiscM
+                                        try { return (Invoke-PhpMethod $fastBaseObj $fMethodName @($fa0, $fa1)) }
+                                        finally { $state['DiscardPendingCall'] = $false; $state.Line = $oldML }
+                                    }
+                                    if ($mLow -ceq 'getbytes' -and $nFArgs -eq 1) {
+                                        $fa0 = Invoke-PhpExpr $fastRndRawArgs[0]
+                                        if (($fa0 -is [long]) -and $fa0 -ge 1 -and $fa0 -le [int]::MaxValue) {
+                                            if ([object]::ReferenceEquals($node, $state['DiscardReturnTarget'])) { $state['DiscardReturnTarget'] = $null }
+                                            $state['DiscardPendingCall'] = $false
+                                            return [AllPhp.ByteValues.PhpBytes]::FromBytes([AllPhp.RandomRuntime.PhpRandomOps]::GetBytes($rNat, [int]$fa0))
+                                        }
+                                        $isDiscM = [object]::ReferenceEquals($node, $state['DiscardReturnTarget'])
+                                        if ($isDiscM) { $state['DiscardReturnTarget'] = $null }
+                                        $oldML = $state.Line; if ($node.PSObject.Properties['Line'] -and $null -ne $node.Line -and [long]$node.Line -gt 0) { $state.Line = [long]$node.Line }
+                                        $state['DiscardPendingCall'] = $isDiscM
+                                        try { return (Invoke-PhpMethod $fastBaseObj $fMethodName @($fa0)) }
+                                        finally { $state['DiscardPendingCall'] = $false; $state.Line = $oldML }
+                                    }
+                                    if ($mLow -ceq 'getfloat' -and $nFArgs -eq 2) {
+                                        $fa0 = Invoke-PhpExpr $fastRndRawArgs[0]; $fa1 = Invoke-PhpExpr $fastRndRawArgs[1]
+                                        if (($fa0 -is [double] -or $fa0 -is [long]) -and ($fa1 -is [double] -or $fa1 -is [long])) {
+                                            $d0 = [double]$fa0; $d1 = [double]$fa1
+                                            if (-not [double]::IsNaN($d0) -and -not [double]::IsInfinity($d0) -and
+                                                -not [double]::IsNaN($d1) -and -not [double]::IsInfinity($d1) -and $d1 -gt $d0) {
+                                                if ([object]::ReferenceEquals($node, $state['DiscardReturnTarget'])) { $state['DiscardReturnTarget'] = $null }
+                                                $state['DiscardPendingCall'] = $false
+                                                return [double]([AllPhp.RandomRuntime.PhpRandomOps]::GetFloat($rNat, $d0, $d1, 0))
+                                            }
+                                        }
+                                        $isDiscM = [object]::ReferenceEquals($node, $state['DiscardReturnTarget'])
+                                        if ($isDiscM) { $state['DiscardReturnTarget'] = $null }
+                                        $oldML = $state.Line; if ($node.PSObject.Properties['Line'] -and $null -ne $node.Line -and [long]$node.Line -gt 0) { $state.Line = [long]$node.Line }
+                                        $state['DiscardPendingCall'] = $isDiscM
+                                        try { return (Invoke-PhpMethod $fastBaseObj $fMethodName @($fa0, $fa1)) }
+                                        finally { $state['DiscardPendingCall'] = $false; $state.Line = $oldML }
+                                    }
+                                    if ($mLow -ceq 'shufflebytes' -and $nFArgs -eq 1) {
+                                        $fa0 = Invoke-PhpExpr $fastRndRawArgs[0]
+                                        if ($fa0 -is [AllPhp.ByteValues.PhpBytes]) {
+                                            if ([object]::ReferenceEquals($node, $state['DiscardReturnTarget'])) { $state['DiscardReturnTarget'] = $null }
+                                            $state['DiscardPendingCall'] = $false
+                                            return [AllPhp.ByteValues.PhpBytes]::FromBytes([AllPhp.RandomRuntime.PhpRandomOps]::ShuffleBytes($rNat, $fa0.ToArray()))
+                                        }
+                                        $isDiscM = [object]::ReferenceEquals($node, $state['DiscardReturnTarget'])
+                                        if ($isDiscM) { $state['DiscardReturnTarget'] = $null }
+                                        $oldML = $state.Line; if ($node.PSObject.Properties['Line'] -and $null -ne $node.Line -and [long]$node.Line -gt 0) { $state.Line = [long]$node.Line }
+                                        $state['DiscardPendingCall'] = $isDiscM
+                                        try { return (Invoke-PhpMethod $fastBaseObj $fMethodName @($fa0)) }
+                                        finally { $state['DiscardPendingCall'] = $false; $state.Line = $oldML }
+                                    }
+                                } else {
+                                    $mLow = [AllPhp.ValidTextSymbols.Comparers]::LowerAscii($fMethodName)
+                                    if (($mLow -ceq 'nextint' -and $nFArgs -eq 0) -or ($mLow -ceq 'nextfloat' -and $nFArgs -eq 0)) {
+                                        if ([object]::ReferenceEquals($node, $state['DiscardReturnTarget'])) { $state['DiscardReturnTarget'] = $null }
+                                        $state['DiscardPendingCall'] = $false
+                                        $oldUL = $state.Line
+                                        $callLine = if ($node.PSObject.Properties['Line'] -and $null -ne $node.Line -and [long]$node.Line -gt 0) { [long]$node.Line } else { $oldUL }
+                                        $state.Line = $callLine
+                                        $uFrame = [pscustomobject]@{
+                                            Name=('Random\Randomizer->' + $fMethodName); Line=$callLine; SourcePath=$state.ScriptName; Args=@()
+                                            IsUserFrame=$true; IsInternalCallback=$false; PassedArgs=@(); ParamNames=@(); ParamDefs=@()
+                                            Object=$fastBaseObj; LocalVars=$state.Vars
+                                        }
+                                        $uIdx = $state.CallStack.Count
+                                        [void]$state.CallStack.Add($uFrame)
+                                        try {
+                                            if ($mLow -ceq 'nextint') {
+                                                [byte[]]$chunk = Read-PhpUserRandomRawBytes $rEngObj
+                                                $len = [Math]::Min($chunk.Length, 8)
+                                                $buf8 = [byte[]]::new(8)
+                                                [System.Buffer]::BlockCopy($chunk, 0, $buf8, 0, $len)
+                                                [uint64]$raw = [AllPhp.RandomRuntime.ByteHelpers]::ReadUInt64LE($buf8, 0)
+                                                return [long]($raw -shr 1)
+                                            }
+                                            [uint64]$u64 = Invoke-PhpUserRandomU64 $rEngObj
+                                            return [double]([double]($u64 -shr 11) * (1.0 / 9007199254740992.0))
+                                        } finally {
+                                            if ($state.CallStack.Count -gt $uIdx) { $state.CallStack.RemoveAt($uIdx) }
+                                            $state.Line = $oldUL
+                                        }
+                                    }
+                                    if ($mLow -ceq 'getint' -and $nFArgs -eq 2) {
+                                        $fa0 = Invoke-PhpExpr $fastRndRawArgs[0]; $fa1 = Invoke-PhpExpr $fastRndRawArgs[1]
+                                        if (($fa0 -is [long]) -and ($fa1 -is [long]) -and $fa1 -ge $fa0) {
+                                            if ([object]::ReferenceEquals($node, $state['DiscardReturnTarget'])) { $state['DiscardReturnTarget'] = $null }
+                                            $state['DiscardPendingCall'] = $false
+                                            $oldUL = $state.Line
+                                            $callLine = if ($node.PSObject.Properties['Line'] -and $null -ne $node.Line -and [long]$node.Line -gt 0) { [long]$node.Line } else { $oldUL }
+                                            $state.Line = $callLine
+                                            $uFrame = [pscustomobject]@{
+                                                Name=('Random\Randomizer->' + $fMethodName); Line=$callLine; SourcePath=$state.ScriptName; Args=@($fa0, $fa1)
+                                                IsUserFrame=$true; IsInternalCallback=$false; PassedArgs=@(); ParamNames=@(); ParamDefs=@()
+                                                Object=$fastBaseObj; LocalVars=$state.Vars
+                                            }
+                                            $uIdx = $state.CallStack.Count
+                                            [void]$state.CallStack.Add($uFrame)
+                                            try { return (Invoke-PhpUserRangeInt $rEngObj $fa0 $fa1) }
+                                            finally {
+                                                if ($state.CallStack.Count -gt $uIdx) { $state.CallStack.RemoveAt($uIdx) }
+                                                $state.Line = $oldUL
+                                            }
+                                        }
+                                        $isDiscM = [object]::ReferenceEquals($node, $state['DiscardReturnTarget'])
+                                        if ($isDiscM) { $state['DiscardReturnTarget'] = $null }
+                                        $oldML = $state.Line; if ($node.PSObject.Properties['Line'] -and $null -ne $node.Line -and [long]$node.Line -gt 0) { $state.Line = [long]$node.Line }
+                                        $state['DiscardPendingCall'] = $isDiscM
+                                        try { return (Invoke-PhpMethod $fastBaseObj $fMethodName @($fa0, $fa1)) }
+                                        finally { $state['DiscardPendingCall'] = $false; $state.Line = $oldML }
+                                    }
+                                    if ($mLow -ceq 'getbytes' -and $nFArgs -eq 1) {
+                                        $fa0 = Invoke-PhpExpr $fastRndRawArgs[0]
+                                        if (($fa0 -is [long]) -and $fa0 -ge 1 -and $fa0 -le [int]::MaxValue) {
+                                            if ([object]::ReferenceEquals($node, $state['DiscardReturnTarget'])) { $state['DiscardReturnTarget'] = $null }
+                                            $state['DiscardPendingCall'] = $false
+                                            $oldUL = $state.Line
+                                            $callLine = if ($node.PSObject.Properties['Line'] -and $null -ne $node.Line -and [long]$node.Line -gt 0) { [long]$node.Line } else { $oldUL }
+                                            $state.Line = $callLine
+                                            $uFrame = [pscustomobject]@{
+                                                Name=('Random\Randomizer->' + $fMethodName); Line=$callLine; SourcePath=$state.ScriptName; Args=@($fa0)
+                                                IsUserFrame=$true; IsInternalCallback=$false; PassedArgs=@(); ParamNames=@(); ParamDefs=@()
+                                                Object=$fastBaseObj; LocalVars=$state.Vars
+                                            }
+                                            $uIdx = $state.CallStack.Count
+                                            [void]$state.CallStack.Add($uFrame)
+                                            try {
+                                                $needLen = [int]$fa0
+                                                $resBuf = [byte[]]::new($needLen)
+                                                $pos = 0
+                                                while ($pos -lt $needLen) {
+                                                    [byte[]]$chunk = Read-PhpUserRandomRawBytes $rEngObj
+                                                    $take = [Math]::Min([Math]::Min($chunk.Length, 8), $needLen - $pos)
+                                                    [System.Buffer]::BlockCopy($chunk, 0, $resBuf, $pos, $take)
+                                                    $pos += $take
+                                                }
+                                                return [AllPhp.ByteValues.PhpBytes]::FromBytes($resBuf)
+                                            } finally {
+                                                if ($state.CallStack.Count -gt $uIdx) { $state.CallStack.RemoveAt($uIdx) }
+                                                $state.Line = $oldUL
+                                            }
+                                        }
+                                        $isDiscM = [object]::ReferenceEquals($node, $state['DiscardReturnTarget'])
+                                        if ($isDiscM) { $state['DiscardReturnTarget'] = $null }
+                                        $oldML = $state.Line; if ($node.PSObject.Properties['Line'] -and $null -ne $node.Line -and [long]$node.Line -gt 0) { $state.Line = [long]$node.Line }
+                                        $state['DiscardPendingCall'] = $isDiscM
+                                        try { return (Invoke-PhpMethod $fastBaseObj $fMethodName @($fa0)) }
+                                        finally { $state['DiscardPendingCall'] = $false; $state.Line = $oldML }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1910,6 +2211,9 @@
                             return [long]$state.SourceUnitArtifacts[$state.ActiveSourceUnit].CompilerHaltOffset
                         }
                         if ($state.Constants.ContainsKey($constantName)) {
+                            if ($constantName -ceq 'SID' -and ($isCli -or $PhpDiagnostics) -and $state.ContainsKey('SessionSidDeprecated') -and [bool]$state['SessionSidDeprecated']) {
+                                Write-PhpDiagnostic 8192 'Constant SID is deprecated since 8.4, as GET/POST sessions were deprecated'
+                            }
                             if ($state.ConstantAttributes.ContainsKey($constantName)) {
                                 Invoke-PhpDeprecatedAttributeEmit $state.ConstantAttributes[$constantName] $null ('Constant ' + $constantName) '' ('const:' + $constantName)
                             }
@@ -1918,6 +2222,15 @@
                         if ($phpConstants.ContainsKey($constantName)) {
                             if ($constantName -ceq 'E_STRICT' -and ($isCli -or $PhpDiagnostics)) {
                                 Write-PhpDiagnostic 8192 'Constant E_STRICT is deprecated since 8.4, the error level was removed'
+                            }
+                            if ($constantName -ceq 'MT_RAND_PHP' -and ($isCli -or $PhpDiagnostics)) {
+                                Write-PhpDiagnostic 8192 'Constant MT_RAND_PHP is deprecated since 8.3, as it uses a biased non-standard variant of Mt19937'
+                            }
+                            if (($constantName -ceq 'FILTER_SANITIZE_STRING' -or $constantName -ceq 'FILTER_SANITIZE_STRIPPED') -and ($isCli -or $PhpDiagnostics)) {
+                                Write-PhpDiagnostic 8192 ('Constant ' + $constantName + ' is deprecated since 8.1, use htmlspecialchars() instead')
+                            }
+                            if (($constantName -ceq 'ENCHANT_MYSPELL' -or $constantName -ceq 'ENCHANT_ISPELL') -and ($isCli -or $PhpDiagnostics)) {
+                                Write-PhpDiagnostic 8192 ('Constant ' + $constantName + ' is deprecated since 8.0, as enchant_broker_get_dict_path() and enchant_broker_set_dict_path() are deprecated')
                             }
                             return (ConvertTo-PhpOwnedValue $phpConstants[$constantName])
                         }
@@ -2575,7 +2888,7 @@
                         $dvNameUpd = Resolve-PhpDynamicVariableName $updTarget
                         $updTarget = [pscustomobject]@{ Kind='dynamic_variable'; NameExpr=[pscustomobject]@{ Kind='literal'; Value=(To-PhpBytes $dvNameUpd) } }
                     }
-                    if ($updTarget.Kind -ceq 'variable' -and $updTarget.Name -cne 'this' -and $updTarget.Name -cnotin @('GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and $state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0 -and $state.Vars.ContainsKey($updTarget.Name)) {
+                    if ($updTarget.Kind -ceq 'variable' -and $updTarget.Name -cne 'this' -and $updTarget.Name -cnotin @('GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','_SESSION') -and $state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0 -and $state.Vars.ContainsKey($updTarget.Name)) {
                         $uCur = $state.Vars[$updTarget.Name]
                         if ($uCur -is [long]) {
                             if ($node.Op -ceq '++' -and $uCur -lt [long]::MaxValue) {
@@ -2915,7 +3228,11 @@
                                     if ($rawEl -is [pscustomobject] -and $rawEl.PSObject.Properties['PhpType'] -and $rawEl.PhpType -ceq 'array') {
                                         $rawEl = Copy-PhpValue $rawEl
                                     } elseif ($rawEl -is [string]) {
-                                        $rawEl = [AllPhp.ByteValues.PhpBytes]::FromUtf8($rawEl)
+                                        if ([bool]$state['SourceIsRawBytes'] -or (-not [string]::IsNullOrEmpty([string]$state['SourceInternalEncoding']) -and [string]$state['SourceInternalEncoding'] -cne 'UTF-8')) {
+                                            $rawEl = [AllPhp.ByteValues.PhpBytes]::FromBytes((ConvertTo-PhpLiteralBytes $rawEl))
+                                        } else {
+                                            $rawEl = [AllPhp.ByteValues.PhpBytes]::FromUtf8($rawEl)
+                                        }
                                     }
                                     if ($sk.IsInteger) {
                                         $ni = [long]$array.NextIndex
@@ -3068,7 +3385,7 @@
                                         if ($state.Globals.ContainsKey($varName)) { $removedVal = $state.Globals[$varName] }
                                         [void]$state.Globals.Remove($varName)
                                     }
-                                } elseif ($varName -cin @('_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and -not $state.Vars.ContainsKey($varName)) {
+                                } elseif ($varName -cin @('_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','_SESSION') -and -not $state.Vars.ContainsKey($varName)) {
                                     if ($state.Globals.ContainsKey($varName)) { $removedVal = $state.Globals[$varName] }
                                     [void]$state.Globals.Remove($varName)
                                 } elseif ($state.StaticBindings.Contains($varName)) {
@@ -3165,7 +3482,7 @@
                                     $canWarnFalseToArr = $true
                                     $uVarName = if ($walkNode.Kind -ceq 'variable') { $walkNode.Name } else { Resolve-PhpDynamicVariableName $walkNode }
                                     $uVarFound = $false
-                                    if ($state.GlobalBindings.Contains($uVarName) -or ($uVarName -cin @('_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and -not $state.Vars.ContainsKey($uVarName))) {
+                                    if ($state.GlobalBindings.Contains($uVarName) -or ($uVarName -cin @('_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','_SESSION') -and -not $state.Vars.ContainsKey($uVarName))) {
                                         $uVarFound = $state.Globals.ContainsKey($uVarName)
                                         if ($uVarFound) { $array = $state.Globals[$uVarName] }
                                     } elseif ($state.StaticBindings.Contains($uVarName)) {
@@ -3178,7 +3495,7 @@
                                         if ($uVarFound) { $array = $state.Vars[$uVarName] }
                                     }
                                     if (-not $uVarFound) {
-                                        $uVarLabel = if ($uVarName -cin @('_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','GLOBALS')) { 'Undefined global variable $' } else { 'Undefined variable $' }
+                                        $uVarLabel = if ($uVarName -cin @('_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','_SESSION','GLOBALS')) { 'Undefined global variable $' } else { 'Undefined variable $' }
                                         Write-PhpDiagnostic 2 ($uVarLabel + $uVarName)
                                         continue
                                     }
@@ -3245,10 +3562,16 @@
                                         }
                                         Throw-PhpError 'Error' 'Cannot unset string offsets'
                                     }
-                                    if ((Is-PhpObject $array) -and -not ($state.PreludeLoaded -and (Test-PhpInstanceOf $array.Class 'ArrayAccess'))) {
+                                    if ((Is-PhpObject $array) -and -not (Test-PhpSxeObject $array) -and -not ($state.PreludeLoaded -and (Test-PhpInstanceOf $array.Class 'ArrayAccess'))) {
                                         Throw-PhpError 'Error' ('Cannot use object of type ' + (Format-PhpClassDisplayName $array.Class) + ' as array')
                                     }
                                     if ($isFinalUnset) {
+                                        if (Test-PhpSxeObject $array) {
+                                            $idxKey = Invoke-PhpExpr $stepNode.Key
+                                            Remove-PhpSxeIndex $array $idxKey
+                                            $unsetStepDone = $true
+                                            break
+                                        }
                                         if ((Is-PhpObject $array) -and $state.PreludeLoaded -and (Test-PhpInstanceOf $array.Class 'ArrayAccess')) {
                                             $idxKey = Invoke-PhpExpr $stepNode.Key
                                             [void](Invoke-PhpMethod $array 'offsetUnset' @($idxKey))
@@ -3275,7 +3598,10 @@
                                     } else {
                                         if ($null -eq $stepNode.Key) { Throw-PhpRuntimeFatalError 'Cannot use [] for reading' 'ALL PHP: Cannot read an empty [] index' }
                                         $stepKey = Invoke-PhpExpr $stepNode.Key
-                                        if ((Is-PhpObject $array) -and $state.PreludeLoaded -and (Test-PhpInstanceOf $array.Class 'ArrayAccess')) {
+                                        if (Test-PhpSxeObject $array) {
+                                            $array = Get-PhpSxeIndexValue $array $stepKey
+                                            if ($null -eq $array) { $unsetStepDone = $true; break }
+                                        } elseif ((Is-PhpObject $array) -and $state.PreludeLoaded -and (Test-PhpInstanceOf $array.Class 'ArrayAccess')) {
                                             $ogU = Find-OptionalPhpMethod $array.Class 'offsetGet'
                                             if ((Test-PhpInstanceOf $array.Class 'ArrayObject') -and ($null -eq $ogU -or $ogU.Owner -ieq 'ArrayObject')) {
                                                 if ((Is-PhpArray $stepKey) -or ((Is-PhpObject $stepKey) -and -not ($stepKey.PSObject.Properties['IsPhpResource'] -and [bool]$stepKey.IsPhpResource))) {
@@ -3331,7 +3657,15 @@
                                     $declared=Find-PhpPropertyForScope $object.Class $propName $false
                                 }
                                 if ($null -ne $declared -and (($declared.PSObject.Properties['GetHook'] -and $null -ne $declared.GetHook) -or ($declared.PSObject.Properties['SetHook'] -and $null -ne $declared.SetHook))) {
+                                    if ($declared.Owner -ceq 'XMLReader') {
+                                        Throw-PhpError 'Error' ('Cannot unset ' + (Format-PhpClassDisplayName $object.Class) + '::$' + $propName)
+                                    }
                                     Throw-PhpError 'Error' ('Cannot unset hooked property ' + (Format-PhpClassDisplayName $object.Class) + '::$' + $propName)
+                                }
+                                if ($null -eq $declared -and (Test-PhpSxeObject $object)) {
+                                    $sxU = Get-PhpSxeState $object
+                                    if ($null -ne $sxU) { $sxU.UnsetProperty($propName) }
+                                    continue
                                 }
                                 $storageObj = Ensure-PhpPropertyTargetReady $object $declared $propName 'unset'
                                 if ($null -eq $declared -and $storageObj.Class -ne 'stdClass' -and -not (Test-PhpNameEqual $storageObj.Class $object.Class)) {
@@ -3869,9 +4203,20 @@
                     $value = Invoke-PhpExpr $node.Arg
                     switch ($node.Op) {
                         '!' { return (-not (Is-Truthy $value)) }
-                        '+' { return (Convert-PhpUnaryNumericOperand $value '+') }
-                        '-' { return (Php-Neg (Convert-PhpUnaryNumericOperand $value '-')) }
-                        '~' { if (Is-PhpStringValue $value) { return (To-PhpBytes $value).BitwiseNot() };return [long](-bnot (ConvertTo-PhpModOperandInt (Convert-PhpUnaryNumericOperand $value '~'))) }
+                        '+' {
+                            if (Test-PhpBcMathNumber $value) { return (Invoke-PhpBcMathUnaryOp $value '+') }
+                            if (Test-PhpGmpObject $value) { return (Invoke-PhpGmpUnaryOp $value '+') }
+                            return (Convert-PhpUnaryNumericOperand $value '+')
+                        }
+                        '-' {
+                            if (Test-PhpBcMathNumber $value) { return (Invoke-PhpBcMathUnaryOp $value '-') }
+                            if (Test-PhpGmpObject $value) { return (Invoke-PhpGmpUnaryOp $value '-') }
+                            return (Php-Neg (Convert-PhpUnaryNumericOperand $value '-'))
+                        }
+                        '~' {
+                            if (Test-PhpGmpObject $value) { return (Invoke-PhpGmpUnaryOp $value '~') }
+                            if (Is-PhpStringValue $value) { return (To-PhpBytes $value).BitwiseNot() };return [long](-bnot (ConvertTo-PhpModOperandInt (Convert-PhpUnaryNumericOperand $value '~')))
+                        }
                     }
                 }
                 'ternary' {
@@ -3997,7 +4342,11 @@
                         }
                         $stepRes = switch ($curOp) {
                             'xor' { ([bool](Is-Truthy $a) -ne [bool](Is-Truthy $b)) }
-                            '**' { $nums = Convert-PhpBinaryNumericOperands $a $b '**'; (Php-Pow $nums[0] $nums[1]) }
+                            '**' {
+                                if ((Test-PhpBcMathNumber $a) -or (Test-PhpBcMathNumber $b)) { Invoke-PhpBcMathBinaryOp $a $b '**' }
+                                elseif ((Test-PhpGmpObject $a) -or (Test-PhpGmpObject $b)) { Invoke-PhpGmpBinaryOp $a $b '**' }
+                                else { $nums = Convert-PhpBinaryNumericOperands $a $b '**'; (Php-Pow $nums[0] $nums[1]) }
+                            }
                             '.' {
                                 $ba = To-PhpBytes $a
                                 $bb = To-PhpBytes $b
@@ -4022,15 +4371,35 @@
                                         }
                                     }
                                     $union
+                                } elseif ((Test-PhpBcMathNumber $a) -or (Test-PhpBcMathNumber $b)) {
+                                    Invoke-PhpBcMathBinaryOp $a $b '+'
+                                } elseif ((Test-PhpGmpObject $a) -or (Test-PhpGmpObject $b)) {
+                                    Invoke-PhpGmpBinaryOp $a $b '+'
                                 } else {
                                     $nums = Convert-PhpBinaryNumericOperands $a $b '+'
                                     (Php-Add $nums[0] $nums[1])
                                 }
                             }
-                            '-' { $nums = Convert-PhpBinaryNumericOperands $a $b '-'; (Php-Sub $nums[0] $nums[1]) }
-                            '*' { $nums = Convert-PhpBinaryNumericOperands $a $b '*'; (Php-Mul $nums[0] $nums[1]) }
-                            '/' { $nums = Convert-PhpBinaryNumericOperands $a $b '/'; (Php-Div $nums[0] $nums[1]) }
-                            '%' { Assert-PhpBinaryNumericOperands $a $b '%'; (Php-Mod $a $b) }
+                            '-' {
+                                if ((Test-PhpBcMathNumber $a) -or (Test-PhpBcMathNumber $b)) { Invoke-PhpBcMathBinaryOp $a $b '-' }
+                                elseif ((Test-PhpGmpObject $a) -or (Test-PhpGmpObject $b)) { Invoke-PhpGmpBinaryOp $a $b '-' }
+                                else { $nums = Convert-PhpBinaryNumericOperands $a $b '-'; (Php-Sub $nums[0] $nums[1]) }
+                            }
+                            '*' {
+                                if ((Test-PhpBcMathNumber $a) -or (Test-PhpBcMathNumber $b)) { Invoke-PhpBcMathBinaryOp $a $b '*' }
+                                elseif ((Test-PhpGmpObject $a) -or (Test-PhpGmpObject $b)) { Invoke-PhpGmpBinaryOp $a $b '*' }
+                                else { $nums = Convert-PhpBinaryNumericOperands $a $b '*'; (Php-Mul $nums[0] $nums[1]) }
+                            }
+                            '/' {
+                                if ((Test-PhpBcMathNumber $a) -or (Test-PhpBcMathNumber $b)) { Invoke-PhpBcMathBinaryOp $a $b '/' }
+                                elseif ((Test-PhpGmpObject $a) -or (Test-PhpGmpObject $b)) { Invoke-PhpGmpBinaryOp $a $b '/' }
+                                else { $nums = Convert-PhpBinaryNumericOperands $a $b '/'; (Php-Div $nums[0] $nums[1]) }
+                            }
+                            '%' {
+                                if ((Test-PhpBcMathNumber $a) -or (Test-PhpBcMathNumber $b)) { Invoke-PhpBcMathBinaryOp $a $b '%' }
+                                elseif ((Test-PhpGmpObject $a) -or (Test-PhpGmpObject $b)) { Invoke-PhpGmpBinaryOp $a $b '%' }
+                                else { Assert-PhpBinaryNumericOperands $a $b '%'; (Php-Mod $a $b) }
+                            }
                             '==' { (Php-Equal $a $b $false) }
                             '!=' { (-not (Php-Equal $a $b $false)) }
                             '<>' { (-not (Php-Equal $a $b $false)) }
@@ -4041,24 +4410,33 @@
                             '>' { (Test-PhpRelation $a $b '>') }
                             '>=' { (Test-PhpRelation $a $b '>=') }
                             '<=>' { $spCmp = Compare-Values $a $b; if ($spCmp -eq [int]::MaxValue) { [long]1 } else { [long]$spCmp } }
-                            '<<' { Assert-PhpBinaryNumericOperands $a $b '<<'; (Php-Shift $a $b $true) }
-                            '>>' { Assert-PhpBinaryNumericOperands $a $b '>>'; (Php-Shift $a $b $false) }
+                            '<<' {
+                                if ((Test-PhpGmpObject $a) -or (Test-PhpGmpObject $b)) { Invoke-PhpGmpBinaryOp $a $b '<<' }
+                                else { Assert-PhpBinaryNumericOperands $a $b '<<'; (Php-Shift $a $b $true) }
+                            }
+                            '>>' {
+                                if ((Test-PhpGmpObject $a) -or (Test-PhpGmpObject $b)) { Invoke-PhpGmpBinaryOp $a $b '>>' }
+                                else { Assert-PhpBinaryNumericOperands $a $b '>>'; (Php-Shift $a $b $false) }
+                            }
                             '&' {
-                                if ((Is-PhpStringValue $a) -and (Is-PhpStringValue $b)) { (To-PhpBytes $a).Bitwise((To-PhpBytes $b),[char]'&') }
+                                if ((Test-PhpGmpObject $a) -or (Test-PhpGmpObject $b)) { Invoke-PhpGmpBinaryOp $a $b '&' }
+                                elseif ((Is-PhpStringValue $a) -and (Is-PhpStringValue $b)) { (To-PhpBytes $a).Bitwise((To-PhpBytes $b),[char]'&') }
                                 else {
                                     Assert-PhpBinaryNumericOperands $a $b '&'
                                     [long]((ConvertTo-PhpModOperandInt $a) -band (ConvertTo-PhpModOperandInt $b))
                                 }
                             }
                             '|' {
-                                if ((Is-PhpStringValue $a) -and (Is-PhpStringValue $b)) { (To-PhpBytes $a).Bitwise((To-PhpBytes $b),[char]'|') }
+                                if ((Test-PhpGmpObject $a) -or (Test-PhpGmpObject $b)) { Invoke-PhpGmpBinaryOp $a $b '|' }
+                                elseif ((Is-PhpStringValue $a) -and (Is-PhpStringValue $b)) { (To-PhpBytes $a).Bitwise((To-PhpBytes $b),[char]'|') }
                                 else {
                                     Assert-PhpBinaryNumericOperands $a $b '|'
                                     [long]((ConvertTo-PhpModOperandInt $a) -bor (ConvertTo-PhpModOperandInt $b))
                                 }
                             }
                             '^' {
-                                if ((Is-PhpStringValue $a) -and (Is-PhpStringValue $b)) { (To-PhpBytes $a).Bitwise((To-PhpBytes $b),[char]'^') }
+                                if ((Test-PhpGmpObject $a) -or (Test-PhpGmpObject $b)) { Invoke-PhpGmpBinaryOp $a $b '^' }
+                                elseif ((Is-PhpStringValue $a) -and (Is-PhpStringValue $b)) { (To-PhpBytes $a).Bitwise((To-PhpBytes $b),[char]'^') }
                                 else {
                                     Assert-PhpBinaryNumericOperands $a $b '^'
                                     [long]((ConvertTo-PhpModOperandInt $a) -bxor (ConvertTo-PhpModOperandInt $b))
@@ -4148,7 +4526,7 @@
                     [void](Reclaim-PhpUnreachableObjects $null $null $false $true)
                 } elseif (([bool]$state['HasDestructibleTracked'] -or $state.TrackedObjects.Count -le 64) -and
                     ([bool]$state['HasDestructibleTracked'] -or $state.ActiveWeakMaps.Count -gt 0 -or $state.WeakRefSingletons.Count -gt 0 -or $hadCompoundOld -or [long]$state['ObjAllocCount'] -ne [long]$state['LastAutoReclaimAlloc'] -or [long]$state['LastGcCollected'] -ne 0) -and
-                    $state.ReferenceTemporaryRoots.Count -eq 0 -and ($hadCompoundOld -or [long]$state['ObjAllocCount'] -ne $prevAlloc)) {
+                    $state.ReferenceTemporaryRoots.Count -le [int]$state['ForeachTempRootCount'] -and ($hadCompoundOld -or [long]$state['ObjAllocCount'] -ne $prevAlloc)) {
                     [void](Reclaim-PhpUnreachableObjects $null $null $false (-not ($hadCompoundOld -and $state.TrackedObjects.Count -le 64)))
                 }
             }
@@ -4168,7 +4546,7 @@
                     foreach ($e in $node.Args) { Write-PhpBytes (Invoke-PhpExpr $e) }
                     return
                 }
-                if ($sk -ceq 'assign' -and $node.Op -ceq '=' -and $node.Target.Kind -ceq 'variable' -and $node.Target.Name -cne 'this' -and $node.Target.Name -cnotin @('_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and $state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0) {
+                if ($sk -ceq 'assign' -and $node.Op -ceq '=' -and $node.Target.Kind -ceq 'variable' -and $node.Target.Name -cne 'this' -and $node.Target.Name -cnotin @('_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','_SESSION') -and $state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0) {
                     $state.Steps++
                     if ($null -ne $node.Line) { $state.Line = $node.Line }
                     $prevA = [long]$state['ObjAllocCount']
@@ -4181,7 +4559,7 @@
                                 [void](Reclaim-PhpUnreachableObjects $null $null $false $true)
                             } elseif ([long]$state['ObjAllocCount'] -ne $prevA -and ([bool]$state['HasDestructibleTracked'] -or $state.TrackedObjects.Count -le 64) -and
                                 ([bool]$state['HasDestructibleTracked'] -or $state.ActiveWeakMaps.Count -gt 0 -or $state.WeakRefSingletons.Count -gt 0 -or [long]$state['ObjAllocCount'] -ne [long]$state['LastAutoReclaimAlloc'] -or [long]$state['LastGcCollected'] -ne 0) -and
-                                $state.ReferenceTemporaryRoots.Count -eq 0) {
+                                $state.ReferenceTemporaryRoots.Count -le [int]$state['ForeachTempRootCount']) {
                                 [void](Reclaim-PhpUnreachableObjects $null $null $false $true)
                             }
                         }
@@ -4201,7 +4579,7 @@
                         -not ([bool]$state.GcEnabled -and [long]$state['GcRootBufferCount'] -ge 10000) -and
                         ($state.TrackedObjects.Count -eq 0 -or (-not [bool]$state['HasDestructibleTracked'] -and $state.ActiveWeakMaps.Count -eq 0 -and $state.WeakRefSingletons.Count -eq 0 -and [long]$state['ObjAllocCount'] -eq [long]$state['LastAutoReclaimAlloc'] -and [long]$state['LastGcCollected'] -eq 0))) {
                         $un = $node.Expr.Target.Name
-                        if ($un -cne 'this' -and $un -cnotin @('GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and $state.Vars.ContainsKey($un)) {
+                        if ($un -cne 'this' -and $un -cnotin @('GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','_SESSION') -and $state.Vars.ContainsKey($un)) {
                             $uc = $state.Vars[$un]
                             if ($uc -is [long]) {
                                 if ($node.Expr.Op -ceq '++' -and $uc -lt [long]::MaxValue) {
@@ -4225,7 +4603,7 @@
                                 [void](Reclaim-PhpUnreachableObjects $null $null $false $true)
                             } elseif (([bool]$state['HasDestructibleTracked'] -or $state.TrackedObjects.Count -le 64) -and
                                 ([bool]$state['HasDestructibleTracked'] -or $state.ActiveWeakMaps.Count -gt 0 -or $state.WeakRefSingletons.Count -gt 0 -or [long]$state['ObjAllocCount'] -ne [long]$state['LastAutoReclaimAlloc'] -or [long]$state['LastGcCollected'] -ne 0) -and
-                                $state.ReferenceTemporaryRoots.Count -eq 0) {
+                                $state.ReferenceTemporaryRoots.Count -le [int]$state['ForeachTempRootCount']) {
                                 [void](Reclaim-PhpUnreachableObjects $null $null $false $true)
                             }
                         }
@@ -5192,7 +5570,7 @@
                         if ($null -ne $current) { return }
                         $replacement = Invoke-PhpExpr $node.Value
                         Set-LValue $preTarget $replacement '='
-                        if ($state.TrackedObjects.Count -gt 0 -and $state.ReferenceTemporaryRoots.Count -eq 0) {
+                        if ($state.TrackedObjects.Count -gt 0 -and $state.ReferenceTemporaryRoots.Count -le [int]$state['ForeachTempRootCount']) {
                             Reclaim-PhpUnreachableObjects $null $null $false $true
                         }
                         return
@@ -5206,7 +5584,7 @@
                     }
                     $hadCompoundOld = $true
                     $fastVarName = if ($targetNode.Kind -ceq 'variable') { $targetNode.Name } else { '' }
-                    if ($node.Op -ceq '.=' -and $targetNode.Kind -ceq 'variable' -and $fastVarName -cne 'this' -and $fastVarName -cnotin @('_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and $state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0 -and $state.Vars.ContainsKey($fastVarName)) {
+                    if ($node.Op -ceq '.=' -and $targetNode.Kind -ceq 'variable' -and $fastVarName -cne 'this' -and $fastVarName -cnotin @('_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','_SESSION') -and $state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0 -and $state.Vars.ContainsKey($fastVarName)) {
                         $curConcatBase = $state.Vars[$fastVarName]
                         if ($curConcatBase -is [AllPhp.ByteValues.PhpBytes] -and ($value -is [AllPhp.ByteValues.PhpBytes] -or $value -is [string])) {
                             $addBytes = if ($value -is [AllPhp.ByteValues.PhpBytes]) { $value } else { [AllPhp.ByteValues.PhpBytes]::FromUtf8($value) }
@@ -5217,7 +5595,7 @@
                             return
                         }
                     }
-                    $fastCanDirect = ($node.Op -ceq '=' -and $targetNode.Kind -ceq 'variable' -and $fastVarName -cne 'this' -and $fastVarName -cnotin @('_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and $state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0 -and -not ($value -is [pscustomobject]))
+                    $fastCanDirect = ($node.Op -ceq '=' -and $targetNode.Kind -ceq 'variable' -and $fastVarName -cne 'this' -and $fastVarName -cnotin @('_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','_SESSION') -and $state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0 -and -not ($value -is [pscustomobject]))
                     if ($targetNode.Kind -ceq 'variable') {
                         if ($state.Vars.ContainsKey($fastVarName)) {
                             $postOldVal = $state.Vars[$fastVarName]
@@ -5251,7 +5629,7 @@
                         }
                     }
                     if ($hadCompoundOld -and $node.Op -ceq '=' -and $targetNode.Kind -ceq 'variable' -and
-                        $fastVarName -cne 'this' -and $fastVarName -cnotin @('_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and
+                        $fastVarName -cne 'this' -and $fastVarName -cnotin @('_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','_SESSION') -and
                         $state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0 -and
                         (Is-PhpArray $postOldVal) -and $postOldVal.PSObject.Properties['AllocatedMemoryBytes'] -and
                         [long]$postOldVal.AllocatedMemoryBytes -gt 0 -and
@@ -5265,7 +5643,7 @@
                             [void](Reclaim-PhpUnreachableObjects $null $null $false $true)
                         } elseif (([bool]$state['HasDestructibleTracked'] -or $state.TrackedObjects.Count -le 64) -and
                             ([bool]$state['HasDestructibleTracked'] -or $state.ActiveWeakMaps.Count -gt 0 -or $state.WeakRefSingletons.Count -gt 0 -or $hadCompoundOld -or [long]$state['ObjAllocCount'] -ne [long]$state['LastAutoReclaimAlloc'] -or [long]$state['LastGcCollected'] -ne 0) -and
-                            $state.ReferenceTemporaryRoots.Count -eq 0 -and ($hadCompoundOld -or [long]$state['ObjAllocCount'] -ne $prevAlloc)) {
+                            $state.ReferenceTemporaryRoots.Count -le [int]$state['ForeachTempRootCount'] -and ($hadCompoundOld -or [long]$state['ObjAllocCount'] -ne $prevAlloc)) {
                             [void](Reclaim-PhpUnreachableObjects $null $null $false (-not ($hadCompoundOld -and $state.TrackedObjects.Count -le 64)))
                         }
                     }
@@ -5302,7 +5680,7 @@
                             [void](Reclaim-PhpUnreachableObjects $null $null $false $true)
                         } elseif (([bool]$state['HasDestructibleTracked'] -or $state.TrackedObjects.Count -le 64) -and
                             ([bool]$state['HasDestructibleTracked'] -or $state.ActiveWeakMaps.Count -gt 0 -or $state.WeakRefSingletons.Count -gt 0 -or $reclaimNonDestr -or [long]$state['ObjAllocCount'] -ne [long]$state['LastAutoReclaimAlloc'] -or [long]$state['LastGcCollected'] -ne 0) -and
-                            $state.ReferenceTemporaryRoots.Count -eq 0 -and ([long]$state['ObjAllocCount'] -ne $prevExprAlloc -or $node.Expr.Kind -in @('new','call','method','static_method','invoke','assign_expr','assign_ref','update'))) {
+                            $state.ReferenceTemporaryRoots.Count -le [int]$state['ForeachTempRootCount'] -and ([long]$state['ObjAllocCount'] -ne $prevExprAlloc -or $node.Expr.Kind -in @('new','call','method','static_method','invoke','assign_expr','assign_ref','update'))) {
                             [void](Reclaim-PhpUnreachableObjects $null $null $false (-not $reclaimNonDestr))
                         }
                     }
@@ -5422,7 +5800,7 @@
                             $wBase = $wAssign.Target.Base
                             if ($wBase.Kind -ceq 'variable') {
                                 $wvName = [string]$wBase.Name
-                                if ($wvName -cnotin @('this','GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST')) {
+                                if ($wvName -cnotin @('this','GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','_SESSION')) {
                                     $wvSlot = Get-PhpVariableSlot $wvName
                                     if ($wvSlot.Store.ContainsKey($wvSlot.Key)) {
                                         $candArr = $wvSlot.Store[$wvSlot.Key]
@@ -5571,7 +5949,7 @@
                         $null -ne $node.Test -and $node.Test.Kind -ceq 'update' -and $node.Test.Op -ceq '--' -and
                         -not [bool]$node.Test.Prefix -and $node.Test.Target.Kind -ceq 'variable') {
                         $decVar = [string]$node.Test.Target.Name
-                        if ($decVar -cnotin @('this','GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and
+                        if ($decVar -cnotin @('this','GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','_SESSION') -and
                             $state.Vars.ContainsKey($decVar) -and -not (Is-PhpRefCell $state.Vars[$decVar]) -and ($state.Vars[$decVar] -is [long])) {
                             $decVal = [long]$state.Vars[$decVar]
                             if ($decVal -gt 100 -and ($state.MaxSteps -eq [long]::MaxValue -or ($state.Steps + ($decVal * 3)) -le $state.MaxSteps)) {
@@ -5594,7 +5972,7 @@
                         $state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0) {
                         $fcUpdArr = if ($null -ne $node.Update) { @($node.Update) } else { @() }
                         $fcIName = [string]$node.Test.Left.Name
-                        if ($fcIName -cnotin @('this','GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and
+                        if ($fcIName -cnotin @('this','GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','_SESSION') -and
                             $fcUpdArr.Count -eq 1 -and $fcUpdArr[0].Kind -ceq 'exprstmt' -and $fcUpdArr[0].Expr.Kind -ceq 'update' -and
                             $fcUpdArr[0].Expr.Op -ceq '++' -and $fcUpdArr[0].Expr.Target.Kind -ceq 'variable' -and $fcUpdArr[0].Expr.Target.Name -ceq $fcIName -and
                             $state.Vars.ContainsKey($fcIName) -and -not (Is-PhpRefCell $state.Vars[$fcIName]) -and ($state.Vars[$fcIName] -is [long])) {
@@ -5609,7 +5987,7 @@
                                     }
                                     'variable' {
                                         $vn = [string]$e.Name
-                                        if ([string]::IsNullOrEmpty($vn) -or $vn -ceq $loopVar -or $vn -cin @('this','GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST')) { return $null }
+                                        if ([string]::IsNullOrEmpty($vn) -or $vn -ceq $loopVar -or $vn -cin @('this','GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','_SESSION')) { return $null }
                                         if ($state.Vars.ContainsKey($vn) -and -not (Is-PhpRefCell $state.Vars[$vn]) -and ($state.Vars[$vn] -is [long])) {
                                             return [long]$state.Vars[$vn]
                                         }
@@ -5660,7 +6038,7 @@
                                             }
                                             return $null
                                         }
-                                        if ($e.Kind -ceq 'double_string' -and -not ($e.PSObject.Properties['IsBody'] -and [bool]$e.IsBody) -and -not [bool]$e.Heredoc) {
+                                        if ($e.Kind -ceq 'double_string' -and -not ($e.PSObject.Properties['IsBody'] -and [bool]$e.IsBody) -and -not [bool]$e.Heredoc -and -not [bool]$state['SourceIsRawBytes'] -and ([string]::IsNullOrEmpty([string]$state['SourceInternalEncoding']) -or [string]$state['SourceInternalEncoding'] -ceq 'UTF-8')) {
                                             $rawT = [string]$e.Raw
                                             if ($rawT.Length -ge 2 -and $rawT[0] -eq '"' -and $rawT[$rawT.Length - 1] -eq '"' -and $rawT.IndexOfAny([char[]]@('$','{','\')) -lt 0) {
                                                 return $rawT.Substring(1, $rawT.Length - 2)
@@ -5670,7 +6048,7 @@
                                     }
                                     $getUnsharedArrayVar = {
                                         param([string]$vName)
-                                        if ([string]::IsNullOrEmpty($vName) -or $vName -ceq $fcIName -or $vName -cin @('this','GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST')) { return $null }
+                                        if ([string]::IsNullOrEmpty($vName) -or $vName -ceq $fcIName -or $vName -cin @('this','GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','_SESSION')) { return $null }
                                         if (-not $state.Vars.ContainsKey($vName)) { return $null }
                                         $ao = $state.Vars[$vName]
                                         if ((Is-PhpRefCell $ao) -or -not (Is-PhpArray $ao)) { return $null }
@@ -5689,7 +6067,7 @@
                                             $st0.Value.Arg.Left.Kind -ceq 'variable' -and $st0.Value.Arg.Left.Name -ceq $fcIName) {
                                             $idxVarName = [string]$st0.Target.Name
                                             $chunkSzVal = & $tryEvalPhpConstIntAst $st0.Value.Arg.Right $fcIName
-                                            if ($idxVarName -cne $fcIName -and $idxVarName -cnotin @('this','GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and
+                                            if ($idxVarName -cne $fcIName -and $idxVarName -cnotin @('this','GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','_SESSION') -and
                                                 $null -ne $chunkSzVal -and $chunkSzVal -gt 0) {
                                                 $auxVarName = ''
                                                 $auxKind = ''
@@ -5699,7 +6077,7 @@
                                                     if ($null -ne $stMid -and $stMid.Op -ceq '=' -and $stMid.Target.Kind -ceq 'variable' -and
                                                         $stMid.Value.Kind -ceq 'call') {
                                                         $auxVarName = [string]$stMid.Target.Name
-                                                        if ($auxVarName -cne $fcIName -and $auxVarName -cne $idxVarName -and $auxVarName -cnotin @('this','GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST')) {
+                                                        if ($auxVarName -cne $fcIName -and $auxVarName -cne $idxVarName -and $auxVarName -cnotin @('this','GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','_SESSION')) {
                                                             $mArgs = if ($null -ne $stMid.Value.Args) { @($stMid.Value.Args) } else { @() }
                                                             if ((Test-PhpNameEqual ([string]$stMid.Value.Name) 'base_convert') -and $mArgs.Count -eq 3 -and
                                                                 $mArgs[0].Kind -ceq 'variable' -and $mArgs[0].Name -ceq $fcIName -and
@@ -5846,7 +6224,7 @@
                                             $pcArrName = [string]$pcAsg.Target.Base.Name
                                             $pcArrObj = & $getUnsharedArrayVar $pcArrName
                                             $pcRaw = [string]$pcAsg.Value.Raw
-                                            if ($null -ne $pcArrObj -and $pcRaw.Length -ge 2 -and $pcRaw[0] -eq '"' -and $pcRaw[$pcRaw.Length - 1] -eq '"') {
+                                            if ($null -ne $pcArrObj -and -not [bool]$state['SourceIsRawBytes'] -and ([string]::IsNullOrEmpty([string]$state['SourceInternalEncoding']) -or [string]$state['SourceInternalEncoding'] -ceq 'UTF-8') -and $pcRaw.Length -ge 2 -and $pcRaw[0] -eq '"' -and $pcRaw[$pcRaw.Length - 1] -eq '"') {
                                                 $pcInner = $pcRaw.Substring(1, $pcRaw.Length - 2)
                                                 if ($pcInner.IndexOfAny([char[]]@('{','}','\')) -lt 0) {
                                                     $dPos = $pcInner.IndexOf('$')
@@ -5895,7 +6273,7 @@
                                             $null -ne $pdAsg.Target.NameExpr -and $pdAsg.Target.NameExpr.Kind -ceq 'variable' -and $pdAsg.Target.NameExpr.Name -ceq $fcIName -and
                                             $null -ne $pdAsg.Value -and $pdAsg.Value.Kind -ceq 'literal' -and -not ($pdAsg.Value.Value -is [pscustomobject])) {
                                             $pdObjName = [string]$pdAsg.Target.Base.Name
-                                            if ($pdObjName -cne $fcIName -and $pdObjName -cnotin @('this','GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and
+                                            if ($pdObjName -cne $fcIName -and $pdObjName -cnotin @('this','GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','_SESSION') -and
                                                 $state.Vars.ContainsKey($pdObjName)) {
                                                 $pdObj = $state.Vars[$pdObjName]
                                                 if (-not (Is-PhpRefCell $pdObj) -and (Is-PhpObject $pdObj) -and
@@ -5951,7 +6329,7 @@
                         ($node.Test.Right.Kind -ceq 'literal' -or $node.Test.Right.Kind -ceq 'variable')) {
                         $appUpdArr = if ($null -ne $node.Update) { @($node.Update) } else { @() }
                         $appIName = [string]$node.Test.Left.Name
-                        if ($appIName -cne 'this' -and $appIName -cnotin @('GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and
+                        if ($appIName -cne 'this' -and $appIName -cnotin @('GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','_SESSION') -and
                             $appUpdArr.Count -eq 1 -and $appUpdArr[0].Kind -ceq 'exprstmt' -and $appUpdArr[0].Expr.Kind -ceq 'update' -and
                             $appUpdArr[0].Expr.Op -ceq '++' -and $appUpdArr[0].Expr.Target.Kind -ceq 'variable' -and $appUpdArr[0].Expr.Target.Name -ceq $appIName -and
                             $state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0 -and
@@ -5975,7 +6353,7 @@
                                     if ($null -ne $appAssign -and $appAssign.Op -ceq '.=' -and $appAssign.Target.Kind -ceq 'variable') {
                                         $appStrName = [string]$appAssign.Target.Name
                                         if ($appStrName -cne $appIName -and $appStrName -cne $appLimVar -and
-                                            $appStrName -cne 'this' -and $appStrName -cnotin @('GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and
+                                            $appStrName -cne 'this' -and $appStrName -cnotin @('GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','_SESSION') -and
                                             $state.Vars.ContainsKey($appStrName) -and ($state.Vars[$appStrName] -is [AllPhp.ByteValues.PhpBytes])) {
                                             $dechexUsable = (-not $state.Functions.ContainsKey('dechex') -and -not ($state.ContainsKey('DisabledFunctions') -and $null -ne $state['DisabledFunctions'] -and $state['DisabledFunctions'].Contains('dechex')))
                                             $tryConstLong = $null
@@ -6415,21 +6793,36 @@
                     if ([long]$state['TickInterval'] -eq 0 -and
                         (-not $node.PSObject.Properties['TestPre'] -or $null -eq $node.TestPre -or @($node.TestPre).Count -eq 0) -and
                         $null -ne $node.Test -and $node.Test.Kind -ceq 'binary' -and ($node.Test.Op -ceq '<' -or $node.Test.Op -ceq '<=') -and
-                        $node.Test.Left.Kind -ceq 'variable' -and $node.Test.Right.Kind -ceq 'literal' -and ($node.Test.Right.Value -is [long])) {
+                        $node.Test.Left.Kind -ceq 'variable' -and
+                        (($node.Test.Right.Kind -ceq 'literal' -and ($node.Test.Right.Value -is [long])) -or ($node.Test.Right.Kind -ceq 'variable'))) {
                         $forUpdArr = if ($null -ne $node.Update) { @($node.Update) } else { @() }
                         $forIName = [string]$node.Test.Left.Name
-                        if ($forIName -cne 'this' -and $forIName -cnotin @('GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and
+                        $forRightIsVar = ($node.Test.Right.Kind -ceq 'variable')
+                        $forLimVarName = if ($forRightIsVar) { [string]$node.Test.Right.Name } else { '' }
+                        if ($forIName -cne 'this' -and $forIName -cnotin @('GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','_SESSION') -and
+                            (-not $forRightIsVar -or ($forLimVarName -cne $forIName -and $forLimVarName -cne 'this' -and $forLimVarName -cnotin @('GLOBALS','_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','_SESSION'))) -and
                             $forUpdArr.Count -eq 1 -and $forUpdArr[0].Kind -ceq 'exprstmt' -and $forUpdArr[0].Expr.Kind -ceq 'update' -and
                             $forUpdArr[0].Expr.Op -ceq '++' -and $forUpdArr[0].Expr.Target.Kind -ceq 'variable' -and $forUpdArr[0].Expr.Target.Name -ceq $forIName -and
                             $state.GlobalBindings.Count -eq 0 -and $state.StaticBindings.Count -eq 0 -and
                             $state.Vars.ContainsKey($forIName) -and ($state.Vars[$forIName] -is [long])) {
-                            $forLim = [long]$node.Test.Right.Value
+                            $forLimOk = $true
+                            $forLim = [long]0
+                            if ($forRightIsVar) {
+                                if ($state.Vars.ContainsKey($forLimVarName) -and ($state.Vars[$forLimVarName] -is [long])) {
+                                    $forLim = [long]$state.Vars[$forLimVarName]
+                                } else {
+                                    $forLimOk = $false
+                                }
+                            } else {
+                                $forLim = [long]$node.Test.Right.Value
+                            }
+                            if ($forLimOk) {
                             $forLe = ($node.Test.Op -ceq '<=')
                             $forBody = $node.Body
                             $forStart = [long]$state.Vars[$forIName]
                             $forEndExcl = if ($forLe) { $forLim + 1 } else { $forLim }
                             $forIters = $forEndExcl - $forStart
-                            if ($forIters -ge 1000 -and $state.OutputBuffers.Count -eq 0 -and
+                            if (-not $forRightIsVar -and $forIters -ge 1000 -and $state.OutputBuffers.Count -eq 0 -and
                                 -not [bool]$state['HasDestructibleTracked'] -and $state.ActiveWeakMaps.Count -eq 0 -and
                                 $state.WeakRefSingletons.Count -eq 0 -and $state.MaxSteps -eq [long]::MaxValue) {
                                 $preLoopVars = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
@@ -6571,6 +6964,12 @@
                                     if ($state.GlobalBindings.Count -ne 0 -or $state.StaticBindings.Count -ne 0 -or -not $state.Vars.ContainsKey($forIName)) {
                                         $forNeedFallback = $true; break
                                     }
+                                    if ($forRightIsVar) {
+                                        if (-not $state.Vars.ContainsKey($forLimVarName) -or ($state.Vars[$forLimVarName] -isnot [long])) {
+                                            $forNeedFallback = $true; break
+                                        }
+                                        $forLim = [long]$state.Vars[$forLimVarName]
+                                    }
                                     $curIV = $state.Vars[$forIName]
                                     if ($curIV -isnot [long]) {
                                         $forNeedFallback = $true; break
@@ -6603,6 +7002,7 @@
                                 }
                             } finally { $state.Flow.LoopDepth-- }
                             if (-not $forNeedFallback) { return }
+                            }
                         }
                     }
                     $state.Flow.LoopDepth++
@@ -6722,6 +7122,7 @@
                                 $foreachObjRoot = $state.ReferenceTemporaryRoots.Count
                                 [void]$state.ReferenceTemporaryRoots.Add($iterVal)
                                 [void]$state.ReferenceTemporaryRoots.Add($objIter)
+                                $state['ForeachTempRootCount'] = [int]$state['ForeachTempRootCount'] + 2
                                 $feGenIterId = New-PhpObjectId
                                 $state.Flow.LoopDepth++
                                 try {
@@ -6794,6 +7195,7 @@
                                 } finally {
                                     $state.FreeObjectIds.Push([long]$feGenIterId)
                                     Remove-PhpReferenceTemporaryRoots $foreachObjRoot
+                                    $state['ForeachTempRootCount'] = [Math]::Max(0, [int]$state['ForeachTempRootCount'] - 2)
                                     $state.Flow.LoopDepth--
                                     if ($state.TrackedObjects.Count -gt 0) {
                                         Reclaim-PhpUnreachableObjects $null $null $false $true
@@ -6814,6 +7216,7 @@
                             $foreachObjRoot = $state.ReferenceTemporaryRoots.Count
                             [void]$state.ReferenceTemporaryRoots.Add($iterVal)
                             [void]$state.ReferenceTemporaryRoots.Add($objIter)
+                            $state['ForeachTempRootCount'] = [int]$state['ForeachTempRootCount'] + 2
                             $feGenIterId = New-PhpObjectId
                             $state.Flow.LoopDepth++
                             try {
@@ -6856,6 +7259,7 @@
                             } finally {
                                 $state.FreeObjectIds.Push([long]$feGenIterId)
                                 Remove-PhpReferenceTemporaryRoots $foreachObjRoot
+                                $state['ForeachTempRootCount'] = [Math]::Max(0, [int]$state['ForeachTempRootCount'] - 2)
                                 $state.Flow.LoopDepth--
                                 if ($state.TrackedObjects.Count -gt 0) {
                                     Reclaim-PhpUnreachableObjects $null $null $false $true
@@ -6874,6 +7278,7 @@
                             $foreachObjRoot = $state.ReferenceTemporaryRoots.Count
                             [void]$state.ReferenceTemporaryRoots.Add($iterVal)
                             [void]$state.ReferenceTemporaryRoots.Add($objIter)
+                            $state['ForeachTempRootCount'] = [int]$state['ForeachTempRootCount'] + 2
                             $state.Flow.LoopDepth++
                             try {
                                 [void](Invoke-PhpMethod $objIter 'rewind' @())
@@ -6936,6 +7341,7 @@
                                 }
                             } finally {
                                 Remove-PhpReferenceTemporaryRoots $foreachObjRoot
+                                $state['ForeachTempRootCount'] = [Math]::Max(0, [int]$state['ForeachTempRootCount'] - 2)
                                 $state.Flow.LoopDepth--
                                 if ($state.TrackedObjects.Count -gt 0) {
                                     Reclaim-PhpUnreachableObjects $null $null $false ($state.TrackedObjects.Count -gt 64)
@@ -6950,6 +7356,7 @@
                         $foreachPlainRoot = $state.ReferenceTemporaryRoots.Count
                         [void]$state.ReferenceTemporaryRoots.Add($iterVal)
                         [void]$state.ReferenceTemporaryRoots.Add($objIter)
+                        $state['ForeachTempRootCount'] = [int]$state['ForeachTempRootCount'] + 2
                         $state.Flow.LoopDepth++
                         try {
                             while (-not $state.Flow.Returned -and $null -eq $state.Flow['GotoLabel']) {
@@ -7087,6 +7494,7 @@
                             }
                         } finally {
                             Remove-PhpReferenceTemporaryRoots $foreachPlainRoot
+                            $state['ForeachTempRootCount'] = [Math]::Max(0, [int]$state['ForeachTempRootCount'] - 2)
                             $state.Flow.LoopDepth--
                             if ($state.TrackedObjects.Count -gt 0) {
                                 Reclaim-PhpUnreachableObjects $null $null $false ($state.TrackedObjects.Count -gt 64)
@@ -7133,6 +7541,7 @@
                     $referenceWalkRoot=$state.ReferenceTemporaryRoots.Count
                     if($node.ByReference -or $foreachDestructByRef){[void]$state.ReferenceTemporaryRoots.Add($walkCell)}
                     else{[void]$state.ReferenceTemporaryRoots.Add($walk)}
+                    $state['ForeachTempRootCount'] = [int]$state['ForeachTempRootCount'] + 1
                     $keys=$null;$position=0
                     if(-not$node.ByReference -and -not $foreachDestructByRef){$keys=@($walk.Items.Keys)}
                     $state.Flow.LoopDepth++
@@ -7185,6 +7594,7 @@
                     } finally {
                         if($null-ne$cursor){Remove-PhpLiveIterator $cursor}
                         Remove-PhpReferenceTemporaryRoots $referenceWalkRoot
+                        $state['ForeachTempRootCount'] = [Math]::Max(0, [int]$state['ForeachTempRootCount'] - 1)
                         $state.Flow.LoopDepth--
                         $walk=$null; $arr=$null; $iterVal=$null; $value=$null; $walkCell=$null; $cursor=$null; $entry=$null
                         $feYieldOrExit = ($null -ne $feCaughtErr) -and (((Test-PhpGeneratorYield $feCaughtErr) -or (Test-PhpGeneratorYieldFrom $feCaughtErr)) -or ($isCli -and (Test-PhpCliExit $feCaughtErr)) -or (Test-PhpFiberForceClose $feCaughtErr) -or (Test-PhpGeneratorForceClose $feCaughtErr))
@@ -7216,15 +7626,66 @@
                 $state.Globals[$sgInitName] = New-PhpArray
             }
         }
+        if ($isCli) {
+            $convertCliInputToPhp = $null
+            $convertCliInputToPhp = {
+                param($val)
+                if ($null -eq $val) { return [AllPhp.ByteValues.PhpBytes]::Empty }
+                if ($val -is [long] -or $val -is [int]) { return [long]$val }
+                if ($val -is [bool]) { return [bool]$val }
+                if ($val -is [byte[]]) { return ([AllPhp.ByteValues.PhpBytes]::FromBytes([byte[]]$val)) }
+                if ($val -is [System.Collections.IDictionary]) {
+                    $arrOut = New-PhpArray
+                    foreach ($dk in $val.Keys) {
+                        $convVal = & $convertCliInputToPhp $val[$dk]
+                        if ($dk -is [long] -or $dk -is [int]) {
+                            Set-PhpArrayItem $arrOut ([long]$dk) $convVal $false
+                        } else {
+                            Set-PhpArrayItem $arrOut ([string]$dk) $convVal $false
+                        }
+                    }
+                    return $arrOut
+                }
+                if ($val -is [System.Collections.IList]) {
+                    $arrOut = New-PhpArray
+                    foreach ($item in $val) {
+                        Set-PhpArrayItem $arrOut $null (& $convertCliInputToPhp $item) $true
+                    }
+                    return $arrOut
+                }
+                return (To-PhpBytes ([string]$val))
+            }
+            if ($CliContext.Keys -contains 'GetVars' -and $null -ne $CliContext['GetVars']) {
+                $getPhp = & $convertCliInputToPhp $CliContext['GetVars']
+                if (Is-PhpArray $getPhp) { $state.Globals['_GET'] = $getPhp }
+            }
+            if ($CliContext.Keys -contains 'PostVars' -and $null -ne $CliContext['PostVars']) {
+                $postPhp = & $convertCliInputToPhp $CliContext['PostVars']
+                if (Is-PhpArray $postPhp) { $state.Globals['_POST'] = $postPhp }
+            }
+            if ($CliContext.Keys -contains 'CookieVars' -and $null -ne $CliContext['CookieVars']) {
+                $cookiePhp = & $convertCliInputToPhp $CliContext['CookieVars']
+                if (Is-PhpArray $cookiePhp) { $state.Globals['_COOKIE'] = $cookiePhp }
+            }
+            if ($CliContext.Keys -contains 'FilesVars' -and $null -ne $CliContext['FilesVars']) {
+                $filesPhp = & $convertCliInputToPhp $CliContext['FilesVars']
+                if (Is-PhpArray $filesPhp) { $state.Globals['_FILES'] = $filesPhp }
+            }
+            $reqArr = $state.Globals['_REQUEST']
+            foreach ($srcSg in @('_GET','_POST','_COOKIE')) {
+                $sgObj = $state.Globals[$srcSg]
+                if (Is-PhpArray $sgObj) {
+                    foreach ($rk in $sgObj.Items.Keys) {
+                        $reqKeyVal = if ($rk.IsInteger) { [long]$rk.IntegerValue } else { $rk.BytesValue }
+                        Set-PhpArrayItem $reqArr $reqKeyVal (Copy-PhpValue $sgObj.Items[$rk]) $false
+                    }
+                }
+            }
+        }
         if ($isCli -and ($varsOrderIni -cmatch '[Ss]')) {
             $server = $state.Globals['_SERVER']
             foreach ($evEntry in ([System.Environment]::GetEnvironmentVariables()).GetEnumerator()) {
                 Set-PhpArrayItem $server ([string]$evEntry.Key) (To-PhpBytes ([string]$evEntry.Value)) $false
-            }
-            if ($CliContext.Keys -contains 'ServerVars' -and $null -ne $CliContext['ServerVars']) {
-                foreach ($sk in $CliContext['ServerVars'].Keys) {
-                    Set-PhpArrayItem $server ([string]$sk) (To-PhpBytes ([string]$CliContext['ServerVars'][$sk])) $false
-                }
             }
             if ($CliContext.Keys -contains 'ScriptArguments') {
                 $scriptArguments = @($CliContext['ScriptArguments'])
@@ -7245,11 +7706,54 @@
                 Set-PhpArrayItem $server 'SCRIPT_NAME' (To-PhpBytes $phpSelfVal) $false
                 Set-PhpArrayItem $server 'SCRIPT_FILENAME' (To-PhpBytes $phpSelfVal) $false
             }
+            if ($CliContext.Keys -contains 'ServerVars' -and $null -ne $CliContext['ServerVars']) {
+                foreach ($sk in $CliContext['ServerVars'].Keys) {
+                    Set-PhpArrayItem $server ([string]$sk) (To-PhpBytes ([string]$CliContext['ServerVars'][$sk])) $false
+                }
+            }
         }
         if ($varsOrderIni -cmatch '[Ee]') {
             $envInitArr = $state.Globals['_ENV']
             foreach ($evEntry in ([System.Environment]::GetEnvironmentVariables()).GetEnumerator()) {
                 Set-PhpArrayItem $envInitArr ([string]$evEntry.Key) (To-PhpBytes ([string]$evEntry.Value)) $false
+            }
+        }
+        # Preserve raw superglobal snapshots for filter_input / filter_has_var and apply filter.default if configured
+        $state['FilterInputRaw'] = @{
+            '_GET' = (Copy-PhpValue $state.Globals['_GET'])
+            '_POST' = (Copy-PhpValue $state.Globals['_POST'])
+            '_COOKIE' = (Copy-PhpValue $state.Globals['_COOKIE'])
+            '_ENV' = (Copy-PhpValue $state.Globals['_ENV'])
+            '_SERVER' = (Copy-PhpValue $state.Globals['_SERVER'])
+        }
+        $defFiltCfg = Resolve-PhpDefaultFilterSettings
+        if ($defFiltCfg.Name -cne 'unsafe_raw' -and $defFiltCfg.Name -cne 'raw') {
+            $savedDfScript = $state.ScriptName; $savedDfLine = $state.Line
+            try {
+                $state.ScriptName = 'Unknown'; $state.Line = [long]0
+                Write-PhpDiagnostic 8192 'The filter.default ini setting is deprecated'
+            } finally {
+                $state.ScriptName = $savedDfScript; $state.Line = $savedDfLine
+            }
+            $applyDefaultToArr = $null
+            $applyDefaultToArr = {
+                param($arr)
+                foreach ($ak in @($arr.Items.Keys)) {
+                    $v = $arr.Items[$ak]
+                    if (Is-PhpArray $v) {
+                        & $applyDefaultToArr $v
+                    } else {
+                        $fv = Invoke-PhpFilterLeaf $v $defFiltCfg.Id $defFiltCfg.Flags $null $false $null 'filter_input'
+                        if ($fv -is [bool]) { $arr.Items[$ak] = To-PhpBytes $(if ($fv) { '1' } else { '' }) }
+                        elseif ($null -eq $fv) { $arr.Items[$ak] = [AllPhp.ByteValues.PhpBytes]::Empty }
+                        else { $arr.Items[$ak] = To-PhpBytes $fv }
+                    }
+                }
+            }
+            foreach ($sgFiltName in @('_GET','_POST','_COOKIE','_REQUEST')) {
+                if ($state.Globals.ContainsKey($sgFiltName) -and (Is-PhpArray $state.Globals[$sgFiltName])) {
+                    & $applyDefaultToArr $state.Globals[$sgFiltName]
+                }
             }
         }
         if(-not$state.Ini.ContainsKey('include_path')-and[IO.Path]::PathSeparator-ceq';'){$state.Ini['include_path']='.;C:\php\pear'}
@@ -7294,6 +7798,7 @@
             }
         }
         try {
+            Invoke-PhpSessionStartupInit
             if ($state.Ini.ContainsKey('auto_prepend_file')) {
                 $prepIni = ([string]$state.Ini['auto_prepend_file']).Trim()
                 if (-not [string]::IsNullOrEmpty($prepIni) -and -not ($prepIni -ieq 'none')) {
@@ -7491,6 +7996,30 @@
                 Sync-PhpStateToPolyglot
                 return
             }
+            if ($state.Ini.ContainsKey('output_handler') -and -not [string]::IsNullOrWhiteSpace([string]$state.Ini['output_handler'])) {
+                $iniOh = ([string]$state.Ini['output_handler']).Trim().TrimStart('\')
+                if (-not [string]::IsNullOrEmpty($iniOh) -and ($state.Functions.ContainsKey($iniOh) -or $phpBuiltinNames.Contains($iniOh))) {
+                    $ohCb = To-PhpBytes $iniOh
+                    $ohIdx = [long]$state.OutputBuffers.Count
+                    [void]$state.OutputBuffers.Add([pscustomobject]@{
+                        Builder=[AllPhp.ByteValues.PhpByteBuilder]::new(); Callback=$ohCb
+                        Name=$iniOh; HandlerType=[long]1; HandlerIndex=$ohIdx
+                        ChunkSize=[long]0; BufferSize=[long]16384; Flags=[long]112; Started=$false; Disabled=$false
+                    })
+                }
+            }
+            if ($state.Ini.ContainsKey('tidy.clean_output')) {
+                $tCleanIni = ([string]$state.Ini['tidy.clean_output']).Trim().ToLowerInvariant()
+                if ($tCleanIni -in @('1','on','true','yes')) {
+                    $ohCbTidy = To-PhpBytes 'ob_tidyhandler'
+                    $ohIdxTidy = [long]$state.OutputBuffers.Count
+                    [void]$state.OutputBuffers.Add([pscustomobject]@{
+                        Builder=[AllPhp.ByteValues.PhpByteBuilder]::new(); Callback=$ohCbTidy
+                        Name='ob_tidyhandler'; HandlerType=[long]1; HandlerIndex=$ohIdxTidy
+                        ChunkSize=[long]0; BufferSize=[long]16384; Flags=[long]112; Started=$false; Disabled=$false
+                    })
+                }
+            }
             Invoke-PhpStatementList $statements
             if ($null -ne $state -and $state.ContainsKey('PendingOomBytes') -and [long]$state['PendingOomBytes'] -gt 0) {
                 Test-PhpPendingOom
@@ -7498,6 +8027,9 @@
             Invoke-PhpHeaderCallbackIfNeeded
             Invoke-PhpShutdownFunctions
             Invoke-PhpObjectDestructors
+            if ($state.ContainsKey('Session') -and $null -ne $state['Session'] -and $state['Session'].Status -eq 2) {
+                [void](Invoke-PhpSessionFlushWriteClose $true 'PHP Request Shutdown')
+            }
             Flush-PhpOutputBuffers
         } catch {
             if ($isCli -and (Test-PhpCliExit $_)) {
@@ -7505,10 +8037,15 @@
                 try { Invoke-PhpShutdownFunctions } catch { $shutdownCaught = $_ }
                 $termReason = if ($CliContext.Keys -contains 'TerminationReason') { [string]$CliContext['TerminationReason'] } else { '' }
                 $isFatalBailout = ($termReason -in @('user_error','runtime_fatal','compile_error','function_redeclaration','fatal_error')) -or (($CliContext.Keys -contains 'ExitCode') -and [long]$CliContext['ExitCode'] -eq 255 -and $termReason -cne 'exit')
+                if ($null -eq $shutdownCaught -and -not $isFatalBailout) {
+                    try { Invoke-PhpObjectDestructors } catch { $shutdownCaught = $_ }
+                }
                 if ($null -eq $shutdownCaught) {
-                    if (-not $isFatalBailout) {
-                        Invoke-PhpObjectDestructors
+                    if ($state.ContainsKey('Session') -and $null -ne $state['Session'] -and $state['Session'].Status -eq 2) {
+                        try { [void](Invoke-PhpSessionFlushWriteClose $true 'PHP Request Shutdown') } catch { $shutdownCaught = $_ }
                     }
+                }
+                if ($null -eq $shutdownCaught -or (Test-PhpCliExit $shutdownCaught)) {
                     Flush-PhpOutputBuffers
                     return
                 }
@@ -7558,6 +8095,9 @@
                             if (-not [bool]$state.ShutdownRan) {
                                 try {
                                     Invoke-PhpShutdownFunctions
+                                    if ($state.ContainsKey('Session') -and $null -ne $state['Session'] -and $state['Session'].Status -eq 2) {
+                                        [void](Invoke-PhpSessionFlushWriteClose $true 'PHP Request Shutdown')
+                                    }
                                     Flush-PhpOutputBuffers
                                     return
                                 } catch {
@@ -7628,6 +8168,9 @@
                 return
             }
             if ($null -eq $uncaught -or (-not $PhpDiagnostics -and -not $isCli)) { throw }
+            if ($isCli -and $state.OutputBuffers.Count -gt 0) {
+                Flush-PhpOutputBuffers
+            }
             $fatalBuilder=[AllPhp.ByteValues.PhpByteBuilder]::new()
             $useHtmlFatal = Test-PhpHtmlErrorsEnabled
             if ($uncaught.Class -ieq 'ParseError') {
@@ -7737,6 +8280,62 @@
                 }
             }
         } finally {
+            if ($null -ne $state -and $state.ContainsKey('OpenResources') -and $null -ne $state['OpenResources'] -and $state['OpenResources'].Count -gt 0) {
+                $dbCleanupList = [System.Collections.Generic.List[object]]::new()
+                foreach ($ro in $state['OpenResources']) {
+                    if ($null -eq $ro -or ($ro.PSObject.Properties['IsClosed'] -and [bool]$ro.IsClosed)) { continue }
+                    if ($ro.PSObject.Properties['StreamKind'] -and $ro.StreamKind -ceq 'sqlite3_db') {
+                        [void]$dbCleanupList.Add($ro)
+                        continue
+                    }
+                    if ($ro.PSObject.Properties['StreamKind'] -and $ro.StreamKind -ceq 'bz2' -and $ro.PSObject.Properties['BzStream'] -and $null -ne $ro.BzStream) {
+                        try { [void]$ro.BzStream.Close() } catch {}
+                        $ro | Add-Member -NotePropertyName IsClosed -NotePropertyValue $true -Force
+                        continue
+                    }
+                    if ($ro.PSObject.Properties['StreamKind'] -and $ro.StreamKind -ceq 'zip' -and $ro.PSObject.Properties['ZipStream'] -and $null -ne $ro.ZipStream) {
+                        try { [void]$ro.ZipStream.Close() } catch {}
+                        $ro | Add-Member -NotePropertyName IsClosed -NotePropertyValue $true -Force
+                        continue
+                    }
+                    if ($ro.PSObject.Properties['StreamKind'] -and $ro.StreamKind -ceq 'zip_archive' -and $ro.PSObject.Properties['ZipArchive'] -and $null -ne $ro.ZipArchive) {
+                        try { if ($ro.ZipArchive.IsOpen) { [void]$ro.ZipArchive.Close($null, $null) } } catch {}
+                        $ro | Add-Member -NotePropertyName IsClosed -NotePropertyValue $true -Force
+                        continue
+                    }
+                    if ($ro.PSObject.Properties['StreamKind'] -and $ro.StreamKind -ceq 'sqlite3_blob' -and $ro.PSObject.Properties['Sqlite3Blob'] -and $null -ne $ro.Sqlite3Blob) {
+                        try { [void]$ro.Sqlite3Blob.Close() } catch {}
+                        $ro | Add-Member -NotePropertyName IsClosed -NotePropertyValue $true -Force
+                        continue
+                    }
+                    if ($ro.PSObject.Properties['Filters'] -and $null -ne $ro.Filters -and $ro.Filters.Count -gt 0) {
+                        try {
+                            $endBytes = Invoke-PhpStreamFilterChain $ro ([byte[]]::new(0)) $true 2
+                            if ($null -ne $endBytes -and $endBytes.Length -gt 0) {
+                                $eResId = if ($ro.PSObject.Properties['ResourceId']) { [long]$ro.ResourceId } else { [long]0 }
+                                if ($eResId -eq 2) { Write-PhpBytesDirect ([AllPhp.ByteValues.PhpBytes]::FromBytes($endBytes)) $false }
+                                elseif ($eResId -eq 3) { Write-PhpBytesDirect ([AllPhp.ByteValues.PhpBytes]::FromBytes($endBytes)) $true }
+                                elseif (-not ($ro.PSObject.Properties['StreamKind'] -and $ro.StreamKind -ceq 'memory')) {
+                                    $ep = if ($ro.PSObject.Properties['StreamPath']) { [string]$ro.StreamPath } else { '' }
+                                    if (-not [string]::IsNullOrEmpty($ep) -and -not ($ep -cmatch '^data:') -and -not ($ep -cmatch 'php:[\\/]+')) {
+                                        $ecp = if ($ro.PSObject.Properties['StreamPos']) { [long]$ro.StreamPos } else { [long]0 }
+                                        $efs = [IO.File]::Open($ep, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::Write, [IO.FileShare]::ReadWrite)
+                                        try { [void]$efs.Seek($ecp, [IO.SeekOrigin]::Begin); $efs.Write($endBytes, 0, $endBytes.Length) } finally { $efs.Dispose() }
+                                    }
+                                }
+                            }
+                        } catch {}
+                        $ro | Add-Member -NotePropertyName IsClosed -NotePropertyValue $true -Force
+                    }
+                }
+                foreach ($dro in $dbCleanupList) {
+                    if ($dro.PSObject.Properties['Sqlite3Db'] -and $null -ne $dro.Sqlite3Db) {
+                        try { $dro.Sqlite3Db.ForceCloseForShutdown() } catch {}
+                        $dro.Sqlite3Db = $null
+                    }
+                    $dro | Add-Member -NotePropertyName IsClosed -NotePropertyValue $true -Force
+                }
+            }
             if ($null -ne $state -and $state.ContainsKey('UserOpenStreams') -and $null -ne $state['UserOpenStreams'] -and $state['UserOpenStreams'].Count -gt 0) {
                 for ($ui = $state['UserOpenStreams'].Count - 1; $ui -ge 0; $ui--) {
                     $uSt = $state['UserOpenStreams'][$ui]
@@ -7761,6 +8360,14 @@
             }
             if ($null -ne $state -and $state.ContainsKey('InitialEnvCwd') -and -not [string]::IsNullOrEmpty([string]$state['InitialEnvCwd'])) {
                 try { [Environment]::CurrentDirectory = [string]$state['InitialEnvCwd'] } catch {}
+            }
+            if ($isCli -and $null -ne $CliContext) {
+                if ($null -ne $state -and $state.ContainsKey('SentHeaders') -and $null -ne $state['SentHeaders']) {
+                    $CliContext['ResponseHeaders'] = @($state['SentHeaders'])
+                }
+                if ($null -ne $state -and $state.ContainsKey('HttpResponseCode') -and $null -ne $state['HttpResponseCode']) {
+                    $CliContext['HttpResponseCode'] = [int]$state['HttpResponseCode']
+                }
             }
             if ($null -ne $global:AllPolyglotContext) {
                 try { Sync-PhpStateToPolyglot } catch {}

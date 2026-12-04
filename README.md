@@ -128,6 +128,23 @@ Phase 2 では言語コアおよび基本スイート（`tests/`・`Zend/tests/`
 - **Linux 版 PHPT 5 スイート 100.00% 合格（実行可能テスト計 628/628、`fail=0, unsupported=0`）**：
   `Zend/tests/attributes` **196/196** (`skip=8`), `tests/classes` **283/283**, `Zend/tests/fibers` **111/111** (`skip=2`), `Zend/tests/serialize` **11/11**, `Zend/tests/exit` **27/27**。
 
+## 2026-12-04 Phase 3 標準拡張互換 中間到達点（Batch 3-1 〜 3-35）
+
+Phase 3 では PHP 8.5.12 標準拡張群および周辺ランタイムの互換実装を進め、ローカル開発ブランチ `codex/php-8.5.12-full-compat-20261112`（`main` マージ前 `a45df34` 時点）までに Phase 2 以降 **39 コミット**を積み上げました（**引き続き PHP 完全互換は未達・未認定 / `NOT_COMPLETE`**。未着手拡張・全体横断 E2E・Phase 4〜7 は未完了です）。
+
+- **登録拡張数（`get_loaded_extensions()`）**: **46 拡張**（`Core`, `bcmath`, `bz2`, `calendar`, `ctype`, `curl`, `date`, `dba`, `enchant`, `exif`, `fileinfo`, `filter`, `gd`, `gettext`, `gmp`, `hash`, `iconv`, `json`, `libxml`, `mbstring`, `pcre`, `PDO`, `pdo_sqlite`, `posix`, `random`, `readline`, `Reflection`, `session`, `shmop`, `SimpleXML`, `sockets`, `sodium`, `SPL`, `sqlite3`, `standard`, `sysvmsg`, `sysvsem`, `sysvshm`, `tidy`, `tokenizer`, `uri`, `xml`, `xmlreader`, `xmlwriter`, `zip`, `zlib`）
+- **Batch 3-1 〜 3-35 の各拡張 PHPT 実測到達点（Windows 11 x64、`--engine hybrid --workers 2`、`ext/iconv` 以外の 38 スイートで `unsupported=0`）**:
+  - **100.00% 通過スイート**: `ext/ctype` **48/48** (`skip=1`), `ext/tokenizer` **54/54**, `ext/calendar` **48/48** (`skip=6`), `ext/xmlwriter` **51/51**, `ext/shmop` **6/6**, `ext/sysvsem` **1/1** (`skip=1`), `ext/sysvmsg` **7/7**, `ext/sysvshm` **12/12** (`skip=3`), `ext/sockets` **64/64** (`skip=55`), `ext/enchant` **31/31** (`skip=2`), `ext/sodium` **31/31**
+  - **90% 以上通過スイート**: `ext/uri` **326/327** (99.69%, `skip=3`), `ext/posix` **55/56** (98.21%, `skip=5`), `ext/xmlreader` **53/54** (98.15%, `skip=9`), `ext/filter` **105/107** (98.13%, `skip=22`), `ext/xml` **50/51** (98.04%, `skip=20`), `ext/tidy` **49/50** (98.00%, `skip=1`), `ext/json` **92/94** (97.87%), `ext/hash` **73/76** (96.05%, `skip=7`), `ext/bz2` **24/25** (96.00%, `skip=2`), `ext/gettext` **18/19** (94.74%), `ext/dba` **34/36** (94.44%, `skip=24`), `ext/gmp` **89/96** (92.71%, `skip=3`), `ext/pdo_sqlite` **74/80** (92.50%, `skip=8`), `ext/bcmath` **155/169** (91.72%, `skip=1`), `ext/sqlite3` **85/94** (90.43%, `skip=7`), `ext/zlib` **128/142** (90.14%, `skip=19`)
+  - **78%〜89% 台／基盤スイート**: `ext/readline` **17/19** (89.47%, `skip=9`), `ext/zip` **93/107** (86.92%, `skip=18`), `ext/random` **59/68** (86.76%, `skip=1`), `ext/pdo` **110/128** (85.94%, `skip=4`), `ext/fileinfo` **53/62** (85.48%, `skip=2`), `ext/session` **211/247** (85.43%, `skip=22`), `ext/simplexml` **132/155** (85.16%, `skip=10`), `ext/exif` **86/104** (82.69%, `skip=2`), `ext/curl` **132/161** (81.99%, `skip=19`), `ext/mbstring` **359/438** (81.96%, `skip=8`), `ext/gd` **255/318** (80.19%, `skip=18`), `ext/pcre` **133/167** (79.64%, `skip=7`), `ext/iconv` **56/71** (78.87%, `skip=11, unsup=1`), `ext/libxml` **4/6** (66.67%, `skip=26`)
+- **Batch 3-35（`ext/curl`）固有の基盤拡張・修正**:
+  - `ext/curl` C# 5.0 ランタイム（[01za_curl_core.ps1](package/php_adapter/01za_curl_core.ps1)）・6 クラス・35 関数・689 定数、内蔵 HTTP/1.1 開発サーバー `-S`（[all_runner.rs](native/all-engine/src/bin/all_runner.rs)・[all_php.rs](native/all-engine/src/bin/all_php.rs)）、`proc_open` 双方向パイプ（`ProcessPipeHelper::StartWithPipes`）、`header()` / `http_response_code()`、および `preg_replace` / `preg_filter` 空文字列入力時の `FromBytes($null)` 例外修正を実装。
+  - 直近（`a45df34` 時点）の事前検査（PS 5.1 `package/ALL_preflight.ps1 -CompileCSharp`：`PASS [PowerShell Syntax]: 142 scripts` / `PASS [SHA-256]: 261 packaged files` / `PASS [C# Compilation]: ALL_sqlite_driver.cs, ALL_ConcurrentGateway.cs`）、3 ランタイムスモーク（PS 5.1 CLI / pwsh 7.7 CLI / `package/all-php.exe`：`ALL 3 RUNTIMES PASSED`）、4 回帰スイート（`readline 17/19`, `session 211/247`, `pdo_sqlite 74/80`, `Zend/tests/exit 26/26`、すべて `unsupported=0`）を通過。
+- **残課題（次チャット引き継ぎ事項）**:
+  - 未着手拡張（`dom`, `phar`, `soap`, `intl`, `openssl`, `xsl`, `ftp`, `opcache`, DB/LDAP/FFI/PCNTL 等）および大型コア（`standard`, `spl`, `date`, `reflection`）。
+  - `all_runner.rs` でテストがタイムアウトした際の Windows 孫プロセスツリー（`-S` サーバー等）解放、内蔵 `-S` サーバー／PS アダプタの性能改善、`ext/curl` 残り 29 件の詳細互換、Phase 3 全体横断検証および Phase 4〜7（Rust VM 主系化・ネイティブ拡張 C-ABI・Web SAPI 4 種・Linux 実機検証・`composer.phar` 等）。
+  - 詳細は引き継ぎ資料 [docs/HANDOFF_20261204.md](docs/HANDOFF_20261204.md) を参照してください。
+
 ## 完了条件と開発順序
 
 [所有者の対象決定](docs/COMPAT_TARGET.md)はPHP8.5.12、Windows11x64/Linuxx64、CLI・内蔵Web・CGI/FastCGI・Apache・LinuxFPM、標準拡張と既存ネイティブ拡張バイナリを含みます。

@@ -28,6 +28,9 @@
                 Throw-PhpError 'Error' 'Object of class Closure could not be converted to string' 'ALL PHP: Object to string conversion is not supported'
             }
             if (Is-PhpObject $value) {
+                if (Test-PhpNameEqual ([string]$value.Class) 'GMP') {
+                    return [AllPhp.ByteValues.PhpBytes]::FromUtf8([AllPhp.GmpRuntime.PhpGmpOps]::ToBaseString((Get-PhpGmpBigInt $value), 10))
+                }
                 $magic=Find-OptionalPhpMethod $value.Class '__toString'
                 if ($null -ne $magic) {
                     $converted=Invoke-PhpMethod $value '__toString' @()
@@ -84,6 +87,9 @@
             $bytes.WriteTo($raw);$raw.Flush()
         }
         function Invoke-PhpObHandler($ob, [AllPhp.ByteValues.PhpBytes]$raw, [long]$flags, [string]$caller = '') {
+            if ($ob.PSObject.Properties['IsUrlRewriter'] -and [bool]$ob.IsUrlRewriter -and -not ($ob.PSObject.Properties['Disabled'] -and [bool]$ob.Disabled)) {
+                return [pscustomobject]@{ Bytes=(Invoke-PhpSessionUrlRewriteBuffer $raw); HadSideOutput=$false }
+            }
             if ($null -eq $ob.Callback -or ($ob.PSObject.Properties['Disabled'] -and [bool]$ob.Disabled)) { return $raw }
             $callFlags = $flags
             if (-not $ob.Started) {

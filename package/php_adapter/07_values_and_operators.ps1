@@ -493,7 +493,8 @@
             $object.Props['file'] = To-PhpBytes $state.ScriptName
             $object.Props['line'] = [long]$state.Line
             Set-PhpThrowablePrivateProp $object 'string' ([AllPhp.ByteValues.PhpBytes]::Empty)
-            Set-PhpThrowablePrivateProp $object 'trace' (Build-PhpStackTraceArray 0 0)
+            $traceOpts = if ($object.Class -ceq 'SodiumException' -or ($state.ContainsKey('SodiumIgnoreTraceArgs') -and [bool]$state['SodiumIgnoreTraceArgs'])) { 2 } else { 0 }
+            Set-PhpThrowablePrivateProp $object 'trace' (Build-PhpStackTraceArray $traceOpts 0)
         }
         function Get-PhpThrowableString($object) {
             $builder=[AllPhp.ByteValues.PhpByteBuilder]::new()
@@ -572,7 +573,7 @@
             }
         }
         # Raise a built-in PHP error from inside the interpreter.
-        function Throw-PhpError([string]$className, $message, [string]$legacyText = '') {
+        function Throw-PhpError([string]$className, $message, [string]$legacyText = '', [long]$errorCode = 0) {
             Ensure-PhpPrelude
             $isFastBuiltinErr = ($className -ceq 'FiberError') -or ((-not [bool]$state['HasDestructibleTracked']) -and (
                 $state.Classes.ContainsKey($className) -and
@@ -593,16 +594,51 @@
                 }
                 if (-not $state.ParsingInternalPrelude) { [void]$state.TrackedObjects.Add($object) }
                 $object.Props['message'] = if ($null -eq $message) { [AllPhp.ByteValues.PhpBytes]::Empty } else { To-PhpBytes $message }
-                $object.Props['code'] = [long]0
+                $object.Props['code'] = [long]$errorCode
                 Set-PhpThrowablePrivateProp $object 'string' ([AllPhp.ByteValues.PhpBytes]::Empty)
                 Set-PhpThrowablePrivateProp $object 'previous' $null
-                Initialize-PhpThrowable $object
+                $pushedFastSodium = $false
+                $savedFastSodium = $null
+                if (($state.ContainsKey('SodiumIgnoreTraceArgs') -and [bool]$state['SodiumIgnoreTraceArgs']) -and $null -ne $state.ActiveBuiltinFrame) {
+                    $savedFastSodium = $state.ActiveBuiltinFrame
+                    [void]$state.CallStack.Add($savedFastSodium)
+                    $state.ActiveBuiltinFrame = $null
+                    $pushedFastSodium = $true
+                }
+                try {
+                    Initialize-PhpThrowable $object
+                } finally {
+                    if ($pushedFastSodium) {
+                        if ($state.CallStack.Count -gt 0) { $state.CallStack.RemoveAt($state.CallStack.Count - 1) }
+                        $state.ActiveBuiltinFrame = $savedFastSodium
+                    }
+                }
                 Throw-PhpObject $object $legacyText
             }
-            $object = Invoke-PhpExpr ([pscustomobject]@{
-                Kind='new'; Name=$className
-                Args=@([pscustomobject]@{ Kind='literal'; Value=$message })
-            })
+            $errArgs = if ($errorCode -ne 0) {
+                @([pscustomobject]@{ Kind='literal'; Value=$message }, [pscustomobject]@{ Kind='literal'; Value=[long]$errorCode })
+            } else {
+                @([pscustomobject]@{ Kind='literal'; Value=$message })
+            }
+            $pushedJsonBuiltin = $false
+            $savedJsonBuiltin = $null
+            if (($className -ceq 'JsonException' -or $className -ceq 'SodiumException' -or ($state.ContainsKey('SodiumIgnoreTraceArgs') -and [bool]$state['SodiumIgnoreTraceArgs'])) -and $null -ne $state.ActiveBuiltinFrame) {
+                $savedJsonBuiltin = $state.ActiveBuiltinFrame
+                [void]$state.CallStack.Add($savedJsonBuiltin)
+                $state.ActiveBuiltinFrame = $null
+                $pushedJsonBuiltin = $true
+            }
+            try {
+                $object = Invoke-PhpExpr ([pscustomobject]@{
+                    Kind='new'; Name=$className
+                    Args=$errArgs
+                })
+            } finally {
+                if ($pushedJsonBuiltin) {
+                    if ($state.CallStack.Count -gt 0) { $state.CallStack.RemoveAt($state.CallStack.Count - 1) }
+                    $state.ActiveBuiltinFrame = $savedJsonBuiltin
+                }
+            }
             Throw-PhpObject $object $legacyText
         }
         function Format-PhpMatchValue($value) {
@@ -657,8 +693,8 @@
                 Throw-PhpError 'TypeError' ('Failed to create closure from callable: ' + $callbackReason) $legacyText
             }
             if ($callbackFunction.Length -gt 0) {
-                $nullableSuffix = if ($callbackFunction -cin @('set_exception_handler','set_error_handler')) { ' or null' } else { '' }
-                $cbArgDesc = if ($callbackFunction -cin @('array_walk','array_walk_recursive')) { 'Argument #2 ($callback)' } else { 'Argument #1 ($callback)' }
+                $nullableSuffix = if ($callbackFunction -cin @('set_exception_handler','set_error_handler','libxml_set_external_entity_loader')) { ' or null' } else { '' }
+                $cbArgDesc = if ($callbackFunction -cin @('array_walk','array_walk_recursive','readline_callback_handler_install')) { 'Argument #2 ($callback)' } elseif ($callbackFunction -ceq 'libxml_set_external_entity_loader') { 'Argument #1 ($resolver_function)' } else { 'Argument #1 ($callback)' }
                 Throw-PhpError 'TypeError' ($callbackFunction+'(): '+$cbArgDesc+' must be a valid callback'+$nullableSuffix+', '+$callbackReason) $legacyText
             }
             Throw-PhpError 'Error' $message $legacyText
@@ -1211,6 +1247,83 @@
             $entries = [System.Collections.Generic.List[object]]::new()
             $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
             $isUninitLazy = Test-PhpIsUninitializedLazy $object
+            if ($object.Class -ne 'stdClass' -and (Test-PhpInstanceOf ([string]$object.Class) 'ZipArchive')) {
+                $zaDump = Get-PhpZipArchiveState $object
+                $zProps = @(
+                    @('lastId', [long]$zaDump.LastId),
+                    @('status', [long]$zaDump.Status),
+                    @('statusSys', [long]$zaDump.StatusSys),
+                    @('numFiles', [long]$zaDump.NumFiles),
+                    @('filename', (To-PhpBytes ([string]$zaDump.Filename))),
+                    @('comment', (To-PhpBytes ([string]$zaDump.ArchiveCommentText)))
+                )
+                foreach ($zp in $zProps) {
+                    if ($seen.Add($zp[0])) {
+                        [void]$entries.Add([pscustomobject]@{
+                            Name=$zp[0]; Suffix=''; PlainSuffix=''; Present=$true; TypeName=''
+                            Visibility='public'; Owner=''; Storage=$object.Props; StorageKey=$zp[0]
+                            Value=$zp[1]
+                        })
+                    }
+                }
+            }
+            if ($object.Class -ne 'stdClass' -and (Test-PhpSxeObject $object)) {
+                $sxeItemsP = if ($object.PSObject.Properties['SxeIterItems']) { $object.SxeIterItems } else { $null }
+                $sxePosP = if ($object.PSObject.Properties['SxeIterPos']) { [int]$object.SxeIterPos } else { 0 }
+                if ($null -ne $sxeItemsP -and $sxePosP -ge 0 -and $sxePosP -lt $sxeItemsP.Count) {
+                    $curSxeNodeObj = New-PhpSxeObject $sxeItemsP[$sxePosP].Value ([string]$object.Class)
+                    [void]$seen.Add('0')
+                    [void]$entries.Add([pscustomobject]@{
+                        Name='0'; Suffix=''; PlainSuffix=''; Present=$true; TypeName=''
+                        Visibility='public'; Owner=''; Storage=$object.Props; StorageKey='0'
+                        Value=$curSxeNodeObj
+                    })
+                } else {
+                $sxeDump = Get-PhpSxeState $object
+                if ($null -ne $sxeDump) {
+                    foreach ($de in $sxeDump.GetDumpEntries()) {
+                        $dv = $null
+                        if ($de.Kind -ceq 'attrs') {
+                            $aArr = New-PhpArray
+                            foreach ($akv in $de.AttrDict) {
+                                Set-PhpArrayItem $aArr (To-PhpBytes ([string]$akv.Key)) (To-PhpBytes ([string]$akv.Value)) $false
+                            }
+                            $dv = $aArr
+                        } elseif ($de.Kind -ceq 'text') {
+                            $dv = To-PhpBytes ([string]$de.TextValue)
+                        } elseif ($de.Kind -ceq 'node') {
+                            $dv = New-PhpSxeObject $de.SingleNode ([string]$object.Class)
+                        } elseif ($de.Kind -ceq 'mixed_array') {
+                            $mArr = New-PhpArray
+                            foreach ($mi in $de.ArrayItems) {
+                                $mv = if ($mi.IsText) { To-PhpBytes ([string]$mi.TextValue) } else { New-PhpSxeObject $mi.NodeValue ([string]$object.Class) }
+                                Set-PhpArrayItem $mArr $null $mv $true
+                            }
+                            $dv = $mArr
+                        } elseif ($de.Kind -ceq 'text_array') {
+                            $tArr = New-PhpArray
+                            foreach ($cn in $de.NodeList) {
+                                Set-PhpArrayItem $tArr $null (To-PhpBytes ([string]$cn.GetDirectText())) $true
+                            }
+                            $dv = $tArr
+                        } elseif ($de.Kind -ceq 'node_array') {
+                            $nArr = New-PhpArray
+                            foreach ($cn in $de.NodeList) {
+                                Set-PhpArrayItem $nArr $null (New-PhpSxeObject $cn ([string]$object.Class)) $true
+                            }
+                            $dv = $nArr
+                        }
+                        if ($seen.Add([string]$de.Key)) {
+                            [void]$entries.Add([pscustomobject]@{
+                                Name=[string]$de.Key; Suffix=''; PlainSuffix=''; Present=$true; TypeName=''
+                                Visibility='public'; Owner=''; Storage=$object.Props; StorageKey=[string]$de.Key
+                                Value=$dv
+                            })
+                        }
+                    }
+                }
+                }
+            }
             if ($object.Class -ne 'stdClass' -and $state.Classes.ContainsKey($object.Class)) {
                 $chain = Get-PhpClassChain $object.Class
                 for ($i = $chain.Count - 1; $i -ge 0; $i--) {
@@ -1255,6 +1368,14 @@
                     Value=$object.Props[$key]
                 })
             }
+            if ((Test-PhpNameEqual ([string]$object.Class) 'GMP') -and -not $seen.Contains('num')) {
+                $numTxt = [AllPhp.GmpRuntime.PhpGmpOps]::ToBaseString((Get-PhpGmpBigInt $object), 10)
+                [void]$entries.Add([pscustomobject]@{
+                    Name='num'; Suffix=''; PlainSuffix=''; Present=$true; TypeName=''
+                    Visibility='public'; Owner=''; Storage=$object.Props; StorageKey='num'
+                    Value=(To-PhpBytes $numTxt)
+                })
+            }
             return ,($entries.ToArray())
         }
         function Get-PhpObjectHookedEntries($object, [bool]$checkVisibility = $true, [bool]$preserveRefCell = $false) {
@@ -1262,6 +1383,17 @@
             $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
             $realObj = Resolve-PhpRealObject $object
             $isUninitLazy = Test-PhpIsUninitializedLazy $realObj
+            if ($realObj.Class -ne 'stdClass' -and (Test-PhpSxeObject $realObj)) {
+                foreach ($de in (Get-PhpObjectDumpEntries $realObj)) {
+                    if (-not $de.Present -or $de.Visibility -cne 'public') { continue }
+                    $dKey = [string]$de.Name
+                    if ($seen.Add($dKey)) {
+                        [void]$entries.Add([pscustomobject]@{
+                            Name=$dKey; Visibility='public'; Owner=''; Present=$true; Value=$de.Value
+                        })
+                    }
+                }
+            }
             if ($realObj.Class -ne 'stdClass' -and $state.Classes.ContainsKey($realObj.Class)) {
                 $chain = Get-PhpClassChain $realObj.Class
                 for ($i = $chain.Count - 1; $i -ge 0; $i--) {
@@ -1273,6 +1405,9 @@
                         $declared = if ($usePrivStore) { $prop } else { Find-PhpProperty $realObj.Class $prop.Name $false }
                         if ($null -eq $declared) { $declared = $prop }
                         if ($checkVisibility -and -not (Test-PhpVisibilityAllowed $declared.Visibility $declared.Owner 'property' $declared.Name)) {
+                            continue
+                        }
+                        if ($declared.Owner -ceq 'XMLReader' -and (Test-PhpPropertyIsVirtual $declared)) {
                             continue
                         }
                         if ($declared.PSObject.Properties['GetHook'] -and $null -ne $declared.GetHook -and -not (Test-PhpPropertyHookActive $realObj ([string]$declared.Name))) {
@@ -1662,6 +1797,10 @@
         }
         function Ensure-PhpTraversalStorageReady($array) {
             $storage = $array.TraversalStorage
+            if ($null -eq $storage) {
+                $storage = New-PhpTraversalStorage
+                $array.TraversalStorage = $storage
+            }
             if ($array.Items.Count -gt 0 -and $storage.Entries.Count -eq 0) {
                 foreach ($k in $array.Items.Keys) {
                     $entry = [pscustomobject]@{Identity=[object]::new();Key=$k;Live=$true}
@@ -1686,12 +1825,13 @@
             }
         }
         function Copy-PhpTraversalStorage($source,$copy) {
+            if ($null -eq $source.TraversalStorage) { Ensure-PhpTraversalStorageReady $source }
             $storage=$source.TraversalStorage;$storage.Shared=$true
             $copy.TraversalStorage=$storage;Add-PhpTraversalMember $storage $copy
         }
         function Separate-PhpTraversalStorage($array) {
             $old=$array.TraversalStorage
-            if(-not$old.Shared){return}
+            if($null -eq $old -or -not$old.Shared){return}
             Ensure-PhpTraversalStorageReady $array
             $replacement=New-PhpTraversalStorage
             foreach($entry in $old.Entries){
@@ -1958,37 +2098,46 @@
             if ($null -ne $state -and $state.ContainsKey('KeyEvalTargetArray') -and $null -ne $state['KeyEvalTargetArray'] -and [object]::ReferenceEquals($value, $state['KeyEvalTargetArray'])) {
                 $state['KeyEvalTargetCaptured'] = $true
             }
-            if ($depth -ge 64) {
-                throw 'ALL PHP: Array nesting exceeds supported copy depth (64)'
-            }
-            if (-not $value.ReferenceCellsKnownAbsent) { Separate-PhpReferenceBacking $value $true }
-            $copy = New-PhpArray
-            # Clone directly to preserve insertion order and NextIndex. Do not
-            # call Set-PhpArrayItem, which also copies incoming array values.
-            if (-not [AllPhp.ByteValues.PhpKey]::TryCopyFlatDictionary($value.Items, $copy.Items)) {
-                foreach ($key in $value.Items.Keys) {
-                    $el = $value.Items[$key]
-                    if ($el -is [pscustomobject] -and $el.PSObject.Properties['PhpType'] -and $el.PhpType -ceq 'array') {
-                        $copy.Items[$key] = Copy-PhpValue $el ($depth + 1)
-                    } elseif ($el -is [string]) {
-                        $copy.Items[$key] = [AllPhp.ByteValues.PhpBytes]::FromUtf8($el)
-                    } else {
-                        $copy.Items[$key] = $el
+            $rootCopy = New-PhpArray
+            $copyStack = [System.Collections.Generic.Stack[object]]::new()
+            $copyStack.Push([pscustomobject]@{ Src = $value; Dst = $rootCopy })
+            while ($copyStack.Count -gt 0) {
+                $cf = $copyStack.Pop()
+                $srcArr = $cf.Src
+                $dstArr = $cf.Dst
+                if (-not $srcArr.ReferenceCellsKnownAbsent) { Separate-PhpReferenceBacking $srcArr $true }
+                # Clone directly to preserve insertion order and NextIndex. Do not
+                # call Set-PhpArrayItem, which also copies incoming array values.
+                if (-not [AllPhp.ByteValues.PhpKey]::TryCopyFlatDictionary($srcArr.Items, $dstArr.Items)) {
+                    foreach ($key in $srcArr.Items.Keys) {
+                        $el = $srcArr.Items[$key]
+                        if ($el -is [pscustomobject] -and $el.PSObject.Properties['PhpType'] -and $el.PhpType -ceq 'array') {
+                            if ($null -ne $state -and $state.ContainsKey('KeyEvalTargetArray') -and $null -ne $state['KeyEvalTargetArray'] -and [object]::ReferenceEquals($el, $state['KeyEvalTargetArray'])) {
+                                $state['KeyEvalTargetCaptured'] = $true
+                            }
+                            $subCopy = New-PhpArray
+                            $dstArr.Items[$key] = $subCopy
+                            $copyStack.Push([pscustomobject]@{ Src = $el; Dst = $subCopy })
+                        } elseif ($el -is [string]) {
+                            $dstArr.Items[$key] = [AllPhp.ByteValues.PhpBytes]::FromUtf8($el)
+                        } else {
+                            $dstArr.Items[$key] = $el
+                        }
                     }
                 }
+                if ($srcArr.PSObject.Properties['AllocatedMemoryBytes'] -and [long]$srcArr.AllocatedMemoryBytes -gt 0) {
+                    $dstArr | Add-Member -NotePropertyName AllocatedMemoryBytes -NotePropertyValue ([long]$srcArr.AllocatedMemoryBytes) -Force
+                    $srcArr.AllocatedMemoryBytes = [long]0
+                }
+                Copy-PhpTraversalStorage $srcArr $dstArr
+                $dstArr.ReferenceBacking = $srcArr.ReferenceBacking
+                $dstArr.ReferenceCellsKnownAbsent = $srcArr.ReferenceCellsKnownAbsent
+                $srcArr.ReferenceBackingShared = $true
+                $dstArr.ReferenceBackingShared = $true
+                $dstArr.NextIndex = $srcArr.NextIndex
+                $dstArr.InternalPointer = if ($srcArr.PSObject.Properties['InternalPointer']) { [int]$srcArr.InternalPointer } else { 0 }
             }
-            if ($value.PSObject.Properties['AllocatedMemoryBytes'] -and [long]$value.AllocatedMemoryBytes -gt 0) {
-                $copy | Add-Member -NotePropertyName AllocatedMemoryBytes -NotePropertyValue ([long]$value.AllocatedMemoryBytes) -Force
-                $value.AllocatedMemoryBytes = [long]0
-            }
-            Copy-PhpTraversalStorage $value $copy
-            $copy.ReferenceBacking=$value.ReferenceBacking
-            $copy.ReferenceCellsKnownAbsent=$value.ReferenceCellsKnownAbsent
-            $value.ReferenceBackingShared=$true
-            $copy.ReferenceBackingShared=$true
-            $copy.NextIndex = $value.NextIndex
-            $copy.InternalPointer = if ($value.PSObject.Properties['InternalPointer']) { [int]$value.InternalPointer } else { 0 }
-            return $copy
+            return $rootCopy
         }
         function Get-PhpStaticScopeKey {
             if ($state.ContainsKey('CurrentStaticScope') -and -not [string]::IsNullOrEmpty([string]$state['CurrentStaticScope'])) {
@@ -2002,7 +2151,7 @@
         function Get-PhpVariableSlot([string]$name) {
             # CLI-provided server data is a superglobal, including inside user
             # function frames. Existing non-host runs retain their prior setup.
-            if ($name -cin @('_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and $state.Globals.ContainsKey($name)) {
+            if (($name -ceq '_SESSION' -and -not $state.Vars.ContainsKey($name)) -or ($name -cin @('_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST') -and $state.Globals.ContainsKey($name))) {
                 return [pscustomobject]@{ Store=$state.Globals; Key=$name }
             }
             if ($state.GlobalBindings.Contains($name)) {
@@ -2038,7 +2187,7 @@
                     Throw-PhpError 'Error' 'Using $this when not in object context' 'ALL PHP: Using $this when not in object context'
                 }
                 if (($PhpDiagnostics -or $isCli) -and $state.QuietDepth -eq 0) {
-                    $undefLabel = if ($name -cin @('_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','GLOBALS')) { 'Undefined global variable $' } else { 'Undefined variable $' }
+                    $undefLabel = if ($name -cin @('_SERVER','_GET','_POST','_COOKIE','_FILES','_ENV','_REQUEST','_SESSION','GLOBALS')) { 'Undefined global variable $' } else { 'Undefined variable $' }
                     Write-PhpDiagnostic 2 ($undefLabel + $name)
                     return $null
                 }
@@ -2306,6 +2455,9 @@
                     Throw-PhpError 'Error' 'Cannot create references to/from string offsets'
                 }
                 $lvalContainerType = 'array'
+                if (Test-PhpSxeObject $array) {
+                    return [pscustomobject]@{ Store=$null; Key=''; IsOverloadedRefTarget=$true }
+                }
                 if ((Is-PhpObject $array) -and $state.PreludeLoaded -and (Test-PhpInstanceOf $array.Class 'ArrayAccess')) {
                     if ($array.Class -ieq 'WeakMap' -and $null -eq $node.Key) {
                         Throw-PhpError 'Error' 'Cannot append to WeakMap'
@@ -2401,6 +2553,14 @@
                 if ($object.Class -ne 'stdClass') {
                     $declared=Find-PhpPropertyForScope $object.Class $propName $false
                 }
+                if ($null -eq $declared -and (Test-PhpSxeObject $object)) {
+                    if ($forWriteRef) {
+                        return [pscustomobject]@{ Store=$null; Key=''; IsOverloadedRefTarget=$true }
+                    }
+                    $sxP = Get-PhpSxeState $object
+                    $subNode = if ($null -ne $sxP) { $sxP.GetPropertyForWrite($propName) } else { $null }
+                    return [pscustomobject]@{ Store=@{ v = (New-PhpSxeObject $subNode ([string]$object.Class)) }; Key='v' }
+                }
                 $hasGetHook = ($null -ne $declared -and $declared.PSObject.Properties['GetHook'] -and
                     $null -ne $declared.GetHook -and -not (Test-PhpPropertyHookActive $object $propName))
                 $hasSetHook = ($null -ne $declared -and $declared.PSObject.Properties['SetHook'] -and
@@ -2450,6 +2610,9 @@
                             if ($present -and -not (Test-PhpTypedCellUninitialized $storageInfo.Store[$storageInfo.Key] $storageInfo.Store $storageInfo.Key)) {
                                 $curRoVal = $storageInfo.Store[$storageInfo.Key]
                                 if (Is-PhpRefCell $curRoVal) { $curRoVal = $curRoVal.Value }
+                                if (-not $forWriteRef -and (Test-PhpBcMathNumber $object)) {
+                                    return [pscustomobject]@{ Store=@{ v = $curRoVal }; Key='v' }
+                                }
                                 if (Is-PhpObject $curRoVal -and $state.ContainsKey('InNestedDimRef') -and [bool]$state['InNestedDimRef']) {
                                     return [pscustomobject]@{ Store=@{ v = $curRoVal }; Key='v' }
                                 }
@@ -3236,103 +3399,389 @@
                 Remove-PhpReferenceTemporaryRoots $referenceArgumentsRoot
             }
         }
-        function Encode-JsonQuoted($value, [long]$flags=0) {
-            $raw=To-PhpBytes $value
-            $decoded=$null
-            if(-not$raw.TryDecodeUtf8([ref]$decoded)){Throw-PhpJsonFailure 5 'Malformed UTF-8 characters, possibly incorrectly encoded'}
-            $value=$decoded
-            $sb = [System.Text.StringBuilder]::new()
-            [void]$sb.Append('"')
-            for ($i = 0; $i -lt $value.Length; $i++) {
-                $ch = $value[$i]
-                $code = [int]$ch
-                $escape = $null
-                switch ($code) {
-                    34 { $escape = if (($flags -band 8) -ne 0) { '\u0022' } else { '\"' } }
-                    38 { if (($flags -band 2) -ne 0) { $escape = '\u0026' } }
-                    39 { if (($flags -band 4) -ne 0) { $escape = '\u0027' } }
-                    60 { if (($flags -band 1) -ne 0) { $escape = '\u003C' } }
-                    62 { if (($flags -band 1) -ne 0) { $escape = '\u003E' } }
-                    92 { $escape = '\\' }
-                    47 { if (($flags -band 64) -eq 0) { $escape = '\/' } }
-                    8  { $escape = '\b' }
-                    9  { $escape = '\t' }
-                    10 { $escape = '\n' }
-                    12 { $escape = '\f' }
-                    13 { $escape = '\r' }
-                }
-                if ($null -ne $escape) {
-                    [void]$sb.Append($escape)
-                    continue
-                }
-                if ($code -lt 32 -or ($code -gt 127 -and ($flags -band 256) -eq 0)) {
-                    [void]$sb.Append(('\u{0:x4}' -f $code))
-                } else {
-                    [void]$sb.Append($ch)
-                }
+        function Encode-JsonQuoted($value, [long]$flags=0, $errBox=$null, [bool]$isKey=$false) {
+            $raw=(To-PhpBytes $value).ToArray()
+            if ($state.MemoryLimitBytes -ge 0 -and $raw.Length -gt 65536) {
+                Add-PhpMemoryAllocation ([long]$raw.Length * 6)
             }
-            [void]$sb.Append('"')
-            return $sb.ToString()
+            $encRes = [AllPhp.JsonRuntime.JsonCodec]::EncodeString($raw, $flags)
+            if ($encRes.ErrorCode -ne 0) {
+                if ((($flags -band 512) -ne 0) -and $null -ne $errBox) {
+                    $errBox.Code = [long]$encRes.ErrorCode
+                    $errBox.Message = $encRes.ErrorMessage
+                    if ($isKey) { return '""' }
+                    return 'null'
+                }
+                Throw-PhpJsonFailure ([long]$encRes.ErrorCode) $encRes.ErrorMessage
+            }
+            if ($state.MemoryLimitBytes -ge 0 -and $encRes.Bytes.Length -gt 65536) {
+                Add-PhpMemoryAllocation ([long]$encRes.Bytes.Length)
+            }
+            return [System.Text.Encoding]::UTF8.GetString($encRes.Bytes)
         }
         function Throw-PhpJsonFailure([long]$code, [string]$message) {
             $jsonFailure=[InvalidOperationException]::new($message)
             $jsonFailure.Data['AllPhpJsonError']=$code
             throw $jsonFailure
         }
-        function Encode-PhpJson($value, [int]$depth=0, $path=$null, [long]$flags=0, [int]$maxDepth=512) {
+        function Encode-PhpJsonDeep($initValue, [int]$initDepth, [long]$flags, [int]$maxDepth, $errBox) {
+            $partial = ((($flags -band 512) -ne 0) -and ($null -ne $errBox))
+            $pretty = (($flags -band 128) -ne 0)
+            $forceObj = (($flags -band 16) -ne 0)
+            $sep = if ($pretty) { ': ' } else { ':' }
+            $activeList = $state['JsonEncodeActive']
+            $savedActiveCount = $activeList.Count
+            $deepStack = [System.Collections.Generic.List[object]]::new()
+
+            $encodeSimpleScalar = {
+                param($sv)
+                if ($null -eq $sv) { return 'null' }
+                if ($sv -is [bool]) { if ($sv) { return 'true' }; return 'false' }
+                if ($sv -is [long]) { return $sv.ToString([Globalization.CultureInfo]::InvariantCulture) }
+                if ($sv -is [double]) {
+                    if ([double]::IsNaN($sv) -or [double]::IsInfinity($sv)) {
+                        if ($partial) {
+                            $errBox.Code = [long]7
+                            $errBox.Message = 'Inf and NaN cannot be JSON encoded'
+                            return '0'
+                        }
+                        Throw-PhpJsonFailure 7 'Inf and NaN cannot be JSON encoded'
+                    }
+                    $jf = (Format-PhpFloat $sv (Get-PhpSerializePrecision)).Replace('E','e')
+                    if ((($flags -band 1024) -ne 0) -and $jf -cnotmatch '[\.e]') { $jf += '.0' }
+                    return $jf
+                }
+                if (Is-PhpStringValue $sv) {
+                    if (($flags -band 32) -ne 0) {
+                        $sNumTxt = To-PhpText $sv
+                        $mNum = $phpNumericStringRx.Match($sNumTxt)
+                        if ($mNum.Success) {
+                            $numToken = $mNum.Groups[1].Value
+                            if ($numToken -cnotmatch '[\.eE]') {
+                                [long]$pLong = 0
+                                if ([long]::TryParse($numToken, [Globalization.NumberStyles]::AllowLeadingSign, [Globalization.CultureInfo]::InvariantCulture, [ref]$pLong)) {
+                                    return $pLong.ToString([Globalization.CultureInfo]::InvariantCulture)
+                                }
+                            }
+                            [double]$pDbl = 0.0
+                            if ([double]::TryParse($numToken, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$pDbl) -and -not [double]::IsNaN($pDbl) -and -not [double]::IsInfinity($pDbl)) {
+                                $jf2 = (Format-PhpFloat $pDbl (Get-PhpSerializePrecision)).Replace('E','e')
+                                if ((($flags -band 1024) -ne 0) -and $jf2 -cnotmatch '[\.e]') { $jf2 += '.0' }
+                                return $jf2
+                            }
+                        }
+                    }
+                    return (Encode-JsonQuoted $sv $flags $errBox $false)
+                }
+                return $null
+            }
+
+            $tryPushContainer = {
+                param($cv, [int]$cDepth)
+                if ($maxDepth -le 0 -or $cDepth -ge $maxDepth) {
+                    if ($partial) {
+                        $errBox.Code = [long]1
+                        $errBox.Message = 'Maximum stack depth exceeded'
+                        return 'null'
+                    }
+                    Throw-PhpJsonFailure 1 'Maximum stack depth exceeded'
+                }
+                $cArr = Is-PhpArray $cv
+                $cObj = if (-not $cArr) { Is-PhpObject $cv } else { $false }
+                if (-not $cArr -and -not $cObj) {
+                    if ($partial) {
+                        $errBox.Code = [long]8
+                        $errBox.Message = 'Type is not supported'
+                        return 'null'
+                    }
+                    Throw-PhpJsonFailure 8 'Type is not supported'
+                }
+                $recTok = if ($cArr) { $cv.ReferenceBacking } else { $cv }
+                for ($ai = $activeList.Count - 1; $ai -ge 0; $ai--) {
+                    if ([object]::ReferenceEquals($activeList[$ai], $recTok)) {
+                        if ($partial) {
+                            $errBox.Code = [long]6
+                            $errBox.Message = 'Recursion detected'
+                            return 'null'
+                        }
+                        Throw-PhpJsonFailure 6 'Recursion detected'
+                    }
+                }
+                if ($cObj -and $cv.Class -ne 'stdClass') {
+                    $isCustomSpecial = ($state.PreludeLoaded -and (Test-PhpInstanceOf $cv.Class 'JsonSerializable')) -or
+                        ($state.Classes.ContainsKey($cv.Class) -and $state.Classes[$cv.Class].PSObject.Properties['Enum'] -and $state.Classes[$cv.Class].Enum)
+                    if ($isCustomSpecial) {
+                        return (Encode-PhpJson $cv $cDepth $null $flags $maxDepth $errBox $false)
+                    }
+                }
+                $cKeys = [System.Collections.Generic.List[object]]::new()
+                $cVals = [System.Collections.Generic.List[object]]::new()
+                $isList = $cArr -and (-not $forceObj)
+                if ($cArr) {
+                    $idx = [long]0
+                    foreach ($ak in $cv.Items.Keys) {
+                        if ($isList -and (-not $ak.IsInteger -or $ak.IntegerValue -ne $idx)) { $isList = $false }
+                        $idx++
+                        [void]$cKeys.Add((Get-PhpKeyValue $ak))
+                        [void]$cVals.Add($cv.Items[$ak])
+                    }
+                } else {
+                    [void](Initialize-PhpLazyObject $cv)
+                    $realObj = Resolve-PhpRealObject $cv
+                    if ($realObj.Class -cne 'SensitiveParameterValue') {
+                        $seenP = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+                        $jChain = $null
+                        if ($cv.Class -ne 'stdClass' -and $state.Classes.ContainsKey($cv.Class)) {
+                            $jChain = Get-PhpClassChain $cv.Class
+                            for ($ji = $jChain.Count - 1; $ji -ge 0; $ji--) {
+                                foreach ($jp in $jChain[$ji].Properties) {
+                                    if ($jp.Static -or $jp.Visibility -ceq 'private' -or -not $seenP.Add([string]$jp.Name)) { continue }
+                                    $effJp = Find-PhpProperty $cv.Class $jp.Name $false
+                                    if ($null -eq $effJp -or $effJp.Visibility -cne 'public' -or ($effJp.Owner -ceq 'XMLReader' -and (Test-PhpPropertyIsVirtual $effJp))) { continue }
+                                    if ($effJp.PSObject.Properties['GetHook'] -and $null -ne $effJp.GetHook) {
+                                        $hv = Invoke-PhpPropertyHook $cv $effJp 'get'
+                                        [void]$cKeys.Add([string]$effJp.Name)
+                                        [void]$cVals.Add($hv)
+                                    } elseif (-not (Test-PhpPropertyIsVirtual $effJp)) {
+                                        $jst = Get-PhpObjectPropertyStorage $realObj $effJp ([string]$effJp.Name)
+                                        $jPres = if ($jst.Store -is [System.Collections.Specialized.OrderedDictionary]) { $jst.Store.Contains($jst.Key) } else { $jst.Store.ContainsKey($jst.Key) }
+                                        if ($jPres -and -not (Test-PhpTypedCellUninitialized $jst.Store[$jst.Key] $jst.Store $jst.Key)) {
+                                            [void]$cKeys.Add([string]$effJp.Name)
+                                            [void]$cVals.Add($jst.Store[$jst.Key])
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        foreach ($dk in @($realObj.Props.Keys)) {
+                            if (-not $seenP.Add([string]$dk)) { continue }
+                            if ($null -ne $jChain -and $jChain.Count -gt 0) {
+                                $ownD = $null
+                                foreach ($op in $jChain[0].Properties) {
+                                    if (-not $op.Static -and (Test-PhpRawNameEqual $op.Name ([string]$dk))) { $ownD = $op; break }
+                                }
+                                if ($null -ne $ownD -and $ownD.Visibility -cne 'public') { continue }
+                            }
+                            [void]$cKeys.Add([string]$dk)
+                            [void]$cVals.Add($realObj.Props[$dk])
+                        }
+                    }
+                }
+                [void]$activeList.Add($recTok)
+                [void]$deepStack.Add([pscustomobject]@{
+                    Depth = $cDepth
+                    IsList = $isList
+                    Keys = $cKeys
+                    Vals = $cVals
+                    NextIdx = 0
+                    Parts = [System.Collections.Generic.List[string]]::new($cVals.Count)
+                    PendingKey = $null
+                })
+                return $null
+            }
+
+            try {
+                $initImm = & $tryPushContainer $initValue $initDepth
+                if ($null -ne $initImm) { return $initImm }
+                while ($deepStack.Count -gt 0) {
+                    $f = $deepStack[$deepStack.Count - 1]
+                    if ($f.NextIdx -lt $f.Vals.Count) {
+                        $ci = $f.NextIdx
+                        $f.NextIdx = $ci + 1
+                        $childV = $f.Vals[$ci]
+                        if (Is-PhpRefCell $childV) { $childV = $childV.Value }
+                        $imm = & $encodeSimpleScalar $childV
+                        if ($null -eq $imm) {
+                            $f.PendingKey = if ($f.IsList) { $null } else { $f.Keys[$ci] }
+                            $imm = & $tryPushContainer $childV ($f.Depth + 1)
+                        }
+                        if ($null -ne $imm) {
+                            if ($f.IsList) {
+                                [void]$f.Parts.Add($imm)
+                            } else {
+                                [void]$f.Parts.Add((Encode-JsonQuoted $f.Keys[$ci] $flags $errBox $true) + $sep + $imm)
+                            }
+                        }
+                    } else {
+                        $deepStack.RemoveAt($deepStack.Count - 1)
+                        $activeList.RemoveAt($activeList.Count - 1)
+                        $doneStr = if ($f.Parts.Count -eq 0) {
+                            if ($f.IsList) { '[]' } else { '{}' }
+                        } elseif ($pretty) {
+                            $childInd = '    ' * ($f.Depth + 1)
+                            $closeInd = '    ' * $f.Depth
+                            $jStr = "`n" + $childInd + [string]::Join(",`n" + $childInd, $f.Parts.ToArray()) + "`n" + $closeInd
+                            if ($f.IsList) { '[' + $jStr + ']' } else { '{' + $jStr + '}' }
+                        } else {
+                            $fStr = [string]::Join(',', $f.Parts.ToArray())
+                            if ($f.IsList) { '[' + $fStr + ']' } else { '{' + $fStr + '}' }
+                        }
+                        if ($deepStack.Count -eq 0) {
+                            return $doneStr
+                        }
+                        $pf = $deepStack[$deepStack.Count - 1]
+                        if ($pf.IsList) {
+                            [void]$pf.Parts.Add($doneStr)
+                        } else {
+                            [void]$pf.Parts.Add((Encode-JsonQuoted $pf.PendingKey $flags $errBox $true) + $sep + $doneStr)
+                        }
+                    }
+                }
+                return 'null'
+            } finally {
+                while ($activeList.Count -gt $savedActiveCount) {
+                    $activeList.RemoveAt($activeList.Count - 1)
+                }
+            }
+        }
+        function Encode-PhpJson($value, [int]$depth=0, $path=$null, [long]$flags=0, [int]$maxDepth=512, $errBox=$null, [bool]$skipJsonSer=$false) {
             if(Is-PhpRefCell $value){$value=$value.Value}
-            if($maxDepth -le 0 -or $depth -ge $maxDepth){Throw-PhpJsonFailure 1 'Maximum stack depth exceeded'}
+            $partial = ((($flags -band 512) -ne 0) -and ($null -ne $errBox))
+            if($maxDepth -le 0 -or $depth -ge $maxDepth){
+                if ($partial) {
+                    $errBox.Code = [long]1
+                    $errBox.Message = 'Maximum stack depth exceeded'
+                    return 'null'
+                }
+                Throw-PhpJsonFailure 1 'Maximum stack depth exceeded'
+            }
             if($null -eq $value){return 'null'}
             if($value -is [bool]){if($value){return 'true'};return 'false'}
             if($value -is [long]){return $value.ToString([Globalization.CultureInfo]::InvariantCulture)}
             if($value -is [double]){
-                if([double]::IsNaN($value)-or[double]::IsInfinity($value)){Throw-PhpJsonFailure 7 'Inf and NaN cannot be JSON encoded'}
+                if([double]::IsNaN($value)-or[double]::IsInfinity($value)){
+                    if ($partial) {
+                        $errBox.Code = [long]7
+                        $errBox.Message = 'Inf and NaN cannot be JSON encoded'
+                        return '0'
+                    }
+                    Throw-PhpJsonFailure 7 'Inf and NaN cannot be JSON encoded'
+                }
                 $jsonFloat = (Format-PhpFloat $value (Get-PhpSerializePrecision)).Replace('E','e')
                 if ((($flags -band 1024) -ne 0) -and $jsonFloat -cnotmatch '[\.e]') { $jsonFloat += '.0' }
                 return $jsonFloat
             }
-            if(Is-PhpStringValue $value){return (Encode-JsonQuoted $value $flags)}
+            if(Is-PhpStringValue $value){
+                if (($flags -band 32) -ne 0) {
+                    $sNumTxt = To-PhpText $value
+                    $mNum = $phpNumericStringRx.Match($sNumTxt)
+                    if ($mNum.Success) {
+                        $numToken = $mNum.Groups[1].Value
+                        if ($numToken -cnotmatch '[\.eE]') {
+                            [long]$parsedLong = 0
+                            if ([long]::TryParse($numToken, [Globalization.NumberStyles]::AllowLeadingSign, [Globalization.CultureInfo]::InvariantCulture, [ref]$parsedLong)) {
+                                return $parsedLong.ToString([Globalization.CultureInfo]::InvariantCulture)
+                            }
+                        }
+                        [double]$parsedDbl = 0.0
+                        if ([double]::TryParse($numToken, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$parsedDbl) -and -not [double]::IsNaN($parsedDbl) -and -not [double]::IsInfinity($parsedDbl)) {
+                            $jF = (Format-PhpFloat $parsedDbl (Get-PhpSerializePrecision)).Replace('E','e')
+                            if ((($flags -band 1024) -ne 0) -and $jF -cnotmatch '[\.e]') { $jF += '.0' }
+                            return $jF
+                        }
+                    }
+                }
+                return (Encode-JsonQuoted $value $flags $errBox $false)
+            }
             $array=Is-PhpArray $value
             $object=Is-PhpObject $value
-            if(-not$array-and-not$object){Throw-PhpJsonFailure 8 'Type is not supported'}
-            if($null -eq $path){$path=[Collections.Generic.List[object]]::new()}
-            foreach($ancestor in $path){if([object]::ReferenceEquals($ancestor,$value)){Throw-PhpJsonFailure 6 'Recursion detected'}}
-            [void]$path.Add($value)
+            if(-not$array-and-not$object){
+                if ($partial) {
+                    $errBox.Code = [long]8
+                    $errBox.Message = 'Type is not supported'
+                    return 'null'
+                }
+                Throw-PhpJsonFailure 8 'Type is not supported'
+            }
+            if (-not $state.ContainsKey('JsonEncodeActive') -or $null -eq $state['JsonEncodeActive']) {
+                $state['JsonEncodeActive'] = [System.Collections.Generic.List[object]]::new()
+            }
+            $activeList = $state['JsonEncodeActive']
+            if ($depth -ge 32) {
+                return (Encode-PhpJsonDeep $value $depth $flags $maxDepth $errBox)
+            }
+            $recToken = if ($array) { $value.ReferenceBacking } else { $value }
+            for ($ai = $activeList.Count - 1; $ai -ge 0; $ai--) {
+                if ([object]::ReferenceEquals($activeList[$ai], $recToken)) {
+                    if ($partial) {
+                        $errBox.Code = [long]6
+                        $errBox.Message = 'Recursion detected'
+                        return 'null'
+                    }
+                    Throw-PhpJsonFailure 6 'Recursion detected'
+                }
+            }
+            [void]$activeList.Add($recToken)
             try {
-                if($object -and $value.Class -ne 'stdClass' -and $state.PreludeLoaded -and (Test-PhpInstanceOf $value.Class 'JsonSerializable')) {
+                if($object -and -not $skipJsonSer -and $value.Class -ne 'stdClass' -and $state.PreludeLoaded -and (Test-PhpInstanceOf $value.Class 'JsonSerializable')) {
                     $jsVal = Invoke-PhpMethod $value 'jsonSerialize' @()
-                    return (Encode-PhpJson $jsVal ($depth+1) $path $flags $maxDepth)
+                    if (-not [object]::ReferenceEquals($jsVal, $value)) {
+                        return (Encode-PhpJson $jsVal ($depth+1) $path $flags $maxDepth $errBox $false)
+                    }
                 }
                 if($object-and$state.Classes.ContainsKey($value.Class)-and
                     $state.Classes[$value.Class].PSObject.Properties['Enum']-and$state.Classes[$value.Class].Enum){
-                    if($null -eq $state.Classes[$value.Class].BackingType){Throw-PhpJsonFailure 11 'Non-backed enums have no default serialization'}
-                    return (Encode-PhpJson $value.Props['value'] $depth $path $flags $maxDepth)
+                    if($null -eq $state.Classes[$value.Class].BackingType){
+                        if ($partial) {
+                            $errBox.Code = [long]11
+                            $errBox.Message = 'Non-backed enums have no default serialization'
+                            return 'null'
+                        }
+                        Throw-PhpJsonFailure 11 'Non-backed enums have no default serialization'
+                    }
+                    return (Encode-PhpJson $value.Props['value'] $depth $path $flags $maxDepth $errBox $false)
                 }
                 $parts=[Collections.Generic.List[string]]::new()
                 $pretty = (($flags -band 128) -ne 0)
                 $forceObj = (($flags -band 16) -ne 0)
                 $list=$array -and (-not $forceObj)
+                [long]$chunkMemAcc = 0
                 if($array){
+                    $snapKeys = [System.Collections.Generic.List[object]]::new($value.Items.Count)
+                    $snapVals = [System.Collections.Generic.List[object]]::new($value.Items.Count)
                     $index=[long]0
-                    if ($list) {
-                        foreach($key in $value.Items.Keys){if(-not$key.IsInteger-or$key.IntegerValue-ne$index){$list=$false;break};$index++}
+                    foreach ($sk in $value.Items.Keys) {
+                        if ($list -and (-not $sk.IsInteger -or $sk.IntegerValue -ne $index)) { $list = $false }
+                        $index++
+                        [void]$snapKeys.Add($sk)
+                        [void]$snapVals.Add($value.Items[$sk])
                     }
-                    foreach($key in $value.Items.Keys){
-                        $encoded=Encode-PhpJson $value.Items[$key] ($depth+1) $path $flags $maxDepth
-                        if($list){[void]$parts.Add($encoded)}
-                        else{
+                    for ($si = 0; $si -lt $snapKeys.Count; $si++) {
+                        $encoded = Encode-PhpJson $snapVals[$si] ($depth+1) $path $flags $maxDepth $errBox $false
+                        if($list){
+                            [void]$parts.Add($encoded)
+                            if ($state.MemoryLimitBytes -ge 0 -and $snapKeys.Count -gt 256) {
+                                $chunkMemAcc += ([long]$encoded.Length + 24)
+                                if (($si -band 255) -eq 255 -and $chunkMemAcc -ge 65536) {
+                                    Add-PhpMemoryAllocation $chunkMemAcc
+                                    $chunkMemAcc = 0
+                                }
+                            }
+                        } else {
                             $sep = if ($pretty) { ': ' } else { ':' }
-                            [void]$parts.Add((Encode-JsonQuoted (Get-PhpKeyValue $key) $flags)+$sep+$encoded)
+                            $entryStr = (Encode-JsonQuoted (Get-PhpKeyValue $snapKeys[$si]) $flags $errBox $true)+$sep+$encoded
+                            [void]$parts.Add($entryStr)
+                            if ($state.MemoryLimitBytes -ge 0 -and $snapKeys.Count -gt 256) {
+                                $chunkMemAcc += ([long]$entryStr.Length + 24)
+                                if (($si -band 255) -eq 255 -and $chunkMemAcc -ge 65536) {
+                                    Add-PhpMemoryAllocation $chunkMemAcc
+                                    $chunkMemAcc = 0
+                                }
+                            }
                         }
                     }
                 } else {
-                    if ($value.Class -ne 'stdClass' -and $state.PreludeLoaded -and (Test-PhpInstanceOf $value.Class 'JsonSerializable')) {
-                        $jsVal = Invoke-PhpMethod $value 'jsonSerialize' @()
-                        return (Encode-PhpJson $jsVal ($depth+1) $path $flags $maxDepth)
-                    }
                     [void](Initialize-PhpLazyObject $value)
                     $realJsonObj = Resolve-PhpRealObject $value
                     if ($realJsonObj.Class -cne 'SensitiveParameterValue') {
+                    if (Test-PhpSxeObject $realJsonObj) {
+                        foreach ($deJ in (Get-PhpObjectDumpEntries $realJsonObj)) {
+                            if (-not $deJ.Present -or $deJ.Visibility -cne 'public') { continue }
+                            $encJ = Encode-PhpJson $deJ.Value ($depth+1) $path $flags $maxDepth $errBox $false
+                            $sepJ = if ($pretty) { ': ' } else { ':' }
+                            [void]$parts.Add((Encode-JsonQuoted ([string]$deJ.Name) $flags $errBox $true)+$sepJ+$encJ)
+                        }
+                    } else {
                     $seenJsonProps = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
                     $jChain = $null
                     if ($value.Class -ne 'stdClass' -and $state.Classes.ContainsKey($value.Class)) {
@@ -3343,19 +3792,19 @@
                                 if ($jp.Visibility -ceq 'private') { continue }
                                 if (-not $seenJsonProps.Add([string]$jp.Name)) { continue }
                                 $effJp = Find-PhpProperty $value.Class $jp.Name $false
-                                if ($null -eq $effJp -or $effJp.Visibility -cne 'public') { continue }
+                                if ($null -eq $effJp -or $effJp.Visibility -cne 'public' -or ($effJp.Owner -ceq 'XMLReader' -and (Test-PhpPropertyIsVirtual $effJp))) { continue }
                                 if ($effJp.PSObject.Properties['GetHook'] -and $null -ne $effJp.GetHook) {
                                     $hv = Invoke-PhpPropertyHook $value $effJp 'get'
-                                    $encoded = Encode-PhpJson $hv ($depth+1) $path $flags $maxDepth
+                                    $encoded = Encode-PhpJson $hv ($depth+1) $path $flags $maxDepth $errBox $false
                                     $sep = if ($pretty) { ': ' } else { ':' }
-                                    [void]$parts.Add((Encode-JsonQuoted $effJp.Name $flags)+$sep+$encoded)
+                                    [void]$parts.Add((Encode-JsonQuoted $effJp.Name $flags $errBox $true)+$sep+$encoded)
                                 } elseif (-not (Test-PhpPropertyIsVirtual $effJp)) {
                                     $jst = Get-PhpObjectPropertyStorage $realJsonObj $effJp ([string]$effJp.Name)
                                     $jPres = if ($jst.Store -is [System.Collections.Specialized.OrderedDictionary]) { $jst.Store.Contains($jst.Key) } else { $jst.Store.ContainsKey($jst.Key) }
                                     if ($jPres -and -not (Test-PhpTypedCellUninitialized $jst.Store[$jst.Key] $jst.Store $jst.Key)) {
-                                        $encoded = Encode-PhpJson $jst.Store[$jst.Key] ($depth+1) $path $flags $maxDepth
+                                        $encoded = Encode-PhpJson $jst.Store[$jst.Key] ($depth+1) $path $flags $maxDepth $errBox $false
                                         $sep = if ($pretty) { ': ' } else { ':' }
-                                        [void]$parts.Add((Encode-JsonQuoted $effJp.Name $flags)+$sep+$encoded)
+                                        [void]$parts.Add((Encode-JsonQuoted $effJp.Name $flags $errBox $true)+$sep+$encoded)
                                     }
                                 }
                             }
@@ -3370,9 +3819,10 @@
                             }
                             if ($null -ne $ownJsonDecl -and $ownJsonDecl.Visibility -cne 'public') { continue }
                         }
-                        $encoded = Encode-PhpJson $realJsonObj.Props[$dk] ($depth+1) $path $flags $maxDepth
+                        $encoded = Encode-PhpJson $realJsonObj.Props[$dk] ($depth+1) $path $flags $maxDepth $errBox $false
                         $sep = if ($pretty) { ': ' } else { ':' }
-                        [void]$parts.Add((Encode-JsonQuoted ([string]$dk) $flags)+$sep+$encoded)
+                        [void]$parts.Add((Encode-JsonQuoted ([string]$dk) $flags $errBox $true)+$sep+$encoded)
+                    }
                     }
                     }
                 }
@@ -3384,12 +3834,15 @@
                     $childIndent = '    ' * ($depth + 1)
                     $closeIndent = '    ' * $depth
                     $joined = "`n" + $childIndent + [string]::Join(",`n" + $childIndent, $parts.ToArray()) + "`n" + $closeIndent
+                    if ($state.MemoryLimitBytes -ge 0 -and $chunkMemAcc -eq 0 -and $joined.Length -gt 65536) { Add-PhpMemoryAllocation ([long]$joined.Length) }
                     if($list){return ('['+$joined+']')}
                     return ('{'+$joined+'}')
                 }
-                if($list){return ('['+[string]::Join(',',$parts.ToArray())+']')}
-                return ('{'+[string]::Join(',',$parts.ToArray())+'}')
-            } finally {$path.RemoveAt($path.Count-1)}
+                $flatJoined = [string]::Join(',',$parts.ToArray())
+                if ($state.MemoryLimitBytes -ge 0 -and $chunkMemAcc -eq 0 -and $flatJoined.Length -gt 65536) { Add-PhpMemoryAllocation ([long]$flatJoined.Length) }
+                if($list){return ('['+$flatJoined+']')}
+                return ('{'+$flatJoined+'}')
+            } finally {$activeList.RemoveAt($activeList.Count-1)}
         }
         function New-PhpStdObject {
             $stdObj = [pscustomobject]@{
@@ -3457,6 +3910,66 @@
                 return $result
             }
             throw 'ALL PHP: Unsupported decoded JSON type'
+        }
+        function Convert-JsonNodeToPhp([AllPhp.JsonRuntime.JsonNode]$node, [bool]$assoc) {
+            if ($null -eq $node) { return $null }
+            switch ($node.Kind) {
+                0 { return $null }
+                1 { return [bool]$node.BoolVal }
+                2 { return [long]$node.IntVal }
+                3 { return [double]$node.FloatVal }
+                4 { return [AllPhp.ByteValues.PhpBytes]::FromBytes($node.BytesVal) }
+            }
+            $rootVal = if ($node.Kind -eq 5 -or $assoc) { New-PhpArray } else { New-PhpStdObject }
+            $workStack = [System.Collections.Generic.Stack[object]]::new()
+            $workStack.Push([pscustomobject]@{ Container = $rootVal; Node = $node })
+            while ($workStack.Count -gt 0) {
+                $item = $workStack.Pop()
+                $cont = $item.Container
+                $jn = $item.Node
+                if ($jn.Kind -eq 5) {
+                    foreach ($cn in $jn.ArrayItems) {
+                        $cVal = switch ($cn.Kind) {
+                            0 { $null }
+                            1 { [bool]$cn.BoolVal }
+                            2 { [long]$cn.IntVal }
+                            3 { [double]$cn.FloatVal }
+                            4 { [AllPhp.ByteValues.PhpBytes]::FromBytes($cn.BytesVal) }
+                            5 { $na = New-PhpArray; $workStack.Push([pscustomobject]@{ Container = $na; Node = $cn }); $na }
+                            6 { $no = if ($assoc) { New-PhpArray } else { New-PhpStdObject }; $workStack.Push([pscustomobject]@{ Container = $no; Node = $cn }); $no }
+                        }
+                        $ni = [long]$cont.NextIndex
+                        if ($ni -eq [long]::MinValue) { $ni = [long]0 }
+                        $nk = [AllPhp.ByteValues.PhpKey]::FromInteger($ni)
+                        $cont.Items[$nk] = $cVal
+                        if ($ni -lt [long]::MaxValue) { $cont.NextIndex = $ni + 1 } else { $cont.NextIndex = [long]::MaxValue }
+                    }
+                } else {
+                    foreach ($kv in $jn.ObjectItems) {
+                        $cn = $kv.Value
+                        $cVal = switch ($cn.Kind) {
+                            0 { $null }
+                            1 { [bool]$cn.BoolVal }
+                            2 { [long]$cn.IntVal }
+                            3 { [double]$cn.FloatVal }
+                            4 { [AllPhp.ByteValues.PhpBytes]::FromBytes($cn.BytesVal) }
+                            5 { $na = New-PhpArray; $workStack.Push([pscustomobject]@{ Container = $na; Node = $cn }); $na }
+                            6 { $no = if ($assoc) { New-PhpArray } else { New-PhpStdObject }; $workStack.Push([pscustomobject]@{ Container = $no; Node = $cn }); $no }
+                        }
+                        if ($assoc) {
+                            $pk = To-PhpKey ([AllPhp.ByteValues.PhpBytes]::FromBytes($kv.Key)) $true 'array'
+                            $cont.Items[$pk] = $cVal
+                            if ($pk.IsInteger -and $pk.IntegerValue -ge [long]$cont.NextIndex) {
+                                $cont.NextIndex = if ($pk.IntegerValue -lt [long]::MaxValue) { $pk.IntegerValue + 1 } else { [long]::MaxValue }
+                            }
+                        } else {
+                            $kStr = [System.Text.Encoding]::UTF8.GetString($kv.Key)
+                            $cont.Props[$kStr] = $cVal
+                        }
+                    }
+                }
+            }
+            return $rootVal
         }
         # ---- PHP number model: int = System.Int64, float = System.Double (IEEE-754) ----
         $phpIntMinDec = [decimal]::Parse('-9223372036854775808')
@@ -3771,6 +4284,23 @@
                         return [long]0
                     }
                     if ((Is-PhpObject $value) -or ($null -ne $value -and $value.PSObject.Properties['PhpType'] -and $value.PhpType -in @('closure','first_class_callable'))) {
+                        if (Test-PhpGmpObject $value) {
+                            return [long][AllPhp.GmpRuntime.PhpGmpOps]::ToInt64((Get-PhpGmpBigInt $value))
+                        }
+                        if (Test-PhpSxeObject $value) {
+                            $sxTxt = (Get-PhpSxeState $value).GetDirectText()
+                            return (Convert-PhpCast (To-PhpBytes $sxTxt) 'int')
+                        }
+                        if ((Is-PhpObject $value) -and (Test-PhpNameEqual ([string]$value.Class) 'tidyNode')) {
+                            if ($value.PSObject.Properties['PhpTidyNodeData'] -and $null -ne $value.PhpTidyNodeData) {
+                                $tNum = ConvertFrom-PhpNumericString (To-PhpBytes ([string]$value.PhpTidyNodeData.Value)) $true
+                                if ($null -ne $tNum) { return (To-PhpInt $tNum) }
+                            }
+                            return [long]0
+                        }
+                        if ((Is-PhpObject $value) -and $value.Class -in @('CurlHandle','CurlMultiHandle','CurlShareHandle','CurlSharePersistentHandle')) {
+                            return [long]$value.Id
+                        }
                         if ($isCli -or $PhpDiagnostics) {
                             $castCls = if (Is-PhpObject $value) { Format-PhpClassDisplayName ([string]$value.Class) } else { 'Closure' }
                             Write-PhpDiagnostic 2 ('Object of class ' + $castCls + ' could not be converted to int')
@@ -3798,6 +4328,20 @@
                         return [double]0
                     }
                     if ((Is-PhpObject $value) -or ($null -ne $value -and $value.PSObject.Properties['PhpType'] -and $value.PhpType -in @('closure','first_class_callable'))) {
+                        if (Test-PhpGmpObject $value) {
+                            return [double][AllPhp.GmpRuntime.PhpGmpOps]::ToDouble((Get-PhpGmpBigInt $value))
+                        }
+                        if (Test-PhpSxeObject $value) {
+                            $sxTxt = (Get-PhpSxeState $value).GetDirectText()
+                            return (Convert-PhpCast (To-PhpBytes $sxTxt) 'float')
+                        }
+                        if ((Is-PhpObject $value) -and (Test-PhpNameEqual ([string]$value.Class) 'tidyNode')) {
+                            if ($value.PSObject.Properties['PhpTidyNodeData'] -and $null -ne $value.PhpTidyNodeData) {
+                                $tNum = ConvertFrom-PhpNumericString (To-PhpBytes ([string]$value.PhpTidyNodeData.Value)) $true
+                                if ($null -ne $tNum) { return [double]$tNum }
+                            }
+                            return [double]0
+                        }
                         if ($isCli -or $PhpDiagnostics) {
                             $castCls = if (Is-PhpObject $value) { Format-PhpClassDisplayName ([string]$value.Class) } else { 'Closure' }
                             Write-PhpDiagnostic 2 ('Object of class ' + $castCls + ' could not be converted to float')
@@ -3974,7 +4518,12 @@
                     $sb = [System.Text.StringBuilder]::new()
                     [void]$sb.Append($pad + $vdPrefix + $dispClass + ')#' + $id + ' (' + $count + ") {`n")
                     foreach ($entry in $entries) {
-                        [void]$sb.Append($pad + '  ["' + $entry.Name + '"' + $entry.Suffix + "]=>`n")
+                        $propDumpKey = if ($entry.Suffix -ceq '') { To-PhpKey (To-PhpBytes ([string]$entry.Name)) } else { $null }
+                        if ($null -ne $propDumpKey -and $propDumpKey.IsInteger) {
+                            [void]$sb.Append($pad + '  [' + $propDumpKey.IntegerValue + "]=>`n")
+                        } else {
+                            [void]$sb.Append($pad + '  ["' + $entry.Name + '"' + $entry.Suffix + "]=>`n")
+                        }
                         if ($entry.Present) { [void]$sb.Append((Format-PhpVarDump $entry.Value ($pad + '  '))) }
                         else { [void]$sb.Append($pad + '  uninitialized(' + $entry.TypeName + ")`n") }
                     }
@@ -3992,12 +4541,215 @@
         function Test-PhpCanConvertToNumber($value) {
             if (Is-PhpRefCell $value) { $value = $value.Value }
             if ($null -eq $value -or $value -is [bool] -or $value -is [long] -or $value -is [double]) { return $true }
+            if (Test-PhpSxeObject $value) { return $true }
             if (Is-PhpStringValue $value) {
                 if ($null -ne (ConvertFrom-PhpNumericString $value $false)) { return $true }
                 if (($isCli -or $PhpDiagnostics) -and $null -ne (ConvertFrom-PhpNumericString $value $true)) { return $true }
                 return $false
             }
             return $false
+        }
+        function Resolve-PhpBcMathOperandTextForOp($val, [string]$op, $leftOrig, $rightOrig, [bool]$isLeft) {
+            if (Is-PhpRefCell $val) { $val = $val.Value }
+            if (Test-PhpBcMathNumber $val) { return (Get-PhpBcMathObjectText $val) }
+            if ($val -is [long] -or $val -is [int]) {
+                return ([long]$val).ToString([Globalization.CultureInfo]::InvariantCulture)
+            }
+            if ($val -is [double]) {
+                if ([double]::IsNaN($val) -or [double]::IsInfinity($val) -or $val -ge 9223372036854775808.0 -or $val -lt -9223372036854775808.0) {
+                    Throw-PhpError 'TypeError' ('Unsupported operand types: ' + (Get-PhpBuiltinTypeName $leftOrig) + ' ' + $op + ' ' + (Get-PhpBuiltinTypeName $rightOrig)) 'ALL PHP: Unsupported numeric operand'
+                }
+                if (($isCli -or $PhpDiagnostics) -and -not $state.ParsingInternalPrelude -and [Math]::Truncate($val) -ne $val) {
+                    Write-PhpDiagnostic 8192 ('Implicit conversion from float ' + (Format-PhpFloat $val 0) + ' to int loses precision')
+                }
+                return ([long][Math]::Truncate($val)).ToString([Globalization.CultureInfo]::InvariantCulture)
+            }
+            if (Is-PhpStringValue $val) {
+                $txt = Get-PhpHostText $val
+                $parsed = [AllPhp.BcMathRuntime.PhpBcMathOps]::ParseNumber($txt)
+                if (-not $parsed.IsValid) {
+                    $sideName = if ($isLeft) { 'Left' } else { 'Right' }
+                    Throw-PhpError 'ValueError' ($sideName + ' string operand cannot be converted to BcMath\Number')
+                }
+                return $txt
+            }
+            Throw-PhpError 'TypeError' ('Unsupported operand types: ' + (Get-PhpBuiltinTypeName $leftOrig) + ' ' + $op + ' ' + (Get-PhpBuiltinTypeName $rightOrig)) 'ALL PHP: Unsupported numeric operand'
+        }
+        function Invoke-PhpBcMathBinaryOp($a, $b, [string]$op) {
+            if (Is-PhpRefCell $a) { $a = $a.Value }
+            if (Is-PhpRefCell $b) { $b = $b.Value }
+            $sa = Resolve-PhpBcMathOperandTextForOp $a $op $a $b $true
+            $sb = Resolve-PhpBcMathOperandTextForOp $b $op $a $b $false
+            $bcRes = switch ($op) {
+                '+'  { [AllPhp.BcMathRuntime.PhpBcMathOps]::Add($sa, $sb, $false, 0, 'BcMath\Number::add', 'num', 'num', $null, $null) }
+                '-'  { [AllPhp.BcMathRuntime.PhpBcMathOps]::Sub($sa, $sb, $false, 0, 'BcMath\Number::sub', 'num', 'num', $null, $null) }
+                '*'  { [AllPhp.BcMathRuntime.PhpBcMathOps]::Mul($sa, $sb, $false, 0, 'BcMath\Number::mul', 'num', 'num', $null, $null) }
+                '/'  { [AllPhp.BcMathRuntime.PhpBcMathOps]::Div($sa, $sb, $false, 0, $true, 'BcMath\Number::div', 'num', 'num', $null, $null) }
+                '%'  { [AllPhp.BcMathRuntime.PhpBcMathOps]::Mod($sa, $sb, $false, 0, $true, 'BcMath\Number::mod', 'num', 'num', $null, $null) }
+                '**' { [AllPhp.BcMathRuntime.PhpBcMathOps]::Pow($sa, $sb, $false, 0, $true, $true, 'BcMath\Number::pow', 'exponent', 'exponent', $null, $null) }
+            }
+            return (Complete-PhpBcMathResult $bcRes $true)
+        }
+        function Invoke-PhpBcMathUnaryOp($v, [string]$op) {
+            if (Is-PhpRefCell $v) { $v = $v.Value }
+            $sv = Get-PhpBcMathObjectText $v
+            if ($op -ceq '-') {
+                $bcRes = [AllPhp.BcMathRuntime.PhpBcMathOps]::Negate($sv)
+                return (Complete-PhpBcMathResult $bcRes $true)
+            }
+            $scaleV = if ($v.Props.ContainsKey('scale')) { [long]$v.Props['scale'] } else { [long]0 }
+            return (New-PhpBcMathNumberObject $sv $scaleV)
+        }
+        function Invoke-PhpBcMathCompare($a, $b) {
+            if (Is-PhpRefCell $a) { $a = $a.Value }
+            if (Is-PhpRefCell $b) { $b = $b.Value }
+            $aIsBc = Test-PhpBcMathNumber $a
+            $bIsBc = Test-PhpBcMathNumber $b
+            if ($aIsBc -and $bIsBc) {
+                $sa = Get-PhpBcMathObjectText $a
+                $sb = Get-PhpBcMathObjectText $b
+                $bcRes = [AllPhp.BcMathRuntime.PhpBcMathOps]::Comp($sa, $sb, $false, 0, 'BcMath\Number::compare', 'num', 'num', $null)
+                return [int]$bcRes.Compare
+            }
+            $bcObj = if ($aIsBc) { $a } else { $b }
+            $other = if ($aIsBc) { $b } else { $a }
+            if ($null -eq $other -or ($other -is [bool])) {
+                $tBc = if (Is-Truthy $bcObj) { 1 } else { 0 }
+                $tOt = if (Is-Truthy $other) { 1 } else { 0 }
+                return $(if ($aIsBc) { $tBc.CompareTo($tOt) } else { $tOt.CompareTo($tBc) })
+            }
+            $sBc = Get-PhpBcMathObjectText $bcObj
+            $sOt = $null
+            if ($other -is [long] -or $other -is [int]) {
+                $sOt = ([long]$other).ToString([Globalization.CultureInfo]::InvariantCulture)
+            } elseif ($other -is [double]) {
+                if ([double]::IsNaN($other) -or [double]::IsInfinity($other) -or $other -ge 9223372036854775808.0 -or $other -lt -9223372036854775808.0) {
+                    return [int]::MaxValue
+                }
+                if (($isCli -or $PhpDiagnostics) -and -not $state.ParsingInternalPrelude -and [Math]::Truncate($other) -ne $other) {
+                    Write-PhpDiagnostic 8192 ('Implicit conversion from float ' + (Format-PhpFloat $other 0) + ' to int loses precision')
+                }
+                $sOt = ([long][Math]::Truncate($other)).ToString([Globalization.CultureInfo]::InvariantCulture)
+            } elseif (Is-PhpStringValue $other) {
+                $cand = Get-PhpHostText $other
+                $pCand = [AllPhp.BcMathRuntime.PhpBcMathOps]::ParseNumber($cand)
+                if (-not $pCand.IsValid) { return [int]::MaxValue }
+                $sOt = $cand
+            } else {
+                return [int]::MaxValue
+            }
+            $bcCmp = [AllPhp.BcMathRuntime.PhpBcMathOps]::Comp($sBc, $sOt, $false, 0, 'BcMath\Number::compare', 'num', 'num', $null)
+            $cVal = [int]$bcCmp.Compare
+            return $(if ($aIsBc) { $cVal } else { -$cVal })
+        }
+        function Resolve-PhpGmpOpBigInt($val, [string]$op) {
+            if (Is-PhpRefCell $val) { $val = $val.Value }
+            if (Test-PhpGmpObject $val) { return (Get-PhpGmpBigInt $val) }
+            if ($val -is [long] -or $val -is [int]) {
+                return [System.Numerics.BigInteger]::new([long]$val)
+            }
+            if ($val -is [bool]) {
+                return $(if ($val) { [System.Numerics.BigInteger]::One } else { [System.Numerics.BigInteger]::Zero })
+            }
+            if ($val -is [double]) {
+                if ([double]::IsNaN($val) -or [double]::IsInfinity($val) -or $val -ge 9223372036854775808.0 -or $val -lt -9223372036854775808.0) {
+                    Throw-PhpError 'TypeError' 'Number must be of type GMP|string|int, float given'
+                }
+                if (($isCli -or $PhpDiagnostics) -and -not $state.ParsingInternalPrelude -and $op -cnotin @('**','<<','>>') -and [Math]::Truncate($val) -ne $val) {
+                    Write-PhpDiagnostic 8192 ('Implicit conversion from float ' + (Format-PhpFloat $val 0) + ' to int loses precision')
+                }
+                return [System.Numerics.BigInteger]::new([long][Math]::Truncate($val))
+            }
+            if (Is-PhpStringValue $val) {
+                $txt = Get-PhpHostText $val
+                [System.Numerics.BigInteger]$parsedBi = [System.Numerics.BigInteger]::Zero
+                if (-not [AllPhp.GmpRuntime.PhpGmpOps]::TryParseString($txt, 0, [ref]$parsedBi)) {
+                    Throw-PhpError 'ValueError' 'Number is not an integer string'
+                }
+                return $parsedBi
+            }
+            $tName = if ($null -eq $val) { 'null' } else { Get-PhpBuiltinTypeName $val }
+            Throw-PhpError 'TypeError' ('Number must be of type GMP|string|int, ' + $tName + ' given')
+        }
+        function Invoke-PhpGmpBinaryOp($a, $b, [string]$op) {
+            if (Is-PhpRefCell $a) { $a = $a.Value }
+            if (Is-PhpRefCell $b) { $b = $b.Value }
+            if ($op -cnotin @('+','-','*','/','%','&','|','^')) {
+                $aOk = (Test-PhpGmpObject $a) -or ($a -is [long]) -or ($a -is [int]) -or ($a -is [bool]) -or ($a -is [double]) -or (Is-PhpStringValue $a)
+                $bOk = (Test-PhpGmpObject $b) -or ($b -is [long]) -or ($b -is [int]) -or ($b -is [bool]) -or ($b -is [double]) -or (Is-PhpStringValue $b)
+                if (-not $aOk -or -not $bOk) {
+                    Throw-PhpError 'TypeError' ('Unsupported operand types: ' + (Get-PhpBuiltinTypeName $a) + ' ' + $op + ' ' + (Get-PhpBuiltinTypeName $b))
+                }
+            }
+            $ba = Resolve-PhpGmpOpBigInt $a $op
+            $bb = Resolve-PhpGmpOpBigInt $b $op
+            $resBi = switch ($op) {
+                '+' { [AllPhp.GmpRuntime.PhpGmpOps]::Add($ba, $bb) }
+                '-' { [AllPhp.GmpRuntime.PhpGmpOps]::Sub($ba, $bb) }
+                '*' { [AllPhp.GmpRuntime.PhpGmpOps]::Mul($ba, $bb) }
+                '/' {
+                    $qr = [AllPhp.GmpRuntime.PhpGmpOps]::DivQR($ba, $bb, 0, '')
+                    if (-not $qr.Success) { Throw-PhpError $qr.ErrorType $qr.ErrorMessage }
+                    $qr.IntResult
+                }
+                '%' {
+                    $mr = [AllPhp.GmpRuntime.PhpGmpOps]::Mod($ba, $bb, 'Modulo by zero')
+                    if (-not $mr.Success) { Throw-PhpError $mr.ErrorType $mr.ErrorMessage }
+                    $mr.IntResult
+                }
+                '**' {
+                    if ($bb.Sign -lt 0) { Throw-PhpError 'ValueError' 'Exponent must be greater than or equal to 0' }
+                    if ($bb -gt [System.Numerics.BigInteger]::new([int]::MaxValue)) { Throw-PhpError 'ValueError' 'Exponent is too large' }
+                    [AllPhp.GmpRuntime.PhpGmpOps]::Pow($ba, [int]$bb)
+                }
+                '&' { [AllPhp.GmpRuntime.PhpGmpOps]::BitwiseAnd($ba, $bb) }
+                '|' { [AllPhp.GmpRuntime.PhpGmpOps]::BitwiseOr($ba, $bb) }
+                '^' { [AllPhp.GmpRuntime.PhpGmpOps]::BitwiseXor($ba, $bb) }
+                '<<' {
+                    if ($bb.Sign -lt 0) { Throw-PhpError 'ValueError' 'Shift must be greater than or equal to 0' }
+                    if ($bb -gt [System.Numerics.BigInteger]::new([int]::MaxValue)) { Throw-PhpError 'ValueError' 'Shift is too large' }
+                    [AllPhp.GmpRuntime.PhpGmpOps]::ShiftLeft($ba, [int]$bb)
+                }
+                '>>' {
+                    if ($bb.Sign -lt 0) { Throw-PhpError 'ValueError' 'Shift must be greater than or equal to 0' }
+                    if ($bb -gt [System.Numerics.BigInteger]::new([int]::MaxValue)) {
+                        if ($ba.Sign -lt 0) { [System.Numerics.BigInteger]::MinusOne } else { [System.Numerics.BigInteger]::Zero }
+                    } else {
+                        [AllPhp.GmpRuntime.PhpGmpOps]::ShiftRight($ba, [int]$bb)
+                    }
+                }
+            }
+            return (New-PhpGmpObject $resBi)
+        }
+        function Invoke-PhpGmpUnaryOp($v, [string]$op) {
+            if (Is-PhpRefCell $v) { $v = $v.Value }
+            $bv = Get-PhpGmpBigInt $v
+            switch ($op) {
+                '+' { return (New-PhpGmpObject $bv) }
+                '-' { return (New-PhpGmpObject ([AllPhp.GmpRuntime.PhpGmpOps]::Neg($bv))) }
+                '~' { return (New-PhpGmpObject ([AllPhp.GmpRuntime.PhpGmpOps]::BitwiseNot($bv))) }
+            }
+            return (New-PhpGmpObject $bv)
+        }
+        function Invoke-PhpGmpCompare($a, $b) {
+            if (Is-PhpRefCell $a) { $a = $a.Value }
+            if (Is-PhpRefCell $b) { $b = $b.Value }
+            $aIsGmp = Test-PhpGmpObject $a
+            $bIsGmp = Test-PhpGmpObject $b
+            if ($aIsGmp -and $bIsGmp) {
+                return [int][AllPhp.GmpRuntime.PhpGmpOps]::Cmp((Get-PhpGmpBigInt $a), (Get-PhpGmpBigInt $b))
+            }
+            $gmpObj = if ($aIsGmp) { $a } else { $b }
+            $other = if ($aIsGmp) { $b } else { $a }
+            if ($null -eq $other -or ($other -is [bool])) {
+                $tGmp = if (Is-Truthy $gmpObj) { 1 } else { 0 }
+                $tOt = if (Is-Truthy $other) { 1 } else { 0 }
+                return $(if ($aIsGmp) { $tGmp.CompareTo($tOt) } else { $tOt.CompareTo($tGmp) })
+            }
+            $bg = Get-PhpGmpBigInt $gmpObj
+            $bo = Resolve-PhpGmpOpBigInt $other '<=>'
+            $cVal = [int][AllPhp.GmpRuntime.PhpGmpOps]::Cmp($bg, $bo)
+            return $(if ($aIsGmp) { $cVal } else { -$cVal })
         }
         function Assert-PhpBinaryNumericOperands($left, $right, [string]$op) {
             if (Is-PhpRefCell $left) { $left = $left.Value }
@@ -4026,6 +4778,14 @@
         }
         function Step-PhpIncrementDecrement($value, [string]$op) {
             if (Is-PhpRefCell $value) { $value = $value.Value }
+            if (Test-PhpBcMathNumber $value) {
+                if ($op -ceq '++') { return (Invoke-PhpBcMathBinaryOp $value ([long]1) '+') }
+                return (Invoke-PhpBcMathBinaryOp $value ([long]1) '-')
+            }
+            if (Test-PhpGmpObject $value) {
+                if ($op -ceq '++') { return (Invoke-PhpGmpBinaryOp $value ([long]1) '+') }
+                return (Invoke-PhpGmpBinaryOp $value ([long]1) '-')
+            }
             if ($value -is [long]) {
                 if ($op -ceq '++') { return (Php-Add $value ([long]1)) }
                 return (Php-Sub $value ([long]1))
@@ -4098,6 +4858,19 @@
                 if ($value) { return [long]1 }
                 return [long]0
             }
+            if (Test-PhpSxeObject $value) {
+                $sxSt = Get-PhpSxeState $value
+                $sxTxt = if ($null -ne $sxSt) { [string]$sxSt.GetDirectText() } else { '' }
+                $sxBytes = To-PhpBytes $sxTxt
+                $parsed = ConvertFrom-PhpNumericString $sxBytes $false
+                if ($null -ne $parsed) { return $parsed }
+                $leading = ConvertFrom-PhpNumericString $sxBytes $true
+                if ($null -ne $leading) {
+                    if ($isCli -or $PhpDiagnostics) { Write-PhpDiagnostic 2 'A non-numeric value encountered' }
+                    return $leading
+                }
+                return [long]0
+            }
             if ((Is-PhpStringValue $value)) {
                 $parsed = ConvertFrom-PhpNumericString $value $false
                 if ($null -ne $parsed) { return $parsed }
@@ -4122,6 +4895,17 @@
             if ($value -is [long] -or $value -is [double]) { return ($value -ne 0) }
             if (Is-PhpStringValue $value) { return (To-PhpBytes $value).Truthy }
             if (Is-PhpArray $value) { return ($value.Items.Count -gt 0) }
+            if (Test-PhpBcMathNumber $value) {
+                return (-not [AllPhp.BcMathRuntime.PhpBcMathOps]::IsZeroString((Get-PhpBcMathObjectText $value)))
+            }
+            if (Test-PhpGmpObject $value) {
+                return (-not (Get-PhpGmpBigInt $value).IsZero)
+            }
+            if (Test-PhpSxeObject $value) {
+                $sxT = Get-PhpSxeState $value
+                if ($null -eq $sxT) { return $false }
+                return [bool]$sxT.IsTruthy()
+            }
             return $true
         }
         function To-PhpKey($value, [bool]$ForUnset=$false, [string]$ContainerType='array', [bool]$SuppressDiag=$false) {
@@ -4245,6 +5029,9 @@
         function Get-PhpArrayItem($array, $key) {
             if (Is-PhpStringValue $array) { return (Read-PhpStringOffset $array $key) }
             if (Is-PhpObject $array) {
+                if (Test-PhpSxeObject $array) {
+                    return (Get-PhpSxeIndexValue $array $key)
+                }
                 if ($state.PreludeLoaded -and (Test-PhpInstanceOf $array.Class 'ArrayAccess')) {
                     return (Invoke-PhpMethod $array 'offsetGet' @($key))
                 }
@@ -4350,6 +5137,16 @@
                     return $false
                 }
                 if (($aPs -and (Is-PhpObject $a)) -or ($bPs -and (Is-PhpObject $b))) {
+                    if ($strict) {
+                        if (-not ($aPs -and (Is-PhpObject $a)) -or -not ($bPs -and (Is-PhpObject $b))) { return $false }
+                        return [object]::ReferenceEquals($a, $b)
+                    }
+                    if ((Test-PhpBcMathNumber $a) -or (Test-PhpBcMathNumber $b)) {
+                        return ((Invoke-PhpBcMathCompare $a $b) -eq 0)
+                    }
+                    if ((Test-PhpGmpObject $a) -or (Test-PhpGmpObject $b)) {
+                        return ((Invoke-PhpGmpCompare $a $b) -eq 0)
+                    }
                     if (-not ($aPs -and (Is-PhpObject $a)) -or -not ($bPs -and (Is-PhpObject $b))) {
                         if (-not $strict) {
                             $other = if ($aPs -and (Is-PhpObject $a)) { $b } else { $a }
@@ -4357,6 +5154,9 @@
                                 return ((Is-Truthy $a) -eq (Is-Truthy $b))
                             }
                             if ($other -is [long] -or $other -is [double]) {
+                                return ((Compare-Values $a $b) -eq 0)
+                            }
+                            if ((Is-PhpStringValue $other) -and ((Test-PhpSxeObject $a) -or (Test-PhpSxeObject $b))) {
                                 return ((Compare-Values $a $b) -eq 0)
                             }
                         }
@@ -4405,6 +5205,20 @@
             }
             if ($a -is [pscustomobject] -and (Is-PhpRefCell $a)) { $a=$a.Value }
             if ($b -is [pscustomobject] -and (Is-PhpRefCell $b)) { $b=$b.Value }
+            if ((Test-PhpBcMathNumber $a) -or (Test-PhpBcMathNumber $b)) {
+                return (Invoke-PhpBcMathCompare $a $b)
+            }
+            if ((Test-PhpGmpObject $a) -or (Test-PhpGmpObject $b)) {
+                return (Invoke-PhpGmpCompare $a $b)
+            }
+            if ((Test-PhpSxeObject $a) -and ((Is-PhpStringValue $b) -or ($b -is [long]) -or ($b -is [double]))) {
+                $saTxt = To-PhpBytes ([string](Get-PhpSxeState $a).GetDirectText())
+                return (Compare-Values $saTxt $b ($depth + 1) $activeA $activeB)
+            }
+            if ((Test-PhpSxeObject $b) -and ((Is-PhpStringValue $a) -or ($a -is [long]) -or ($a -is [double]))) {
+                $sbTxt = To-PhpBytes ([string](Get-PhpSxeState $b).GetDirectText())
+                return (Compare-Values $a $sbTxt ($depth + 1) $activeA $activeB)
+            }
             if ($a -is [long] -and $b -is [long]) {
                 if ($a -lt $b) { return -1 }
                 if ($a -gt $b) { return 1 }
@@ -4489,6 +5303,28 @@
                     $ra = Resolve-PhpRealObject $a
                     $rb = Resolve-PhpRealObject $b
                     if ([object]::ReferenceEquals($ra, $rb)) { return 0 }
+                    if (($ra.PSObject.Properties['PhpSocketHandle'] -and $rb.PSObject.Properties['PhpSocketHandle'])) {
+                        if ([object]::ReferenceEquals($ra.PhpSocketHandle, $rb.PhpSocketHandle)) { return 0 }
+                        return 1
+                    }
+                    if (($ra.PSObject.Properties['PhpAddrInfo'] -and $rb.PSObject.Properties['PhpAddrInfo'])) {
+                        if ([object]::ReferenceEquals($ra.PhpAddrInfo, $rb.PhpAddrInfo)) { return 0 }
+                        return 1
+                    }
+                    if ((Test-PhpSxeObject $ra) -and (Test-PhpSxeObject $rb)) {
+                        $sa = Get-PhpSxeState $ra
+                        $sb = Get-PhpSxeState $rb
+                        if ($null -eq $sa -or $null -eq $sb) {
+                            return 1
+                        }
+                        if ($sa.Kind -eq [AllPhp.SimpleXmlRuntime.SxeNodeKind]::Uninitialized -or $sb.Kind -eq [AllPhp.SimpleXmlRuntime.SxeNodeKind]::Uninitialized) {
+                            return 1
+                        }
+                        if ([object]::ReferenceEquals($sa.Doc, $sb.Doc) -and [object]::ReferenceEquals($sa.Node, $sb.Node) -and $sa.Kind -eq $sb.Kind) {
+                            return 0
+                        }
+                        return 1
+                    }
                     $aEntries = @((Get-PhpObjectDumpEntries $ra) | Where-Object { $_.Present })
                     $bEntries = @((Get-PhpObjectDumpEntries $rb) | Where-Object { $_.Present })
                     if ($aEntries.Count -ne $bEntries.Count) { return $aEntries.Count.CompareTo($bEntries.Count) }
@@ -4505,12 +5341,20 @@
                     return 0
                 }
                     if ($aObj -and $bNum) {
+                        if (Test-PhpSxeObject $a) {
+                            $sxNum = Convert-PhpCast (To-PhpBytes ([string](Get-PhpSxeState $a).GetDirectText())) $(if ($b -is [double]) { 'float' } else { 'int' })
+                            return (Compare-PhpNumbers $sxNum $b)
+                        }
                         $oCls = if (Is-PhpObject $a) { Format-PhpClassDisplayName ([string]$a.Class) } else { 'Closure' }
                         Write-PhpDiagnostic 8 ('Object of class ' + $oCls + ' could not be converted to ' + $(if ($b -is [double]) { 'float' } else { 'int' }))
                         $oNum = if ($b -is [double]) { [double]1.0 } else { [long]1 }
                         return (Compare-PhpNumbers $oNum $b)
                     }
                     if ($aNum -and $bObj) {
+                        if (Test-PhpSxeObject $b) {
+                            $sxNum = Convert-PhpCast (To-PhpBytes ([string](Get-PhpSxeState $b).GetDirectText())) $(if ($a -is [double]) { 'float' } else { 'int' })
+                            return (Compare-PhpNumbers $a $sxNum)
+                        }
                         $oCls = if (Is-PhpObject $b) { Format-PhpClassDisplayName ([string]$b.Class) } else { 'Closure' }
                         Write-PhpDiagnostic 8 ('Object of class ' + $oCls + ' could not be converted to ' + $(if ($a -is [double]) { 'float' } else { 'int' }))
                         $oNum = if ($a -is [double]) { [double]1.0 } else { [long]1 }
@@ -4732,6 +5576,18 @@
             }
             if($strict){Throw-PhpDeclaredTypeError $value $declaredTypeName $location $typeContext}
             # Weak-mode coercion into a union: PHP prefers int, then float, then string, then bool.
+            if ($null -eq $value -and $union.Count -gt 1 -and $null -ne $typeContext -and
+                $typeContext.Role -in @('argument','parameter') -and
+                $typeContext.Display -like 'BcMath\Number::*') {
+                foreach ($variant in $union) {
+                    if ($variant.Trim() -ieq 'string') {
+                        if ($isCli -or $PhpDiagnostics) {
+                            Write-PhpTypedArgumentDeprecation ($typeContext.Display + '(): Passing null to parameter #' + $typeContext.Number + ' ($' + $typeContext.Parameter + ') of type ' + (Get-PhpDeclaredTypeDisplay $declaredTypeName) + ' is deprecated') $typeContext
+                        }
+                        return [AllPhp.ByteValues.PhpBytes]::Empty
+                    }
+                }
+            }
             if ($union.Count -gt 1 -and $null -ne $value) {
                 $hasInt = $false; $hasFloat = $false; $hasString = $false; $hasBool = $false
                 foreach ($variant in $union) {

@@ -20,6 +20,7 @@ pub struct PhptCase {
     pub path: PathBuf,
     pub title: String,
     pub code: String,
+    pub code_raw: Vec<u8>,
     pub expect: Option<String>,
     pub expectf: Option<String>,
     pub expect_regex: Option<String>,
@@ -77,6 +78,7 @@ fn normalize_lexical_path(p: &Path) -> PathBuf {
 
 pub fn parse_phpt(path: &Path) -> Option<PhptCase> {
     let raw = fs::read(path).ok()?;
+    let raw_is_utf8 = std::str::from_utf8(&raw).is_ok();
     let text = decode_phpt_bytes(&raw).replace("\r\n", "\n");
     let mut current_sec = String::new();
     let mut sections: HashMap<String, String> = HashMap::new();
@@ -146,6 +148,20 @@ pub fn parse_phpt(path: &Path) -> Option<PhptCase> {
         }
     }
 
+    let fix_sec = |s: String| -> String {
+        if raw_is_utf8 {
+            s
+        } else {
+            let b: Vec<u8> = s.chars().map(|c| c as u8).collect();
+            decode_phpt_bytes(&b)
+        }
+    };
+    let code_raw: Vec<u8> = if raw_is_utf8 {
+        code.as_bytes().to_vec()
+    } else {
+        code.chars().map(|c| c as u8).collect()
+    };
+    let title = fix_sec(title);
     let read_external = |key: &str| -> Option<String> {
         let rel = sections.get(key)?.trim();
         if rel.is_empty() {
@@ -155,9 +171,9 @@ pub fn parse_phpt(path: &Path) -> Option<PhptCase> {
         let bytes = fs::read(&ext_path).ok()?;
         Some(decode_phpt_bytes(&bytes).replace("\r\n", "\n"))
     };
-    let expect = sections.get("EXPECT").cloned().or_else(|| read_external("EXPECT_EXTERNAL"));
-    let expectf = sections.get("EXPECTF").cloned().or_else(|| read_external("EXPECTF_EXTERNAL"));
-    let expect_regex = sections.get("EXPECTREGEX").cloned().or_else(|| read_external("EXPECTREGEX_EXTERNAL"));
+    let expect = sections.get("EXPECT").cloned().map(&fix_sec).or_else(|| read_external("EXPECT_EXTERNAL"));
+    let expectf = sections.get("EXPECTF").cloned().map(&fix_sec).or_else(|| read_external("EXPECTF_EXTERNAL"));
+    let expect_regex = sections.get("EXPECTREGEX").cloned().map(&fix_sec).or_else(|| read_external("EXPECTREGEX_EXTERNAL"));
     let has_conflicts = sections.contains_key("CONFLICTS")
         || path.parent().is_some_and(|p| p.join("open_basedir.inc").exists())
         || path
@@ -177,6 +193,7 @@ pub fn parse_phpt(path: &Path) -> Option<PhptCase> {
         path: path.to_path_buf(),
         title,
         code,
+        code_raw,
         expect,
         expectf,
         expect_regex,
@@ -1309,7 +1326,7 @@ function Parse-PhptEnv([string]$envText) {
     return $tbl
 }
 
-function Invoke-PhptSnippet([string]$code, [string]$sourcePath, $iniMap, [string[]]$scriptArgs, [string]$stdinText = '', $envMap = $null, [string]$captureStdio = '') {
+function Invoke-PhptSnippet([string]$code, [string]$sourcePath, $iniMap, [string[]]$scriptArgs, [string]$stdinText = '', $envMap = $null, [string]$captureStdio = '', [bool]$isRawSource = $false) {
     $mem = [System.IO.MemoryStream]::new()
     $swOut = [System.IO.StringWriter]::new([System.Globalization.CultureInfo]::InvariantCulture)
     $swErr = [System.IO.StringWriter]::new([System.Globalization.CultureInfo]::InvariantCulture)
@@ -1331,6 +1348,9 @@ function Invoke-PhptSnippet([string]$code, [string]$sourcePath, $iniMap, [string
         ErrorByteStream = $mem
         InitialIni = $iniMap
         ScriptArguments = $scriptArgs
+    }
+    if ($isRawSource) {
+        $ctx['SourceIsRawBytes'] = $true
     }
     if ($stdinText.Length -gt 0) {
         $ctx['StdinText'] = $stdinText
@@ -1434,17 +1454,24 @@ foreach ($c in @($cases)) {
     }
 
     $stdinText = if ($c.stdin_b64) { [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([string]$c.stdin_b64)) } else { '' }
-    $fileCode = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([string]$c.code_b64))
+    [byte[]]$rawCodeBytes = [Convert]::FromBase64String([string]$c.code_b64)
+    $isRawCode = $false
+    try {
+        $fileCode = [System.Text.UTF8Encoding]::new($false, $true).GetString($rawCodeBytes)
+    } catch {
+        $fileCode = [System.Text.Encoding]::GetEncoding(28591).GetString($rawCodeBytes)
+        $isRawCode = $true
+    }
     $createdTempPhp = $false
     if ($sourcePath.Length -gt 0 -and -not [System.IO.File]::Exists($sourcePath)) {
         try {
-            [System.IO.File]::WriteAllText($sourcePath, $fileCode, [System.Text.UTF8Encoding]::new($false))
+            [System.IO.File]::WriteAllBytes($sourcePath, $rawCodeBytes)
             $createdTempPhp = $true
         } catch {}
     }
     $capStdio = if ($c.capture_stdio) { [string]$c.capture_stdio } else { '' }
     try {
-        $runRes = Invoke-PhptSnippet $fileCode $sourcePath $iniMap $scriptArgs $stdinText $envMap $capStdio
+        $runRes = Invoke-PhptSnippet $fileCode $sourcePath $iniMap $scriptArgs $stdinText $envMap $capStdio $isRawCode
     } finally {
         if ($createdTempPhp) {
             try { [System.IO.File]::Delete($sourcePath) } catch {}
@@ -1520,7 +1547,7 @@ fn default_adapter_path() -> PathBuf {
 
 fn run_oracle_php(oracle: &Path, case: &PhptCase, tmp_dir: &Path, id: usize) -> Option<String> {
     let script_path = tmp_dir.join(format!("oracle_{}.php", id));
-    if fs::write(&script_path, case.code.as_bytes()).is_err() {
+    if fs::write(&script_path, &case.code_raw).is_err() {
         return None;
     }
     let mut cmd = Command::new(oracle);
@@ -1653,7 +1680,7 @@ fn run_worker_batch(
                 .as_deref()
                 .map(|s| base64_encode(s.as_bytes()))
                 .unwrap_or_default();
-            let code_b64 = base64_encode(case.code.as_bytes());
+            let code_b64 = base64_encode(&case.code_raw);
             let unsup_sec = case.unsupported_section.as_deref().unwrap_or("");
             let cap_stdio = case.capture_stdio.as_deref().unwrap_or("");
 
@@ -2175,16 +2202,45 @@ fn try_execute_phpt_native(idx: usize, case: &PhptCase) -> Option<WorkerCaseResu
         });
     }
 
-    let main_res = std::panic::catch_unwind(|| {
-        all_engine::php_vm::execute_php_script(
-            &case.code,
-            &source_path_str,
-            &ini,
-            &script_args,
-            &[],
-        )
-    })
-    .ok()?;
+    if std::str::from_utf8(&case.code_raw).is_ok() {
+        let main_res = std::panic::catch_unwind(|| {
+            all_engine::php_vm::execute_php_script(
+                &case.code,
+                &source_path_str,
+                &ini,
+                &script_args,
+                &[],
+            )
+        })
+        .ok()?;
+        if let all_engine::php_vm::PhpVmOutcome::Executed { output, .. } = main_res {
+            let out_str = String::from_utf8_lossy(&output).into_owned();
+            if match_phpt_output(&out_str, case) {
+                let run_clean_ok = match case.clean {
+                    Some(ref clean_code) if !clean_code.is_empty() => std::panic::catch_unwind(|| {
+                        all_engine::php_vm::execute_php_script(
+                            clean_code,
+                            &source_path_str,
+                            &ini,
+                            &script_args,
+                            &[],
+                        )
+                    })
+                    .is_ok_and(|r| matches!(r, all_engine::php_vm::PhpVmOutcome::Executed { .. })),
+                    _ => true,
+                };
+                if !run_clean_ok {
+                    return None;
+                }
+                return Some(WorkerCaseResult {
+                    index: idx,
+                    status: "executed".to_string(),
+                    output: out_str,
+                    error: String::new(),
+                });
+            }
+        }
+    }
 
     let run_clean_in_rust = || -> bool {
         let Some(ref clean_code) = case.clean else {
@@ -2205,24 +2261,9 @@ fn try_execute_phpt_native(idx: usize, case: &PhptCase) -> Option<WorkerCaseResu
         matches!(clean_res, Ok(all_engine::php_vm::PhpVmOutcome::Executed { .. }))
     };
 
-    if let all_engine::php_vm::PhpVmOutcome::Executed { output, .. } = main_res {
-        let out_str = String::from_utf8_lossy(&output).into_owned();
-        if match_phpt_output(&out_str, case) {
-            if !run_clean_in_rust() {
-                return None;
-            }
-            return Some(WorkerCaseResult {
-                index: idx,
-                status: "executed".to_string(),
-                output: out_str,
-                error: String::new(),
-            });
-        }
-    }
-
     let vm_res = std::panic::catch_unwind(|| {
         all_engine::vm::try_run_bytecode_vm(
-            case.code.as_bytes(),
+            &case.code_raw,
             &source_path_str,
             &ini,
             &script_args,
@@ -2737,6 +2778,177 @@ const SERVER_WORKER_PS1: &str = r#"
 param([string]$AdapterPath)
 $ErrorActionPreference = 'Stop'
 $adapter = & $AdapterPath -EmitPackage
+
+function Set-ParsedFormField {
+    param([System.Collections.IDictionary]$Target, [string]$RawName, $Value)
+    if ([string]::IsNullOrEmpty($RawName)) { return }
+    $lb = $RawName.IndexOf('[')
+    if ($lb -lt 0) {
+        $k = $RawName.Replace('.', '_').Replace(' ', '_')
+        $Target[$k] = $Value
+        return
+    }
+    $rootKey = $RawName.Substring(0, $lb).Replace('.', '_').Replace(' ', '_')
+    if ([string]::IsNullOrEmpty($rootKey)) { return }
+    $rest = $RawName.Substring($lb)
+    $segs = [System.Collections.Generic.List[string]]::new()
+    $pos = 0
+    while ($pos -lt $rest.Length) {
+        if ($rest[$pos] -ne '[') { break }
+        $rb = $rest.IndexOf(']', $pos + 1)
+        if ($rb -lt 0) { break }
+        $segs.Add($rest.Substring($pos + 1, $rb - $pos - 1))
+        $pos = $rb + 1
+    }
+    if ($segs.Count -eq 0) {
+        $Target[$rootKey] = $Value
+        return
+    }
+    if (-not $Target.Contains($rootKey) -or -not ($Target[$rootKey] -is [System.Collections.IDictionary])) {
+        $Target[$rootKey] = [ordered]@{}
+    }
+    $cur = $Target[$rootKey]
+    for ($si = 0; $si -lt $segs.Count; $si++) {
+        $seg = $segs[$si]
+        if ($seg.Length -eq 0) {
+            $nextIdx = 0L
+            foreach ($ek in $cur.Keys) {
+                $li = 0L
+                if ([long]::TryParse([string]$ek, [ref]$li) -and $li -ge $nextIdx) { $nextIdx = $li + 1L }
+            }
+            $seg = [string]$nextIdx
+        }
+        if ($si -eq ($segs.Count - 1)) {
+            $cur[$seg] = $Value
+        } else {
+            if (-not $cur.Contains($seg) -or -not ($cur[$seg] -is [System.Collections.IDictionary])) {
+                $cur[$seg] = [ordered]@{}
+            }
+            $cur = $cur[$seg]
+        }
+    }
+}
+
+function Parse-QueryEncoded {
+    param([string]$Raw)
+    $out = [ordered]@{}
+    if ([string]::IsNullOrEmpty($Raw)) { return $out }
+    foreach ($pair in $Raw.Split('&')) {
+        if ($pair.Length -eq 0) { continue }
+        $eq = $pair.IndexOf('=')
+        if ($eq -ge 0) {
+            $k = [Uri]::UnescapeDataString($pair.Substring(0, $eq).Replace('+', ' '))
+            $v = [Uri]::UnescapeDataString($pair.Substring($eq + 1).Replace('+', ' '))
+        } else {
+            $k = [Uri]::UnescapeDataString($pair.Replace('+', ' '))
+            $v = ''
+        }
+        Set-ParsedFormField -Target $out -RawName $k -Value $v
+    }
+    return $out
+}
+
+function Find-BytesIndex {
+    param([byte[]]$Haystack, [byte[]]$Needle, [int]$StartIndex)
+    if ($null -eq $Haystack -or $null -eq $Needle -or $Needle.Length -eq 0) { return -1 }
+    $limit = $Haystack.Length - $Needle.Length
+    if ($StartIndex -gt $limit) { return -1 }
+    $first = $Needle[0]
+    for ($i = $StartIndex; $i -le $limit; $i++) {
+        if ($Haystack[$i] -ne $first) { continue }
+        $ok = $true
+        for ($j = 1; $j -lt $Needle.Length; $j++) {
+            if ($Haystack[$i + $j] -ne $Needle[$j]) { $ok = $false; break }
+        }
+        if ($ok) { return $i }
+    }
+    return -1
+}
+
+function Parse-MultipartBody {
+    param([byte[]]$Body, [string]$Boundary, [System.Collections.IDictionary]$PostOut, [System.Collections.IDictionary]$FilesOut, [System.Collections.Generic.List[string]]$TempFiles)
+    if ($null -eq $Body -or $Body.Length -eq 0 -or [string]::IsNullOrEmpty($Boundary)) { return }
+    $enc = [System.Text.Encoding]::GetEncoding(28591)
+    $delim = $enc.GetBytes('--' + $Boundary)
+    $hdrEndPat = [byte[]]@(13, 10, 13, 10)
+    $pos = Find-BytesIndex -Haystack $Body -Needle $delim -StartIndex 0
+    if ($pos -lt 0) { return }
+    while ($pos -ge 0) {
+        $afterDelim = $pos + $delim.Length
+        if ($afterDelim + 1 -lt $Body.Length -and $Body[$afterDelim] -eq 45 -and $Body[$afterDelim + 1] -eq 45) { break }
+        if ($afterDelim + 1 -lt $Body.Length -and $Body[$afterDelim] -eq 13 -and $Body[$afterDelim + 1] -eq 10) {
+            $partStart = $afterDelim + 2
+        } elseif ($afterDelim -lt $Body.Length -and $Body[$afterDelim] -eq 10) {
+            $partStart = $afterDelim + 1
+        } else {
+            break
+        }
+        $nextBoundary = Find-BytesIndex -Haystack $Body -Needle $delim -StartIndex $partStart
+        if ($nextBoundary -lt 0) { break }
+        $hdrEnd = Find-BytesIndex -Haystack $Body -Needle $hdrEndPat -StartIndex $partStart
+        if ($hdrEnd -lt 0 -or $hdrEnd -ge $nextBoundary) {
+            $pos = $nextBoundary
+            continue
+        }
+        $hdrText = [System.Text.Encoding]::UTF8.GetString($Body, $partStart, $hdrEnd - $partStart)
+        $dataStart = $hdrEnd + 4
+        $dataEnd = $nextBoundary
+        if ($dataEnd -ge 2 -and $Body[$dataEnd - 2] -eq 13 -and $Body[$dataEnd - 1] -eq 10) {
+            $dataEnd -= 2
+        } elseif ($dataEnd -ge 1 -and $Body[$dataEnd - 1] -eq 10) {
+            $dataEnd -= 1
+        }
+        $dataLen = [Math]::Max(0, $dataEnd - $dataStart)
+        $partBytes = [byte[]]::new($dataLen)
+        if ($dataLen -gt 0) { [Array]::Copy($Body, $dataStart, $partBytes, 0, $dataLen) }
+
+        $fieldName = ''
+        $hasFilename = $false
+        $fileName = ''
+        $partType = ''
+        foreach ($hline in ($hdrText -split "`r?`n")) {
+            if ($hline -imatch '^Content-Disposition:\s*(.+)$') {
+                $cdVal = $Matches[1]
+                if ($cdVal -cmatch '\bname="([^"]*)"') { $fieldName = $Matches[1] }
+                if ($cdVal -cmatch '\bfilename="([^"]*)"') { $hasFilename = $true; $fileName = $Matches[1] }
+            } elseif ($hline -imatch '^Content-Type:\s*(.+)$') {
+                $partType = $Matches[1].Trim()
+            }
+        }
+        if (-not [string]::IsNullOrEmpty($fieldName)) {
+            if ($hasFilename) {
+                $cleanField = $fieldName
+                if ($cleanField.EndsWith('[]')) { $cleanField = $cleanField.Substring(0, $cleanField.Length - 2) }
+                if ([string]::IsNullOrEmpty($fileName)) {
+                    $FilesOut[$cleanField] = [ordered]@{
+                        name = ''
+                        full_path = ''
+                        type = ''
+                        tmp_name = ''
+                        error = [long]4
+                        size = [long]0
+                    }
+                } else {
+                    $tmpPath = [System.IO.Path]::GetTempFileName()
+                    [System.IO.File]::WriteAllBytes($tmpPath, $partBytes)
+                    [void]$TempFiles.Add($tmpPath)
+                    $FilesOut[$cleanField] = [ordered]@{
+                        name = $fileName
+                        full_path = $fileName
+                        type = $partType
+                        tmp_name = $tmpPath
+                        error = [long]0
+                        size = [long]$partBytes.Length
+                    }
+                }
+            } else {
+                Set-ParsedFormField -Target $PostOut -RawName $fieldName -Value $partBytes
+            }
+        }
+        $pos = $nextBoundary
+    }
+}
+
 while (($line = [Console]::In.ReadLine()) -ne $null) {
     if ([string]::IsNullOrWhiteSpace($line)) { continue }
     $req = ConvertFrom-Json -InputObject $line
@@ -2751,6 +2963,38 @@ while (($line = [Console]::In.ReadLine()) -ne $null) {
     $bodyBytes = if ($req.body_b64) { [Convert]::FromBase64String([string]$req.body_b64) } else { [byte[]]@() }
     $scriptPath = [string]$req.script
     $code = if ([IO.File]::Exists($scriptPath)) { [IO.File]::ReadAllText($scriptPath, [Text.Encoding]::UTF8) } else { '' }
+
+    $qStr = if ($srvMap.ContainsKey('QUERY_STRING')) { [string]$srvMap['QUERY_STRING'] } else { '' }
+    $getVars = Parse-QueryEncoded -Raw $qStr
+    $cookieVars = [ordered]@{}
+    if ($srvMap.ContainsKey('HTTP_COOKIE') -and -not [string]::IsNullOrEmpty([string]$srvMap['HTTP_COOKIE'])) {
+        foreach ($cp in ([string]$srvMap['HTTP_COOKIE']).Split(';')) {
+            $trimmed = $cp.Trim()
+            if ($trimmed.Length -eq 0) { continue }
+            $ceq = $trimmed.IndexOf('=')
+            if ($ceq -ge 0) {
+                $ck = [Uri]::UnescapeDataString($trimmed.Substring(0, $ceq).Trim())
+                $cv = [Uri]::UnescapeDataString($trimmed.Substring($ceq + 1).Trim())
+            } else {
+                $ck = [Uri]::UnescapeDataString($trimmed)
+                $cv = ''
+            }
+            $cookieVars[$ck] = $cv
+        }
+    }
+    $postVars = [ordered]@{}
+    $filesVars = [ordered]@{}
+    $tmpUploadFiles = [System.Collections.Generic.List[string]]::new()
+    $ctype = if ($srvMap.ContainsKey('CONTENT_TYPE')) { [string]$srvMap['CONTENT_TYPE'] } else { '' }
+    $rmethod = if ($srvMap.ContainsKey('REQUEST_METHOD')) { ([string]$srvMap['REQUEST_METHOD']).ToUpperInvariant() } else { 'GET' }
+    if ($ctype -imatch 'multipart/form-data\s*;.*boundary=(?:"([^"]+)"|([^;\s]+))') {
+        $bnd = if ($Matches[1]) { $Matches[1] } else { $Matches[2] }
+        Parse-MultipartBody -Body $bodyBytes -Boundary $bnd -PostOut $postVars -FilesOut $filesVars -TempFiles $tmpUploadFiles
+    } elseif (($ctype -imatch 'application/x-www-form-urlencoded') -or ($rmethod -ceq 'POST' -and [string]::IsNullOrEmpty($ctype) -and $bodyBytes.Length -gt 0)) {
+        $rawForm = [System.Text.Encoding]::UTF8.GetString($bodyBytes)
+        $postVars = Parse-QueryEncoded -Raw $rawForm
+    }
+
     $mem = [IO.MemoryStream]::new()
     $ctx = @{
         SourceMode = 'file'
@@ -2760,13 +3004,36 @@ while (($line = [Console]::In.ReadLine()) -ne $null) {
         InitialIni = $iniMap
         PhpInputBytes = $bodyBytes
         ServerVars = $srvMap
+        GetVars = $getVars
+        PostVars = $postVars
+        CookieVars = $cookieVars
+        FilesVars = $filesVars
     }
+    $respStatus = 200
+    $respHdrs = @()
     try {
         [void](& $adapter.Run -Code $code -PhpDiagnostics -CliContext $ctx)
-    } catch {}
+        if ($ctx.ContainsKey('HttpResponseCode') -and $null -ne $ctx['HttpResponseCode']) {
+            $respStatus = [int]$ctx['HttpResponseCode']
+        }
+        if ($ctx.ContainsKey('ResponseHeaders') -and $null -ne $ctx['ResponseHeaders']) {
+            $respHdrs = @($ctx['ResponseHeaders'])
+        }
+    } catch {
+        $errTxt = [string]$_
+        $errB = [System.Text.Encoding]::UTF8.GetBytes($errTxt)
+        $mem.Write($errB, 0, $errB.Length)
+    } finally {
+        foreach ($tf in $tmpUploadFiles) {
+            try { if ([IO.File]::Exists($tf)) { [IO.File]::Delete($tf) } } catch {}
+        }
+    }
     $outBytes = $mem.ToArray()
     $mem.Dispose()
-    [Console]::Out.WriteLine('__HTTP_RES__:' + [Convert]::ToBase64String($outBytes))
+    $hdrTextOut = ($respHdrs -join "`r`n")
+    $hdrB64 = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($hdrTextOut))
+    $bodyB64 = [Convert]::ToBase64String($outBytes)
+    [Console]::Out.WriteLine(('__HTTP_RES__:' + $respStatus + ':' + $hdrB64 + ':' + $bodyB64))
     [Console]::Out.Flush()
 }
 "#;
@@ -2938,8 +3205,8 @@ fn cmd_php_cli(args: &[String]) {
         let w_out = BufReader::new(worker.stdout.take().unwrap());
         let worker_io = Arc::new(Mutex::new((w_in, w_out)));
 
-        println!("PHP 8.5.12 Development Server (http://127.0.0.1:{}) started", port);
-        let _ = std::io::stdout().flush();
+        eprintln!("PHP 8.5.12 Development Server (http://127.0.0.1:{}) started", port);
+        let _ = std::io::stderr().flush();
 
         let mut ini_json = String::from("{");
         for (idx, (k, v)) in ini_pairs.iter().enumerate() {
@@ -2962,8 +3229,10 @@ fn cmd_php_cli(args: &[String]) {
             let ini_json = Arc::clone(&ini_json);
             let root_dir = Arc::clone(&root_dir);
             let router_arg = Arc::clone(&router_arg);
+            let peer_port = stream.peer_addr().map(|a| a.port()).unwrap_or(0);
             thread::spawn(move || {
-                let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
+                let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
                 let mut buf = Vec::with_capacity(4096);
                 let mut tmp = [0u8; 4096];
                 let mut header_end: Option<usize> = None;
@@ -2988,14 +3257,45 @@ fn cmd_php_cli(args: &[String]) {
                 let mut parts = req_line.split_whitespace();
                 let method = parts.next().unwrap_or("GET").to_string();
                 let uri = parts.next().unwrap_or("/").to_string();
+                let protocol = parts.next().unwrap_or("HTTP/1.1").to_string();
                 let mut content_len = 0usize;
+                let mut has_content_len = false;
+                let mut is_chunked = false;
                 let mut expect_continue = false;
+                let mut server_kv: Vec<(String, String)> = Vec::new();
                 for l in lines {
                     if let Some((hk, hv)) = l.split_once(':') {
-                        if hk.trim().eq_ignore_ascii_case("content-length") {
-                            content_len = hv.trim().parse::<usize>().unwrap_or(0);
-                        } else if hk.trim().eq_ignore_ascii_case("expect") && hv.to_ascii_lowercase().contains("100-continue") {
-                            expect_continue = true;
+                        let k_trim = hk.trim();
+                        let v_trim = hv.trim();
+                        if k_trim.is_empty() {
+                            continue;
+                        }
+                        if k_trim.eq_ignore_ascii_case("content-length") {
+                            content_len = v_trim.parse::<usize>().unwrap_or(0);
+                            has_content_len = true;
+                            server_kv.push(("CONTENT_LENGTH".to_string(), v_trim.to_string()));
+                        } else if k_trim.eq_ignore_ascii_case("content-type") {
+                            server_kv.push(("CONTENT_TYPE".to_string(), v_trim.to_string()));
+                        } else {
+                            if k_trim.eq_ignore_ascii_case("transfer-encoding")
+                                && v_trim.to_ascii_lowercase().contains("chunked")
+                            {
+                                is_chunked = true;
+                            }
+                            if k_trim.eq_ignore_ascii_case("expect")
+                                && v_trim.to_ascii_lowercase().contains("100-continue")
+                            {
+                                expect_continue = true;
+                            }
+                            let mut env_key = String::from("HTTP_");
+                            for ch in k_trim.chars() {
+                                if ch == '-' {
+                                    env_key.push('_');
+                                } else {
+                                    env_key.push(ch.to_ascii_uppercase());
+                                }
+                            }
+                            server_kv.push((env_key, v_trim.to_string()));
                         }
                     }
                 }
@@ -3003,18 +3303,65 @@ fn cmd_php_cli(args: &[String]) {
                     let _ = stream.write_all(b"HTTP/1.1 100 Continue\r\n\r\n");
                     let _ = stream.flush();
                 }
-                let mut body = buf[hdr_end..].to_vec();
-                while body.len() < content_len {
-                    let need = content_len - body.len();
-                    let mut chunk = vec![0u8; need.min(65536)];
-                    match stream.read(&mut chunk) {
-                        Ok(0) | Err(_) => break,
-                        Ok(n) => body.extend_from_slice(&chunk[..n]),
-                    }
-                }
-                body.truncate(content_len);
 
-                let uri_path = uri.split('?').next().unwrap_or("/").trim_start_matches('/');
+                let mut raw_after = buf[hdr_end..].to_vec();
+                let body = if is_chunked {
+                    let mut decoded = Vec::new();
+                    let mut cursor = 0usize;
+                    loop {
+                        let crlf_pos = loop {
+                            if let Some(rel) = raw_after[cursor..].windows(2).position(|w| w == b"\r\n") {
+                                break Some(cursor + rel);
+                            }
+                            let mut cbuf = [0u8; 8192];
+                            match stream.read(&mut cbuf) {
+                                Ok(0) | Err(_) => break None,
+                                Ok(n) => raw_after.extend_from_slice(&cbuf[..n]),
+                            }
+                        };
+                        let line_end = match crlf_pos {
+                            Some(p) => p,
+                            None => break,
+                        };
+                        let sz_line = String::from_utf8_lossy(&raw_after[cursor..line_end]);
+                        let sz_hex = sz_line.split(';').next().unwrap_or("").trim();
+                        let chunk_sz = usize::from_str_radix(sz_hex, 16).unwrap_or(0);
+                        cursor = line_end + 2;
+                        if chunk_sz == 0 {
+                            break;
+                        }
+                        while raw_after.len() < cursor + chunk_sz + 2 {
+                            let mut cbuf = [0u8; 8192];
+                            match stream.read(&mut cbuf) {
+                                Ok(0) | Err(_) => break,
+                                Ok(n) => raw_after.extend_from_slice(&cbuf[..n]),
+                            }
+                        }
+                        let take_end = (cursor + chunk_sz).min(raw_after.len());
+                        decoded.extend_from_slice(&raw_after[cursor..take_end]);
+                        cursor = (cursor + chunk_sz + 2).min(raw_after.len());
+                    }
+                    decoded
+                } else if has_content_len {
+                    while raw_after.len() < content_len {
+                        let need = content_len - raw_after.len();
+                        let mut chunk = vec![0u8; need.min(65536)];
+                        match stream.read(&mut chunk) {
+                            Ok(0) | Err(_) => break,
+                            Ok(n) => raw_after.extend_from_slice(&chunk[..n]),
+                        }
+                    }
+                    raw_after.truncate(content_len);
+                    raw_after
+                } else {
+                    Vec::new()
+                };
+
+                let (uri_path_raw, query_str) = match uri.split_once('?') {
+                    Some((p, q)) => (p, q),
+                    None => (uri.as_str(), ""),
+                };
+                let uri_path = uri_path_raw.trim_start_matches('/');
                 let target_script = if let Some(ref r) = *router_arg {
                     let rp = Path::new(r);
                     if rp.is_absolute() { rp.to_path_buf() } else { root_dir.join(rp) }
@@ -3024,14 +3371,36 @@ fn cmd_php_cli(args: &[String]) {
                     root_dir.join("index.php")
                 };
 
+                server_kv.push(("REQUEST_METHOD".to_string(), method.clone()));
+                server_kv.push(("REQUEST_URI".to_string(), uri.clone()));
+                server_kv.push(("QUERY_STRING".to_string(), query_str.to_string()));
+                server_kv.push(("SERVER_PROTOCOL".to_string(), protocol));
+                server_kv.push(("SERVER_NAME".to_string(), "127.0.0.1".to_string()));
+                server_kv.push(("SERVER_PORT".to_string(), port.to_string()));
+                server_kv.push(("REMOTE_ADDR".to_string(), "127.0.0.1".to_string()));
+                server_kv.push(("REMOTE_PORT".to_string(), peer_port.to_string()));
+                server_kv.push(("SCRIPT_NAME".to_string(), uri_path_raw.to_string()));
+                server_kv.push(("PHP_SELF".to_string(), uri_path_raw.to_string()));
+                server_kv.push(("SCRIPT_FILENAME".to_string(), target_script.to_string_lossy().into_owned()));
+
+                let mut srv_json = String::from("{");
+                for (idx, (sk, sv)) in server_kv.iter().enumerate() {
+                    if idx > 0 {
+                        srv_json.push(',');
+                    }
+                    srv_json.push_str(&format!("{}:{}", json_escape(sk), json_escape(sv)));
+                }
+                srv_json.push('}');
+
                 let req_json = format!(
-                    "{{\"script\":{},\"body_b64\":{},\"ini\":{},\"server\":{{\"REQUEST_METHOD\":{},\"REQUEST_URI\":{}}}}}\n",
+                    "{{\"script\":{},\"body_b64\":{},\"ini\":{},\"server\":{}}}\n",
                     json_escape(&target_script.to_string_lossy()),
                     json_escape(&base64_encode(&body)),
                     *ini_json,
-                    json_escape(&method),
-                    json_escape(&uri)
+                    srv_json
                 );
+                let mut resp_status: u16 = 200;
+                let mut resp_headers_raw = String::new();
                 let mut resp_body = Vec::new();
                 if let Ok(mut guard) = worker_io.lock() {
                     let (ref mut wi, ref mut wo) = *guard;
@@ -3042,8 +3411,18 @@ fn cmd_php_cli(args: &[String]) {
                             match wo.read_line(&mut resp_line) {
                                 Ok(0) | Err(_) => break,
                                 Ok(_) => {
-                                    if let Some(b64) = resp_line.trim().strip_prefix("__HTTP_RES__:") {
-                                        resp_body = base64_decode(b64);
+                                    if let Some(rest) = resp_line.trim().strip_prefix("__HTTP_RES__:") {
+                                        let mut rparts = rest.splitn(3, ':');
+                                        let s_part = rparts.next().unwrap_or("200");
+                                        let h_part = rparts.next().unwrap_or("");
+                                        let b_part = rparts.next().unwrap_or("");
+                                        if h_part.is_empty() && b_part.is_empty() && !s_part.chars().all(|c| c.is_ascii_digit()) {
+                                            resp_body = base64_decode(s_part);
+                                        } else {
+                                            resp_status = s_part.parse::<u16>().unwrap_or(200);
+                                            resp_headers_raw = String::from_utf8_lossy(&base64_decode(h_part)).into_owned();
+                                            resp_body = base64_decode(b_part);
+                                        }
                                         break;
                                     }
                                 }
@@ -3051,12 +3430,47 @@ fn cmd_php_cli(args: &[String]) {
                         }
                     }
                 }
-                let http_hdr = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                let reason = match resp_status {
+                    200 => "OK",
+                    201 => "Created",
+                    204 => "No Content",
+                    301 => "Moved Permanently",
+                    302 => "Found",
+                    303 => "See Other",
+                    304 => "Not Modified",
+                    307 => "Temporary Redirect",
+                    308 => "Permanent Redirect",
+                    400 => "Bad Request",
+                    401 => "Unauthorized",
+                    403 => "Forbidden",
+                    404 => "Not Found",
+                    500 => "Internal Server Error",
+                    _ => "OK",
+                };
+                let mut http_hdr = format!("HTTP/1.1 {} {}\r\n", resp_status, reason);
+                let mut has_ct = false;
+                for hl in resp_headers_raw.lines() {
+                    let t = hl.trim();
+                    if t.is_empty() {
+                        continue;
+                    }
+                    if t.to_ascii_lowercase().starts_with("content-type:") {
+                        has_ct = true;
+                    }
+                    http_hdr.push_str(t);
+                    http_hdr.push_str("\r\n");
+                }
+                if !has_ct {
+                    http_hdr.push_str("Content-Type: text/html; charset=UTF-8\r\n");
+                }
+                http_hdr.push_str(&format!(
+                    "Content-Length: {}\r\nConnection: close\r\n\r\n",
                     resp_body.len()
-                );
+                ));
                 let _ = stream.write_all(http_hdr.as_bytes());
-                let _ = stream.write_all(&resp_body);
+                if !method.eq_ignore_ascii_case("HEAD") {
+                    let _ = stream.write_all(&resp_body);
+                }
                 let _ = stream.flush();
                 let _ = stream.shutdown(std::net::Shutdown::Both);
             });

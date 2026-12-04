@@ -3887,6 +3887,9 @@ impl<'a> Vm<'a> {
                 if cname.contains("::") {
                     return Err(RuntimeSignal::Unsupported("defined(::)".into()));
                 }
+                if cname.starts_with("SODIUM_") || cname.starts_with("PASSWORD_") || cname.starts_with("CURL") || cname.starts_with("UPLOAD_ERR_") {
+                    return Err(RuntimeSignal::Unsupported("defined_ext_const".into()));
+                }
                 Ok(PhpVal::Bool(self.resolve_const(&cname).is_some()))
             }
             "constant" => {
@@ -3897,14 +3900,109 @@ impl<'a> Vm<'a> {
             "function_exists" => {
                 let [n] = expect_1(args, "function_exists")?;
                 let fn_low = String::from_utf8_lossy(&n.to_bytes()?).to_ascii_lowercase();
-                Ok(PhpVal::Bool(self.functions.contains_key(&fn_low) || is_fast_vm_builtin(&fn_low)))
+                let is_rl = matches!(
+                    fn_low.as_str(),
+                    "readline"
+                        | "readline_info"
+                        | "readline_add_history"
+                        | "readline_clear_history"
+                        | "readline_list_history"
+                        | "readline_read_history"
+                        | "readline_write_history"
+                        | "readline_completion_function"
+                        | "readline_callback_handler_install"
+                        | "readline_callback_read_char"
+                        | "readline_callback_handler_remove"
+                        | "readline_redisplay"
+                        | "readline_on_new_line"
+                );
+                let is_mb = matches!(
+                    fn_low.as_str(),
+                    "mb_convert_encoding" | "mb_strlen" | "mb_substr" | "mb_strcut"
+                        | "mb_strpos" | "mb_strrpos" | "mb_stripos" | "mb_strripos"
+                        | "mb_strstr" | "mb_stristr" | "mb_strrchr" | "mb_strrichr"
+                        | "mb_substr_count" | "mb_str_split" | "mb_strwidth" | "mb_strimwidth"
+                        | "mb_str_pad" | "mb_trim" | "mb_ltrim" | "mb_rtrim"
+                        | "mb_ucfirst" | "mb_lcfirst" | "mb_ord" | "mb_chr" | "mb_scrub"
+                        | "mb_check_encoding" | "mb_convert_case" | "mb_strtoupper" | "mb_strtolower"
+                        | "mb_convert_kana" | "mb_convert_variables" | "mb_detect_encoding" | "mb_detect_order"
+                        | "mb_internal_encoding" | "mb_substitute_character" | "mb_language"
+                        | "mb_http_input" | "mb_http_output" | "mb_get_info" | "mb_list_encodings"
+                        | "mb_encoding_aliases" | "mb_preferred_mime_name"
+                        | "mb_encode_numericentity" | "mb_decode_numericentity"
+                        | "mb_encode_mimeheader" | "mb_decode_mimeheader"
+                        | "mb_parse_str" | "mb_output_handler" | "mb_send_mail"
+                        | "mb_regex_encoding" | "mb_regex_set_options"
+                        | "mb_ereg" | "mb_eregi" | "mb_ereg_match"
+                        | "mb_ereg_replace" | "mb_eregi_replace" | "mb_ereg_replace_callback" | "mb_split"
+                        | "mb_ereg_search" | "mb_ereg_search_init" | "mb_ereg_search_pos"
+                        | "mb_ereg_search_regs" | "mb_ereg_search_getpos" | "mb_ereg_search_setpos"
+                        | "mb_ereg_search_getregs"
+                );
+                let is_std_extra = matches!(
+                    fn_low.as_str(),
+                    "shuffle" | "unpack" | "stream_set_blocking" | "stream_socket_server" | "stream_socket_pair" | "stream_socket_client"
+                );
+                let is_exif = matches!(
+                    fn_low.as_str(),
+                    "exif_read_data" | "exif_thumbnail" | "exif_imagetype" | "exif_tagname"
+                );
+                let is_fileinfo = matches!(
+                    fn_low.as_str(),
+                    "finfo_open" | "finfo_close" | "finfo_set_flags" | "finfo_file" | "finfo_buffer" | "mime_content_type"
+                );
+                let is_gettext = matches!(
+                    fn_low.as_str(),
+                    "textdomain" | "gettext" | "_" | "dgettext" | "dcgettext" | "bindtextdomain" | "ngettext" | "dngettext" | "dcngettext" | "bind_textdomain_codeset"
+                );
+                let is_shmop = matches!(
+                    fn_low.as_str(),
+                    "shmop_open" | "shmop_read" | "shmop_close" | "shmop_size" | "shmop_write" | "shmop_delete" | "ftok"
+                );
+                let is_dba = matches!(
+                    fn_low.as_str(),
+                    "dba_open" | "dba_popen" | "dba_close" | "dba_exists" | "dba_fetch" | "dba_insert" | "dba_replace" | "dba_delete" | "dba_firstkey" | "dba_nextkey" | "dba_key_split" | "dba_handlers" | "dba_list" | "dba_optimize" | "dba_sync"
+                );
+                let is_sysv = matches!(
+                    fn_low.as_str(),
+                    "sem_get" | "sem_acquire" | "sem_release" | "sem_remove" | "msg_get_queue" | "msg_send" | "msg_receive" | "msg_remove_queue" | "msg_stat_queue" | "msg_set_queue" | "msg_queue_exists" | "shm_attach" | "shm_detach" | "shm_has_var" | "shm_put_var" | "shm_get_var" | "shm_remove_var" | "shm_remove" | "getmyuid" | "getmygid" | "getmypid"
+                );
+                let is_posix = matches!(
+                    fn_low.as_str(),
+                    "posix_access" | "posix_ctermid" | "posix_eaccess" | "posix_errno" | "posix_fpathconf" | "posix_get_last_error" | "posix_getcwd" | "posix_getegid" | "posix_geteuid" | "posix_getgid" | "posix_getgrgid" | "posix_getgrnam" | "posix_getgroups" | "posix_getlogin" | "posix_getpgid" | "posix_getpgrp" | "posix_getpid" | "posix_getppid" | "posix_getpwnam" | "posix_getpwuid" | "posix_getrlimit" | "posix_getsid" | "posix_getuid" | "posix_initgroups" | "posix_isatty" | "posix_kill" | "posix_mkfifo" | "posix_mknod" | "posix_pathconf" | "posix_setegid" | "posix_seteuid" | "posix_setgid" | "posix_setpgid" | "posix_setrlimit" | "posix_setsid" | "posix_setuid" | "posix_strerror" | "posix_sysconf" | "posix_times" | "posix_ttyname" | "posix_uname"
+                );
+                let is_sockets = matches!(
+                    fn_low.as_str(),
+                    "socket_select" | "socket_create_listen" | "socket_accept" | "socket_set_nonblock" | "socket_set_block" | "socket_listen" | "socket_close" | "socket_write" | "socket_read" | "socket_getsockname" | "socket_getpeername" | "socket_create" | "socket_connect" | "socket_strerror" | "socket_bind" | "socket_recv" | "socket_send" | "socket_recvfrom" | "socket_sendto" | "socket_get_option" | "socket_getopt" | "socket_set_option" | "socket_setopt" | "socket_create_pair" | "socket_shutdown" | "socket_last_error" | "socket_clear_error" | "socket_import_stream" | "socket_export_stream" | "socket_sendmsg" | "socket_recvmsg" | "socket_cmsg_space" | "socket_addrinfo_lookup" | "socket_addrinfo_connect" | "socket_addrinfo_bind" | "socket_addrinfo_explain" | "socket_wsaprotocol_info_export" | "socket_wsaprotocol_info_import" | "socket_wsaprotocol_info_release"
+                );
+                let is_tidy = matches!(
+                    fn_low.as_str(),
+                    "tidy_parse_string" | "tidy_get_error_buffer" | "tidy_get_output" | "tidy_parse_file" | "tidy_clean_repair" | "tidy_repair_string" | "tidy_repair_file" | "tidy_diagnose" | "tidy_get_release" | "tidy_get_opt_doc" | "tidy_get_config" | "tidy_get_status" | "tidy_get_html_ver" | "tidy_is_xhtml" | "tidy_is_xml" | "tidy_error_count" | "tidy_warning_count" | "tidy_access_count" | "tidy_config_count" | "tidy_getopt" | "tidy_get_root" | "tidy_get_html" | "tidy_get_head" | "tidy_get_body" | "ob_tidyhandler"
+                );
+                let is_enchant = matches!(
+                    fn_low.as_str(),
+                    "enchant_broker_init" | "enchant_broker_free" | "enchant_broker_get_error" | "enchant_broker_set_dict_path" | "enchant_broker_get_dict_path" | "enchant_broker_list_dicts" | "enchant_broker_request_dict" | "enchant_broker_request_pwl_dict" | "enchant_broker_free_dict" | "enchant_broker_dict_exists" | "enchant_broker_set_ordering" | "enchant_broker_describe" | "enchant_dict_quick_check" | "enchant_dict_check" | "enchant_dict_suggest" | "enchant_dict_add" | "enchant_dict_remove" | "enchant_dict_add_to_personal" | "enchant_dict_add_to_session" | "enchant_dict_remove_from_session" | "enchant_dict_is_added" | "enchant_dict_is_in_session" | "enchant_dict_store_replacement" | "enchant_dict_get_error" | "enchant_dict_describe"
+                );
+                let is_gd = matches!(
+                    fn_low.as_str(),
+                    "gd_info" | "imageloadfont" | "imagesetstyle" | "imagecreatetruecolor" | "imageistruecolor" | "imagetruecolortopalette" | "imagepalettetotruecolor" | "imagecolormatch" | "imagesetthickness" | "imagefilledellipse" | "imagefilledarc" | "imagealphablending" | "imagesavealpha" | "imagelayereffect" | "imagecolorallocatealpha" | "imagecolorresolvealpha" | "imagecolorclosestalpha" | "imagecolorexactalpha" | "imagecopyresampled" | "imagegrabwindow" | "imagegrabscreen" | "imagerotate" | "imagesettile" | "imagesetbrush" | "imagecreate" | "imagetypes" | "imagecreatefromstring" | "imagecreatefromgif" | "imagecreatefromjpeg" | "imagecreatefrompng" | "imagecreatefromxbm" | "imagecreatefromxpm" | "imagecreatefromwbmp" | "imagecreatefromgd" | "imagecreatefromgd2" | "imagecreatefromgd2part" | "imagecreatefrombmp" | "imagecreatefromtga" | "imagexbm" | "imagegif" | "imagepng" | "imagejpeg" | "imagewbmp" | "imagegd" | "imagegd2" | "imagebmp" | "imagedestroy" | "imagecolorallocate" | "imagepalettecopy" | "imagecolorat" | "imagecolorclosest" | "imagecolorclosesthwb" | "imagecolordeallocate" | "imagecolorresolve" | "imagecolorexact" | "imagecolorset" | "imagecolorsforindex" | "imagegammacorrect" | "imagesetpixel" | "imageline" | "imagedashedline" | "imagerectangle" | "imagefilledrectangle" | "imagearc" | "imageellipse" | "imagefilltoborder" | "imagefill" | "imagecolorstotal" | "imagecolortransparent" | "imageinterlace" | "imagepolygon" | "imageopenpolygon" | "imagefilledpolygon" | "imagefontwidth" | "imagefontheight" | "imagechar" | "imagecharup" | "imagestring" | "imagestringup" | "imagecopy" | "imagecopymerge" | "imagecopymergegray" | "imagecopyresized" | "imagesx" | "imagesy" | "imagesetclip" | "imagegetclip" | "imageftbbox" | "imagefttext" | "imagettfbbox" | "imagettftext" | "imagefilter" | "imageconvolution" | "imageflip" | "imageantialias" | "imagecrop" | "imagecropauto" | "imagescale" | "imageaffine" | "imageaffinematrixget" | "imageaffinematrixconcat" | "imagegetinterpolation" | "imagesetinterpolation" | "imageresolution" | "getimagesizefromstring"
+                );
+                let is_sodium = matches!(
+                    fn_low.as_str(),
+                    "sodium_crypto_aead_aes256gcm_is_available" | "sodium_crypto_aead_aes256gcm_decrypt" | "sodium_crypto_aead_aes256gcm_encrypt" | "sodium_crypto_aead_aes256gcm_keygen" | "sodium_crypto_aead_aegis128l_decrypt" | "sodium_crypto_aead_aegis128l_encrypt" | "sodium_crypto_aead_aegis128l_keygen" | "sodium_crypto_aead_aegis256_decrypt" | "sodium_crypto_aead_aegis256_encrypt" | "sodium_crypto_aead_aegis256_keygen" | "sodium_crypto_aead_chacha20poly1305_decrypt" | "sodium_crypto_aead_chacha20poly1305_encrypt" | "sodium_crypto_aead_chacha20poly1305_keygen" | "sodium_crypto_aead_chacha20poly1305_ietf_decrypt" | "sodium_crypto_aead_chacha20poly1305_ietf_encrypt" | "sodium_crypto_aead_chacha20poly1305_ietf_keygen" | "sodium_crypto_aead_xchacha20poly1305_ietf_decrypt" | "sodium_crypto_aead_xchacha20poly1305_ietf_keygen" | "sodium_crypto_aead_xchacha20poly1305_ietf_encrypt" | "sodium_crypto_auth" | "sodium_crypto_auth_keygen" | "sodium_crypto_auth_verify" | "sodium_crypto_box" | "sodium_crypto_box_keypair" | "sodium_crypto_box_seed_keypair" | "sodium_crypto_box_keypair_from_secretkey_and_publickey" | "sodium_crypto_box_open" | "sodium_crypto_box_publickey" | "sodium_crypto_box_publickey_from_secretkey" | "sodium_crypto_box_seal" | "sodium_crypto_box_seal_open" | "sodium_crypto_box_secretkey" | "sodium_crypto_core_ristretto255_add" | "sodium_crypto_core_ristretto255_from_hash" | "sodium_crypto_core_ristretto255_is_valid_point" | "sodium_crypto_core_ristretto255_random" | "sodium_crypto_core_ristretto255_scalar_add" | "sodium_crypto_core_ristretto255_scalar_complement" | "sodium_crypto_core_ristretto255_scalar_invert" | "sodium_crypto_core_ristretto255_scalar_mul" | "sodium_crypto_core_ristretto255_scalar_negate" | "sodium_crypto_core_ristretto255_scalar_random" | "sodium_crypto_core_ristretto255_scalar_reduce" | "sodium_crypto_core_ristretto255_scalar_sub" | "sodium_crypto_core_ristretto255_sub" | "sodium_crypto_kx_keypair" | "sodium_crypto_kx_publickey" | "sodium_crypto_kx_secretkey" | "sodium_crypto_kx_seed_keypair" | "sodium_crypto_kx_client_session_keys" | "sodium_crypto_kx_server_session_keys" | "sodium_crypto_generichash" | "sodium_crypto_generichash_keygen" | "sodium_crypto_generichash_init" | "sodium_crypto_generichash_update" | "sodium_crypto_generichash_final" | "sodium_crypto_kdf_derive_from_key" | "sodium_crypto_kdf_keygen" | "sodium_crypto_pwhash" | "sodium_crypto_pwhash_str" | "sodium_crypto_pwhash_str_verify" | "sodium_crypto_pwhash_str_needs_rehash" | "sodium_crypto_pwhash_scryptsalsa208sha256" | "sodium_crypto_pwhash_scryptsalsa208sha256_str" | "sodium_crypto_pwhash_scryptsalsa208sha256_str_verify" | "sodium_crypto_scalarmult" | "sodium_crypto_scalarmult_ristretto255" | "sodium_crypto_scalarmult_ristretto255_base" | "sodium_crypto_secretbox" | "sodium_crypto_secretbox_keygen" | "sodium_crypto_secretbox_open" | "sodium_crypto_secretstream_xchacha20poly1305_keygen" | "sodium_crypto_secretstream_xchacha20poly1305_init_push" | "sodium_crypto_secretstream_xchacha20poly1305_push" | "sodium_crypto_secretstream_xchacha20poly1305_init_pull" | "sodium_crypto_secretstream_xchacha20poly1305_pull" | "sodium_crypto_secretstream_xchacha20poly1305_rekey" | "sodium_crypto_shorthash" | "sodium_crypto_shorthash_keygen" | "sodium_crypto_sign" | "sodium_crypto_sign_detached" | "sodium_crypto_sign_ed25519_pk_to_curve25519" | "sodium_crypto_sign_ed25519_sk_to_curve25519" | "sodium_crypto_sign_keypair" | "sodium_crypto_sign_keypair_from_secretkey_and_publickey" | "sodium_crypto_sign_open" | "sodium_crypto_sign_publickey" | "sodium_crypto_sign_secretkey" | "sodium_crypto_sign_publickey_from_secretkey" | "sodium_crypto_sign_seed_keypair" | "sodium_crypto_sign_verify_detached" | "sodium_crypto_stream" | "sodium_crypto_stream_keygen" | "sodium_crypto_stream_xor" | "sodium_crypto_stream_xchacha20" | "sodium_crypto_stream_xchacha20_keygen" | "sodium_crypto_stream_xchacha20_xor" | "sodium_crypto_stream_xchacha20_xor_ic" | "sodium_add" | "sodium_compare" | "sodium_increment" | "sodium_memcmp" | "sodium_memzero" | "sodium_pad" | "sodium_unpad" | "sodium_bin2hex" | "sodium_hex2bin" | "sodium_bin2base64" | "sodium_base642bin" | "sodium_crypto_scalarmult_base" | "password_hash" | "password_verify" | "password_needs_rehash" | "password_get_info" | "password_algos"
+                );
+                let is_curl = matches!(
+                    fn_low.as_str(),
+                    "curl_close" | "curl_copy_handle" | "curl_errno" | "curl_error" | "curl_escape" | "curl_unescape" | "curl_multi_setopt" | "curl_exec" | "curl_file_create" | "curl_getinfo" | "curl_init" | "curl_upkeep" | "curl_multi_add_handle" | "curl_multi_get_handles" | "curl_multi_close" | "curl_multi_errno" | "curl_multi_exec" | "curl_multi_getcontent" | "curl_multi_info_read" | "curl_multi_init" | "curl_multi_remove_handle" | "curl_multi_select" | "curl_multi_strerror" | "curl_pause" | "curl_reset" | "curl_setopt_array" | "curl_setopt" | "curl_share_close" | "curl_share_errno" | "curl_share_init" | "curl_share_setopt" | "curl_share_strerror" | "curl_share_init_persistent" | "curl_strerror" | "curl_version" | "http_response_code"
+                );
+                Ok(PhpVal::Bool(is_rl || is_mb || is_std_extra || is_exif || is_fileinfo || is_gettext || is_shmop || is_dba || is_sysv || is_posix || is_sockets || is_tidy || is_enchant || is_gd || is_sodium || is_curl || self.functions.contains_key(&fn_low) || is_fast_vm_builtin(&fn_low)))
             }
             "extension_loaded" => {
                 let [n] = expect_1(args, "extension_loaded")?;
                 let ext = String::from_utf8_lossy(&n.to_bytes()?).to_ascii_lowercase();
                 let loaded = matches!(
                     ext.as_str(),
-                    "standard" | "core" | "pcre" | "json" | "spl" | "reflection" | "date"
+                    "core" | "date" | "pcre" | "reflection" | "spl" | "standard" | "json" | "filter" | "hash" | "random" | "ctype" | "tokenizer" | "uri" | "calendar" | "bcmath" | "xmlwriter" | "iconv" | "libxml" | "xmlreader" | "xml" | "zlib" | "gmp" | "bz2" | "zip" | "simplexml" | "sqlite3" | "pdo" | "pdo_sqlite" | "session" | "readline" | "mbstring" | "exif" | "fileinfo" | "gettext" | "shmop" | "dba" | "sysvmsg" | "sysvsem" | "sysvshm" | "posix" | "sockets" | "tidy" | "enchant" | "gd" | "sodium" | "curl"
                 );
                 Ok(PhpVal::Bool(loaded))
             }
